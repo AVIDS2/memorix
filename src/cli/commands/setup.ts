@@ -465,7 +465,7 @@ export async function rewriteBundledMemorixMcpToHttp(root: string): Promise<stri
   return rewritten;
 }
 
-function mergeJsonMcpConfig(existingContent: string | null, generatedContent: string): string {
+function mergeJsonMcpConfig(existingContent: string | null, generatedContent: string, configPath?: string): string {
   let generated: Record<string, unknown>;
   try {
     generated = JSON.parse(generatedContent);
@@ -474,10 +474,25 @@ function mergeJsonMcpConfig(existingContent: string | null, generatedContent: st
   }
 
   let existing: Record<string, unknown> = {};
-  try {
-    existing = existingContent ? JSON.parse(existingContent) : {};
-  } catch {
-    existing = {};
+  if (existingContent && existingContent.trim()) {
+    // Never replace a config we cannot parse (e.g. JSONC with comments or
+    // trailing commas): overwriting would silently destroy the user's other
+    // settings. Stop and let the user fix or merge the file by hand.
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(existingContent);
+    } catch (error) {
+      throw new Error(
+        `Refusing to overwrite MCP config${configPath ? ` ${configPath}` : ''}: existing content is not valid JSON `
+        + `(${error instanceof Error ? error.message : String(error)}). Fix or remove it, then re-run setup.`,
+      );
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(
+        `Refusing to overwrite MCP config${configPath ? ` ${configPath}` : ''}: existing JSON is not an object.`,
+      );
+    }
+    existing = parsed as Record<string, unknown>;
   }
 
   const merged: Record<string, unknown> = { ...existing };
@@ -818,7 +833,7 @@ export async function installMcpConfig(options: {
       ? mergeYamlMcpConfig(existingContent, generated)
       : options.agent === 'dsh'
         ? mergeDshPatchConfig(existingContent, generated)
-        : mergeJsonMcpConfig(existingContent, generated);
+        : mergeJsonMcpConfig(existingContent, generated, configPath);
 
   await mkdir(path.dirname(configPath), { recursive: true });
   await writeFile(configPath, content, 'utf-8');

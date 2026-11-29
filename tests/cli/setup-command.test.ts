@@ -897,6 +897,23 @@ describe('setup MCP config installer', () => {
     }
   });
 
+  it('refuses to overwrite an existing JSON MCP config it cannot parse', async () => {
+    const tmpDir = makeTmpDir();
+    try {
+      const configPath = path.join(tmpDir, 'opencode.json');
+      const original = '{\n  // my settings\n  "theme": "dark",\n  "mcp": {},\n}\n';
+      await fs.writeFile(configPath, original, 'utf-8');
+
+      await expect(
+        installMcpConfig({ agent: 'opencode', projectRoot: tmpDir, mcp: 'stdio' }),
+      ).rejects.toThrow(/Refusing to overwrite/);
+
+      expect(await fs.readFile(configPath, 'utf-8')).toBe(original);
+    } finally {
+      await cleanup(tmpDir);
+    }
+  });
+
   it('replaces only the Codex memorix TOML block', async () => {
     const tmpDir = makeTmpDir();
     try {

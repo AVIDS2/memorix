@@ -95,4 +95,32 @@ describe('loadTomlConfig', () => {
     expect(cfg.memory?.inject).toBe('minimal');
     expect(cfg.agent?.model).toBe('provider/model # keep this hash');
   });
+
+  it('preserves commas inside quoted array elements, trailing commas, and string escapes', () => {
+    writeFileSync(join(PROJECT, 'memorix.toml'), [
+      '[agent]',
+      'base_url = "https://example.com/a\\nb"',
+      'model = "path\\\\with\\\\quote\\"here"',
+      '',
+      '[git]',
+      'exclude_patterns = ["**/*.{ts,tsx}", \'a,b\',]',
+      'noise_keywords = ["alpha, beta", "gamma"]',
+    ].join('\n'), 'utf8');
+
+    const cfg = loadTomlConfig({ projectRoot: PROJECT, homeDir: HOME });
+
+    expect(cfg.agent?.base_url).toBe('https://example.com/a\nb');
+    expect(cfg.agent?.model).toBe('path\\with\\quote"here');
+    expect(cfg.git?.exclude_patterns).toEqual(['**/*.{ts,tsx}', 'a,b']);
+    expect(cfg.git?.noise_keywords).toEqual(['alpha, beta', 'gamma']);
+  });
+
+  it('rejects malformed quoted strings and empty array slots', () => {
+    writeFileSync(join(PROJECT, 'memorix.toml'), '[git]\nexclude_patterns = ["a", , "b"]\n', 'utf8');
+    expect(() => loadTomlConfig({ projectRoot: PROJECT, homeDir: HOME })).toThrow('Unsupported TOML value');
+
+    resetTomlConfigCache();
+    writeFileSync(join(PROJECT, 'memorix.toml'), '[agent]\nmodel = "\n', 'utf8');
+    expect(() => loadTomlConfig({ projectRoot: PROJECT, homeDir: HOME })).toThrow('Unsupported TOML value');
+  });
 });

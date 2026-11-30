@@ -154,11 +154,66 @@ function ensureTable(root: Record<string, unknown>, path: string[]): Record<stri
   return cursor;
 }
 
-function parseTomlValue(raw: string, filePath: string, line: number): unknown {
-  if (raw.startsWith('"') && raw.endsWith('"')) {
-    return raw.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+const TOML_ESCAPES: Record<string, string> = {
+  '\\': '\\',
+  '"': '"',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  b: '\b',
+  f: '\f',
+};
+
+function unescapeBasicString(raw: string): string {
+  return raw.replace(/\\(.)/g, (_, ch: string) => TOML_ESCAPES[ch] ?? `\\${ch}`);
+}
+
+function splitTomlArray(body: string, filePath: string, line: number): string[] {
+  const entries: string[] = [];
+  let start = 0;
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  let depth = 0;
+
+  for (let i = 0; i < body.length; i++) {
+    const char = body[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (char === '\\' && quote === '"') {
+      escaped = true;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      if (quote === char) quote = null;
+      else if (quote === null) quote = char;
+      continue;
+    }
+    if (quote !== null) continue;
+    if (char === '[') depth++;
+    else if (char === ']') depth--;
+    else if (char === ',' && depth === 0) {
+      const part = body.slice(start, i).trim();
+      if (!part) throw new Error(`Unsupported TOML value in ${filePath}:${line}`);
+      entries.push(part);
+      start = i + 1;
+    }
   }
-  if (raw.startsWith("'") && raw.endsWith("'")) {
+
+  if (quote !== null || escaped || depth !== 0) {
+    throw new Error(`Unsupported TOML value in ${filePath}:${line}`);
+  }
+  const tail = body.slice(start).trim();
+  if (tail) entries.push(tail);
+  return entries;
+}
+
+function parseTomlValue(raw: string, filePath: string, line: number): unknown {
+  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    return unescapeBasicString(raw.slice(1, -1));
+  }
+  if (raw.length >= 2 && raw.startsWith("'") && raw.endsWith("'")) {
     return raw.slice(1, -1);
   }
   if (raw === 'true') return true;
@@ -168,7 +223,7 @@ function parseTomlValue(raw: string, filePath: string, line: number): unknown {
   if (raw.startsWith('[') && raw.endsWith(']')) {
     const body = raw.slice(1, -1).trim();
     if (!body) return [];
-    return body.split(',').map((entry) => parseTomlValue(entry.trim(), filePath, line));
+    return splitTomlArray(body, filePath, line).map((entry) => parseTomlValue(entry, filePath, line));
   }
   throw new Error(`Unsupported TOML value in ${filePath}:${line}`);
 }

@@ -138,6 +138,23 @@ describe('memorix config commands', () => {
     expect(infoMock).not.toHaveBeenCalledWith(expect.stringContaining('embedding-test-secret'));
   });
 
+  it('redacts nested sensitive fields when printing a parent config section and ignores prototype keys', async () => {
+    process.env.MEMORIX_EMBEDDING_MODEL = 'text-embedding-v4';
+    process.env.MEMORIX_EMBEDDING_API_KEY = 'embedding-parent-secret';
+    const command = (await import('../../src/cli/commands/config-get.js')).default;
+
+    await command.run?.({ args: { key: 'embedding' }, rawArgs: ['embedding'], cmd: command } as any);
+    await command.run?.({ args: { key: 'embedding.toString' }, rawArgs: ['embedding.toString'], cmd: command } as any);
+
+    const embeddingCall = infoMock.mock.calls.find(([msg]) => String(msg).startsWith('embedding: '));
+    expect(embeddingCall).toBeDefined();
+    const rendered = String(embeddingCall?.[0] ?? '');
+    expect(rendered).toContain('"model":"text-embedding-v4"');
+    expect(rendered).toContain('"apiKey":"<redacted>"');
+    expect(rendered).not.toContain('embedding-parent-secret');
+    expect(warnMock).toHaveBeenCalledWith('embedding.toString: not set');
+  });
+
 
   it('shows lane-based status without leaking credentials', async () => {
     detectProjectMock.mockReturnValue({

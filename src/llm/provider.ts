@@ -20,7 +20,7 @@ import {
 } from '../config.js';
 
 export interface LLMConfig {
-  provider: 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'atlascloud' | 'custom';
+  provider: 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'custom';
   apiKey: string;
   model?: string;
   baseUrl?: string;
@@ -205,6 +205,7 @@ const PROVIDER_DEFAULTS: Record<string, { baseUrl: string; model: string }> = {
   apiroute: { baseUrl: 'https://global.api-route.com/v1', model: 'deepseek-v4.1-flash' },
   cheaperinference: { baseUrl: 'https://api.cheaperinference.com/v1', model: 'gpt-5.4-mini' },
   runcrate: { baseUrl: 'https://api.runcrate.ai/v1', model: 'deepseek-ai/DeepSeek-V4.1-Flash' },
+  morse: { baseUrl: 'https://inference.trymorse.ai/v1', model: 'z-ai/glm-5.3-flash-uncensored' },
   atlascloud: { baseUrl: 'https://api.atlascloud.ai/v1', model: 'deepseek-ai/deepseek-v3.2' },
   custom: { baseUrl: 'http://localhost:11434/v1', model: 'llama3' },
 };

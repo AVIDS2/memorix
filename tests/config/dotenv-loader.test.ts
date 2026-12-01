@@ -13,7 +13,13 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadDotenv, resetDotenv, getLoadedEnvFiles, getLoadedEnvKeys } from '../../src/config/dotenv-loader.js';
+import {
+  loadDotenv,
+  resetDotenv,
+  getLoadedEnvFiles,
+  getLoadedEnvKeys,
+  getLoadedEnvValue,
+} from '../../src/config/dotenv-loader.js';
 
 const TEST_DIR = join(tmpdir(), 'memorix-dotenv-test-' + Date.now());
 const TEST_DIR_B = join(tmpdir(), 'memorix-dotenv-test-b-' + Date.now());
@@ -144,6 +150,33 @@ describe('loadDotenv', () => {
     expect(process.env.MEMORIX_TEST_SWITCH_VAR).toBe('from_home_a');
     loadDotenv(undefined, { userHomeDir: homeB });
     expect(process.env.MEMORIX_TEST_SWITCH_VAR).toBe('from_home_b');
+  });
+
+  it('should clear tracked loaded values on resetDotenv', () => {
+    writeFileSync(join(TEST_DIR, '.env'), 'MEMORIX_TEST_DOTENV_VAR=from_dotenv\n');
+
+    loadDotenv(TEST_DIR, { userHomeDir: TEST_HOME });
+    expect(getLoadedEnvValue('MEMORIX_TEST_DOTENV_VAR')).toBe('from_dotenv');
+
+    resetDotenv();
+    expect(getLoadedEnvValue('MEMORIX_TEST_DOTENV_VAR')).toBeUndefined();
+
+    // Even if the process later sets the same value externally, it must not be attributed to .env.
+    process.env.MEMORIX_TEST_DOTENV_VAR = 'from_dotenv';
+    expect(getLoadedEnvValue('MEMORIX_TEST_DOTENV_VAR')).toBeUndefined();
+  });
+
+  it('should return undefined from getLoadedEnvValue when process.env diverges', () => {
+    writeFileSync(join(TEST_DIR, '.env'), 'MEMORIX_TEST_DOTENV_VAR=from_dotenv\n');
+
+    loadDotenv(TEST_DIR, { userHomeDir: TEST_HOME });
+    expect(getLoadedEnvValue('MEMORIX_TEST_DOTENV_VAR')).toBe('from_dotenv');
+
+    process.env.MEMORIX_TEST_DOTENV_VAR = 'overridden_by_process';
+    expect(getLoadedEnvValue('MEMORIX_TEST_DOTENV_VAR')).toBeUndefined();
+
+    delete process.env.MEMORIX_TEST_DOTENV_VAR;
+    expect(getLoadedEnvValue('MEMORIX_TEST_DOTENV_VAR')).toBeUndefined();
   });
 });
 

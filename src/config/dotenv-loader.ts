@@ -108,6 +108,7 @@ export function resetDotenv(): void {
   dotenvHomeDir = null;
   loadedEnvFiles.length = 0;
   loadedEnvKeys.clear();
+  loadedEnvValues.clear();
 }
 
 /**
@@ -124,7 +125,9 @@ export function getLoadedEnvKeys(): ReadonlySet<string> {
 
 /** Get the value injected by .env, if the current process still has that value. */
 export function getLoadedEnvValue(key: string): string | undefined {
-  return loadedEnvValues.get(key);
+  const loaded = loadedEnvValues.get(key);
+  if (loaded === undefined) return undefined;
+  return process.env[key] === loaded ? loaded : undefined;
 }
 
 // ─── Supported .env variables ───

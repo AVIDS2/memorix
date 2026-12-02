@@ -67,6 +67,29 @@ describe('MiniMax controlled image generation', () => {
     await expect(readMediaAsset(fixture.dataDir, result.assets[0].asset)).resolves.toEqual(PNG_BYTES);
   });
 
+  it('keeps successful H3 assets and reports per-image failures', async () => {
+    const fixture = await createFixture();
+    const result = await generateMiniMaxImages({
+      ...fixture, model: 'MiniMax-H3-Image-Highspeed', region: 'cn',
+      apiKey: 'test-key', prompt: 'A blue sailboat', n: 2,
+    }, {
+      generate: async request => {
+        expect(request).toMatchObject({
+          provider: 'minimax-cn', model: 'MiniMax-H3-Image-Highspeed', timeoutMs: 600_000,
+        });
+        return {
+          responseId: 'h3-image-request',
+          output: [{ type: 'image', mimeType: 'image/png', data: PNG_BYTES.toString('base64') }],
+          warnings: ['Image 2: image withheld'],
+        };
+      },
+    });
+    expect(result).toMatchObject({
+      responseId: 'h3-image-request', warnings: ['Image 2: image withheld'],
+      assets: [{ asset: { kind: 'image', model: 'MiniMax-H3-Image-Highspeed' } }],
+    });
+  });
+
   it('forwards reference images to the image generator for image-to-image', async () => {
     const fixture = await createFixture();
     const generate = async (request: any) => {

@@ -6,6 +6,8 @@ import type {
 	ImagesModel,
 	ImagesOptions,
 } from "../../types.ts";
+import { isMiniMaxH3ImageModel } from "../../minimax-image-models.ts";
+import { buildH3Payload, postH3 } from "./minimax-h3.ts";
 import { isIP } from "node:net";
 import { headersToRecord } from "../../utils/headers.ts";
 import { sanitizeSurrogates } from "../../utils/sanitize-unicode.ts";
@@ -57,6 +59,12 @@ interface MiniMaxImageGenerationResponse {
 	};
 }
 
+interface H3Response {
+	request_id?: string;
+	error?: { message?: string };
+	data?: Array<{ url?: string; b64_json?: string; error?: { code?: string; message?: string } }>;
+}
+
 export const generateImagesMiniMax: ImagesFunction<"minimax-images", MiniMaxImagesOptions> = async (
 	model: ImagesModel<"minimax-images">,
 	context: ImagesContext,
@@ -80,25 +88,39 @@ export const generateImagesMiniMax: ImagesFunction<"minimax-images", MiniMaxImag
 			throw new Error("Request was aborted");
 		}
 
-		let payload = buildPayload(model, context, options);
-		const nextPayload = await options?.onPayload?.(payload, model);
-		if (nextPayload !== undefined) {
-			payload = nextPayload as MiniMaxImageGenerationRequest;
-		}
-
-		const response = await fetch(model.baseUrl, {
-			method: "POST",
-			headers: buildHeaders(apiKey, model.headers, options?.headers),
-			body: JSON.stringify(payload),
-			signal: createRequestSignal(options),
-		});
+		const h3 = isMiniMaxH3ImageModel(model.id);
+		const payload = buildPayload(model, context, options);
+		const replacement = await options?.onPayload?.(payload, model);
+		const body = JSON.stringify(replacement === undefined ? payload : replacement);
+		const headers = buildHeaders(apiKey, model.headers, options?.headers);
+		const response = h3
+			? await postH3(model.baseUrl, body, headers, options ?? {})
+			: await fetch(model.baseUrl, { method: "POST", headers, body, signal: createRequestSignal(options) });
 		await options?.onResponse?.({ status: response.status, headers: headersToRecord(response.headers) }, model);
 
 		const responseText = await response.text();
-		const responseBody = parseResponseBody(responseText);
+		if (h3) {
+			const parsed = parseResponseBody<H3Response>(responseText);
+			if (!response.ok || parsed.error) {
+				throw new Error(parsed.error?.message || `MiniMax H3 image generation failed with HTTP ${response.status}`);
+			}
+			output.responseId = parsed.request_id;
+			const warnings: string[] = [];
+			for (const [index, item] of (parsed.data ?? []).entries()) {
+				if (item.error) warnings.push(`Image ${index + 1}: ${item.error.message || item.error.code || "generation failed"}`);
+				else if (item.b64_json) output.output.push(base64ToContent(item.b64_json));
+				else if (item.url) output.output.push(await imageUrlToContent(item.url, options));
+				else warnings.push(`Image ${index + 1}: missing image data`);
+			}
+			if (!output.output.length) throw new Error(warnings.join("; ") || "MiniMax H3 image generation returned no images");
+			for (const text of warnings) output.output.push({ type: "text", text });
+			return output;
+		}
+
+		const responseBody = parseResponseBody<MiniMaxImageGenerationResponse>(responseText);
 		const statusCode = responseBody.base_resp?.status_code;
 		if (!response.ok || (statusCode !== undefined && statusCode !== 0)) {
-			throw new Error(getErrorMessage(response, responseBody));
+			throw new Error(getErrorMessage(response.status, responseBody));
 		}
 
 		output.responseId = responseBody.id;
@@ -125,7 +147,7 @@ function buildPayload(
 	model: ImagesModel<"minimax-images">,
 	context: ImagesContext,
 	options?: MiniMaxImagesOptions,
-): MiniMaxImageGenerationRequest {
+): MiniMaxImageGenerationRequest | ReturnType<typeof buildH3Payload> {
 	const subjectReference = context.input
 		.filter((item): item is ImageContent => item.type === "image")
 		.map((item) => ({
@@ -140,6 +162,10 @@ function buildPayload(
 		.join("\n");
 	if (!prompt) {
 		throw new Error("MiniMax image generation requires a text prompt");
+	}
+	if (isMiniMaxH3ImageModel(model.id)) {
+		if (subjectReference.length) throw new Error("MiniMax H3 image generation accepts text input only");
+		return buildH3Payload(model.id, prompt, options);
 	}
 	if (options?.n !== undefined && (!Number.isSafeInteger(options.n) || options.n < 1 || options.n > MAX_IMAGE_COUNT)) {
 		throw new Error(`MiniMax image generation n must be an integer between 1 and ${MAX_IMAGE_COUNT}`);
@@ -182,21 +208,21 @@ function createRequestSignal(options?: MiniMaxImagesOptions): AbortSignal | unde
 	return options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
 }
 
-function parseResponseBody(responseText: string): MiniMaxImageGenerationResponse {
-	if (!responseText) return {};
+function parseResponseBody<T extends object>(responseText: string): T {
+	if (!responseText) return {} as T;
 	try {
-		return JSON.parse(responseText) as MiniMaxImageGenerationResponse;
+		return JSON.parse(responseText) as T;
 	} catch {
 		throw new Error("MiniMax image generation returned invalid JSON");
 	}
 }
 
-function getErrorMessage(response: Response, responseBody: MiniMaxImageGenerationResponse): string {
+function getErrorMessage(httpStatus: number, responseBody: MiniMaxImageGenerationResponse): string {
 	const statusMessage = responseBody.base_resp?.status_msg?.trim();
 	if (statusMessage) return `MiniMax image generation failed: ${statusMessage}`;
 	const statusCode = responseBody.base_resp?.status_code;
 	if (statusCode !== undefined) return `MiniMax image generation failed with status code ${statusCode}`;
-	return `MiniMax image generation failed with HTTP ${response.status}`;
+	return `MiniMax image generation failed with HTTP ${httpStatus}`;
 }
 
 async function imageUrlToContent(imageUrl: string, options?: MiniMaxImagesOptions): Promise<ImageContent> {

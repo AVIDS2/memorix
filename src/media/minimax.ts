@@ -1,6 +1,9 @@
 import {
   generateImages,
   getImageModel,
+  MINIMAX_H3_IMAGE_MODELS,
+  MINIMAX_H3_IMAGE_TIMEOUT_MS,
+  isMiniMaxH3ImageModel,
   type ImageContent,
   type ImagesInputContent,
 } from '@memorix/ai';
@@ -9,7 +12,7 @@ import { sanitizeCredentials } from '../memory/secret-filter.js';
 import { importMediaBuffer } from './asset-store.js';
 import type { MediaImportResult } from './types.js';
 
-const IMAGE_MODELS = ['image-01', 'image-01-live'] as const;
+const IMAGE_MODELS = ['image-01', 'image-01-live', ...MINIMAX_H3_IMAGE_MODELS] as const;
 const MAX_PROMPT_LENGTH = 12_000;
 const DEFAULT_IMAGE_TIMEOUT_MS = 90_000;
 
@@ -43,6 +46,7 @@ export interface GeneratedMiniMaxImages {
   model: MiniMaxImageModel;
   responseId?: string;
   assets: MediaImportResult[];
+  warnings?: string[];
 }
 
 export interface MiniMaxVideoGenerationRequest {
@@ -84,7 +88,7 @@ export interface MiniMaxImageGenerator {
     promptOptimizer?: boolean;
     subjectImages?: Array<{ data: string; mimeType: string }>;
     timeoutMs: number;
-  }): Promise<{ responseId?: string; output: ImageContent[] }>;
+  }): Promise<{ responseId?: string; output: ImageContent[]; warnings?: string[] }>;
 }
 
 function requiredString(value: string | undefined, label: string): string {
@@ -100,7 +104,7 @@ function resolveRegion(value: MiniMaxRegion | undefined): MiniMaxRegion {
   throw new Error('MiniMax region must be "global" or "cn"');
 }
 
-function resolveImageModel(value: string | undefined): MiniMaxImageModel {
+export function resolveImageModel(value: string | undefined): MiniMaxImageModel {
   const model = value?.trim() || process.env.MINIMAX_IMAGE_MODEL?.trim() || 'image-01';
   if ((IMAGE_MODELS as readonly string[]).includes(model)) return model as MiniMaxImageModel;
   throw new Error(`Unsupported MiniMax image model: ${model}. Supported models: ${IMAGE_MODELS.join(', ')}`);
@@ -372,8 +376,10 @@ const defaultImageGenerator: MiniMaxImageGenerator = async (input) => {
   if (response.stopReason !== 'stop') {
     throw new Error(response.errorMessage || 'MiniMax image generation did not complete');
   }
+  const warnings = response.output.flatMap(item => item.type === 'text' ? [sanitizeCredentials(item.text)] : []);
   return {
     responseId: response.responseId,
+    ...(warnings.length ? { warnings } : {}),
     output: response.output.filter((item): item is ImageContent => item.type === 'image'),
   };
 };
@@ -395,12 +401,15 @@ export async function generateMiniMaxImages(
     region === 'cn' ? 'MINIMAX_CN_API_KEY' : 'MINIMAX_API_KEY',
   );
   const baseUrl = resolveBaseUrl(input.baseUrl ?? process.env.MINIMAX_IMAGE_BASE_URL);
-  const timeoutMs = input.timeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 5 * 60_000) {
-    throw new Error('MiniMax image timeout must be between 1000 and 300000 milliseconds');
+  const h3 = isMiniMaxH3ImageModel(model);
+  const timeoutMs = input.timeoutMs ?? (h3 ? MINIMAX_H3_IMAGE_TIMEOUT_MS : DEFAULT_IMAGE_TIMEOUT_MS);
+  const minTimeout = h3 ? MINIMAX_H3_IMAGE_TIMEOUT_MS : 1_000;
+  const maxTimeout = h3 ? 2_147_483_647 : 5 * 60_000;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < minTimeout || timeoutMs > maxTimeout) {
+    throw new Error(`MiniMax image timeout must be between ${minTimeout} and ${maxTimeout} milliseconds`);
   }
 
-  let generated: { responseId?: string; output: ImageContent[] };
+  let generated: { responseId?: string; output: ImageContent[]; warnings?: string[] };
   try {
     generated = await (dependencies.generate ?? defaultImageGenerator)({
       provider,
@@ -439,5 +448,6 @@ export async function generateMiniMaxImages(
     model,
     ...(generated.responseId ? { responseId: generated.responseId } : {}),
     assets,
+    ...(generated.warnings?.length ? { warnings: generated.warnings } : {}),
   };
 }

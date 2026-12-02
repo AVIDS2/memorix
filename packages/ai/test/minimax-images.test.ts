@@ -23,7 +23,7 @@ describe("MiniMax images", () => {
 			provider: "minimax-cn",
 			baseUrl: "https://api.minimaxi.com/v1/image_generation",
 		});
-		expect(getImageModels("minimax").map((model) => model.id)).toEqual(["image-01", "image-01-live"]);
+		expect(getImageModels("minimax").map((model) => model.id)).toEqual(["image-01", "image-01-live", "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"]);
 	});
 
 	it("sends supported text-to-image fields and parses base64 output", async () => {

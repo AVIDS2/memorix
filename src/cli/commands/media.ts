@@ -1,4 +1,5 @@
 import { defineCommand } from 'citty';
+import { isMiniMaxH3ImageModel } from '@memorix/ai';
 
 import { loadDotenv } from '../../config/dotenv-loader.js';
 import { attachMediaAssetToObservation } from '../../media/attachment.js';
@@ -12,6 +13,7 @@ import { MediaStore } from '../../media/media-store.js';
 import { derivePdfText } from '../../media/pdf.js';
 import {
   generateMiniMaxImages,
+  resolveImageModel,
   type MiniMaxImageGenerationInput,
   type MiniMaxVideoGenerationRequest,
 } from '../../media/minimax.js';
@@ -64,13 +66,6 @@ function parseAspectRatio(value: unknown): MiniMaxImageGenerationInput['aspectRa
   const allowed = new Set(['1:1', '16:9', '4:3', '3:2', '2:3', '3:4', '9:16', '21:9']);
   if (!allowed.has(ratio)) throw new Error('ratio must be one of 1:1, 16:9, 4:3, 3:2, 2:3, 3:4, 9:16, or 21:9');
   return ratio as MiniMaxImageGenerationInput['aspectRatio'];
-}
-
-function parseMiniMaxModel(value: unknown): MiniMaxImageGenerationInput['model'] | undefined {
-  if (value === undefined || value === null || value === '') return undefined;
-  const model = String(value).trim();
-  if (model === 'image-01' || model === 'image-01-live') return model;
-  throw new Error('MiniMax image model must be image-01 or image-01-live');
 }
 
 function parseMiniMaxRegion(value: unknown): MiniMaxImageGenerationInput['region'] | undefined {
@@ -231,18 +226,20 @@ export default defineCommand({
           const subjectImages = referenceImagePath
             ? [await readSubjectImage(referenceImagePath)]
             : undefined;
+          const model = resolveImageModel(getValue(args.model));
+          const optimize = args.promptOptimizer === true || args['prompt-optimizer'] === true;
           const generated = await generateMiniMaxImages({
             dataDir,
             projectId: project.id,
             prompt,
-            model: parseMiniMaxModel(args.model),
+            model,
             region: parseMiniMaxRegion(args.region),
             n: parseOptionalInteger(args.n, 'n', 1, 4),
             aspectRatio: parseAspectRatio(args.ratio),
             width: parseOptionalInteger(args.width, 'width', 1, 8_192),
             height: parseOptionalInteger(args.height, 'height', 1, 8_192),
             seed: parseOptionalInteger(args.seed, 'seed', 0, 2_147_483_647),
-            promptOptimizer: args.promptOptimizer === true || args['prompt-optimizer'] === true,
+            ...(optimize || !isMiniMaxH3ImageModel(model) ? { promptOptimizer: optimize } : {}),
             subjectImages,
             maxBytes: parseByteLimit(args.maxBytes ?? args['max-bytes'], 100 * 1024 * 1024),
           });
@@ -259,7 +256,8 @@ export default defineCommand({
             : [];
           emitResult(
             { project, ...generated, observations },
-            `Generated ${generated.assets.length} controlled image asset(s)${observations.length > 0 ? ` and attached ${observations.length} to memory` : ''}.`,
+            `Generated ${generated.assets.length} controlled image asset(s)${observations.length > 0 ? ` and attached ${observations.length} to memory` : ''}.` +
+              (generated.warnings?.length ? '\n' + generated.warnings.join('\n') : ''),
             asJson,
           );
           return;

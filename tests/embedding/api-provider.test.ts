@@ -263,6 +263,38 @@ describe('API Embedding Provider', () => {
       await expect(APIEmbeddingProvider.create()).rejects.toThrow('No API key');
     });
 
+    it('embeds through a LiteLLM proxy without a key, at the local proxy by default', async () => {
+      process.env.MEMORIX_EMBEDDING = 'litellm';
+      process.env.MEMORIX_EMBEDDING_MODEL = 'emb-small';
+      delete process.env.MEMORIX_EMBEDDING_API_KEY;
+      delete process.env.MEMORIX_EMBEDDING_BASE_URL;
+      delete process.env.LITELLM_API_KEY;
+      mockFetch.mockResolvedValueOnce(mockEmbeddingResponse([makeVector(1536)], 'emb-small'));
+
+      const provider = await APIEmbeddingProvider.create();
+
+      expect(provider.dimensions).toBe(1536);
+      const [url, options] = embeddingPostCalls()[0];
+      expect(url).toBe('http://localhost:4000/v1/embeddings');
+      expect(options.headers).toEqual({ 'Content-Type': 'application/json' });
+      expect(JSON.parse(options.body).model).toBe('emb-small');
+    });
+
+    it('sends LITELLM_API_KEY to a LiteLLM proxy embedding lane', async () => {
+      process.env.MEMORIX_EMBEDDING = 'litellm';
+      process.env.MEMORIX_EMBEDDING_MODEL = 'emb-small';
+      process.env.MEMORIX_EMBEDDING_BASE_URL = 'https://litellm.internal.test/v1';
+      delete process.env.MEMORIX_EMBEDDING_API_KEY;
+      process.env.LITELLM_API_KEY = 'sk-litellm-test';
+      mockFetch.mockResolvedValueOnce(mockEmbeddingResponse([makeVector(8)], 'emb-small'));
+
+      await APIEmbeddingProvider.create();
+
+      const [url, options] = embeddingPostCalls()[0];
+      expect(url).toBe('https://litellm.internal.test/v1/embeddings');
+      expect(options.headers.Authorization).toBe('Bearer sk-litellm-test');
+    });
+
     it('should throw if no API key available', async () => {
       delete process.env.MEMORIX_EMBEDDING_API_KEY;
       delete process.env.MEMORIX_LLM_API_KEY;

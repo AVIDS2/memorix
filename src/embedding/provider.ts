@@ -241,6 +241,11 @@ function getEmbeddingMode(): EmbeddingMode {
       cachedEmbeddingModeToken = token;
       return token;
     }
+    if (token === 'litellm') {
+      cachedEmbeddingMode = 'api';
+      cachedEmbeddingModeToken = token;
+      return 'api';
+    }
     cachedEmbeddingMode = 'off';
     cachedEmbeddingModeToken = token;
     return 'off';
@@ -253,6 +258,7 @@ function hasAPIEmbeddingConfig(): boolean {
       getEmbeddingApiKey: () => string | undefined;
       getEmbeddingBaseUrl: () => string | undefined;
       getEmbeddingModel: () => string | undefined;
+      isEmbeddingApiKeyOptional?: () => boolean;
     };
     try {
       cfg = require('../config.ts');
@@ -263,15 +269,16 @@ function hasAPIEmbeddingConfig(): boolean {
       getEmbeddingApiKey,
       getEmbeddingBaseUrl,
       getEmbeddingModel,
+      isEmbeddingApiKeyOptional,
     } = cfg;
 
     return Boolean(
-      getEmbeddingApiKey?.() &&
+      (getEmbeddingApiKey?.() || isEmbeddingApiKeyOptional?.()) &&
       getEmbeddingBaseUrl?.() &&
       getEmbeddingModel?.(),
     );
   } catch {
-    return Boolean(process.env.MEMORIX_EMBEDDING_API_KEY);
+    return Boolean(process.env.MEMORIX_EMBEDDING_API_KEY) || embeddingModeToken() === 'litellm';
   }
 }
 

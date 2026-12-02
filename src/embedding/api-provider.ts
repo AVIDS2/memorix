@@ -22,6 +22,7 @@ import {
   type EmbeddingRequestOptions,
 } from './provider.js';
 import { mapOllamaEmbeddingResponse, routeOllamaEmbedding } from './ollama-embed.js';
+import { isLiteLLMProvider, LITELLM_DEFAULT_BASE_URL } from '../llm/litellm.js';
 
 function cacheDir(): string {
   return process.env.MEMORIX_DATA_DIR || join(homedir(), '.memorix', 'data');
@@ -1013,6 +1014,7 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
     let baseUrl: string;
     let model: string;
     let requestedDimensions: number | null;
+    let keyOptional = false;
 
     try {
       let cfg: {
@@ -1020,6 +1022,7 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
         getEmbeddingBaseUrl: () => string;
         getEmbeddingModel: () => string;
         getEmbeddingDimensions: () => number | null;
+        isEmbeddingApiKeyOptional?: () => boolean;
       };
       try {
         cfg = require('../config.ts');
@@ -1030,17 +1033,19 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
       apiKey = cfg.getEmbeddingApiKey();
       model = cfg.getEmbeddingModel();
       requestedDimensions = cfg.getEmbeddingDimensions();
+      keyOptional = cfg.isEmbeddingApiKeyOptional?.() ?? false;
     } catch {
+      keyOptional = isLiteLLMProvider(process.env.MEMORIX_EMBEDDING);
       baseUrl =
         process.env.MEMORIX_EMBEDDING_BASE_URL ||
-        'https://api.openai.com/v1';
-      apiKey = resolveEnvEmbeddingApiKey();
+        (keyOptional ? LITELLM_DEFAULT_BASE_URL : 'https://api.openai.com/v1');
+      apiKey = resolveEnvEmbeddingApiKey() || (keyOptional ? process.env.LITELLM_API_KEY : undefined);
       model = process.env.MEMORIX_EMBEDDING_MODEL || 'text-embedding-3-small';
       const dimStr = process.env.MEMORIX_EMBEDDING_DIMENSIONS;
       requestedDimensions = dimStr ? parseInt(dimStr, 10) : null;
     }
 
-    if (!apiKey) {
+    if (!apiKey && !keyOptional) {
       throw new Error(
         'No API key for embedding. Set MEMORIX_EMBEDDING_API_KEY or configure embedding.apiKey in memorix.yml / ~/.memorix/config.json.',
       );
@@ -1048,7 +1053,8 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
 
     baseUrl = baseUrl.replace(/\/+$/, '');
 
-    return { apiKey, baseUrl, model, requestedDimensions };
+    // A LiteLLM proxy without a master key: requests go out without a bearer.
+    return { apiKey: apiKey ?? '', baseUrl, model, requestedDimensions };
   }
 
   private static async probeAPI(config: APIEmbeddingConfig, options?: EmbeddingRequestOptions): Promise<number> {
@@ -1360,7 +1366,7 @@ async function fetchWithRetry(
       method: 'POST',
       headers: nativeGemini
         ? { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }
-        : { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+        : { 'Content-Type': 'application/json', ...(apiKey ? { 'Authorization': `Bearer ${apiKey}` } : {}) },
       body: JSON.stringify(body),
       signal,
     });

@@ -18,9 +18,10 @@ import {
   getLLMModel,
   getLLMProvider,
 } from '../config.js';
+import { bearerHeaders, isLiteLLMProvider, LITELLM_DEFAULT_BASE_URL } from './litellm.js';
 
 export interface LLMConfig {
-  provider: 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'atlascloud' | 'custom';
+  provider: 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'atlascloud' | 'litellm' | 'custom';
   apiKey: string;
   model?: string;
   baseUrl?: string;
@@ -206,6 +207,7 @@ const PROVIDER_DEFAULTS: Record<string, { baseUrl: string; model: string }> = {
   cheaperinference: { baseUrl: 'https://api.cheaperinference.com/v1', model: 'gpt-5.4-mini' },
   runcrate: { baseUrl: 'https://api.runcrate.ai/v1', model: 'deepseek-ai/DeepSeek-V4.1-Flash' },
   atlascloud: { baseUrl: 'https://api.atlascloud.ai/v1', model: 'deepseek-ai/deepseek-v3.2' },
+  litellm: { baseUrl: LITELLM_DEFAULT_BASE_URL, model: '' },
   custom: { baseUrl: 'http://localhost:11434/v1', model: 'llama3' },
 };
 
@@ -231,22 +233,30 @@ export function initLLM(options: InitLLMOptions = {}): LLMConfig | null {
   const apiKey = scope === 'agent'
     ? getAgentLLMApiKey(configOptions)
     : getLLMApiKey(configOptions);
-  if (!apiKey) {
+  const provider = (scope === 'agent'
+    ? getAgentLLMProvider(configOptions)
+    : getLLMProvider(configOptions)) as LLMConfig['provider'];
+  // A LiteLLM proxy without a master key needs no key
+  if (!apiKey && !isLiteLLMProvider(provider)) {
     currentConfig = null;
     return null;
   }
 
-  const provider = (scope === 'agent'
-    ? getAgentLLMProvider(configOptions)
-    : getLLMProvider(configOptions)) as LLMConfig['provider'];
   const defaults = PROVIDER_DEFAULTS[provider] ?? PROVIDER_DEFAULTS.openai;
+  const model = scope === 'agent'
+    ? getAgentLLMModel(defaults.model, configOptions)
+    : getLLMModel(defaults.model, configOptions);
+  if (!model) {
+    // LiteLLM has no default: the aliases are the proxy's own names
+    console.warn(`[memorix] ${provider} LLM needs a model alias; set ${scope === 'agent' ? '[agent]' : '[memory.llm]'} model.`);
+    currentConfig = null;
+    return null;
+  }
 
   currentConfig = {
     provider,
-    apiKey,
-    model: scope === 'agent'
-      ? getAgentLLMModel(defaults.model, configOptions)
-      : getLLMModel(defaults.model, configOptions),
+    apiKey: apiKey ?? '',
+    model,
     baseUrl: scope === 'agent'
       ? getAgentLLMBaseUrl(defaults.baseUrl, configOptions)
       : getLLMBaseUrl(defaults.baseUrl, configOptions),
@@ -318,10 +328,12 @@ async function callOpenAICompatible(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${config.apiKey}`,
+      ...bearerHeaders(config.apiKey),
     },
     body: JSON.stringify({
       model: config.model,
+      // Lets the proxy drop sampling params a model rejects (e.g. temperature on reasoning models)
+      ...(config.provider === 'litellm' ? { drop_params: true } : {}),
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userMessage },
@@ -469,10 +481,12 @@ async function callOpenAIWithTools(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${config.apiKey}`,
+      ...bearerHeaders(config.apiKey),
     },
     body: JSON.stringify({
       model: config.model,
+      // Lets the proxy drop sampling params a model rejects (e.g. temperature on reasoning models)
+      ...(config.provider === 'litellm' ? { drop_params: true } : {}),
       messages: openaiMessages,
       tools: openaiTools.length > 0 ? openaiTools : undefined,
       temperature: 0.3,
@@ -679,10 +693,12 @@ async function* callOpenAIWithToolsStream(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${config.apiKey}`,
+      ...bearerHeaders(config.apiKey),
     },
     body: JSON.stringify({
       model: config.model,
+      // Lets the proxy drop sampling params a model rejects (e.g. temperature on reasoning models)
+      ...(config.provider === 'litellm' ? { drop_params: true } : {}),
       messages: openaiMessages,
       tools: openaiTools.length > 0 ? openaiTools : undefined,
       temperature: 0.3,

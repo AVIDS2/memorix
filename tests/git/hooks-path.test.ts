@@ -8,10 +8,11 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest';
-import { writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { resolveGitDir, resolveHooksDir, ensureHooksDir } from '../../src/git/hooks-path.js';
+import { resolveGitDir, resolveCommonGitDir, resolveHooksDir, ensureHooksDir } from '../../src/git/hooks-path.js';
 
 describe('resolveGitDir', () => {
   const base = join(tmpdir(), 'memorix-git-test-' + Date.now());
@@ -153,5 +154,121 @@ describe('ensureHooksDir', () => {
 
     const result = ensureHooksDir(projDir);
     expect(result).toBeNull();
+  });
+});
+
+describe('linked git worktree commondir resolution', () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  });
+
+  function makeTempDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'memorix-worktree-hooks-'));
+    dirs.push(dir);
+    return dir;
+  }
+
+  it('resolves hooks to the shared commondir for linked worktrees with relative commondir', () => {
+    const root = makeTempDir();
+    const mainGitDir = join(root, 'main-repo', '.git');
+    const worktreeGitDir = join(mainGitDir, 'worktrees', 'feat-branch');
+    const worktreeDir = join(root, 'wt-feat');
+
+    mkdirSync(worktreeGitDir, { recursive: true });
+    mkdirSync(worktreeDir, { recursive: true });
+    writeFileSync(join(worktreeDir, '.git'), `gitdir: ${worktreeGitDir}\n`, 'utf-8');
+    writeFileSync(join(worktreeGitDir, 'commondir'), '../..\n', 'utf-8');
+
+    expect(resolveGitDir(worktreeDir)).toBe(worktreeGitDir);
+    expect(resolveCommonGitDir(worktreeDir)).toBe(mainGitDir);
+
+    const resolved = resolveHooksDir(worktreeDir);
+    expect(resolved).toEqual({
+      hooksDir: join(mainGitDir, 'hooks'),
+      hookPath: join(mainGitDir, 'hooks', 'post-commit'),
+    });
+    expect(existsSync(resolved!.hooksDir)).toBe(false);
+
+    const ensured = ensureHooksDir(worktreeDir);
+    expect(ensured).toEqual(resolved);
+    expect(existsSync(join(mainGitDir, 'hooks'))).toBe(true);
+    expect(existsSync(join(worktreeGitDir, 'hooks'))).toBe(false);
+  });
+
+  it('supports absolute paths in commondir', () => {
+    const root = makeTempDir();
+    const mainGitDir = join(root, 'shared-common-git');
+    const worktreeGitDir = join(root, 'detached-wt-git');
+    const worktreeDir = join(root, 'wt-abs');
+
+    mkdirSync(mainGitDir, { recursive: true });
+    mkdirSync(worktreeGitDir, { recursive: true });
+    mkdirSync(worktreeDir, { recursive: true });
+    writeFileSync(join(worktreeDir, '.git'), `gitdir: ${worktreeGitDir}\n`, 'utf-8');
+    writeFileSync(join(worktreeGitDir, 'commondir'), `${mainGitDir}\n`, 'utf-8');
+
+    expect(resolveCommonGitDir(worktreeDir)).toBe(mainGitDir);
+    expect(resolveHooksDir(worktreeDir)?.hooksDir).toBe(join(mainGitDir, 'hooks'));
+  });
+
+  it('falls back to gitDir when commondir points to a missing directory', () => {
+    const root = makeTempDir();
+    const worktreeGitDir = join(root, 'wt-git');
+    const worktreeDir = join(root, 'wt-broken');
+
+    mkdirSync(worktreeGitDir, { recursive: true });
+    mkdirSync(worktreeDir, { recursive: true });
+    writeFileSync(join(worktreeDir, '.git'), `gitdir: ${worktreeGitDir}\n`, 'utf-8');
+    writeFileSync(join(worktreeGitDir, 'commondir'), '../does-not-exist\n', 'utf-8');
+
+    expect(resolveCommonGitDir(worktreeDir)).toBe(worktreeGitDir);
+    expect(resolveHooksDir(worktreeDir)?.hooksDir).toBe(join(worktreeGitDir, 'hooks'));
+  });
+
+  it('returns null when .git file points to a regular file instead of a directory', () => {
+    const root = makeTempDir();
+    const projDir = join(root, 'bad-gitdir');
+    const bogusTarget = join(root, 'not-a-dir');
+
+    mkdirSync(projDir, { recursive: true });
+    writeFileSync(bogusTarget, 'not a dir', 'utf-8');
+    writeFileSync(join(projDir, '.git'), `gitdir: ${bogusTarget}\n`, 'utf-8');
+
+    expect(resolveGitDir(projDir)).toBeNull();
+    expect(resolveCommonGitDir(projDir)).toBeNull();
+    expect(resolveHooksDir(projDir)).toBeNull();
+  });
+
+  it('matches git rev-parse --git-common-dir for a real git worktree', () => {
+    const root = makeTempDir();
+    const mainDir = join(root, 'main');
+    const worktreeDir = join(root, 'linked-wt');
+    const git = (cwd: string, args: string[]) =>
+      execFileSync('git', args, { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+    mkdirSync(mainDir, { recursive: true });
+    git(mainDir, ['init']);
+    git(mainDir, ['config', 'user.email', 'test@example.com']);
+    git(mainDir, ['config', 'user.name', 'Memorix Test']);
+    writeFileSync(join(mainDir, 'README.md'), 'hello\n', 'utf-8');
+    git(mainDir, ['add', 'README.md']);
+    git(mainDir, ['-c', 'commit.gpgsign=false', 'commit', '-m', 'init']);
+    git(mainDir, ['worktree', 'add', '-b', 'wt-hooks-test', worktreeDir]);
+
+    const expectedGitDir = realpathSync(resolve(worktreeDir, git(worktreeDir, ['rev-parse', '--git-dir'])));
+    const expectedCommonDir = realpathSync(resolve(worktreeDir, git(worktreeDir, ['rev-parse', '--git-common-dir'])));
+
+    expect(realpathSync(resolveGitDir(worktreeDir)!)).toBe(expectedGitDir);
+    expect(realpathSync(resolveCommonGitDir(worktreeDir)!)).toBe(expectedCommonDir);
+
+    const ensured = ensureHooksDir(worktreeDir);
+    expect(ensured).toBeTruthy();
+    expect(realpathSync(ensured!.hooksDir)).toBe(join(expectedCommonDir, 'hooks'));
+    expect(ensured!.hookPath).toBe(join(ensured!.hooksDir, 'post-commit'));
+    expect(existsSync(join(expectedGitDir, 'hooks'))).toBe(false);
   });
 });

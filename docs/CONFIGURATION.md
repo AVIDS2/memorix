@@ -271,6 +271,34 @@ paid background memory processing. Embeddings and memcode's model registry are
 unchanged. Image analysis requires explicitly selecting a vision-capable model
 such as `moonshotai/Kimi-K3`; the default is for text memory.
 
+### Morse memory preset
+
+[Morse](https://trymorse.ai/inference?src=gh-memorix) is a private, OpenAI-compatible inference API whose catalog
+includes uncensored open-weight models alongside standard ones, with zero data
+retention. It is available in `memorix init` and the configuration TUI as an
+optional memory LLM preset:
+
+```toml
+[memory.llm]
+provider = "morse"
+model = "z-ai/glm-5.3-flash-uncensored"
+```
+
+The preset uses `https://inference.trymorse.ai/v1` and the existing
+OpenAI-compatible chat completion transport. Set `MORSE_API_KEY` or
+`MEMORIX_LLM_API_KEY`, or store `api_key` in your private global config. Keep
+credentials out of project TOML. Explicit `model` and `base_url` overrides
+still apply; model IDs use the `vendor/model` form from the public
+`https://inference.trymorse.ai/v1/models` catalog, for example `z-ai/glm-5.3`
+or `google/gemma-4-26b-a4b-uncensored`. See https://trymorse.ai/inference/docs.
+
+`MORSE_API_KEY` is used only when this memory preset is selected, and the
+preset does not borrow OpenAI, Anthropic, OpenRouter, Requesty, API Route,
+Cheaper Inference, Runcrate, or Atlas Cloud keys. Setting the key alone does not
+enable paid background memory processing. Embeddings and memcode's model
+registry are unchanged. The default model also accepts images, so image
+analysis works with the preset default.
+
 ### OrcaRouter custom endpoint
 
 OrcaRouter works through the generic OpenAI-compatible gateway path. Keep the

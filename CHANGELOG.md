@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+- **Morse memory preset** -- optional background memory LLM processing through
+  a private OpenAI-compatible endpoint whose catalog includes uncensored
+  open-weight models, with an isolated `MORSE_API_KEY`, CLI/TUI setup and
+  bilingual configuration guidance.
+
 ### Fixed
 - Lifecycle changes that resolve or qualify an observation now enqueue their
   evidence/CodeGraph projection in the same canonical transaction. Successful

@@ -426,10 +426,37 @@ export function buildMemorixServer(mcp: Exclude<SetupMcpTransport, 'none'>): MCP
   };
 }
 
-function toHttpMemorixServer(existing: Record<string, unknown>): Record<string, unknown> {
-  const next: Record<string, unknown> = { url: MEMORIX_HTTP_MCP_URL };
+const HTTP_MCP_TYPE_REQUIRED_AGENTS = new Set<AgentName>(['claude', 'codebuddy']);
+
+export interface RewriteBundledMcpOptions {
+  agent?: AgentName;
+}
+
+function shouldWriteHttpMcpType(
+  root: string,
+  fileName: string,
+  options?: RewriteBundledMcpOptions,
+): boolean {
+  if (fileName !== '.mcp.json') return false;
+  if (options?.agent !== undefined) {
+    return HTTP_MCP_TYPE_REQUIRED_AGENTS.has(options.agent);
+  }
+  return (
+    existsSync(path.join(root, '.claude-plugin', 'plugin.json')) ||
+    existsSync(path.join(root, '.codebuddy-plugin', 'plugin.json'))
+  );
+}
+
+function toHttpMemorixServer(
+  existing: Record<string, unknown>,
+  requireHttpType = false,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
+  if (requireHttpType || typeof existing.type === 'string') {
+    next.type = 'http';
+  }
+  next.url = MEMORIX_HTTP_MCP_URL;
   if (existing.alwaysLoad === true) next.alwaysLoad = true;
-  if (typeof existing.type === 'string') next.type = 'http';
   return next;
 }
 
@@ -437,12 +464,15 @@ function toHttpMemorixServer(existing: Record<string, unknown>): Record<string, 
  * Rewrite a copied plugin/extension MCP manifest from stdio `memorix serve`
  * to the shared HTTP control plane. Leaves unrelated keys intact.
  */
-export async function rewriteBundledMemorixMcpToHttp(root: string): Promise<string[]> {
-  const candidates = ['.mcp.json', 'mcp_config.json', 'gemini-extension.json']
-    .map((name) => path.join(root, name));
+export async function rewriteBundledMemorixMcpToHttp(
+  root: string,
+  options?: RewriteBundledMcpOptions,
+): Promise<string[]> {
+  const candidates = ['.mcp.json', 'mcp_config.json', 'gemini-extension.json'];
   const rewritten: string[] = [];
 
-  for (const filePath of candidates) {
+  for (const fileName of candidates) {
+    const filePath = path.join(root, fileName);
     if (!existsSync(filePath)) continue;
     let doc: unknown;
     try {
@@ -457,7 +487,8 @@ export async function rewriteBundledMemorixMcpToHttp(root: string): Promise<stri
     const serverMap = servers as Record<string, unknown>;
     const existing = serverMap.memorix;
     if (!existing || typeof existing !== 'object' || Array.isArray(existing)) continue;
-    serverMap.memorix = toHttpMemorixServer(existing as Record<string, unknown>);
+    const requireHttpType = shouldWriteHttpMcpType(root, fileName, options);
+    serverMap.memorix = toHttpMemorixServer(existing as Record<string, unknown>, requireHttpType);
     await writeFile(filePath, JSON.stringify(record, null, 2) + '\n', 'utf-8');
     rewritten.push(filePath);
   }
@@ -1491,7 +1522,14 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
   const wantsMcpConfig = plan.mcp !== 'none'
     && !(agent === 'codex' && !global)
     && !(agent === 'grok' && plan.mcp !== 'http');
-  const bundledMcpRoots: string[] = [];
+  const rewrittenBundledMcpFiles: string[] = [];
+  const registerBundledMcpRoot = async (root: string): Promise<void> => {
+    if (wantsMcpConfig && plan.mcp === 'http') {
+      // Rewrite before host plugin CLIs snapshot or validate the copied bundle.
+      const rewritten = await rewriteBundledMemorixMcpToHttp(root, { agent });
+      rewrittenBundledMcpFiles.push(...rewritten);
+    }
+  };
 
   if (PLUGIN_PACKAGE_AGENTS.has(agent) && plan.includePlugin && !global) {
     p.log.info(`${agent}: project setup leaves user-level plugins untouched. Run \`memorix setup --agent ${agent} --global\` to install its plugin, skills, and lifecycle hooks.`);
@@ -1502,7 +1540,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
       agent: agent as PluginInstallOptions['agent'],
       includeHooks: plan.includeHooks,
     });
-    bundledMcpRoots.push(result.pluginPath);
+    await registerBundledMcpRoot(result.pluginPath);
     p.log.success(`${agent}: plugin package -> ${result.pluginPath}`);
     if (result.marketplacePath) {
       p.log.info(`${agent}: marketplace -> ${result.marketplacePath}`);
@@ -1534,7 +1572,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
 
   if (hasCodeBuddyPlugin) {
     const result = await installCodeBuddyPluginPackage({ includeHooks: plan.includeHooks });
-    bundledMcpRoots.push(result.pluginPath);
+    await registerBundledMcpRoot(result.pluginPath);
     p.log.success(`${agent}: plugin -> ${result.pluginPath}`);
     p.log.info(`${agent}: marketplace -> ${result.marketplacePath}`);
     const install = tryInstallCodeBuddyPlugin(result.marketplaceRoot);
@@ -1546,7 +1584,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
 
   if (hasExtensionPackage) {
     const result = await installGeminiExtensionPackage();
-    bundledMcpRoots.push(result.extensionPath);
+    await registerBundledMcpRoot(result.extensionPath);
     p.log.success(`${agent}: extension package -> ${result.extensionPath}`);
     p.log.info(result.installHint);
   }
@@ -1562,7 +1600,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
 
   if (hasOpenClawBundle) {
     const result = await installOpenClawBundlePackage({ includeHooks: plan.includeHooks });
-    bundledMcpRoots.push(result.bundlePath);
+    await registerBundledMcpRoot(result.bundlePath);
     p.log.success(`${agent}: compatible bundle -> ${result.bundlePath}`);
     if (plan.includeHooks) {
       const install = tryInstallOpenClawBundle(result.bundlePath);
@@ -1576,7 +1614,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
 
   if (hasAntigravityPlugin) {
     const result = await installAntigravityPluginPackage({ global, projectRoot: targetRoot, includeHooks: plan.includeHooks });
-    bundledMcpRoots.push(result.pluginPath);
+    await registerBundledMcpRoot(result.pluginPath);
     p.log.success(`${agent}: plugin -> ${result.pluginPath}`);
     if (!plan.includeHooks) {
       p.log.info(`${agent}: hooks.json skipped because --noHooks was selected`);
@@ -1623,11 +1661,8 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
           : 'plugin package';
       p.log.info(`${agent}: stdio MCP is bundled in the ${packageLabel}`);
     } else if (mcpOwnedByPackage && plan.mcp === 'http') {
-      for (const root of bundledMcpRoots) {
-        const rewritten = await rewriteBundledMemorixMcpToHttp(root);
-        for (const filePath of rewritten) {
-          p.log.success(`${agent}: plugin MCP -> HTTP ${filePath}`);
-        }
+      for (const filePath of rewrittenBundledMcpFiles) {
+        p.log.success(`${agent}: plugin MCP -> HTTP ${filePath}`);
       }
     } else {
       const mcp = plan.mcp === 'http' ? 'http' : 'stdio';

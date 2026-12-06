@@ -456,7 +456,7 @@ function getDefaultModel(provider: string): string {
   if (provider === 'apiroute') return 'deepseek-v4.1-flash';
   if (provider === 'cheaperinference') return 'gpt-5.4-mini';
   if (provider === 'runcrate') return 'deepseek-ai/DeepSeek-V4.1-Flash';
-  if (provider === 'morse') return 'z-ai/glm-5.3-flash-uncensored';
+  if (provider === 'morse') return 'z-ai/glm-5.3-flash';
   if (provider === 'atlascloud') return 'deepseek-ai/deepseek-v3.2';
   return 'gpt-4o-mini';
 }

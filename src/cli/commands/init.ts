@@ -20,10 +20,36 @@ import {
   shouldOfferDotenv,
   type InitScope,
 } from './init-shared.js';
+import { discoverLiteLLMModels, LITELLM_DEFAULT_BASE_URL, type LiteLLMModels } from '../../llm/litellm.js';
 
-type InitLlmProvider = 'none' | 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'custom';
-type InitEmbeddingProvider = 'off' | 'api' | 'fastembed';
+type InitLlmProvider = 'none' | 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'litellm' | 'custom';
+type InitEmbeddingProvider = 'off' | 'api' | 'fastembed' | 'litellm';
 type InitInjectMode = 'minimal' | 'full' | 'silent';
+
+/** The LiteLLM proxy and the aliases picked from it. Never holds the key. */
+export interface InitLiteLLMSetup {
+  baseUrl: string;
+  chatModel?: string;
+  embeddingModel?: string;
+}
+
+/** Ask for the proxy and list its aliases; null when cancelled. */
+async function promptLiteLLMProxy(): Promise<{ baseUrl: string; models: LiteLLMModels } | null> {
+  const baseUrl = await p.text({ message: 'LiteLLM proxy URL:', defaultValue: LITELLM_DEFAULT_BASE_URL, placeholder: LITELLM_DEFAULT_BASE_URL });
+  if (p.isCancel(baseUrl)) return null;
+  try {
+    return { baseUrl, models: await discoverLiteLLMModels(baseUrl, process.env.LITELLM_API_KEY) };
+  } catch (error) {
+    p.log.warn(`Could not list the proxy's models (${error instanceof Error ? error.message : error}); set the aliases in the config later.`);
+    return { baseUrl, models: { chat: [], embedding: [] } };
+  }
+}
+
+/** Pick one of the proxy's aliases; undefined leaves it for the user to set. */
+async function pickLiteLLMAlias(aliases: string[], message: string): Promise<string | undefined | symbol> {
+  if (aliases.length === 0) return undefined;
+  return p.select({ message, options: aliases.map((alias) => ({ value: alias, label: alias })) });
+}
 
 export default defineCommand({
   meta: {
@@ -109,6 +135,7 @@ export default defineCommand({
         { value: 'runcrate', label: 'Runcrate', hint: 'open-weight models' },
         { value: 'morse', label: 'Morse', hint: 'private, uncensored models' },
         { value: 'atlascloud', label: 'Atlas Cloud', hint: 'DeepSeek V3.2' },
+        { value: 'litellm', label: 'LiteLLM', hint: 'your self-hosted proxy' },
         { value: 'custom', label: 'Custom', hint: 'OpenAI-compatible endpoint' },
       ],
     });
@@ -117,17 +144,40 @@ export default defineCommand({
       return;
     }
 
+    let proxy: Awaited<ReturnType<typeof promptLiteLLMProxy>> = null;
+    let liteLLM: InitLiteLLMSetup | undefined;
+    if (llmProvider === 'litellm') {
+      proxy = await promptLiteLLMProxy();
+      const chatModel = proxy && await pickLiteLLMAlias(proxy.models.chat, 'Memory LLM model alias:');
+      if (!proxy || p.isCancel(chatModel)) {
+        p.outro('Cancelled.');
+        return;
+      }
+      liteLLM = { baseUrl: proxy.baseUrl, chatModel: chatModel ?? undefined };
+    }
+
     const embeddingProvider = await p.select({
       message: 'Embedding provider (for semantic search):',
       options: [
         { value: 'off', label: 'Off', hint: 'BM25 fulltext only' },
         { value: 'api', label: 'API', hint: 'OpenAI-compatible, best quality' },
         { value: 'fastembed', label: 'FastEmbed', hint: 'local ONNX' },
+        { value: 'litellm', label: 'LiteLLM', hint: 'embedding alias on a LiteLLM proxy' },
       ],
     });
     if (p.isCancel(embeddingProvider)) {
       p.outro('Cancelled.');
       return;
+    }
+
+    if (embeddingProvider === 'litellm') {
+      proxy ??= await promptLiteLLMProxy();
+      const embeddingModel = proxy && await pickLiteLLMAlias(proxy.models.embedding, 'Embedding model alias:');
+      if (!proxy || p.isCancel(embeddingModel)) {
+        p.outro('Cancelled.');
+        return;
+      }
+      liteLLM = { ...liteLLM, baseUrl: proxy.baseUrl, embeddingModel: embeddingModel ?? undefined };
     }
 
     const gitAutoHook = await p.confirm({
@@ -158,6 +208,7 @@ export default defineCommand({
       embeddingProvider: embeddingProvider as InitEmbeddingProvider,
       gitAutoHook: Boolean(gitAutoHook),
       sessionInject: sessionInject as InitInjectMode,
+      liteLLM,
     });
 
     const envLines: string[] = [
@@ -176,6 +227,9 @@ export default defineCommand({
         envLines.push('MEMORIX_LLM_API_KEY=sk-or-your-key-here');
       } else if (llmProvider === 'requesty') {
         envLines.push('MEMORIX_LLM_API_KEY=rqsty-your-key-here');
+      } else if (llmProvider === 'litellm') {
+        envLines.push('# Only when the proxy has a master or virtual key:');
+        envLines.push('# LITELLM_API_KEY=sk-your-proxy-key');
       }
       if (llmProvider === 'custom') {
         envLines.push('# MEMORIX_LLM_BASE_URL=http://localhost:11434/v1');
@@ -209,6 +263,7 @@ export default defineCommand({
     envLines.push('# CHEAPER_INFERENCE_API_KEY=ci_live_...');
     envLines.push('# RUNCRATE_API_KEY=...');
     envLines.push('# MORSE_API_KEY=...');
+    envLines.push('# LITELLM_API_KEY=sk-...');
     envLines.push('');
 
     mkdirSync(targetDir, { recursive: true });
@@ -269,6 +324,7 @@ export function buildInitTomlConfig(options: {
   embeddingProvider: InitEmbeddingProvider;
   gitAutoHook: boolean;
   sessionInject: InitInjectMode;
+  liteLLM?: InitLiteLLMSetup;
   date?: string;
 }): string {
   const isGlobal = options.scope === 'global';
@@ -314,9 +370,15 @@ export function buildInitTomlConfig(options: {
     } else if (options.llmProvider === 'runcrate') {
       lines.push('model = "deepseek-ai/DeepSeek-V4.1-Flash"');
     } else if (options.llmProvider === 'morse') {
-      lines.push('model = "z-ai/glm-5.3-flash-uncensored"');
+      lines.push('model = "z-ai/glm-5.3-flash"');
     } else if (options.llmProvider === 'atlascloud') {
       lines.push('model = "deepseek-ai/deepseek-v3.2"');
+    } else if (options.llmProvider === 'litellm') {
+      lines.push('# A model alias from your proxy\'s config. The key comes from LITELLM_API_KEY and is optional.');
+      lines.push(options.liteLLM?.chatModel
+        ? `model = "${options.liteLLM.chatModel}"`
+        : '# model = "your-proxy-alias"');
+      lines.push(`base_url = "${options.liteLLM?.baseUrl || LITELLM_DEFAULT_BASE_URL}"`);
     }
     if (options.llmProvider === 'custom') {
       lines.push('# OpenAI-compatible endpoint, for example DashScope, DeepSeek, Ollama, or an internal gateway.');
@@ -331,6 +393,13 @@ export function buildInitTomlConfig(options: {
 
   lines.push('[embedding]');
   lines.push(`provider = "${options.embeddingProvider}"`);
+  if (options.embeddingProvider === 'litellm') {
+    lines.push('# An embedding alias on your LiteLLM proxy. The key comes from LITELLM_API_KEY and is optional.');
+    lines.push(options.liteLLM?.embeddingModel
+      ? `model = "${options.liteLLM.embeddingModel}"`
+      : '# model = "your-embedding-alias"');
+    lines.push(`base_url = "${options.liteLLM?.baseUrl || LITELLM_DEFAULT_BASE_URL}"`);
+  }
   if (options.embeddingProvider === 'api') {
     lines.push('# OpenAI-compatible embedding endpoint. This key is independent from memory.llm and agent.');
     lines.push('# model = "text-embedding-3-small"');

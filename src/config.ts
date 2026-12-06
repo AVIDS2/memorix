@@ -17,6 +17,7 @@ import {
   getResolvedMemoryLane,
   type ResolvedLaneOptions,
 } from './config/resolved-config.js';
+import { isLiteLLMProvider, LITELLM_DEFAULT_BASE_URL } from './llm/litellm.js';
 export { loadDotenv, resetDotenv, getLoadedEnvFiles } from './config/dotenv-loader.js';
 export { loadFileConfig, resetConfigCache, type MemorixConfig } from './config/legacy-loader.js';
 
@@ -71,7 +72,14 @@ export function getAgentLLMBaseUrl(providerDefault: string, options: ResolvedLan
 export function getEmbeddingMode(): 'off' | 'fastembed' | 'transformers' | 'api' | 'auto' {
   const provider = getResolvedEmbeddingLane().provider?.toLowerCase()?.trim();
   if (provider === 'fastembed' || provider === 'transformers' || provider === 'api' || provider === 'auto') return provider;
+  // A LiteLLM proxy is an OpenAI-compatible /embeddings endpoint with its own defaults.
+  if (isLiteLLMProvider(provider)) return 'api';
   return 'off';
+}
+
+/** A LiteLLM proxy without a master key needs no embedding key. */
+export function isEmbeddingApiKeyOptional(): boolean {
+  return isLiteLLMProvider(getResolvedEmbeddingLane().provider);
 }
 
 /** Embedding API key: embedding lane only. Do not borrow memory LLM or agent keys. */
@@ -81,7 +89,8 @@ export function getEmbeddingApiKey(): string | undefined {
 
 /** Embedding base URL: env > memorix.yml > config.json > provider default */
 export function getEmbeddingBaseUrl(): string {
-  return getResolvedEmbeddingLane().baseUrl || 'https://api.openai.com/v1';
+  const lane = getResolvedEmbeddingLane();
+  return lane.baseUrl || (isLiteLLMProvider(lane.provider) ? LITELLM_DEFAULT_BASE_URL : 'https://api.openai.com/v1');
 }
 
 /** Embedding model: env > memorix.yml > config.json > provider-aware default */

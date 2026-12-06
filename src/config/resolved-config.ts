@@ -13,6 +13,7 @@ import { loadTomlConfig, type MemorixTomlConfig } from './toml-loader.js';
 import { loadYamlConfig, type MemorixYamlConfig } from './yaml-loader.js';
 import { loadDotenv } from './dotenv-loader.js';
 import { firstRetrievalStrategy, type RetrievalStrategy } from './retrieval-strategy.js';
+import { isLiteLLMProvider } from '../llm/litellm.js';
 
 export interface ResolvedLaneOptions {
   projectRoot?: string | null;
@@ -103,6 +104,9 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
   const embeddingBaseUrl = first(process.env.MEMORIX_EMBEDDING_BASE_URL, toml.embedding?.base_url, yaml.embedding?.baseUrl, legacy.embeddingApi?.baseUrl);
   const openRouterEmbeddingApiKey = isOpenRouterUrl(embeddingBaseUrl) ? process.env.OPENROUTER_API_KEY : undefined;
   const requestyEmbeddingApiKey = isRequestyUrl(embeddingBaseUrl) ? process.env.REQUESTY_API_KEY : undefined;
+  const embeddingProvider = first(process.env.MEMORIX_EMBEDDING, toml.embedding?.provider, yaml.embedding?.provider, legacy.embedding, 'off');
+  // The proxy key reaches the embedding lane only when that lane is LiteLLM.
+  const liteLLMEmbeddingApiKey = isLiteLLMProvider(embeddingProvider) ? process.env.LITELLM_API_KEY : undefined;
   const memoryLlmProvider = first(
     process.env.MEMORIX_LLM_PROVIDER,
     toml.memory?.llm?.provider,
@@ -130,7 +134,8 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
   const isCheaperInference = memoryLlmProvider === 'cheaperinference';
   const isRuncrate = memoryLlmProvider === 'runcrate';
   const isMorse = memoryLlmProvider === 'morse';
-  const usesPresetKeyOnly = isAtlasCloud || isRequesty || isApiRoute || isCheaperInference || isRuncrate || isMorse;
+  const isLiteLLM = isLiteLLMProvider(memoryLlmProvider);
+  const usesPresetKeyOnly = isAtlasCloud || isRequesty || isApiRoute || isCheaperInference || isRuncrate || isMorse || isLiteLLM;
   const memoryLlmApiKey = first(
     process.env.MEMORIX_LLM_API_KEY,
     process.env.MEMORIX_API_KEY,
@@ -143,7 +148,8 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
         : isApiRoute ? process.env.API_ROUTE_API_KEY
           : isCheaperInference ? process.env.CHEAPER_INFERENCE_API_KEY
             : isRuncrate ? process.env.RUNCRATE_API_KEY
-              : isMorse ? process.env.MORSE_API_KEY : process.env.OPENAI_API_KEY,
+              : isLiteLLM ? process.env.LITELLM_API_KEY
+                : isMorse ? process.env.MORSE_API_KEY : process.env.OPENAI_API_KEY,
     usesPresetKeyOnly ? undefined : process.env.ANTHROPIC_API_KEY,
     usesPresetKeyOnly ? undefined : openRouterMemoryLlmApiKey,
   );
@@ -192,10 +198,10 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
       },
     },
     embedding: {
-      provider: first(process.env.MEMORIX_EMBEDDING, toml.embedding?.provider, yaml.embedding?.provider, legacy.embedding, 'off'),
+      provider: embeddingProvider,
       model: first(process.env.MEMORIX_EMBEDDING_MODEL, toml.embedding?.model, yaml.embedding?.model, legacy.embeddingApi?.model),
       baseUrl: embeddingBaseUrl,
-      apiKey: first(process.env.MEMORIX_EMBEDDING_API_KEY, toml.embedding?.api_key, yaml.embedding?.apiKey, legacy.embeddingApi?.apiKey, openRouterEmbeddingApiKey, requestyEmbeddingApiKey),
+      apiKey: first(process.env.MEMORIX_EMBEDDING_API_KEY, toml.embedding?.api_key, yaml.embedding?.apiKey, legacy.embeddingApi?.apiKey, openRouterEmbeddingApiKey, requestyEmbeddingApiKey, liteLLMEmbeddingApiKey),
       dimensions: firstNumber(parseNumber(process.env.MEMORIX_EMBEDDING_DIMENSIONS), toml.embedding?.dimensions, yaml.embedding?.dimensions, legacy.embeddingApi?.dimensions),
     },
     retrieval: {
@@ -338,6 +344,7 @@ function getEnvSourceNames(): string[] {
     'MEMORIX_EMBEDDING_BASE_URL',
     'MEMORIX_EMBEDDING_MODEL',
     'MEMORIX_EMBEDDING_DIMENSIONS',
+    'LITELLM_API_KEY',
     'MEMORIX_RETRIEVAL_CJK',
     'MEMORIX_RETRIEVAL_ASCII',
     'MEMORIX_RERANK_PROVIDER',

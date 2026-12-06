@@ -281,7 +281,7 @@ optional memory LLM preset:
 ```toml
 [memory.llm]
 provider = "morse"
-model = "z-ai/glm-5.3-flash-uncensored"
+model = "z-ai/glm-5.3-flash"
 ```
 
 The preset uses `https://inference.trymorse.ai/v1` and the existing

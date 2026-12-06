@@ -26,7 +26,8 @@ export interface LiteLLMModels {
 /**
  * List the proxy's chat and embedding aliases. A virtual key that may not
  * read `/model/info` (401/403) or an older proxy (404) falls back to
- * `/v1/models`, which has no modes, so every id is offered for both.
+ * `/v1/models`, which has no modes. These ids are offered as chat aliases;
+ * embeddings require `/model/info` to explicitly report embedding mode.
  */
 export async function discoverLiteLLMModels(
   baseUrl: string,
@@ -58,5 +59,5 @@ export async function discoverLiteLLMModels(
   if (!list.ok) throw new Error(`LiteLLM proxy at ${root} answered HTTP ${list.status}`);
   const body = await list.json() as { data?: Array<{ id?: string }> };
   const ids = [...new Set((body.data ?? []).map((m) => m?.id).filter((id): id is string => Boolean(id)))].sort();
-  return { chat: ids, embedding: ids };
+  return { chat: ids, embedding: [] };
 }

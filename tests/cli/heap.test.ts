@@ -35,6 +35,7 @@ describe('CLI heap selection', () => {
     const banner = buildCliHeapBannerPrelude();
     expect(banner).toContain('--max-old-space-size=');
     expect(banner).toContain('__cmd==="hook"');
+    expect(banner).toContain('__hookEntry');
     expect(banner).toContain(String(DEFAULT_HOOK_HEAP_MB));
     expect(banner).toContain(String(DEFAULT_CLI_HEAP_MB));
     expect(banner).toContain('MEMORIX_HOOK_HEAP_MB');

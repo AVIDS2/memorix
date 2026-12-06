@@ -629,7 +629,7 @@ export const IMAGE_MODELS = {
 			name: "MiniMax-H3-Image",
 			api: "minimax-images",
 			provider: "minimax-cn",
-			baseUrl: "https://api.minimax.cn/v1/images/generations",
+			baseUrl: "https://api.minimaxi.com/v1/images/generations",
 			input: ["text"],
 			output: ["image"],
 			cost: 	{
@@ -644,7 +644,7 @@ export const IMAGE_MODELS = {
 			name: "MiniMax-H3-Image-Highspeed",
 			api: "minimax-images",
 			provider: "minimax-cn",
-			baseUrl: "https://api.minimax.cn/v1/images/generations",
+			baseUrl: "https://api.minimaxi.com/v1/images/generations",
 			input: ["text"],
 			output: ["image"],
 			cost: 	{

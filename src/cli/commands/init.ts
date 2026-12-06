@@ -133,7 +133,7 @@ export default defineCommand({
         { value: 'apiroute', label: 'API Route', hint: 'multi-provider' },
         { value: 'cheaperinference', label: 'Cheaper Inference', hint: 'multi-provider' },
         { value: 'runcrate', label: 'Runcrate', hint: 'open-weight models' },
-        { value: 'morse', label: 'Morse', hint: 'private, uncensored models' },
+        { value: 'morse', label: 'Morse', hint: 'open-weight inference' },
         { value: 'atlascloud', label: 'Atlas Cloud', hint: 'DeepSeek V3.2' },
         { value: 'litellm', label: 'LiteLLM', hint: 'your self-hosted proxy' },
         { value: 'custom', label: 'Custom', hint: 'OpenAI-compatible endpoint' },

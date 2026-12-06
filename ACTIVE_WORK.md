@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-11-26
+**Last updated:** 2026-12-06
 
 **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -12,6 +12,35 @@
 tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
+
+## 1.11.0 Community Integration (Release Candidate, 2026-12-06)
+
+- Public baseline at start: npm and latest GitHub Release were `1.10.5`.
+- Integrated locally on `codex/integrate-dec3`: community PRs #412–#421,
+  #424, and #426, retaining their original commits/authors. #420 conflicts
+  were resolved by combining LiteLLM and Morse configuration; LiteLLM no
+  longer sends `drop_params` in request bodies and unknown `/v1/models` aliases
+  are not presented as embedding models.
+- Hardened MiniMax H3's China endpoint to `api.minimaxi.com`; generated model
+  metadata keeps zero as the existing unpriced sentinel, not a free-price claim.
+- Fixed #425/#426's vector-backfill race, #422/#424's missing HTTP MCP type,
+  and #423's Antigravity cold-start path. The new hook command is a 4.8 KB
+  launcher plus a 7.71 MB lifecycle runtime; one local Windows PreToolUse
+  smoke returned the expected allow response in about 150 ms. Installers must
+  be rerun after upgrading to refresh Antigravity's generated hook command.
+- Current open discussions #327 (security report, still lacks exact version,
+  package hash, vendor report ID, or quarantined sample), #313 (hosted backend),
+  and #49 (external agent reachability) remain open by design; prior replies
+  explain the evidence needed or the local-canonical integration boundary.
+- Local verification: the final focused rerun passed 199 tests; a broader
+  focused run passed 270 tests. `npm run lint` and full
+  `npm run build` passed. Full suite: 366 files passed, 3 skipped; 3,419 tests
+  passed, 5 skipped. One Windows `mcp-discovery` teardown hit the known
+  temporary-directory `ENOTEMPTY` race and its isolated rerun passed 3/3.
+- Release metadata is staged at `1.11.0`. Remaining release gates: push the
+  integration branch, get its GitHub CI result, merge after green checks, then
+  publish npm, GitHub Release, and the official MCP Registry package and verify
+  all three public versions. The 1.11 P2/P3 architecture work remains active.
 
 ## Architecture Audit and 1.11 Refactor Baseline (2026-11-05)
 

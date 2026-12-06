@@ -1,7 +1,7 @@
 {
   "name": "memorix",
   "mcpName": "io.github.AVIDS2/memorix",
-  "version": "1.10.5",
+  "version": "1.11.0",
   "description": "Local-first shared memory layer for AI coding agents across MCP clients, Git history, reasoning context, and project sessions.",
   "type": "module",
   "sideEffects": false,
@@ -13,6 +13,7 @@
   ],
   "bin": {
     "memorix": "dist/cli/index.js",
+    "memorix-hook": "dist/cli/hook.js",
     "memcode": "dist/cli/memcode.js"
   },
   "main": "./dist/index.js",

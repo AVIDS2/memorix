@@ -2,7 +2,12 @@ import { defineConfig } from 'tsup';
 import { cliBanner, cliExternal, cliNoExternal, define } from './tsup.shared.js';
 
 export default defineConfig({
-  entry: { 'cli/index': 'src/cli/index.ts', 'cli/memcode': 'src/cli/memcode.ts' },
+  entry: {
+    'cli/index': 'src/cli/index.ts',
+    'cli/memcode': 'src/cli/memcode.ts',
+    'cli/hook': 'src/cli/hook-entry.ts',
+    'cli/hook-runtime': 'src/cli/hook-runtime-entry.ts',
+  },
   format: ['esm'],
   target: 'node20',
   dts: true,

@@ -170,7 +170,7 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
     { key: 'apiroute', label: 'API Route', hint: 'multi-provider' },
     { key: 'cheaperinference', label: 'Cheaper Inference', hint: 'multi-provider' },
     { key: 'runcrate', label: 'Runcrate', hint: 'open-weight models' },
-    { key: 'morse', label: 'Morse', hint: 'private, uncensored models' },
+    { key: 'morse', label: 'Morse', hint: 'open-weight inference' },
     { key: 'atlascloud', label: 'Atlas Cloud', hint: 'DeepSeek V3.2' },
     { key: 'custom', label: 'Custom endpoint', hint: 'OpenAI-compatible' },
     { key: 'disable', label: 'Disable LLM', hint: 'free heuristic mode', color: COLORS.warning },

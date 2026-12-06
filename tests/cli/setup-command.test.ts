@@ -754,6 +754,10 @@ describe('extension package installer', () => {
         args: ['serve', '--mode', 'lite'],
       });
       expect(hooks.memorix.PreInvocation[0].command).toContain('--event PreInvocation');
+      expect(hooks.memorix.PreInvocation[0].command).toContain('memorix-hook');
+      if (process.platform === 'win32') {
+        expect(hooks.memorix.PreInvocation[0].command).toContain('memorix-hook.cmd');
+      }
       expect(hooks.memorix.PreToolUse[0].hooks[0].command).toContain('--event PreToolUse');
       const rules = await fs.readFile(path.join(pluginPath, 'rules', 'memorix.md'), 'utf-8');
       expect(rules).toContain('memorix_search');

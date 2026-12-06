@@ -1,6 +1,6 @@
 {
   "name": "memorix",
-  "version": "1.10.5",
+  "version": "1.11.0",
   "mcpServers": {
     "memorix": {
       "command": "memorix",

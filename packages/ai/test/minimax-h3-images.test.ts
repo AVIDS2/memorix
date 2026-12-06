@@ -29,7 +29,7 @@ afterEach(() => {
 
 it.each([
 	["minimax", "MiniMax-H3-Image", "https://api.minimax.io/v1/images/generations"],
-	["minimax-cn", "MiniMax-H3-Image-Highspeed", "https://api.minimax.cn/v1/images/generations"],
+	["minimax-cn", "MiniMax-H3-Image-Highspeed", "https://api.minimaxi.com/v1/images/generations"],
 ] as const)("submits a single H3 request through %s and retains partial output", async (provider, id, url) => {
 	const deadline = vi.spyOn(AbortSignal, "timeout");
 	const end = respond(200, { request_id: "h3-result", data: [

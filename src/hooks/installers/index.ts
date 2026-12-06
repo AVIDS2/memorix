@@ -30,6 +30,10 @@ function resolveHookCommand(): string {
   return 'memorix';
 }
 
+function resolveAntigravityHookCommand(): string {
+  return process.platform === 'win32' ? 'memorix-hook.cmd' : 'memorix-hook';
+}
+
 function getGrokHome(): string {
   return process.env.GROK_HOME?.trim() || path.join(os.homedir(), '.grok');
 }
@@ -375,8 +379,8 @@ function generateGeminiConfig(): Record<string, unknown> {
  *
  * Source: https://antigravity.google/docs/hooks
  */
-function generateAntigravityConfig(): Record<string, unknown> {
-  const command = `${resolveHookCommand()} hook --agent antigravity`;
+export function generateAntigravityConfig(): Record<string, unknown> {
+  const command = `${resolveAntigravityHookCommand()} --agent antigravity`;
 
   function toolEvent(event: string) {
     return [{

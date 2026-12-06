@@ -1084,6 +1084,9 @@ export async function installAntigravityPluginPackage(
   await copyDir(source, pluginPath);
   if (options.includeHooks === false) {
     await rm(path.join(pluginPath, 'hooks.json'), { force: true });
+  } else {
+    const { generateAntigravityConfig } = await import('../../hooks/installers/index.js');
+    await writeFile(path.join(pluginPath, 'hooks.json'), `${JSON.stringify(generateAntigravityConfig(), null, 2)}\n`, 'utf-8');
   }
   await writeOfficialSkills(path.join(pluginPath, 'skills'));
 

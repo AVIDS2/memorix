@@ -13,7 +13,7 @@ const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const MINIMAX_IMAGE_MODEL_IDS = ["image-01", "image-01-live"] as const;
 const MINIMAX_IMAGE_VARIANTS = [
 	{ provider: "minimax", baseUrl: "https://api.minimax.io/v1/image_generation", h3Url: "https://api.minimax.io/v1/images/generations" },
-	{ provider: "minimax-cn", baseUrl: "https://api.minimaxi.com/v1/image_generation", h3Url: "https://api.minimax.cn/v1/images/generations" },
+	{ provider: "minimax-cn", baseUrl: "https://api.minimaxi.com/v1/image_generation", h3Url: "https://api.minimaxi.com/v1/images/generations" },
 ] as const;
 const MIN_GENERATED_IMAGE_MODEL_COUNT = 1;
 const CATALOG_SHRINK_OVERRIDE_ENV = "MEMORIX_ALLOW_MODEL_CATALOG_SHRINK";
@@ -94,6 +94,7 @@ function getMiniMaxImageModels(): ImagesModel<"minimax-images">[] {
 			baseUrl: isMiniMaxH3ImageModel(modelId) ? h3Url : baseUrl,
 			input: isMiniMaxH3ImageModel(modelId) ? ["text"] : ["text", "image"],
 			output: ["image"],
+			// The schema has no image-request pricing unit; zero remains its unpriced sentinel.
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		})),
 	);

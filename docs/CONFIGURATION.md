@@ -271,12 +271,41 @@ paid background memory processing. Embeddings and memcode's model registry are
 unchanged. Image analysis requires explicitly selecting a vision-capable model
 such as `moonshotai/Kimi-K3`; the default is for text memory.
 
+### LiteLLM proxy
+
+LiteLLM can provide separate memory chat and embedding aliases through one
+proxy URL. Set the aliases to names from your proxy configuration:
+
+```toml
+[memory.llm]
+provider = "litellm"
+model = "gpt-4.1-mini"
+base_url = "http://localhost:4000/v1"
+
+[embedding]
+provider = "litellm"
+model = "emb-small"
+base_url = "http://localhost:4000/v1"
+```
+
+`LITELLM_API_KEY` is optional for proxies configured without authentication and
+is only used for lanes selecting LiteLLM. `memorix init` can list aliases from
+`/model/info`; if a restricted/older proxy only exposes `/v1/models`, Memorix
+offers those aliases as chat models because that endpoint does not identify
+embedding capability. Select an embedding alias explicitly when model metadata
+is unavailable.
+
 ### Morse memory preset
 
-[Morse](https://trymorse.ai/inference?src=gh-memorix) is a private, OpenAI-compatible inference API whose catalog
-includes uncensored open-weight models alongside standard ones, with zero data
-retention. It is available in `memorix init` and the configuration TUI as an
-optional memory LLM preset:
+[Morse](https://trymorse.ai/inference?src=gh-memorix) is an OpenAI-compatible
+inference API whose catalog includes open-weight models. It is available in
+`memorix init` and the configuration TUI as an optional memory LLM preset.
+Morse documents its `Private` tier as zero-retention, while also stating that
+a regular API request is not client-side end-to-end encrypted and the relay can
+read it before it reaches the inference enclave. Review Morse's
+[privacy tiers](https://trymorse.ai/inference/docs/privacy-tiers) and
+[FAQ](https://trymorse.ai/inference/docs/faq); stronger TEE/E2EE guarantees
+depend on request configuration and model support.
 
 ```toml
 [memory.llm]

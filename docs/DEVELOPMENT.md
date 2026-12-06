@@ -20,9 +20,9 @@ POST-only clients, continued POST activity after a stream close, and repeated
 stateless discovery outside Git. CI runs the same smoke on all three desktop
 platforms after the test suite.
 
-The current release line is **1.10.5** and package metadata is kept
-synchronized with the root package and MCP Registry manifest. The next larger
-feature phase follows the 1.11 relay-preview plan.
+The current release line is **1.11.0** and package metadata is kept
+synchronized with the root package and MCP Registry manifest. The 1.11 relay
+preview and architecture P2/P3 work remain active after this release.
 
 Contributors should assume the following areas are part of the current release line:
 

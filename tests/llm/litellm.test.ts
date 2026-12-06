@@ -35,7 +35,7 @@ describe('LiteLLM proxy discovery', () => {
       ? respond(status, {})
       : respond(200, { data: [{ id: 'b' }, { id: 'a' }] })));
     expect(await discoverLiteLLMModels('http://localhost:4000', undefined, fetchImpl))
-      .toEqual({ chat: ['a', 'b'], embedding: ['a', 'b'] });
+      .toEqual({ chat: ['a', 'b'], embedding: [] });
     expect((fetchImpl.mock.calls[1] as unknown as [string])[0]).toBe('http://localhost:4000/v1/models');
   });
 

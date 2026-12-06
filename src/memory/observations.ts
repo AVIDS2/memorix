@@ -54,6 +54,8 @@ let observations: Observation[] = [];
 let nextId = 1;
 let projectDir: string | null = null;
 let searchIndexPrepared = false;
+let deferredMissingVectorDetection: Promise<void> | null = null;
+let missingVectorDetectionGeneration = 0;
 export type ObservationEmbeddingWriteMode = 'background' | 'deferred';
 
 export interface ObservationRuntimeOptions {
@@ -92,6 +94,8 @@ export function resetObservationRuntime(): void {
   nextId = 1;
   projectDir = null;
   searchIndexPrepared = false;
+  deferredMissingVectorDetection = null;
+  missingVectorDetectionGeneration += 1;
   corpusLoaded = false;
   largeCorpusLazyMode = false;
   loadedObservationStore = null;
@@ -412,6 +416,8 @@ export async function initObservations(
   nextId = await store.loadIdCounter();
   projectDir = dir;
   searchIndexPrepared = false;
+  deferredMissingVectorDetection = null;
+  missingVectorDetectionGeneration += 1;
   vectorSchemaUpgradePromise = null;
   if (options.skipCorpusLoad) {
     observations = [];
@@ -543,6 +549,8 @@ export async function ensureFreshObservations(options: { loadCorpus?: boolean } 
       corpusLoaded = true;
       largeCorpusLazyMode = false;
       searchIndexPrepared = false;
+      deferredMissingVectorDetection = null;
+      missingVectorDetectionGeneration += 1;
       return true;
     }
     if (wasStale) {
@@ -785,6 +793,8 @@ export async function storeObservation(input: {
         corpusLoaded = false;
         largeCorpusLazyMode = true;
         searchIndexPrepared = false;
+        deferredMissingVectorDetection = null;
+        missingVectorDetectionGeneration += 1;
         await resetDb();
       }
 
@@ -1368,6 +1378,8 @@ export async function reindexObservations(): Promise<number> {
   // Reset the Orama index to ensure clean reindex (idempotent)
   await resetDb();
   searchIndexPrepared = false;
+  deferredMissingVectorDetection = null;
+  missingVectorDetectionGeneration += 1;
   clearVectorMissingIds();
 
   // Prefer already-persisted vectors for remote providers. This restores semantic
@@ -1468,8 +1480,33 @@ export async function reindexObservations(): Promise<number> {
  * coupled to embedding provider throughput. Missing vectors are queued for the
  * existing background backfill cycle.
  */
-export async function prepareSearchIndex(options: { skipCachedVectors?: boolean } = {}): Promise<number> {
-  if (searchIndexPrepared) return 0;
+/**
+ * Return the in-flight promise for deferred missing-vector detection scheduled
+ * by `prepareSearchIndex()`, or `null` when detection is already complete.
+ */
+export function getDeferredMissingVectorDetection(): Promise<void> | null {
+  return deferredMissingVectorDetection;
+}
+
+/**
+ * Wait for any deferred missing-vector detection scheduled by
+ * `prepareSearchIndex()` to finish populating `vectorMissingIds`.
+ */
+export async function waitForMissingVectorDetection(): Promise<void> {
+  while (deferredMissingVectorDetection) {
+    const pending = deferredMissingVectorDetection;
+    await pending.catch(() => undefined);
+    if (deferredMissingVectorDetection === pending) break;
+  }
+}
+
+export async function prepareSearchIndex(
+  options: { skipCachedVectors?: boolean; awaitMissingVectors?: boolean } = {},
+): Promise<number> {
+  if (searchIndexPrepared) {
+    if (options.awaitMissingVectors) await waitForMissingVectorDetection();
+    return 0;
+  }
 
   if (largeCorpusLazyMode && getObservationStore().hasLexicalIndex?.()) {
     // Search is served by SQLite FTS5 plus the optional persistent semantic
@@ -1506,11 +1543,24 @@ export async function prepareSearchIndex(options: { skipCachedVectors?: boolean 
   }
 
   const hydratedProjectDir = projectDir;
+  const detectionGeneration = ++missingVectorDetectionGeneration;
   const queueMissingVectors = async () => {
-    if (!hydratedProjectDir || projectDir !== hydratedProjectDir) return;
+    if (
+      !hydratedProjectDir
+      || projectDir !== hydratedProjectDir
+      || missingVectorDetectionGeneration !== detectionGeneration
+    ) {
+      return;
+    }
     clearVectorMissingIds();
     if (!isEmbeddingExplicitlyDisabled()) {
       const persistedSemanticIds = await getPersistentSemanticVectorIds(hydratedProjectDir).catch(() => null);
+      if (
+        projectDir !== hydratedProjectDir
+        || missingVectorDetectionGeneration !== detectionGeneration
+      ) {
+        return;
+      }
       const projectsWithMissingVectors = new Set<string>();
       for (const obs of observations) {
         // Queue ALL statuses for vector backfill — status filtering happens at query time,
@@ -1526,15 +1576,30 @@ export async function prepareSearchIndex(options: { skipCachedVectors?: boolean 
   };
 
   const cacheHydration = getDeferredCachedVectorHydration();
+  const tracked: Promise<void> = (
+    cacheHydration
+      ? cacheHydration.then(queueMissingVectors, queueMissingVectors)
+      : queueMissingVectors()
+  )
+    .catch(() => undefined)
+    .finally(() => {
+      if (deferredMissingVectorDetection === tracked) {
+        deferredMissingVectorDetection = null;
+      }
+    });
+  deferredMissingVectorDetection = tracked;
+  searchIndexPrepared = true;
+
   if (cacheHydration) {
     // Let the disk cache finish outside the interactive startup path. Misses are
     // queued only after it has had a chance to restore compatible vectors.
-    void cacheHydration.then(queueMissingVectors, queueMissingVectors).catch(() => undefined);
+    if (options.awaitMissingVectors) {
+      await tracked;
+    }
   } else {
-    await queueMissingVectors();
+    await tracked;
   }
 
-  searchIndexPrepared = true;
   return count;
 }
 

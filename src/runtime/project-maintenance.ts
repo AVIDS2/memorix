@@ -592,7 +592,12 @@ export function createProjectMaintenanceHandler(
     const { isEmbeddingExplicitlyDisabled } = await import('../embedding/provider.js');
     if (isEmbeddingExplicitlyDisabled()) return { action: 'complete' };
 
-    const { backfillVectorEmbeddings, getVectorStatus } = await import('../memory/observations.js');
+    const {
+      backfillVectorEmbeddings,
+      getVectorStatus,
+      waitForMissingVectorDetection,
+    } = await import('../memory/observations.js');
+    await waitForMissingVectorDetection?.();
     const before = getVectorStatus(projectId);
     if (before.missing === 0) {
       resolveSupersededVectorFailures(projectDir, projectId);

@@ -489,9 +489,28 @@ describe('plugin package installer', () => {
       );
       const mcp = JSON.parse(await fs.readFile(mcpPath, 'utf-8'));
       expect(mcp.mcpServers.memorix).toEqual({
+        type: 'http',
         url: 'http://localhost:3211/mcp',
         alwaysLoad: true,
       });
+      const cachedMcpPath = path.join(
+        tmpDir,
+        '.claude',
+        'plugins',
+        'cache',
+        'memorix-local',
+        'memorix',
+        getCliVersion(),
+        '.mcp.json',
+      );
+      const cachedMcp = await fs.readFile(cachedMcpPath, 'utf-8').catch(() => null);
+      if (cachedMcp) {
+        expect(JSON.parse(cachedMcp).mcpServers.memorix).toEqual({
+          type: 'http',
+          url: 'http://localhost:3211/mcp',
+          alwaysLoad: true,
+        });
+      }
       // A real Claude CLI may create its own user config while registering the
       // local marketplace. Memorix must not add a second standalone MCP entry.
       const claudeConfig = await fs.readFile(path.join(tmpDir, '.claude.json'), 'utf8').catch(() => null);
@@ -504,6 +523,87 @@ describe('plugin package installer', () => {
       else process.env.HOME = originalHome;
       if (originalUserProfile === undefined) delete process.env.USERPROFILE;
       else process.env.USERPROFILE = originalUserProfile;
+      await cleanup(tmpDir);
+    }
+  });
+
+  it('writes type "http" for Claude and CodeBuddy plugin .mcp.json while keeping other formats unchanged', async () => {
+    const tmpDir = makeTmpDir();
+    try {
+      const claudePlugin = await installPluginPackage({ agent: 'claude', homeDir: tmpDir });
+      await rewriteBundledMemorixMcpToHttp(claudePlugin.pluginPath);
+      const claudeMcp = JSON.parse(await fs.readFile(path.join(claudePlugin.pluginPath, '.mcp.json'), 'utf-8'));
+      expect(claudeMcp.mcpServers.memorix).toEqual({
+        type: 'http',
+        url: 'http://localhost:3211/mcp',
+        alwaysLoad: true,
+      });
+
+      const codebuddyRoot = path.join(tmpDir, 'codebuddy-without-type');
+      await fs.mkdir(path.join(codebuddyRoot, '.codebuddy-plugin'), { recursive: true });
+      await fs.writeFile(path.join(codebuddyRoot, '.codebuddy-plugin', 'plugin.json'), '{"name":"memorix"}\n', 'utf-8');
+      await fs.writeFile(
+        path.join(codebuddyRoot, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: {
+            memorix: { command: 'memorix', args: ['serve', '--mode', 'lite'] },
+          },
+        }, null, 2),
+        'utf-8',
+      );
+      await rewriteBundledMemorixMcpToHttp(codebuddyRoot);
+      const codebuddyMcp = JSON.parse(await fs.readFile(path.join(codebuddyRoot, '.mcp.json'), 'utf-8'));
+      expect(codebuddyMcp.mcpServers.memorix).toEqual({
+        type: 'http',
+        url: 'http://localhost:3211/mcp',
+      });
+
+      const codebuddyExplicit = path.join(tmpDir, 'codebuddy-explicit');
+      await fs.mkdir(codebuddyExplicit, { recursive: true });
+      await fs.writeFile(
+        path.join(codebuddyExplicit, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: {
+            memorix: { command: 'memorix', args: ['serve', '--mode', 'lite'] },
+          },
+        }, null, 2),
+        'utf-8',
+      );
+      await rewriteBundledMemorixMcpToHttp(codebuddyExplicit, { agent: 'codebuddy' });
+      const codebuddyExplicitMcp = JSON.parse(await fs.readFile(path.join(codebuddyExplicit, '.mcp.json'), 'utf-8'));
+      expect(codebuddyExplicitMcp.mcpServers.memorix).toEqual({
+        type: 'http',
+        url: 'http://localhost:3211/mcp',
+      });
+
+      const codexPlugin = await installPluginPackage({ agent: 'codex', homeDir: tmpDir });
+      await rewriteBundledMemorixMcpToHttp(codexPlugin.pluginPath, { agent: 'codex' });
+      const codexMcp = JSON.parse(await fs.readFile(path.join(codexPlugin.pluginPath, '.mcp.json'), 'utf-8'));
+      expect(codexMcp.mcpServers.memorix).toEqual({
+        url: 'http://localhost:3211/mcp',
+      });
+
+      const geminiExt = await installGeminiExtensionPackage({ homeDir: tmpDir });
+      await rewriteBundledMemorixMcpToHttp(geminiExt.extensionPath, { agent: 'gemini-cli' });
+      const geminiMcp = JSON.parse(await fs.readFile(path.join(geminiExt.extensionPath, 'gemini-extension.json'), 'utf-8'));
+      expect(geminiMcp.mcpServers.memorix).toEqual({
+        url: 'http://localhost:3211/mcp',
+      });
+
+      const openclawBundle = await installOpenClawBundlePackage({ homeDir: tmpDir });
+      await rewriteBundledMemorixMcpToHttp(openclawBundle.bundlePath, { agent: 'openclaw' });
+      const openclawMcp = JSON.parse(await fs.readFile(path.join(openclawBundle.bundlePath, '.mcp.json'), 'utf-8'));
+      expect(openclawMcp.mcpServers.memorix).toEqual({
+        url: 'http://localhost:3211/mcp',
+      });
+
+      const antigravityPlugin = await installAntigravityPluginPackage({ homeDir: tmpDir });
+      await rewriteBundledMemorixMcpToHttp(antigravityPlugin.pluginPath, { agent: 'antigravity' });
+      const antigravityMcp = JSON.parse(await fs.readFile(path.join(antigravityPlugin.pluginPath, 'mcp_config.json'), 'utf-8'));
+      expect(antigravityMcp.mcpServers.memorix).toEqual({
+        url: 'http://localhost:3211/mcp',
+      });
+    } finally {
       await cleanup(tmpDir);
     }
   });

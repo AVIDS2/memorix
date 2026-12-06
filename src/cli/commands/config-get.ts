@@ -31,8 +31,8 @@ function readDotted(source: Record<string, unknown>, key: string): unknown {
   for (const part of key.split('.')) {
     if (!cursor || typeof cursor !== 'object') return undefined;
     const record = cursor as Record<string, unknown>;
-    const normalizedPart = part in record ? part : snakeToCamel(part);
-    if (!(normalizedPart in record)) return undefined;
+    const normalizedPart = Object.hasOwn(record, part) ? part : snakeToCamel(part);
+    if (!Object.hasOwn(record, normalizedPart)) return undefined;
     cursor = record[normalizedPart];
   }
   return cursor;
@@ -44,8 +44,28 @@ function snakeToCamel(value: string): string {
 
 function formatValue(value: unknown, key: string): string {
   if (typeof value === 'string') return shouldRedactKey(key) ? '<redacted>' : value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return JSON.stringify(value);
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return shouldRedactKey(key) ? '<redacted>' : String(value);
+  }
+  return JSON.stringify(redactSensitiveValues(value, key));
+}
+
+function redactSensitiveValues(value: unknown, keyPath: string): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSensitiveValues(item, keyPath));
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const childKey = keyPath ? `${keyPath}.${k}` : k;
+      out[k] = redactSensitiveValues(v, childKey);
+    }
+    return out;
+  }
+  if (value !== undefined && shouldRedactKey(keyPath)) {
+    return '<redacted>';
+  }
+  return value;
 }
 
 function shouldRedactKey(key: string): boolean {

@@ -1,0 +1,43 @@
+/** Small Antigravity hook executable, separate from the full interactive CLI bundle. */
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { resolveCliHeapMb } from './heap.js';
+import { readHookStdin, resolveHookStdinTimeoutMs } from '../hooks/lifecycle.js';
+import { isAntigravityAllowOnlyEvent } from '../hooks/fast-path.js';
+
+const args = process.argv.slice(2);
+function option(name: string): string | undefined {
+  const index = args.indexOf(name);
+  const value = index >= 0 ? args[index + 1] : undefined;
+  return value && !value.startsWith('--') ? value : undefined;
+}
+
+const agent = option('--agent');
+const event = option('--event') ?? '';
+
+if (isAntigravityAllowOnlyEvent(agent, event)) {
+  // Read the small host payload so exiting cannot race its pipe writer. A
+  // broken/held-open stdin must not consume Antigravity's ten-second budget.
+  await readHookStdin(process.stdin, Math.min(resolveHookStdinTimeoutMs(), 100));
+  await new Promise<void>((resolve) => process.stdout.write(JSON.stringify({ decision: 'allow' }), () => resolve()));
+  process.exit(0);
+}
+
+// Load only the hook runtime for lifecycle and capture events; the all-command
+// CLI and bundled terminal agent are not part of this per-event process.
+const hookRuntime = fileURLToPath(new URL('./hook-runtime.js', import.meta.url));
+const result = spawnSync(process.execPath, [
+  `--max-old-space-size=${resolveCliHeapMb(['hook'])}`,
+  hookRuntime,
+  ...args,
+], {
+  stdio: 'inherit',
+  env: { ...process.env, __MEMORIX_HEAP: '1' },
+  windowsHide: true,
+});
+
+if (result.error) {
+  process.stderr.write(`[memorix] could not start hook handler: ${result.error.message}\n`);
+  process.exit(1);
+}
+process.exit(result.status ?? 1);

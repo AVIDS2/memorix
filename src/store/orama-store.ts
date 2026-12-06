@@ -30,6 +30,7 @@ import { withTimeout, withTimeoutSignal } from '../timeout.js';
 import { getObservationStore } from './obs-store.js';
 import { getResolvedConfig } from '../config/resolved-config.js';
 import { isCjkHeavyQuery } from '../config/retrieval-strategy.js';
+import { labelMatchReasons, promoteOverlappingNeighbors, queryOverlapTokens } from '../search/match-reasons.js';
 import { createSemanticDerivedView } from '../search/semantic-view.js';
 import { createRetrievalPlan, type RetrievalReceipt } from '../core/retrieval-contracts.js';
 import {
@@ -1098,7 +1099,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   // Session dedup demotes already-surfaced entries after ranking, so it needs
   // the same headroom to let unseen candidates rise into the final limit.
   const requestLimit = projectIds || (options.surfacedIds && options.surfacedIds.length > 0)
-    ? (options.limit ?? 20) * 3
+    ? Math.max((options.limit ?? 20) * 3, 40)
     : (options.limit ?? 20);
 
   // Default field boosts — overridden by intent-specific boosts when detected
@@ -1237,11 +1238,14 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   // deterministic empty result despite the FTS5 index having real matches.
   const canUsePersistentLexical = persistentCorpusEligible && Boolean(hasQuery) && !queryVector &&
     (quality === 'fast' || tier === 'fast' || !embeddingEnabled || embeddingUnavailable);
-  if (!persistent) persistent = persistentCorpusEligible && queryVector && embeddingProviderForSearch
-    ? await searchPersistentSemantically(options, projectIds, requestLimit, queryVector, embeddingProviderForSearch)
-    : canUsePersistentLexical
-      ? await searchPersistentLexically(options, projectIds, requestLimit)
-      : null;
+  // 10000 only decides whether the whole corpus is hydrated into Orama.
+  // A small project still fuses Lance with FTS once a query vector exists.
+  const lexicalReady = Boolean(getOptionalObservationStore()?.hasLexicalIndex?.());
+  if (!persistent && queryVector && embeddingProviderForSearch && (persistentCorpusEligible || lexicalReady)) {
+    persistent = await searchPersistentSemantically(options, projectIds, requestLimit, queryVector, embeddingProviderForSearch);
+  } else if (!persistent && canUsePersistentLexical) {
+    persistent = await searchPersistentLexically(options, projectIds, requestLimit);
+  }
 
   // In lazy large-corpus mode Orama is intentionally empty. If a semantic
   // shadow index has not been built yet, retain a correct lexical answer
@@ -1513,6 +1517,45 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     intermediate = intermediate.filter(e => new Date(e.rawTime).getTime() <= untilDate);
   }
 
+  // 近邻只补向量序。词法和 hybrid 自己的候选已经在窗口里，再搜一次会把
+  // probe、个人可见性和会话去重的基线改掉。补进来的词法行仍走同一套可见性过滤。
+  if (hasQuery && originalQuery && projectIds && lanceOrderUsed) {
+    const overlapTokens = queryOverlapTokens(originalQuery);
+    const lexical = await searchPersistentLexically(options, projectIds, (options.limit ?? 20) * 3);
+    for (const hit of lexical?.hits ?? []) {
+      const doc = hit.document as unknown as MemorixDocument;
+      if (!projectIds.includes(doc.projectId)) continue;
+      if (!canReadObservation(doc, options.reader, projectIds)) continue;
+      if (statusFilter !== 'all' && (doc.status || 'active') !== statusFilter) continue;
+      if (options.type === 'probe' ? doc.type !== 'probe' : doc.type === 'probe') continue;
+      if (options.type && options.type !== 'probe' && doc.type !== options.type) continue;
+      if (options.source && doc.source !== options.source) continue;
+      const candidateKey = makeEntryKey(doc.projectId, doc.observationId);
+      if (intermediate.some((entry) => makeEntryKey(entry.projectId, entry.id) === candidateKey)) continue;
+      intermediate.push({
+        id: doc.observationId,
+        time: formatTime(doc.createdAt),
+        rawTime: doc.createdAt,
+        type: doc.type as ObservationType,
+        icon: OBSERVATION_ICONS[doc.type as ObservationType] ?? '[UNKNOWN]',
+        title: doc.title,
+        tokens: doc.tokens,
+        score: hit.score ?? 0,
+        projectId: doc.projectId,
+        source: (doc.source || 'agent') as 'agent' | 'git' | 'manual',
+        sourceDetail: (doc.sourceDetail || undefined) as 'explicit' | 'hook' | 'git-ingest' | undefined,
+        valueCategory: (doc.valueCategory || undefined) as 'core' | 'contextual' | 'ephemeral' | undefined,
+        admissionState: (doc.admissionState || undefined) as IndexEntry['admissionState'],
+        visibility: (doc.visibility || undefined) as IndexEntry['visibility'],
+        entityName: doc.entityName || undefined,
+        documentType: (doc.documentType || 'observation') as 'observation' | 'mini-skill',
+        knowledgeLayer: (doc.knowledgeLayer || 'project-truth') as KnowledgeLayer,
+        _isCommandLog: isCommandLogEntry(doc.title),
+      });
+    }
+    intermediate = promoteOverlappingNeighbors(intermediate, options.limit ?? 20, overlapTokens);
+  }
+
   // Apply original limit after post-filtering (we intentionally over-requested when project filtering is active)
   if (projectIds) {
     intermediate = intermediate.slice(0, options.limit ?? 20);
@@ -1704,16 +1747,16 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       const entry = entryMap.get(makeEntryKey(doc.projectId, doc.observationId));
       if (!entry) continue;
 
-      const reasons: string[] = [];
+      const fieldHits: string[] = [];
       const fields: [string, string][] = [
         ['title', doc.title], ['entity', doc.entityName], ['concept', doc.concepts],
         ['narrative', doc.narrative], ['fact', doc.facts], ['file', doc.filesModified],
       ];
       for (const [name, value] of fields) {
         const valueLower = value.toLowerCase();
-        if (queryTokens.some(t => valueLower.includes(t))) reasons.push(name);
+        if (queryTokens.some(t => valueLower.includes(t))) fieldHits.push(name);
       }
-      if (reasons.length === 0) reasons.push('fuzzy');
+      const reasons = labelMatchReasons(fieldHits, requestMode);
 
       // Prepend a single evidence-type tag (max 1) ahead of field-match labels.
       // Priority: git evidence > synthesized > core core

@@ -295,4 +295,217 @@ describe('prepareSearchIndex', () => {
     expect(mockHydrateIndexForStartup).toHaveBeenCalledOnce();
     expect(getVectorMissingIds()).toEqual([]);
   });
+
+  it('keeps default prepareSearchIndex non-blocking while exposing deferred missing-vector detection', async () => {
+    let resolveHydration!: () => void;
+    const hydrationPromise = new Promise<void>((resolve) => {
+      resolveHydration = resolve;
+    });
+    let resolvePersistedIds!: (ids: Set<string> | null) => void;
+    const persistedIdsPromise = new Promise<Set<string> | null>((resolve) => {
+      resolvePersistedIds = resolve;
+    });
+
+    mockLoadObservationsJson.mockResolvedValue([
+      { id: 31, projectId: 'AVIDS2/memorix', title: 'Persisted vector', facts: [], filesModified: [], concepts: [] },
+      { id: 32, projectId: 'AVIDS2/memorix', title: 'Missing vector', facts: [], filesModified: [], concepts: [] },
+    ]);
+    mockLoadIdCounter.mockResolvedValue(33);
+    mockHydrateIndexForStartup.mockResolvedValue(2);
+    mockDeferredCachedVectorHydration.mockReturnValue(hydrationPromise);
+    mockGetPersistentSemanticVectorIds.mockReturnValue(persistedIdsPromise);
+
+    const {
+      initObservations,
+      prepareSearchIndex,
+      getDeferredMissingVectorDetection,
+      waitForMissingVectorDetection,
+      getVectorMissingIds,
+    } = await import('../../src/memory/observations.ts');
+
+    await initObservations('E:/tmp/project');
+    const count = await prepareSearchIndex();
+
+    expect(count).toBe(2);
+    expect(getVectorMissingIds()).toEqual([]);
+    expect(getDeferredMissingVectorDetection()).not.toBeNull();
+
+    // Resolving cached-vector hydration alone is not enough while async missing-vector
+    // detection is still checking persisted semantic IDs.
+    resolveHydration();
+    await hydrationPromise;
+    await Promise.resolve();
+    expect(getDeferredMissingVectorDetection()).not.toBeNull();
+    expect(getVectorMissingIds()).toEqual([]);
+
+    let detectionFinished = false;
+    const waiting = waitForMissingVectorDetection().then(() => {
+      detectionFinished = true;
+    });
+    await Promise.resolve();
+    expect(detectionFinished).toBe(false);
+
+    resolvePersistedIds(new Set(['AVIDS2/memorix:31']));
+    await waiting;
+
+    expect(detectionFinished).toBe(true);
+    expect(getDeferredMissingVectorDetection()).toBeNull();
+    expect(getVectorMissingIds()).toEqual([32]);
+  });
+
+  it('awaits cached vector hydration and missing-vector detection when awaitMissingVectors is true', async () => {
+    let resolveHydration!: () => void;
+    const hydrationPromise = new Promise<void>((resolve) => {
+      resolveHydration = resolve;
+    });
+    let resolvePersistedIds!: (ids: Set<string> | null) => void;
+    const persistedIdsPromise = new Promise<Set<string> | null>((resolve) => {
+      resolvePersistedIds = resolve;
+    });
+
+    mockLoadObservationsJson.mockResolvedValue([
+      { id: 41, projectId: 'AVIDS2/memorix', title: 'Persisted vector', facts: [], filesModified: [], concepts: [] },
+      { id: 42, projectId: 'AVIDS2/memorix', title: 'Missing vector', facts: [], filesModified: [], concepts: [] },
+    ]);
+    mockLoadIdCounter.mockResolvedValue(43);
+    mockHydrateIndexForStartup.mockResolvedValue(2);
+    mockDeferredCachedVectorHydration.mockReturnValue(hydrationPromise);
+    mockGetPersistentSemanticVectorIds.mockReturnValue(persistedIdsPromise);
+
+    const {
+      initObservations,
+      prepareSearchIndex,
+      getDeferredMissingVectorDetection,
+      getVectorMissingIds,
+    } = await import('../../src/memory/observations.ts');
+
+    await initObservations('E:/tmp/project');
+    let settled = false;
+    const preparePromise = prepareSearchIndex({ awaitMissingVectors: true }).then((count) => {
+      settled = true;
+      return count;
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    resolveHydration();
+    await hydrationPromise;
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    resolvePersistedIds(new Set(['AVIDS2/memorix:41']));
+    const count = await preparePromise;
+
+    expect(settled).toBe(true);
+    expect(count).toBe(2);
+    expect(getDeferredMissingVectorDetection()).toBeNull();
+    expect(getVectorMissingIds()).toEqual([42]);
+  });
+
+  it('still completes missing-vector detection when deferred hydration rejects', async () => {
+    let rejectHydration!: (err: Error) => void;
+    const hydrationPromise = new Promise<void>((_resolve, reject) => {
+      rejectHydration = reject;
+    });
+    // Prevent unhandled rejection noise before prepareSearchIndex attaches handlers.
+    void hydrationPromise.catch(() => {});
+
+    mockLoadObservationsJson.mockResolvedValue([
+      { id: 51, projectId: 'AVIDS2/memorix', title: 'Needs embedding after cache error', facts: [], filesModified: [], concepts: [] },
+    ]);
+    mockLoadIdCounter.mockResolvedValue(52);
+    mockHydrateIndexForStartup.mockResolvedValue(1);
+    mockDeferredCachedVectorHydration.mockReturnValue(hydrationPromise);
+
+    const {
+      initObservations,
+      prepareSearchIndex,
+      getDeferredMissingVectorDetection,
+      getVectorMissingIds,
+    } = await import('../../src/memory/observations.ts');
+
+    await initObservations('E:/tmp/project');
+    const preparePromise = prepareSearchIndex({ awaitMissingVectors: true });
+    rejectHydration(new Error('corrupt disk cache'));
+
+    await expect(preparePromise).resolves.toBe(1);
+    expect(getDeferredMissingVectorDetection()).toBeNull();
+    expect(getVectorMissingIds()).toEqual([51]);
+  });
+
+  it('waits for in-flight detection when a follow-up call passes awaitMissingVectors: true', async () => {
+    let resolveHydration!: () => void;
+    const hydrationPromise = new Promise<void>((resolve) => {
+      resolveHydration = resolve;
+    });
+
+    mockLoadObservationsJson.mockResolvedValue([
+      { id: 61, projectId: 'AVIDS2/memorix', title: 'Queued by initial call', facts: [], filesModified: [], concepts: [] },
+    ]);
+    mockLoadIdCounter.mockResolvedValue(62);
+    mockHydrateIndexForStartup.mockResolvedValue(1);
+    mockDeferredCachedVectorHydration.mockReturnValue(hydrationPromise);
+
+    const {
+      initObservations,
+      prepareSearchIndex,
+      getVectorMissingIds,
+    } = await import('../../src/memory/observations.ts');
+
+    await initObservations('E:/tmp/project');
+    expect(await prepareSearchIndex()).toBe(1);
+    expect(getVectorMissingIds()).toEqual([]);
+
+    let secondDone = false;
+    const secondPromise = prepareSearchIndex({ awaitMissingVectors: true }).then((count) => {
+      secondDone = true;
+      return count;
+    });
+
+    await Promise.resolve();
+    expect(secondDone).toBe(false);
+
+    resolveHydration();
+    await expect(secondPromise).resolves.toBe(0);
+    expect(secondDone).toBe(true);
+    expect(getVectorMissingIds()).toEqual([61]);
+  });
+
+  it('ignores stale deferred missing-vector detection after resetObservationRuntime', async () => {
+    let resolveHydration!: () => void;
+    const hydrationPromise = new Promise<void>((resolve) => {
+      resolveHydration = resolve;
+    });
+
+    mockLoadObservationsJson.mockResolvedValue([
+      { id: 71, projectId: 'AVIDS2/memorix', title: 'Stale observation', facts: [], filesModified: [], concepts: [] },
+    ]);
+    mockLoadIdCounter.mockResolvedValue(72);
+    mockHydrateIndexForStartup.mockResolvedValue(1);
+    mockDeferredCachedVectorHydration.mockReturnValue(hydrationPromise);
+
+    const {
+      initObservations,
+      prepareSearchIndex,
+      resetObservationRuntime,
+      getDeferredMissingVectorDetection,
+      getVectorMissingIds,
+    } = await import('../../src/memory/observations.ts');
+
+    await initObservations('E:/tmp/project');
+    await prepareSearchIndex();
+    const pending = getDeferredMissingVectorDetection();
+    expect(pending).not.toBeNull();
+
+    resetObservationRuntime();
+    expect(getDeferredMissingVectorDetection()).toBeNull();
+
+    resolveHydration();
+    await pending;
+
+    expect(mockGetPersistentSemanticVectorIds).not.toHaveBeenCalled();
+    expect(getVectorMissingIds()).toEqual([]);
+  });
 });

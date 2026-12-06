@@ -118,6 +118,46 @@ describe('init TOML templates', () => {
     expect(content).not.toContain('api_key');
   });
 
+  it('generates Morse project setup with a catalog model and no credentials', async () => {
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    const content = buildInitTomlConfig({
+      scope: 'project', llmProvider: 'morse', embeddingProvider: 'off',
+      gitAutoHook: false, sessionInject: 'minimal', date: '2026-10-04',
+    });
+    expect(content).toContain('provider = "morse"');
+    expect(content).toContain('model = "z-ai/glm-5.3-flash"');
+    expect(content).not.toContain('api_key');
+  });
+
+  it('writes the LiteLLM proxy and discovered aliases for memory and embeddings, without credentials', async () => {
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    const content = buildInitTomlConfig({
+      scope: 'project', llmProvider: 'litellm', embeddingProvider: 'litellm',
+      gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-02',
+      liteLLM: { baseUrl: 'https://litellm.internal.example/v1', chatModel: 'gpt-4.1-mini', embeddingModel: 'emb-small' },
+    });
+    const memory = content.slice(content.indexOf('[memory.llm]'), content.indexOf('[embedding]'));
+    const embedding = content.slice(content.indexOf('[embedding]'), content.indexOf('[rerank]'));
+    expect(memory).toContain('provider = "litellm"');
+    expect(memory).toContain('model = "gpt-4.1-mini"');
+    expect(memory).toContain('base_url = "https://litellm.internal.example/v1"');
+    expect(embedding).toContain('provider = "litellm"');
+    expect(embedding).toContain('model = "emb-small"');
+    expect(embedding).toContain('base_url = "https://litellm.internal.example/v1"');
+    expect(content).not.toContain('api_key');
+  });
+
+  it('leaves LiteLLM aliases commented when the proxy could not be listed', async () => {
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    const content = buildInitTomlConfig({
+      scope: 'project', llmProvider: 'litellm', embeddingProvider: 'off',
+      gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-02',
+    });
+    expect(content).toContain('provider = "litellm"');
+    expect(content).toContain('# model = "your-proxy-alias"');
+    expect(content).toContain('base_url = "http://localhost:4000/v1"');
+  });
+
   it('shows agent, memory, and embedding lanes in global config with local key slots', async () => {
     const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
 

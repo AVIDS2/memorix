@@ -562,6 +562,36 @@ export const IMAGE_MODELS = {
 	  "cacheWrite": 0
 	}
 		} satisfies ImagesModel<"minimax-images">,
+		"MiniMax-H3-Image": {
+			id: "MiniMax-H3-Image",
+			name: "MiniMax-H3-Image",
+			api: "minimax-images",
+			provider: "minimax",
+			baseUrl: "https://api.minimax.io/v1/images/generations",
+			input: ["text"],
+			output: ["image"],
+			cost: 	{
+	  "input": 0,
+	  "output": 0,
+	  "cacheRead": 0,
+	  "cacheWrite": 0
+	}
+		} satisfies ImagesModel<"minimax-images">,
+		"MiniMax-H3-Image-Highspeed": {
+			id: "MiniMax-H3-Image-Highspeed",
+			name: "MiniMax-H3-Image-Highspeed",
+			api: "minimax-images",
+			provider: "minimax",
+			baseUrl: "https://api.minimax.io/v1/images/generations",
+			input: ["text"],
+			output: ["image"],
+			cost: 	{
+	  "input": 0,
+	  "output": 0,
+	  "cacheRead": 0,
+	  "cacheWrite": 0
+	}
+		} satisfies ImagesModel<"minimax-images">,
 	},
 	"minimax-cn": {
 		"image-01": {
@@ -586,6 +616,36 @@ export const IMAGE_MODELS = {
 			provider: "minimax-cn",
 			baseUrl: "https://api.minimaxi.com/v1/image_generation",
 			input: ["text", "image"],
+			output: ["image"],
+			cost: 	{
+	  "input": 0,
+	  "output": 0,
+	  "cacheRead": 0,
+	  "cacheWrite": 0
+	}
+		} satisfies ImagesModel<"minimax-images">,
+		"MiniMax-H3-Image": {
+			id: "MiniMax-H3-Image",
+			name: "MiniMax-H3-Image",
+			api: "minimax-images",
+			provider: "minimax-cn",
+			baseUrl: "https://api.minimaxi.com/v1/images/generations",
+			input: ["text"],
+			output: ["image"],
+			cost: 	{
+	  "input": 0,
+	  "output": 0,
+	  "cacheRead": 0,
+	  "cacheWrite": 0
+	}
+		} satisfies ImagesModel<"minimax-images">,
+		"MiniMax-H3-Image-Highspeed": {
+			id: "MiniMax-H3-Image-Highspeed",
+			name: "MiniMax-H3-Image-Highspeed",
+			api: "minimax-images",
+			provider: "minimax-cn",
+			baseUrl: "https://api.minimaxi.com/v1/images/generations",
+			input: ["text"],
 			output: ["image"],
 			cost: 	{
 	  "input": 0,

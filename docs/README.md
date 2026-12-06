@@ -127,11 +127,12 @@ Historical/deep-reference documents may describe older designs. If they conflict
 
 ## Current Product Line
 
-The current product line is **1.10.5**; it adds scoped Lance vector identities,
-HTTP disconnect cleanup, stateless project-detection caching, and clearer CLI
-topic-key help. It includes the CodeGraph, lazy-vector,
-search-regression, browser-launch, and Runcrate updates on top of the LanceDB
-growth fix, derived-view receipts, and the optional Cheaper Inference preset.
+The current product line is **1.11.0**; it adds bounded LiteLLM and MiniMax H3
+provider support, a dedicated low-overhead Antigravity hook entry, awaited
+vector-backfill detection, safer HTTP plugin setup, improved small-project
+Lance/FTS retrieval, and configuration parsing/redaction fixes. It builds on
+the 1.10.x reliability work for project-scoped Lance identities, HTTP session
+cleanup, derived-view receipts, and maintenance outbox processing.
 Multi-device store sync is opt-in and keeps local SQLite canonical; existing
 users do not upload anything until they configure a relay provider explicitly.
 The authoritative acceptance contract for the current implementation is

@@ -909,6 +909,7 @@ describe('ConfigureView', () => {
     expect(frame).toContain('API Route');
     expect(frame).toContain('Cheaper Inference');
     expect(frame).toContain('Runcrate');
+    expect(frame).toContain('Morse');
     expect(frame).toContain('Atlas Cloud');
     expect(frame).toContain('Disable LLM');
     unmount();

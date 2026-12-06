@@ -7,6 +7,7 @@ const { runMaintenanceInChildProcess } = vi.hoisted(() => ({
 const isEmbeddingExplicitlyDisabled = vi.fn();
 const backfillVectorEmbeddings = vi.fn();
 const getVectorStatus = vi.fn();
+const waitForMissingVectorDetection = vi.fn();
 const archiveExpiredBatch = vi.fn();
 const codeStoreInit = vi.fn();
 const latestSnapshot = vi.fn();
@@ -45,6 +46,7 @@ vi.mock('../../src/memory/observations.js', () => ({
   backfillVectorEmbeddings,
   getVectorStatus,
   updateObservationAdmission,
+  waitForMissingVectorDetection,
 }));
 
 vi.mock('../../src/memory/admission.js', () => ({
@@ -95,6 +97,7 @@ describe('createProjectMaintenanceHandler', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     isEmbeddingExplicitlyDisabled.mockReturnValue(false);
+    waitForMissingVectorDetection.mockResolvedValue(undefined);
     getResolvedConfig.mockReturnValue({ codegraph: { excludePatterns: ['generated/**'] } });
     getObservationStore.mockReturnValue({ loadByProject, getById });
     latestSnapshot.mockReturnValue({ id: 'snapshot-a' });
@@ -116,6 +119,43 @@ describe('createProjectMaintenanceHandler', () => {
     expect(result).toEqual({
       action: 'reschedule', delayMs: 0, resetAttempts: true,
       progress: { attempted: 2, succeeded: 2, failed: 0, remaining: 1 },
+    });
+  });
+
+  it('waits for deferred missing-vector detection before checking vector status', async () => {
+    let markWaitStarted!: () => void;
+    const waitStarted = new Promise<void>((resolve) => {
+      markWaitStarted = resolve;
+    });
+    let resolveDetection!: () => void;
+    const detectionPending = new Promise<void>((resolve) => {
+      resolveDetection = resolve;
+    });
+    let missingCount = 0;
+    waitForMissingVectorDetection.mockImplementation(() => {
+      markWaitStarted();
+      return detectionPending;
+    });
+    getVectorStatus.mockImplementation(() => ({ missing: missingCount }));
+    backfillVectorEmbeddings.mockImplementation(async () => {
+      missingCount = 0;
+      return { attempted: 2, succeeded: 2, failed: 0 };
+    });
+
+    const resultPromise = createProjectMaintenanceHandler('project-a', 'C:/memorix-data')(makeJob());
+
+    await waitStarted;
+    expect(waitForMissingVectorDetection).toHaveBeenCalledOnce();
+    expect(getVectorStatus).not.toHaveBeenCalled();
+
+    missingCount = 2;
+    resolveDetection();
+
+    const result = await resultPromise;
+    expect(backfillVectorEmbeddings).toHaveBeenCalledWith({ projectId: 'project-a', limit: 2 });
+    expect(result).toEqual({
+      action: 'complete',
+      progress: { attempted: 2, succeeded: 2, failed: 0, remaining: 0 },
     });
   });
 

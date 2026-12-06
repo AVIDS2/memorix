@@ -2,9 +2,41 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [1.11.0] - 2026-12-06
+
+### Added
+- **Morse memory preset** -- optional background memory LLM processing through
+  an OpenAI-compatible endpoint with open-weight models, using an isolated
+  `MORSE_API_KEY` and CLI/TUI setup. Configuration docs distinguish the
+  provider's zero-retention claim from the standard API's lack of client-side
+  end-to-end encryption.
+- **LiteLLM provider** -- use a local or hosted LiteLLM proxy for memory chat
+  and embeddings, with isolated optional credentials and model alias discovery.
+- **MiniMax H3 image generation** -- add standard and high-speed H3 models for
+  global and China endpoints, including partial-result handling.
+- **Fast Antigravity hook entry** -- install a small dedicated hook command;
+  PreToolUse returns allow directly and capture/lifecycle events use a separate
+  hook runtime bundle.
 
 ### Fixed
+- Vector backfill now waits for deferred missing-vector detection before
+  reading job status, preventing jobs from reporting completion with records
+  still missing embeddings (#425/#426).
+- Claude Code and CodeBuddy HTTP plugin manifests now declare `type: "http"`
+  before host plugin registration, so HTTP servers are not silently dropped
+  (#422/#424).
+- Setup refuses to overwrite MCP config that is not parseable JSON; nested
+  secrets are redacted and prototype keys are ignored (#414/#415).
+- TOML array parsing now handles quoted commas, trailing commas, and escapes;
+  dotenv reset also clears cached environment values (#416/#417).
+- Resolve Git metadata through `commondir` for linked worktree hooks (#419).
+- LiteLLM `/v1/models` fallback no longer presents unknown aliases as embedding
+  models, and Morse's default remains a standard open-weight model.
+- MiniMax H3 China endpoints now use the official `api.minimaxi.com` host.
+- Antigravity's allow-only PreToolUse path no longer loads the complete CLI and
+  bundled memcode before returning its response (#423).
+- Small-project Lance/FTS fallback and vector hit attribution/neighbor ranking
+  are corrected (#412/#413).
 - Lifecycle changes that resolve or qualify an observation now enqueue their
   evidence/CodeGraph projection in the same canonical transaction. Successful
   projection acknowledges the durable job, while failures remain pending for
@@ -52,6 +84,13 @@ All notable changes to this project will be documented in this file.
   searchable record intact.
 
 ### Verification
+- `npm run lint`, full `npm run build`, and 270 focused integration/regression
+  tests passed. Full suite: 3,419 passed, 5 skipped; one Windows
+  `mcp-discovery` teardown failed with `ENOTEMPTY`, then passed in isolation
+  (3/3). This is reported separately from a fully green suite.
+- The generated Antigravity PreToolUse hook returned `{"decision":"allow"}`
+  in about 150 ms in a local Windows smoke. This is one local run, not a
+  cross-machine latency guarantee.
 - The 20-case context task matrix and the 40,000-record local store gate pass
   on Windows/Node 22 with embeddings disabled. This is offline fixture evidence,
   not a claim about remote embedding quality.

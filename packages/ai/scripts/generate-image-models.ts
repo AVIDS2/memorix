@@ -3,6 +3,7 @@
 import { writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
+import { MINIMAX_H3_IMAGE_MODELS, isMiniMaxH3ImageModel } from "../src/minimax-image-models.ts";
 import type { ImagesApi, ImagesModel } from "../src/types.ts";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -11,8 +12,8 @@ const packageRoot = join(__dirname, "..");
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const MINIMAX_IMAGE_MODEL_IDS = ["image-01", "image-01-live"] as const;
 const MINIMAX_IMAGE_VARIANTS = [
-	{ provider: "minimax", baseUrl: "https://api.minimax.io/v1/image_generation" },
-	{ provider: "minimax-cn", baseUrl: "https://api.minimaxi.com/v1/image_generation" },
+	{ provider: "minimax", baseUrl: "https://api.minimax.io/v1/image_generation", h3Url: "https://api.minimax.io/v1/images/generations" },
+	{ provider: "minimax-cn", baseUrl: "https://api.minimaxi.com/v1/image_generation", h3Url: "https://api.minimaxi.com/v1/images/generations" },
 ] as const;
 const MIN_GENERATED_IMAGE_MODEL_COUNT = 1;
 const CATALOG_SHRINK_OVERRIDE_ENV = "MEMORIX_ALLOW_MODEL_CATALOG_SHRINK";
@@ -84,15 +85,16 @@ async function fetchOpenRouterImageModels(): Promise<ImagesModel<"openrouter-ima
 }
 
 function getMiniMaxImageModels(): ImagesModel<"minimax-images">[] {
-	return MINIMAX_IMAGE_VARIANTS.flatMap(({ provider, baseUrl }) =>
-		MINIMAX_IMAGE_MODEL_IDS.map((modelId) => ({
+	return MINIMAX_IMAGE_VARIANTS.flatMap(({ provider, baseUrl, h3Url }) =>
+		[...MINIMAX_IMAGE_MODEL_IDS, ...MINIMAX_H3_IMAGE_MODELS].map((modelId) => ({
 			id: modelId,
 			name: modelId,
 			api: "minimax-images",
 			provider,
-			baseUrl,
-			input: ["text", "image"],
+			baseUrl: isMiniMaxH3ImageModel(modelId) ? h3Url : baseUrl,
+			input: isMiniMaxH3ImageModel(modelId) ? ["text"] : ["text", "image"],
 			output: ["image"],
+			// The schema has no image-request pricing unit; zero remains its unpriced sentinel.
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		})),
 	);

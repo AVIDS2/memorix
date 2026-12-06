@@ -271,6 +271,63 @@ paid background memory processing. Embeddings and memcode's model registry are
 unchanged. Image analysis requires explicitly selecting a vision-capable model
 such as `moonshotai/Kimi-K3`; the default is for text memory.
 
+### LiteLLM proxy
+
+LiteLLM can provide separate memory chat and embedding aliases through one
+proxy URL. Set the aliases to names from your proxy configuration:
+
+```toml
+[memory.llm]
+provider = "litellm"
+model = "gpt-4.1-mini"
+base_url = "http://localhost:4000/v1"
+
+[embedding]
+provider = "litellm"
+model = "emb-small"
+base_url = "http://localhost:4000/v1"
+```
+
+`LITELLM_API_KEY` is optional for proxies configured without authentication and
+is only used for lanes selecting LiteLLM. `memorix init` can list aliases from
+`/model/info`; if a restricted/older proxy only exposes `/v1/models`, Memorix
+offers those aliases as chat models because that endpoint does not identify
+embedding capability. Select an embedding alias explicitly when model metadata
+is unavailable.
+
+### Morse memory preset
+
+[Morse](https://trymorse.ai/inference?src=gh-memorix) is an OpenAI-compatible
+inference API whose catalog includes open-weight models. It is available in
+`memorix init` and the configuration TUI as an optional memory LLM preset.
+Morse documents its `Private` tier as zero-retention, while also stating that
+a regular API request is not client-side end-to-end encrypted and the relay can
+read it before it reaches the inference enclave. Review Morse's
+[privacy tiers](https://trymorse.ai/inference/docs/privacy-tiers) and
+[FAQ](https://trymorse.ai/inference/docs/faq); stronger TEE/E2EE guarantees
+depend on request configuration and model support.
+
+```toml
+[memory.llm]
+provider = "morse"
+model = "z-ai/glm-5.3-flash"
+```
+
+The preset uses `https://inference.trymorse.ai/v1` and the existing
+OpenAI-compatible chat completion transport. Set `MORSE_API_KEY` or
+`MEMORIX_LLM_API_KEY`, or store `api_key` in your private global config. Keep
+credentials out of project TOML. Explicit `model` and `base_url` overrides
+still apply; model IDs use the `vendor/model` form from the public
+`https://inference.trymorse.ai/v1/models` catalog, for example `z-ai/glm-5.3`
+or `google/gemma-4-26b-a4b-uncensored`. See https://trymorse.ai/inference/docs.
+
+`MORSE_API_KEY` is used only when this memory preset is selected, and the
+preset does not borrow OpenAI, Anthropic, OpenRouter, Requesty, API Route,
+Cheaper Inference, Runcrate, or Atlas Cloud keys. Setting the key alone does not
+enable paid background memory processing. Embeddings and memcode's model
+registry are unchanged. The default model also accepts images, so image
+analysis works with the preset default.
+
 ### OrcaRouter custom endpoint
 
 OrcaRouter works through the generic OpenAI-compatible gateway path. Keep the

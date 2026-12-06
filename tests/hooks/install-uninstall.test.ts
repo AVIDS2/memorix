@@ -99,6 +99,7 @@ describe('Hooks install/uninstall lifecycle', () => {
     const config = JSON.parse(await fs.readFile(hooksPath, 'utf-8'));
 
     expect(result.configPath).toBe(hooksPath);
+    expect(config.memorix.PreInvocation[0].command).toContain('memorix-hook');
     expect(config.memorix.PreInvocation[0].command).toContain('--event PreInvocation');
     expect(config.memorix.PreToolUse[0].hooks[0].command).toContain('--event PreToolUse');
     expect(config.memorix.PostToolUse[0].hooks[0].command).toContain('--event PostToolUse');

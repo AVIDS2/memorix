@@ -47,13 +47,14 @@ Memorix 已经超过“给 coding agent 加一个记忆工具”的阶段。当�
 
 ### 1.1 当前事实
 
-当前维护版本是 `v1.10.5`，包含项目范围的向量身份、HTTP 断连回收和无状态项目检测缓存。1.10.2 修复了 LanceDB 语义索引无限增长；1.10.3 继续修复 CodeGraph、lazy vector 和搜索回归；1.10.4 增加 embedding 传输恢复、启动缓存节流和 CJK 向量排序；1.9.12 的 CJK 搜索、搜索回退、大库 alias 迁移、
+当前维护版本线进入 `v1.11.0`。本次增加 LiteLLM、MiniMax H3 和 Antigravity 轻量 hook，并修复向量回填完成状态、HTTP 插件配置、配置解析和小项目检索。1.10.5 包含项目范围的向量身份、HTTP 断连回收和无状态项目检测缓存。此前 1.10.2 修复了 LanceDB 语义索引无限增长；1.10.3 继续修复 CodeGraph、lazy vector 和搜索回归；1.10.4 增加 embedding 传输恢复、启动缓存节流和 CJK 向量排序；1.9.12 的 CJK 搜索、搜索回退、大库 alias 迁移、
 Node 26 Pi hooks、Qwen hooks、API Route provider、session label、发布
 provenance 收紧和后台更新脚本隔离，已经与 1.10 的可信上下文、检索收据、
-真实矩阵评估和容量门禁一起发布。
+真实矩阵评估和容量门禁一起发布。1.11 的 P2 写入 outbox 与 P3 RetrievalFacade
+仍有后续工作；本次版本不代表长期架构目标全部完成。
 
-`v1.10.1` 已从提交 `7c51d34` 发布到 npm、官方 MCP Registry 和 GitHub
-Release。后续 `main` 进入 1.11 的本地优先 relay 与协作预览准备阶段。
+`v1.11.0` 将同步发布到 npm、官方 MCP Registry 和 GitHub Release。后续迭代继续
+完成 1.11 的本地优先 relay 与协作预览准备阶段。
 
 1.9.12 已完成：
 

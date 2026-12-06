@@ -5512,10 +5512,6 @@ export async function createMemorixServer(
             throw new Error('MCP media generation is disabled. Use the CLI, or set MEMORIX_MCP_MEDIA_GENERATION=1 after reviewing provider billing.');
           }
           if (!prompt?.trim()) throw new Error('prompt is required for image generation');
-          const imageModel: 'image-01' | 'image-01-live' | undefined = model === 'image-01' || model === 'image-01-live'
-            ? model
-            : undefined;
-          if (model && !imageModel) throw new Error('generate-image accepts image-01 or image-01-live');
           const imageRatio: '1:1' | '16:9' | '4:3' | '3:2' | '2:3' | '3:4' | '9:16' | '21:9' | undefined =
             ratio === '1:1' || ratio === '16:9' || ratio === '4:3' || ratio === '3:2' || ratio === '2:3'
               || ratio === '3:4' || ratio === '9:16' || ratio === '21:9'
@@ -5530,12 +5526,12 @@ export async function createMemorixServer(
             if (!mimeType) throw new Error('Reference image must be a PNG, JPEG, GIF, or WebP image');
             subjectImages = [{ data: bytes.toString('base64'), mimeType }];
           }
-          const { generateMiniMaxImages } = await import('./media/minimax.js');
+          const { generateMiniMaxImages, resolveImageModel } = await import('./media/minimax.js');
           const generated = await generateMiniMaxImages({
             dataDir: projectDir,
             projectId: project.id,
             prompt,
-            model: imageModel,
+            model: resolveImageModel(model),
             region,
             n,
             aspectRatio: imageRatio,

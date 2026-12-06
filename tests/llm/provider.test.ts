@@ -44,7 +44,9 @@ const LLM_ENV_KEYS = [
   'API_ROUTE_API_KEY',
   'CHEAPER_INFERENCE_API_KEY',
   'RUNCRATE_API_KEY',
+  'MORSE_API_KEY',
   'ATLASCLOUD_API_KEY',
+  'LITELLM_API_KEY',
 ];
 
 function clearLLMEnv() {
@@ -163,6 +165,61 @@ describe('initLLM config scopes', () => {
     process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
     process.env.OPENROUTER_API_KEY = 'router-test-key';
     expect(initLLM({ scope: 'memory', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toBeNull();
+  });
+
+  it('initializes Morse memory with its dedicated key and preserves explicit overrides', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'morse';
+    process.env.MORSE_API_KEY = 'morse-test-key';
+    const options = { scope: 'memory' as const, projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+    expect(initLLM(options)).toEqual({
+      provider: 'morse', apiKey: 'morse-test-key',
+      model: 'z-ai/glm-5.3-flash', baseUrl: 'https://inference.trymorse.ai/v1',
+    });
+    process.env.MEMORIX_LLM_MODEL = 'custom-model';
+    process.env.MEMORIX_LLM_BASE_URL = 'https://gateway.example/v1';
+    expect(initLLM(options)).toMatchObject({
+      model: 'custom-model', baseUrl: 'https://gateway.example/v1',
+    });
+  });
+
+  it('leaves Morse memory disabled when only unrelated keys are available', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'morse';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    expect(initLLM({ scope: 'memory', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toBeNull();
+  });
+
+  it('initializes LiteLLM memory without a key for a proxy that has none', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'litellm';
+    process.env.MEMORIX_LLM_MODEL = 'gpt-4.1-mini';
+    const options = { scope: 'memory' as const, projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+    expect(initLLM(options)).toEqual({
+      provider: 'litellm', apiKey: '', model: 'gpt-4.1-mini', baseUrl: 'http://localhost:4000/v1',
+    });
+    process.env.LITELLM_API_KEY = 'sk-litellm-test';
+    process.env.MEMORIX_LLM_BASE_URL = 'https://litellm.internal.example/v1';
+    expect(initLLM(options)).toMatchObject({
+      apiKey: 'sk-litellm-test', baseUrl: 'https://litellm.internal.example/v1',
+    });
+  });
+
+  it('leaves LiteLLM memory disabled until a model alias is set', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    process.env.MEMORIX_LLM_PROVIDER = 'litellm';
+    process.env.LITELLM_API_KEY = 'sk-litellm-test';
+    expect(initLLM({ scope: 'memory', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toBeNull();
+    expect(warn.mock.calls.flat().join(' ')).toContain('[memory.llm] model');
+    warn.mockRestore();
+  });
+
+  it('does not send other providers\' keys to a LiteLLM proxy', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'litellm';
+    process.env.MEMORIX_LLM_MODEL = 'gpt-4.1-mini';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    expect(initLLM({ scope: 'memory', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })?.apiKey).toBe('');
   });
 
   it('uses agent-specific LLM env vars for TUI agent scope', () => {
@@ -448,6 +505,24 @@ describe('callLLMWithTools', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('routes Morse memory calls with the selected model and surfaces endpoint failures', async () => {
+    setLLMConfig({ provider: 'morse', apiKey: 'morse-test-key',
+      model: 'z-ai/glm-5.3-flash', baseUrl: 'https://inference.trymorse.ai/v1' });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { content: 'memory summary' } }],
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    globalThis.fetch = fetchMock;
+    expect((await callLLM('Summarize.', 'A project fact.')).content).toBe('memory summary');
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://inference.trymorse.ai/v1/chat/completions');
+    expect(options.headers.Authorization).toBe('Bearer morse-test-key');
+    expect(JSON.parse(options.body).model).toBe('z-ai/glm-5.3-flash');
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(new Response('unavailable', { status: 503 }));
+    await expect(callLLM('Summarize.', 'A project fact.')).rejects.toThrow('503');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects oversized non-streaming responses before parsing the full body', async () => {
     globalThis.fetch = vi.fn(async () => ({
       ok: true,
@@ -538,5 +613,42 @@ describe('OpenAI-compatible ordinary and streaming calls', () => {
 
     expect(requestedUrl).toBe('https://ark.cn-beijing.volces.com/api/v3/chat/completions');
     expect(events.some((event) => event.type === 'text' && event.content === 'ok')).toBe(true);
+  });
+});
+
+describe('LiteLLM proxy calls', () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    setLLMConfig(null);
+    vi.restoreAllMocks();
+  });
+
+  function captureFetch(body: unknown) {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(body), { status: 200 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  it('omits the Authorization header for a proxy without a key', async () => {
+    setLLMConfig({ provider: 'litellm', apiKey: '', model: 'gpt-4.1-mini', baseUrl: 'http://localhost:4000/v1' });
+    const fetchMock = captureFetch({ choices: [{ message: { content: 'ok' } }] });
+    await expect(callLLM('system', 'user')).resolves.toMatchObject({ content: 'ok' });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://localhost:4000/v1/chat/completions');
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(String(init.body))).toMatchObject({ model: 'gpt-4.1-mini' });
+    expect(JSON.parse(String(init.body))).not.toHaveProperty('drop_params');
+  });
+
+  it('sends the proxy key as a bearer when one is set', async () => {
+    setLLMConfig({ provider: 'litellm', apiKey: 'sk-proxy', model: 'claude', baseUrl: 'http://localhost:4000/v1' });
+    const fetchMock = captureFetch({ choices: [{ message: { content: 'ok', tool_calls: [] } }] });
+    await callLLMWithTools([{ role: 'user', content: 'hi' }], []);
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer sk-proxy',
+    });
   });
 });

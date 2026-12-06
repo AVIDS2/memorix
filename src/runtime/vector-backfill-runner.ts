@@ -17,7 +17,6 @@ import { initProjectRoot } from '../config/yaml-loader.js';
 import { prepareSearchIndex, initObservations } from '../memory/observations.js';
 import { sanitizeCredentials } from '../memory/secret-filter.js';
 import { initObservationStore } from '../store/obs-store.js';
-import { getDeferredCachedVectorHydration } from '../store/orama-store.js';
 import { closeAllDatabases } from '../store/sqlite-db.js';
 import { MaintenanceJobStore, MaintenanceJobWorker } from './maintenance-jobs.js';
 import { MaintenanceTargetStore, type MaintenanceTarget } from './maintenance-targets.js';
@@ -253,8 +252,7 @@ export async function executeVectorBackfill(request: VectorBackfillRequest) {
   loadDotenv(request.projectRoot);
   await initObservationStore(request.dataDir);
   await initObservations(request.dataDir, { forceCorpusLoad: true });
-  await prepareSearchIndex();
-  await getDeferredCachedVectorHydration()?.catch(() => {});
+  await prepareSearchIndex({ awaitMissingVectors: true });
 
   const queue = new MaintenanceJobStore(request.dataDir);
   const targets = new MaintenanceTargetStore(request.dataDir);

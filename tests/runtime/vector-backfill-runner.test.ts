@@ -122,4 +122,58 @@ describe('detached vector backfill runner', () => {
     closeHandlers[0]?.();
     try { unlinkSync(lockPath); } catch { /* released by close handler */ }
   });
+
+  it('awaits missing-vector detection during executeVectorBackfill before draining jobs', async () => {
+    const events: string[] = [];
+    const prepareSearchIndex = vi.fn(async (options?: { awaitMissingVectors?: boolean }) => {
+      events.push(`prepareSearchIndex:${String(options?.awaitMissingVectors)}`);
+      return 1;
+    });
+    const runOnce = vi.fn(async () => {
+      events.push('worker.runOnce');
+      return { state: 'idle' as const };
+    });
+
+    vi.resetModules();
+    vi.doMock('../../src/config/yaml-loader.js', () => ({
+      initProjectRoot: vi.fn(),
+    }));
+    vi.doMock('../../src/config/dotenv-loader.js', () => ({
+      loadDotenv: vi.fn(),
+    }));
+    vi.doMock('../../src/store/obs-store.js', () => ({
+      initObservationStore: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('../../src/memory/observations.js', () => ({
+      initObservations: vi.fn().mockResolvedValue(undefined),
+      prepareSearchIndex,
+    }));
+    vi.doMock('../../src/runtime/maintenance-jobs.js', () => ({
+      MaintenanceJobStore: vi.fn(function MaintenanceJobStoreMock() { return {}; }),
+      MaintenanceJobWorker: vi.fn(function MaintenanceJobWorkerMock() { return { runOnce }; }),
+    }));
+    vi.doMock('../../src/runtime/maintenance-targets.js', () => ({
+      MaintenanceTargetStore: vi.fn(function MaintenanceTargetStoreMock() { return { get: vi.fn() }; }),
+    }));
+    vi.doMock('../../src/runtime/project-maintenance.js', () => ({
+      createProjectMaintenanceHandler: vi.fn(),
+    }));
+
+    try {
+      const { executeVectorBackfill } = await import('../../src/runtime/vector-backfill-runner.js');
+      const result = await executeVectorBackfill(request);
+      expect(result).toEqual({ state: 'idle' });
+      expect(prepareSearchIndex).toHaveBeenCalledWith({ awaitMissingVectors: true });
+      expect(events).toEqual(['prepareSearchIndex:true', 'worker.runOnce']);
+    } finally {
+      vi.doUnmock('../../src/config/yaml-loader.js');
+      vi.doUnmock('../../src/config/dotenv-loader.js');
+      vi.doUnmock('../../src/store/obs-store.js');
+      vi.doUnmock('../../src/memory/observations.js');
+      vi.doUnmock('../../src/runtime/maintenance-jobs.js');
+      vi.doUnmock('../../src/runtime/maintenance-targets.js');
+      vi.doUnmock('../../src/runtime/project-maintenance.js');
+      vi.resetModules();
+    }
+  });
 });

@@ -906,6 +906,7 @@ durable job, so it survives process restarts and can be inspected or cancelled.
 
 ```bash
 memorix media generate image --prompt "..." --json
+memorix media generate image --model MiniMax-H3-Image --prompt "A small blue sailboat" --json
 memorix media generate image --prompt "..." --image ./reference.png --json
 memorix media generate video --prompt "..." --json
 memorix media derive-pdf --asset <asset-id> --attach --json
@@ -915,7 +916,11 @@ memorix media cancel --job <media-job-id> --json
 ```
 
 Set `MINIMAX_API_KEY` (or `MINIMAX_CN_API_KEY`) outside Git before using
-generation. Image-to-image passes the reference image through MiniMax
+generation. Select `MiniMax-H3-Image` or `MiniMax-H3-Image-Highspeed` for text-only
+generation in either region. H3 requests allow at least ten minutes and are sent
+once because another request can incur a second charge. Partial batches retain
+the successful assets and report warnings for the failed images.
+Image-to-image passes the reference image through MiniMax
 `subject_reference` for the image-01/image-01-live models. `memorix_media` is
 the matching single MCP tool in every profile, including `micro`. Its
 import/attach/list/show/derive-pdf/derive-audio/status/cancel actions are

@@ -37,10 +37,11 @@ artifacts for the VPS/hosted build path only.
   `npm run build` passed. Full suite: 366 files passed, 3 skipped; 3,419 tests
   passed, 5 skipped. One Windows `mcp-discovery` teardown hit the known
   temporary-directory `ENOTEMPTY` race and its isolated rerun passed 3/3.
-- Release metadata is staged at `1.11.0`. Remaining release gates: push the
-  integration branch, get its GitHub CI result, merge after green checks, then
-  publish npm, GitHub Release, and the official MCP Registry package and verify
-  all three public versions. The 1.11 P2/P3 architecture work remains active.
+- 1.11.0 is published and verified across all public surfaces: npm
+  `memorix@1.11.0` (`latest`, shasum
+  `3cff3fb1fb64d3cdb8b9c52650d0c5c2aabac209`), GitHub Release `v1.11.0`, and
+  the official MCP Registry record. The 1.11 P2/P3 architecture work remains
+  active.
 
 ## Architecture Audit and 1.11 Refactor Baseline (2026-11-05)
 

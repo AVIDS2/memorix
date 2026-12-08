@@ -56,17 +56,26 @@ async function initialize() {
   return sid;
 }
 
-async function openStream(sid) {
-  const controller = new AbortController();
-  const response = await fetch(`${base}/mcp`, {
-    headers: { Accept: 'text/event-stream', 'Mcp-Session-Id': sid }, signal: controller.signal,
-  });
-  assert.equal(response.status, 200);
-  // Consume continuously so client-side buffering does not close an idle stream.
-  const reading = (async () => { for await (const _ of response.body) { /* drain */ } })().catch(() => {});
-  const stream = { close: async () => { controller.abort(); await reading; } };
-  streams.push(stream);
-  return stream;
+async function openStream(sid, { retryConflictMs = 0 } = {}) {
+  const retryUntil = Date.now() + retryConflictMs;
+  for (;;) {
+    const controller = new AbortController();
+    const response = await fetch(`${base}/mcp`, {
+      headers: { Accept: 'text/event-stream', 'Mcp-Session-Id': sid }, signal: controller.signal,
+    });
+    if (response.status === 409 && Date.now() < retryUntil) {
+      await response.text();
+      await pause(15);
+      continue;
+    }
+    const detail = response.status === 200 ? undefined : await response.text();
+    assert.equal(response.status, 200, detail);
+    // Consume continuously so client-side buffering does not close an idle stream.
+    const reading = (async () => { for await (const _ of response.body) { /* drain */ } })().catch(() => {});
+    const stream = { close: async () => { controller.abort(); await reading; } };
+    streams.push(stream);
+    return stream;
+  }
 }
 
 try {
@@ -110,11 +119,13 @@ try {
   const connected = await initialize();
   await openStream(connected);
   const postOnly = await initialize();
-  const active = await initialize();
-  await (await openStream(active)).close();
   const reconnected = await initialize();
   await (await openStream(reconnected)).close();
-  await openStream(reconnected);
+  // Client abort resolves before the server processes the socket close and
+  // clears the single standalone SSE slot; retry transient 409 within grace.
+  await openStream(reconnected, { retryConflictMs: grace });
+  const active = await initialize();
+  await (await openStream(active)).close();
 
   await pause(grace / 2);
   assert.equal((await post('ping', active)).response.status, 200);

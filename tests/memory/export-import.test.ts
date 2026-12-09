@@ -14,12 +14,19 @@ vi.mock('../../src/embedding/provider.js', () => ({
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { exportAsJson, exportAsMarkdown, importFromJson } from '../../src/memory/export-import.js';
-import { storeObservation, initObservations, getObservationCount } from '../../src/memory/observations.js';
-import { resetDb } from '../../src/store/orama-store.js';
+import { exportAsJson, exportAsMarkdown, importFromJson, type MemorixExport } from '../../src/memory/export-import.js';
+import {
+  storeObservation,
+  initObservations,
+  getObservationCount,
+  getAllObservations,
+  prepareSearchIndex,
+  ensureFreshObservations,
+} from '../../src/memory/observations.js';
+import { resetDb, searchObservations } from '../../src/store/orama-store.js';
 import { startSession, endSession } from '../../src/memory/session.js';
-import { initObservationStore, resetObservationStore } from '../../src/store/obs-store.js';
-import { initSessionStore, resetSessionStore } from '../../src/store/session-store.js';
+import { getObservationStore, initObservationStore, resetObservationStore } from '../../src/store/obs-store.js';
+import { getSessionStore, initSessionStore, resetSessionStore } from '../../src/store/session-store.js';
 
 let testDir: string;
 const PROJECT_ID = 'test/export-import';
@@ -194,5 +201,139 @@ describe('Import', () => {
     const result = await importFromJson(testDir, exported);
 
     expect(result.sessionsImported).toBe(0); // already exists
+  });
+
+  it('deduplicates duplicate topicKeys within the same import batch', async () => {
+    await storeObservation({
+      entityName: 'cache',
+      type: 'decision',
+      title: 'Cache TTL 5m',
+      narrative: 'Initial cache TTL decision',
+      topicKey: 'decision/cache-ttl',
+      projectId: PROJECT_ID,
+    });
+    const exported = await exportAsJson(testDir, PROJECT_ID);
+    const first = exported.observations[0];
+    const batchPayload: MemorixExport = {
+      ...exported,
+      observations: [
+        first,
+        { ...first, id: first.id + 1, title: 'Cache TTL duplicate in same export' },
+      ],
+    };
+
+    const targetDir = await fs.mkdtemp(path.join(os.tmpdir(), 'memorix-import-batch-topic-'));
+    resetObservationStore();
+    resetSessionStore();
+    await resetDb();
+    await initObservationStore(targetDir);
+    await initSessionStore(targetDir);
+    await initObservations(targetDir);
+
+    const result = await importFromJson(targetDir, batchPayload);
+
+    expect(result.observationsImported).toBe(1);
+    expect(result.skipped).toBe(1);
+    const stored = await getObservationStore().loadAll();
+    expect(stored).toHaveLength(1);
+    expect(stored[0].title).toBe('Cache TTL 5m');
+  });
+
+  it('deduplicates duplicate session IDs within the same import batch', async () => {
+    await startSession(testDir, PROJECT_ID, { sessionId: 'batch-dup-s1' });
+    const exported = await exportAsJson(testDir, PROJECT_ID);
+    const session = exported.sessions[0];
+    const batchPayload: MemorixExport = {
+      ...exported,
+      observations: [],
+      sessions: [session, { ...session }],
+    };
+
+    const targetDir = await fs.mkdtemp(path.join(os.tmpdir(), 'memorix-import-batch-sess-'));
+    resetObservationStore();
+    resetSessionStore();
+    await resetDb();
+    await initObservationStore(targetDir);
+    await initSessionStore(targetDir);
+    await initObservations(targetDir);
+
+    const result = await importFromJson(targetDir, batchPayload);
+
+    expect(result.sessionsImported).toBe(1);
+    const storedSessions = await getSessionStore().loadAll();
+    expect(storedSessions).toHaveLength(1);
+    expect(storedSessions[0].id).toBe('batch-dup-s1');
+  });
+
+  it('refreshes in-process observation cache and search index after import', async () => {
+    await storeObservation({
+      entityName: 'billing',
+      type: 'problem-solution',
+      title: 'Zirconium invoice rounding fix',
+      narrative: 'Fixed penny rounding drift in invoice settlement.',
+      projectId: PROJECT_ID,
+    });
+    const exported = await exportAsJson(testDir, PROJECT_ID);
+
+    const targetDir = await fs.mkdtemp(path.join(os.tmpdir(), 'memorix-import-cache-'));
+    resetObservationStore();
+    resetSessionStore();
+    await resetDb();
+    await initObservationStore(targetDir);
+    await initSessionStore(targetDir);
+    await initObservations(targetDir);
+    await prepareSearchIndex();
+    expect(getObservationCount()).toBe(0);
+
+    const result = await importFromJson(targetDir, exported);
+    expect(result.observationsImported).toBe(1);
+
+    // Same process must see imported observations immediately even when
+    // ensureFreshObservations() sees the same local storage_generation.
+    await ensureFreshObservations();
+    expect(getObservationCount()).toBe(1);
+    expect(getAllObservations().map((o) => o.title)).toContain('Zirconium invoice rounding fix');
+
+    const hits = await searchObservations({ query: 'Zirconium', projectId: PROJECT_ID });
+    expect(hits.some((h) => h.title === 'Zirconium invoice rounding fix')).toBe(true);
+  });
+
+  it('rejects malformed import payloads with a descriptive error', async () => {
+    await expect(importFromJson(testDir, null as unknown as MemorixExport)).rejects.toThrow(/Invalid export payload/i);
+    await expect(importFromJson(testDir, {} as unknown as MemorixExport)).rejects.toThrow(/Invalid export payload/i);
+    await expect(
+      importFromJson(testDir, { observations: 'bad', sessions: [] } as unknown as MemorixExport),
+    ).rejects.toThrow(/Invalid export payload/i);
+    await expect(
+      importFromJson(testDir, { observations: [], sessions: 'bad' } as unknown as MemorixExport),
+    ).rejects.toThrow(/Invalid export payload/i);
+  });
+
+  it('avoids ID collisions when id_counter lags behind existing observations', async () => {
+    const stored = await storeObservation({
+      entityName: 'auth',
+      type: 'decision',
+      title: 'Existing observation',
+      narrative: 'Already stored in target',
+      projectId: PROJECT_ID,
+    });
+    const exported = await exportAsJson(testDir, PROJECT_ID);
+
+    // Simulate a lagging id_counter equal to an already-existing observation ID.
+    const store = getObservationStore();
+    await store.saveIdCounter(stored.observation.id);
+
+    const importPayload: MemorixExport = {
+      ...exported,
+      observations: [{ ...exported.observations[0], title: 'Imported observation', topicKey: undefined }],
+      sessions: [],
+    };
+    const result = await importFromJson(testDir, importPayload);
+    expect(result.observationsImported).toBe(1);
+
+    const all = await store.loadAll();
+    expect(all).toHaveLength(2);
+    expect(new Set(all.map((o) => o.id)).size).toBe(2);
+    expect(await store.loadIdCounter()).toBe(Math.max(...all.map((o) => o.id)) + 1);
   });
 });

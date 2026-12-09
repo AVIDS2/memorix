@@ -625,7 +625,18 @@ export function registerMaintenanceTools(registrar: ToolRegistrar, ctx: ServerCo
       try { parsed = JSON.parse(jsonStr); } catch {
         return { content: [{ type: 'text' as const, text: 'Invalid JSON. Provide the exact output from export.' }], isError: true };
       }
-      const result = await importFromJson(ctx.projectDir, parsed);
+      let result;
+      try {
+        result = await importFromJson(ctx.projectDir, parsed);
+      } catch (err) {
+        return {
+          content: [{
+            type: 'text' as const,
+            text: `Import failed: ${err instanceof Error ? err.message : String(err)}`,
+          }],
+          isError: true,
+        };
+      }
       return {
         content: [{
           type: 'text' as const,

@@ -574,6 +574,24 @@ export async function ensureCorpusLoaded(): Promise<void> {
 }
 
 /**
+ * Reload the in-memory observation cache (and rebuild Orama if already prepared)
+ * after an in-process store write that bypassed storeObservation(), such as
+ * importFromJson().
+ */
+export async function refreshObservationsFromStore(): Promise<void> {
+  if (!projectDir) return;
+  const store = getObservationStore();
+  if (loadedObservationStore !== store) return;
+  nextId = await store.loadIdCounter();
+  if (corpusLoaded) {
+    observations = await store.loadAll();
+    if (searchIndexPrepared) {
+      await reindexObservations();
+    }
+  }
+}
+
+/**
  * @internal Observation-only freshness gate.
  *
  * Public callers should use `withFreshIndex()` from freshness.ts instead,

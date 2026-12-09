@@ -57,6 +57,16 @@ describe.each(["minimax", "minimax-cn"] as const)("%s Flash SDK captures", provi
 		expect(requests[0].body.output_config.effort).toBe(reasoning ?? "max");
 	});
 
+	it.each(["low", "medium", "high", "xhigh", "max"] as const)("sends M4 adaptive effort %s", async effort => {
+		const requests = capture();
+		const model = getModel(provider, "MiniMax-M4");
+		expect(model.maxTokens).toBe(262144);
+		expect(model.cost).toEqual({ input: 0.8, output: 3.1, cacheRead: 0.05, cacheWrite: 0 });
+		const result = await streamAnthropic(model, context, { apiKey: "test", effort, thinkingEnabled: false }).result();
+		expect(result.stopReason, result.errorMessage).toBe("stop");
+		expect(requests[0].body).toMatchObject({ model: "MiniMax-M4", thinking: { type: "adaptive" }, output_config: { effort } });
+	});
+
 	it.each([undefined, false, true])("retains M3 thinking choice %s", async thinkingEnabled => {
 		const requests = capture();
 		const result = await streamAnthropic(getModel(provider, "MiniMax-M3"), context, { apiKey: "test", thinkingEnabled }).result();
@@ -92,9 +102,9 @@ it("matches generator metadata and keeps current pickers separate from legacy lo
 	const generated: Model<Api>[] = [];
 	updateMiniMaxDirectModels(generated);
 	updateMiniMaxDirectModels(generated);
-	expect(generated).toHaveLength(4);
+	expect(generated).toHaveLength(6);
 	for (const provider of ["minimax", "minimax-cn"] as const) {
-		expect(getModels(provider).map(model => model.id)).toEqual(["MiniMax-M3.1-Flash", "MiniMax-M3"]);
+		expect(getModels(provider).map(model => model.id)).toEqual(["MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M4"]);
 		for (const model of getModels(provider)) expect(model).toEqual(generated.find(item => item.provider === provider && item.id === model.id));
 		expect(getModels(provider, { includeLegacy: true }).some(model => model.id === "MiniMax-M2.7")).toBe(true);
 		expect(getModel(provider, "MiniMax-M2.7").input).toEqual(["text"]);

@@ -1004,7 +1004,7 @@ function normalizeMiniMaxParams(
 	options?: AnthropicOptions,
 ): MessageCreateParamsStreaming {
 	if (model.provider !== "minimax" && model.provider !== "minimax-cn") return params;
-	if (params.model === "MiniMax-M3.1-Flash") {
+	if (params.model === "MiniMax-M3.1-Flash" || params.model === "MiniMax-M4") {
 		const effort = params.output_config?.effort ?? options?.effort ?? "max";
 		const normalized = { ...params, thinking: { type: "adaptive" as const } };
 		normalized.output_config = {

@@ -1390,13 +1390,15 @@ export function suggestTopicKey(type: string, title: string): string {
     }
   }
 
-  // Normalize title to slug
-  const slug = title
+  // Normalize title to slug. Combining marks stay because they tell words apart
+  // in scripts such as Hindi and Thai; emoji variation selectors and keycaps go.
+  const normalized = title
+    .normalize('NFC')
     .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff\s-]/g, '') // keep letters, digits, CJK, spaces, hyphens
+    .replace(/[^\p{L}\p{Mn}\p{Mc}\p{N}\s-]|\p{Variation_Selector}/gu, '')
     .trim()
-    .replace(/\s+/g, '-')
-    .slice(0, 60);
+    .replace(/\s+/g, '-');
+  const slug = Array.from(normalized).slice(0, 60).join(''); // never split a surrogate pair
 
   if (!slug) return '';
   return `${family}/${slug}`;

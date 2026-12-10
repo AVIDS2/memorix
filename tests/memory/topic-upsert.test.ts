@@ -327,6 +327,43 @@ describe('suggestTopicKey', () => {
     expect(key).toContain('选择');
   });
 
+  it.each([
+    ['Korean', 'API 인증 방식', 'API 배포 순서'],
+    ['Japanese', 'API エラーのログ', 'API キャッシュ'],
+    ['Russian', 'API авторизация', 'API порядок релиза'],
+    ['Hindi, differing only in a vowel sign', 'API दिन', 'API दान'],
+    ['Thai, differing only in a tone mark', 'API ไม่', 'API ไม้'],
+  ])('should give different %s titles different keys', (_language, first, second) => {
+    expect(suggestTopicKey('decision', first)).not.toBe(suggestTopicKey('decision', second));
+  });
+
+  it('should keep both memories when non-Latin titles share a Latin word', async () => {
+    for (const title of ['API 인증 방식', 'API 배포 순서']) {
+      const { upserted } = await storeObservation({
+        entityName: 'api',
+        type: 'decision',
+        title,
+        narrative: title,
+        topicKey: suggestTopicKey('decision', title),
+        projectId: PROJECT_ID,
+      });
+      expect(upserted).toBe(false);
+    }
+    expect(getObservationCount()).toBe(2);
+  });
+
+  it.each(['API 인증 방식', 'Café menu'])('should give composed and decomposed "%s" the same key', (title) => {
+    const key = suggestTopicKey('decision', title.normalize('NFC'));
+    expect(key).toBe(`decision/${title.toLowerCase().replace(/ /g, '-')}`);
+    expect(suggestTopicKey('decision', title.normalize('NFD'))).toBe(key);
+  });
+
+  it('should leave no trace of emoji or variation selectors in the key', () => {
+    expect(suggestTopicKey('decision', '\u26a0\ufe0f API auth')).toBe('decision/api-auth');
+    expect(suggestTopicKey('decision', '1\ufe0f\u20e3 First step')).toBe('decision/1-first-step');
+    expect(suggestTopicKey('decision', '葛\u{e0100}城 API')).toBe('decision/葛城-api');
+  });
+
   it('should return empty string for empty title', () => {
     const key = suggestTopicKey('decision', '');
     expect(key).toBe('');
@@ -337,5 +374,10 @@ describe('suggestTopicKey', () => {
     const key = suggestTopicKey('decision', longTitle);
     // family/ + max 60 chars
     expect(key.length).toBeLessThanOrEqual('decision/'.length + 60);
+  });
+
+  it('should not cut a surrogate pair in half when truncating', () => {
+    const key = suggestTopicKey('decision', `${'a'.repeat(59)}\u{20bb7}\u{20bb7}`);
+    expect(key).toBe(`decision/${'a'.repeat(59)}\u{20bb7}`);
   });
 });

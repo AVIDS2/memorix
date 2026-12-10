@@ -10,7 +10,7 @@
  * conflict detection are not found in any existing tool.
  */
 
-import { promises as fs } from 'node:fs';
+import { promises as fs, type Dirent, type Stats } from 'node:fs';
 import path from 'node:path';
 import type { UnifiedRule, RuleSource, RuleFormatAdapter } from '../types.js';
 import { CursorAdapter } from './adapters/cursor.js';
@@ -41,7 +41,44 @@ export interface SyncStatus {
 /** File scan patterns for each adapter */
 interface ScanEntry {
   adapter: RuleFormatAdapter;
-  paths: string[];
+  patterns: string[];
+}
+
+/** Match a single path segment against a wildcard pattern supporting `*` and `?`. */
+function matchesSegmentGlob(name: string, pattern: string): boolean {
+  if (!pattern.includes('*') && !pattern.includes('?')) {
+    return name === pattern;
+  }
+
+  let nameIndex = 0;
+  let patternIndex = 0;
+  let starIndex = -1;
+  let matchIndex = 0;
+
+  while (nameIndex < name.length) {
+    if (
+      patternIndex < pattern.length
+      && (pattern[patternIndex] === '?' || pattern[patternIndex] === name[nameIndex])
+    ) {
+      nameIndex++;
+      patternIndex++;
+    } else if (patternIndex < pattern.length && pattern[patternIndex] === '*') {
+      starIndex = patternIndex;
+      matchIndex = nameIndex;
+      patternIndex++;
+    } else if (starIndex !== -1) {
+      patternIndex = starIndex + 1;
+      matchIndex++;
+      nameIndex = matchIndex;
+    } else {
+      return false;
+    }
+  }
+
+  while (patternIndex < pattern.length && pattern[patternIndex] === '*') {
+    patternIndex++;
+  }
+  return patternIndex === pattern.length;
 }
 
 export class RulesSyncer {
@@ -75,9 +112,13 @@ export class RulesSyncer {
     const scanEntries = this.buildScanEntries();
 
     for (const entry of scanEntries) {
-      for (const scanPath of entry.paths) {
-        const found = await this.findFiles(scanPath);
+      const seenFiles = new Set<string>();
+      for (const pattern of entry.patterns) {
+        const found = await this.findFiles(pattern);
         for (const filePath of found) {
+          const normalizedKey = path.resolve(filePath);
+          if (seenFiles.has(normalizedKey)) continue;
+          seenFiles.add(normalizedKey);
           try {
             const content = await fs.readFile(filePath, 'utf-8');
             const relativePath = path.relative(this.projectRoot, filePath).replace(/\\/g, '/');
@@ -161,65 +202,94 @@ export class RulesSyncer {
     };
   }
 
-  /** Build scan entries mapping adapters to their file search paths */
+  /** Build scan entries mapping adapters to their relative file search patterns */
   private buildScanEntries(): ScanEntry[] {
     const entries: ScanEntry[] = [];
 
     for (const adapter of this.adapters.values()) {
-      const absolutePaths = adapter.filePatterns.map(p =>
-        path.join(this.projectRoot, p),
-      );
-      entries.push({ adapter, paths: absolutePaths });
+      entries.push({ adapter, patterns: adapter.filePatterns });
     }
 
     return entries;
   }
 
-  /** Find files matching a glob-like path (simple implementation) */
-  private async findFiles(pattern: string): Promise<string[]> {
-    const dir = path.dirname(pattern);
-    const fileGlob = path.basename(pattern);
+  /** Find files matching a project-relative pattern, including wildcard directory segments */
+  private async findFiles(relativePattern: string): Promise<string[]> {
+    const segments = relativePattern.split(/[\\/]+/).filter(Boolean);
+    if (segments.length === 0) return [];
+    return this.walkSegments(this.projectRoot, segments, 0);
+  }
 
-    try {
-      const stat = await fs.stat(dir);
-      if (!stat.isDirectory()) {
-        // It's a direct file path
-        try {
-          await fs.access(pattern);
-          return [pattern];
-        } catch {
-          return [];
-        }
-      }
-    } catch {
-      // If dir doesn't exist, check if pattern itself is a file
+  private async walkSegments(
+    currentDir: string,
+    segments: string[],
+    index: number,
+  ): Promise<string[]> {
+    const segment = segments[index];
+    const isLast = index === segments.length - 1;
+    const isWildcard = segment.includes('*') || segment.includes('?');
+
+    if (!isWildcard) {
+      const nextPath = path.join(currentDir, segment);
+      let stat: Stats;
       try {
-        await fs.access(pattern);
-        return [pattern];
+        stat = await fs.stat(nextPath);
       } catch {
         return [];
       }
-    }
-
-    // If it's a glob pattern (contains *), list dir and filter
-    if (fileGlob.includes('*')) {
-      try {
-        const files = await fs.readdir(dir);
-        const ext = fileGlob.replace('*', '');
-        return files
-          .filter(f => ext ? f.endsWith(ext) : true)
-          .map(f => path.join(dir, f));
-      } catch {
-        return [];
+      if (isLast) {
+        return stat.isFile() ? [nextPath] : [];
       }
+      if (!stat.isDirectory()) return [];
+      return this.walkSegments(nextPath, segments, index + 1);
     }
 
-    // Direct file
+    let entries: Dirent[];
     try {
-      await fs.access(path.join(dir, fileGlob));
-      return [path.join(dir, fileGlob)];
+      entries = await fs.readdir(currentDir, { withFileTypes: true });
     } catch {
       return [];
+    }
+
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const matches: string[] = [];
+
+    for (const entry of entries) {
+      if (!matchesSegmentGlob(entry.name, segment)) continue;
+      const nextPath = path.join(currentDir, entry.name);
+
+      if (isLast) {
+        if (await this.isMatchingFile(entry, nextPath)) {
+          matches.push(nextPath);
+        }
+        continue;
+      }
+
+      if (await this.isMatchingDirectory(entry, nextPath)) {
+        matches.push(...await this.walkSegments(nextPath, segments, index + 1));
+      }
+    }
+
+    return matches;
+  }
+
+  private async isMatchingFile(entry: Dirent, fullPath: string): Promise<boolean> {
+    if (entry.isFile()) return true;
+    if (!entry.isSymbolicLink()) return false;
+    try {
+      return (await fs.stat(fullPath)).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  private async isMatchingDirectory(entry: Dirent, fullPath: string): Promise<boolean> {
+    if (entry.isDirectory()) return true;
+    if (!entry.isSymbolicLink()) return false;
+    try {
+      return (await fs.stat(fullPath)).isDirectory();
+    } catch {
+      return false;
     }
   }
 

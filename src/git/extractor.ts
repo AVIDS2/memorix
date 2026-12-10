@@ -77,28 +77,31 @@ export function getCommitInfo(cwd: string, ref = 'HEAD', maxDiffChars = 500): Co
   const subject = lines[4];
   const body = lines.slice(5).join('\n').trim();
 
-  // Get diff stat
-  const stat = runGit(cwd, ['diff-tree', '--no-commit-id', '--numstat', hash]).trim();
+  // Get diff stat. `--root` makes a root commit list its files (diff-tree prints
+  // nothing for a parentless commit otherwise), and `-z` keeps non-ASCII paths
+  // verbatim instead of C-quoted ("caf\303\251.md"). With -z each record is
+  // `<added>\t<deleted>\t<path>` terminated by NUL.
+  const stat = runGit(cwd, ['diff-tree', '--root', '--no-commit-id', '--numstat', '-z', hash]);
 
   let insertions = 0;
   let deletions = 0;
   const filesChanged: string[] = [];
 
-  for (const line of stat.split('\n').filter(Boolean)) {
-    const parts = line.split('\t');
+  for (const record of stat.split('\0').filter(Boolean)) {
+    const parts = record.split('\t');
     if (parts.length >= 3) {
       const ins = parseInt(parts[0], 10) || 0;
       const del = parseInt(parts[1], 10) || 0;
       insertions += ins;
       deletions += del;
-      filesChanged.push(parts[2]);
+      filesChanged.push(parts.slice(2).join('\t'));
     }
   }
 
   // Get short diff summary, capped at the configured diff-size budget.
   let diffSummary = '';
   try {
-    const diff = runGit(cwd, ['diff-tree', '-p', '--no-commit-id', hash], 1024 * 100);
+    const diff = runGit(cwd, ['diff-tree', '--root', '-p', '--no-commit-id', hash], 1024 * 100);
     diffSummary = diff.substring(0, cap);
   } catch { /* diff may be too large */ }
 

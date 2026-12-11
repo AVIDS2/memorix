@@ -94,7 +94,7 @@ afterEach(async () => {
   process.env.USERPROFILE = previousUserProfile;
   if (previousDataDir === undefined) delete process.env.MEMORIX_DATA_DIR;
   else process.env.MEMORIX_DATA_DIR = previousDataDir;
-  await fs.rm(tempRoot, { recursive: true, force: true });
+  await fs.rm(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('MCP discovery compatibility at the production server entry', () => {

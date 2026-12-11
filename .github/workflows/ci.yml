@@ -10,6 +10,7 @@ on:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       matrix:
         # The CLI launches child processes and serves HTTP on every supported
@@ -26,6 +27,9 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+        env:
+          # Avoid double Node startup (heap respawn) on every CLI child process during tests.
+          __MEMORIX_HEAP: "1"
       - name: Verify legacy disconnect cleanup and stateless discovery on the built host
         run: node scripts/http-session-lifecycle-smoke.mjs
 
@@ -91,3 +95,4 @@ jobs:
         with:
           node-version: 22
       - run: npm run check:mcp-registry
+      - run: npm run check:plugin-release

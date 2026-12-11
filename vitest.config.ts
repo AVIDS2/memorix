@@ -21,6 +21,9 @@ export default defineConfig({
           include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
           exclude: [
             'tests/e2e/**',
+            // Heavy multi-thousand-record stress suites run via `npm run test:stress`
+            // so standard PR CI stays fast and avoids macOS runner timeouts.
+            'tests/stress/**',
             // Fixture repositories intentionally contain files such as
             // tests/auth.test.ts; they are indexed as source, not executed.
             'tests/fixtures/**',

@@ -44,8 +44,12 @@ jobs:
       - run: npm ci
       - run: npm audit signatures
       - run: npm run check:mcp-registry
-      - run: npm run build
-      - run: npm test
+      - run: npm run check:plugin-release
+      - name: Build and verify when skipping npm publish
+        if: ${{ github.event_name != 'release' && !inputs.publish_npm }}
+        run: |
+          npm run build
+          npm test
       - name: Publish the npm package
         if: ${{ github.event_name == 'release' || inputs.publish_npm }}
         env:

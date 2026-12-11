@@ -4,14 +4,67 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-11
 
-**Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
+**Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
 **Local verification rule:** run the frontend, HTTP service, MCP server, and
 tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
+
+## 1.11.1 Stabilization & Repository Cleanup (2026-12-11)
+
+- **Global planning & standards**: added the repository-level `plan/` directory
+  (`plan/README.md` + `01`–`05` workstreams), replaced stale Windsurf rules with
+  v1.11+ project standards, aligned `GEMINI.md` with `AGENTS.md`/`CLAUDE.md`
+  (optional `memorix_session_start`, Autopilot-first), fixed `README.md`
+  clone/build order, and cleaned stale local worktrees/branches/temp logs.
+- **CI & release reliability**: moved heavy multi-thousand-record suites
+  (`tests/stress/**`) behind `npm run test:stress`, restored bounded parallel
+  execution (`vitest run --maxWorkers=2`) while keeping `sequential` isolated,
+  injected `__MEMORIX_HEAP=1` in CI test runs to eliminate double Node cold
+  starts, added `maxRetries` to `tests/server/mcp-discovery.test.ts` teardown
+  for Windows `ENOTEMPTY`, added `check:plugin-release` to CI, and eliminated
+  redundant double build+test runs in `.github/workflows/publish.yml`.
+- **P0 runtime & security fixes**:
+  - `src/memory/observations.ts`: `resolveObservations()` now commits canonical
+    SQLite + projection outbox *before* mutating memory/Orama, consults SQLite
+    under `largeCorpusLazyMode`, and deletes Orama docs with the canonical
+    `makeOramaObservationId(projectId, id)` key; `updateObservationAdmission()`
+    and `compactDetail()` avoid forcing full corpus hydration;
+    `backfillVectorEmbeddings()` no longer drops non-active missing vectors.
+  - `src/codegraph/store.ts`: chunked stale-symbol and snapshot deletion (400
+    per batch) to prevent SQLite variable-limit failures, and replaced hot-path
+    blocking `VACUUM` with non-blocking `wal_checkpoint(PASSIVE)`.
+  - `src/config/toml-loader.ts` & `src/config/dotenv-loader.ts`: blocked
+    `__proto__`/`constructor`/`prototype` prototype pollution in TOML parsing
+    and prevented untrusted repository `.env` files from injecting protected
+    host/control-plane security variables.
+- **Hook latency & Issue #431**:
+  - Removed the heap-respawn banner from `dist/cli/hook.js` and
+    `dist/cli/hook-runtime.js` (`tsup.cli.config.ts`) and switched
+    `src/cli/hook-entry.ts` to in-process dynamic import by default (Windows
+    `PreToolUse` fast-path measured **63 ms** end-to-end).
+  - Converted `plugins/pi`, `plugins/omp`, and `plugins/openclaw` hooks from
+    blocking `spawnSync` to async `spawn` with `memorix-hook` preference,
+    `__MEMORIX_HEAP=1`, bounded serialized telemetry queues, and removed the
+    duplicate `tool_execution_end` handler in Pi and OMP.
+- **Drift alignment**: synced `plugins/claude` and `plugins/codebuddy`
+  `memorix-memory/SKILL.md` (`memorix_graph_context` + removed Claude-only text
+  from CodeBuddy), fixed `claude-code.ts` path in `src/integrations/registry.ts`,
+  and added missing `atlascloud`/`litellm` coverage in `image-loader.ts`,
+  `dashboard/server.ts`, and `yaml-loader.ts`.
+- **Community integration (live state 2026-12-11)**:
+  - Integrated PR #434 (`agerescue`, non-Latin `suggestTopicKey` collision fix)
+    and PR #435 (`HeyImBG`, root-commit and non-ASCII git path extraction) on
+    local `main` preserving original contributor commits/authors.
+  - PR #432 (MiniMax M4) remains open for independent API/pricing review; Issue
+    #431 is fixed on local `main` ready for reply and `v1.11.1` release.
+- **Local verification**: full `npm run build`, `npm run lint`,
+  `check:mcp-registry`, `check:plugin-release`, full test suite (`365` passed,
+  `2` skipped; `3,432` tests passed, `2` skipped in ~231s on Windows/Node 24),
+  `http-session-lifecycle-smoke.mjs`, and `test:hook-stdin-file-smoke` all pass.
 
 ## 1.11.0 Community Integration (Release Candidate, 2026-12-06)
 

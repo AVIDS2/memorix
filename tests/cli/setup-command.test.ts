@@ -854,7 +854,7 @@ describe('extension package installer', () => {
       expect(manifest.interface.capabilities).toContain('Hooks');
       expect(hookMetadata).toContain('name: memorix');
       expect(hookMetadata).toContain('agent:bootstrap');
-      expect(hookHandler).toContain("memorix hook --agent openclaw");
+      expect(hookHandler).toContain("memorix-hook --agent openclaw");
       await expectOfficialSkills(path.join(bundlePath, 'skills'));
       expect(JSON.parse(await fs.readFile(path.join(bundlePath, '.mcp.json'), 'utf-8')).mcpServers.memorix).toMatchObject({
         command: 'memorix',

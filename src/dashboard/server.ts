@@ -694,8 +694,14 @@ async function handleApi(
                     ...(resolved.memory.llm.provider === 'runcrate'
                         ? ['RUNCRATE_API_KEY']
                         : []),
+                    ...(resolved.memory.llm.provider === 'atlascloud'
+                        ? ['ATLASCLOUD_API_KEY']
+                        : []),
                     ...(resolved.memory.llm.provider === 'morse'
                         ? ['MORSE_API_KEY']
+                        : []),
+                    ...(resolved.memory.llm.provider === 'litellm'
+                        ? ['LITELLM_API_KEY']
                         : []),
                 ];
                 if (llmKey) {

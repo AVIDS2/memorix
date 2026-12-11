@@ -349,7 +349,7 @@ npm publish --access public
 
 Notes:
 
-- `prepublishOnly` synchronizes and checks Registry metadata, then runs build + test; it does not contact live model catalog APIs
+- `prepublishOnly` runs read-only checks (`check:mcp-registry`, `check:plugin-release`, and `npm audit signatures`), then runs `npm run build` + `npm test`; it never mutates release metadata and does not contact live model catalog APIs
 - `server.json` is the official MCP Registry record. Keep it synchronized with
   `package.json` by running `npm run sync:mcp-registry`; verify it with
   `npm run check:mcp-registry` before a release.

@@ -53,13 +53,13 @@ temple/
 *.swp
 *.swo
 .planning/
+plan/
 .agents/
 .windsurfrules
-src/
 tests/
 vitest.config.*
 tsconfig.json
-tsup.config.*
+tsup*.config.*
+tsup.shared.ts
 scripts/
-docs/
-.planning/
+# Note: package.json#files is the authoritative publish allowlist (it intentionally ships dist/, src/, docs/, plugins/, server.json).

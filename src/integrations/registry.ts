@@ -292,9 +292,10 @@ function capabilityManifest(entry: Omit<MemorixIntegration, 'capabilities'>): In
     : supported.includes('stdio')
       ? 'stdio' as const
       : 'none' as const;
+  const mcpAdapterSlug = entry.agent === 'claude' ? 'claude-code' : entry.agent;
   const generatedBy = [
     'src/integrations/registry.ts',
-    ...(hasMcp ? ['src/workspace/mcp-adapters/' + entry.agent + '.ts'] : []),
+    ...(hasMcp ? ['src/workspace/mcp-adapters/' + mcpAdapterSlug + '.ts'] : []),
     ...(hasHooks || hasRules || hasSkills ? ['src/hooks/installers/index.ts'] : []),
     ...(entry.agent !== 'any-mcp' && entry.agent !== 'memcode' ? ['src/cli/commands/setup.ts'] : []),
   ];

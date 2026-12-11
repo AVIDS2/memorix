@@ -19,7 +19,7 @@ import {
 } from './image-payload.js';
 
 // Providers that use the OpenAI-compatible /chat/completions Vision endpoint
-const OPENAI_COMPATIBLE_PROVIDERS = new Set(['openai', 'openrouter', 'requesty', 'apiroute', 'cheaperinference', 'runcrate', 'morse', 'custom']);
+const OPENAI_COMPATIBLE_PROVIDERS = new Set(['openai', 'openrouter', 'atlascloud', 'requesty', 'apiroute', 'cheaperinference', 'runcrate', 'morse', 'litellm', 'custom']);
 const MAX_VISION_PROMPT_CHARS = 12_000;
 const MAX_VISION_DESCRIPTION_CHARS = 12_000;
 const MAX_VISION_LABELS = 50;
@@ -56,19 +56,24 @@ async function callVisionLLM(
 ): Promise<string> {
   const config = getLLMConfig();
   const apiKey = config?.apiKey ?? getLLMApiKey();
-  if (!apiKey) {
+  const allowKeyless = config?.provider === 'litellm';
+  if (!apiKey && !allowKeyless) {
     throw new Error('No LLM API key configured for image analysis.');
   }
 
   const baseUrl = normalizeOpenAICompatibleBaseUrl(config?.baseUrl ?? getLLMBaseUrl('https://api.openai.com/v1'));
   const model = config?.model ?? getLLMModel('gpt-4o');
 
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (apiKey) {
+    headers['Authorization'] = `Bearer ${apiKey}`;
+  }
+
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-    },
+    headers,
     body: JSON.stringify({
       model,
       messages: [{

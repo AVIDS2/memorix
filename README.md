@@ -609,9 +609,9 @@ LLM-friendly summaries: [llms.txt](llms.txt) and [llms-full.txt](llms-full.txt).
 git clone https://github.com/AVIDS2/memorix.git
 cd memorix
 npm install
+npm run build
 npm run lint
 npm test
-npm run build
 ```
 
 ## Community

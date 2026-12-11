@@ -21,6 +21,7 @@ export type LLMProviderId =
   | 'runcrate'
   | 'morse'
   | 'atlascloud'
+  | 'atlara'
   | 'litellm'
   | 'custom';
 
@@ -111,6 +112,14 @@ export const PROVIDER_REGISTRY: Readonly<Record<LLMProviderId, LLMProviderSpec>>
     defaultBaseUrl: 'https://api.atlascloud.ai/v1',
     defaultModel: 'deepseek-ai/deepseek-v3.2',
     apiKeyEnv: 'ATLASCLOUD_API_KEY',
+    usesPresetKeyOnly: true,
+    openaiCompatible: true,
+  },
+  atlara: {
+    id: 'atlara',
+    defaultBaseUrl: 'https://api.atlara.ai/v1',
+    defaultModel: 'DeepSeek-V4.1-Flash',
+    apiKeyEnv: 'ATLARA_API_KEY',
     usesPresetKeyOnly: true,
     openaiCompatible: true,
   },

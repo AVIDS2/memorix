@@ -46,6 +46,7 @@ const LLM_ENV_KEYS = [
   'RUNCRATE_API_KEY',
   'MORSE_API_KEY',
   'ATLASCLOUD_API_KEY',
+  'ATLARA_API_KEY',
   'LITELLM_API_KEY',
 ];
 
@@ -182,8 +183,31 @@ describe('initLLM config scopes', () => {
     });
   });
 
+  it('initializes Atlara memory with its dedicated key and preserves explicit overrides', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'atlara';
+    process.env.ATLARA_API_KEY = 'atlara-test-key';
+    const options = { scope: 'memory' as const, projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+    expect(initLLM(options)).toEqual({
+      provider: 'atlara', apiKey: 'atlara-test-key',
+      model: 'DeepSeek-V4.1-Flash', baseUrl: 'https://api.atlara.ai/v1',
+    });
+    process.env.MEMORIX_LLM_MODEL = 'custom-model';
+    process.env.MEMORIX_LLM_BASE_URL = 'https://gateway.example/v1';
+    expect(initLLM(options)).toMatchObject({
+      model: 'custom-model', baseUrl: 'https://gateway.example/v1',
+    });
+  });
+
   it('leaves Morse memory disabled when only unrelated keys are available', () => {
     process.env.MEMORIX_LLM_PROVIDER = 'morse';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    expect(initLLM({ scope: 'memory', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toBeNull();
+  });
+
+  it('leaves Atlara memory disabled when only unrelated keys are available', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'atlara';
     process.env.OPENAI_API_KEY = 'openai-test-key';
     process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
     process.env.OPENROUTER_API_KEY = 'router-test-key';
@@ -517,6 +541,24 @@ describe('callLLMWithTools', () => {
     expect(url).toBe('https://inference.trymorse.ai/v1/chat/completions');
     expect(options.headers.Authorization).toBe('Bearer morse-test-key');
     expect(JSON.parse(options.body).model).toBe('z-ai/glm-5.3-flash');
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(new Response('unavailable', { status: 503 }));
+    await expect(callLLM('Summarize.', 'A project fact.')).rejects.toThrow('503');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes Atlara memory calls with the selected model and surfaces endpoint failures', async () => {
+    setLLMConfig({ provider: 'atlara', apiKey: 'atlara-test-key',
+      model: 'DeepSeek-V4.1-Flash', baseUrl: 'https://api.atlara.ai/v1' });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { content: 'memory summary' } }],
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    globalThis.fetch = fetchMock;
+    expect((await callLLM('Summarize.', 'A project fact.')).content).toBe('memory summary');
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.atlara.ai/v1/chat/completions');
+    expect(options.headers.Authorization).toBe('Bearer atlara-test-key');
+    expect(JSON.parse(options.body).model).toBe('DeepSeek-V4.1-Flash');
     fetchMock.mockClear();
     fetchMock.mockResolvedValue(new Response('unavailable', { status: 503 }));
     await expect(callLLM('Summarize.', 'A project fact.')).rejects.toThrow('503');

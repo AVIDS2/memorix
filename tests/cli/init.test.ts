@@ -129,6 +129,17 @@ describe('init TOML templates', () => {
     expect(content).not.toContain('api_key');
   });
 
+  it('generates Atlara project setup with a catalog model and no credentials', async () => {
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    const content = buildInitTomlConfig({
+      scope: 'project', llmProvider: 'atlara', embeddingProvider: 'off',
+      gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-12',
+    });
+    expect(content).toContain('provider = "atlara"');
+    expect(content).toContain('model = "DeepSeek-V4.1-Flash"');
+    expect(content).not.toContain('api_key');
+  });
+
   it('writes the LiteLLM proxy and discovered aliases for memory and embeddings, without credentials', async () => {
     const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
     const content = buildInitTomlConfig({

@@ -173,6 +173,7 @@ export function getLoadedEnvValue(key: string): string | undefined {
 // CHEAPER_INFERENCE_API_KEY - Cheaper Inference memory preset key (only when selected)
 // RUNCRATE_API_KEY          - Runcrate memory preset key (only when selected)
 // MORSE_API_KEY             - Morse memory preset key (only when selected)
+// ATLARA_API_KEY            - Atlara memory preset key (only when selected)
 // MINIMAX_API_KEY           — MiniMax global image/video generation key
 // MINIMAX_CN_API_KEY        — MiniMax China-region image/video generation key
 // MINIMAX_REGION            — MiniMax region: global or cn

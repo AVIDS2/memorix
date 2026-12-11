@@ -50,6 +50,7 @@ describe('image-loader', () => {
     ['cheaperinference', 'https://api.cheaperinference.com/v1', 'gpt-5.4-mini'],
     ['runcrate', 'https://api.runcrate.ai/v1', 'moonshotai/Kimi-K3'],
     ['morse', 'https://inference.trymorse.ai/v1', 'z-ai/glm-5.3-flash'],
+    ['atlara', 'https://api.atlara.ai/v1', 'DeepSeek-V4.1-Flash'],
     ['requesty', 'https://router.requesty.ai/v1', 'openai/gpt-4o-mini'],
     ['openrouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4o-mini'],
   ] as const)('uses the initialized %s endpoint and explicit vision model', async (provider, baseUrl, model) => {

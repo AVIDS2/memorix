@@ -354,6 +354,7 @@ function getEnvSourceNames(): string[] {
     'RUNCRATE_API_KEY',
     'MORSE_API_KEY',
     'ATLASCLOUD_API_KEY',
+    'ATLARA_API_KEY',
   ].filter((name) => process.env[name]);
 }
 

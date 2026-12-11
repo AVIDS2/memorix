@@ -250,10 +250,38 @@ function readableAliasObservations(
     : observations;
 }
 
-function isUsefulSessionSummary(summary: string | undefined): summary is string {
-  return Boolean(summary)
-    && !NOISE_PATTERNS.some((pattern) => pattern.test(summary!))
-    && !SYSTEM_SELF_PATTERNS.some((pattern) => pattern.test(summary!));
+export const IMPLICIT_SESSION_END_SUMMARY = '(session ended implicitly by new session start)';
+export const DEFAULT_MAX_SESSION_RESUME_AGE_DAYS = 14;
+
+export function isMeaningfulSessionSummary(summary: string | undefined): summary is string {
+  const trimmed = summary?.trim();
+  return Boolean(trimmed)
+    && trimmed !== IMPLICIT_SESSION_END_SUMMARY
+    && !NOISE_PATTERNS.some((pattern) => pattern.test(trimmed!))
+    && !SYSTEM_SELF_PATTERNS.some((pattern) => pattern.test(trimmed!));
+}
+
+export function isFreshSessionForResume(
+  session: Pick<Session, 'endedAt' | 'startedAt'>,
+  nowMs: number = Date.now(),
+  maxAgeDays: number = DEFAULT_MAX_SESSION_RESUME_AGE_DAYS,
+): boolean {
+  if (!Number.isFinite(maxAgeDays) || maxAgeDays <= 0) return true;
+  const stamp = Date.parse(session.endedAt || session.startedAt || '');
+  if (!Number.isFinite(stamp)) return false;
+  const ageMs = nowMs - stamp;
+  return ageMs <= maxAgeDays * 24 * 60 * 60 * 1000;
+}
+
+function continuationRecencyAdjustment(observation: Observation, nowMs: number): number {
+  const stamp = Date.parse(observation.updatedAt || observation.createdAt || '');
+  if (!Number.isFinite(stamp)) return 0;
+  const ageDays = Math.max(0, (nowMs - stamp) / (24 * 60 * 60 * 1000));
+  if (ageDays <= 1) return 4;
+  if (ageDays <= 7) return 2.5;
+  if (ageDays <= 30) return 1;
+  if (ageDays > 90) return -2;
+  return 0;
 }
 
 function continuationTaskTokens(task?: string): string[] {
@@ -264,12 +292,13 @@ function continuationTaskTokens(task?: string): string[] {
   )].slice(0, 8);
 }
 
-function continuationScore(observation: Observation, projectTokens: string[], task?: string): number {
+function continuationScore(observation: Observation, projectTokens: string[], task?: string, nowMs: number = Date.now()): number {
   let score = scoreObservationForSessionContext(observation, projectTokens);
   if (observation.type === 'session-request' || observation.type === 'what-changed') score += 1;
   const text = stringifyObservation(observation);
   const matches = continuationTaskTokens(task).filter((token) => text.includes(token)).length;
   score += Math.min(matches, 2) * 2;
+  score += continuationRecencyAdjustment(observation, nowMs);
   return score;
 }
 
@@ -283,7 +312,10 @@ export async function getSessionResumeBrief(
   projectId: string,
   task?: string,
   reader?: ObservationReader,
+  options?: { now?: Date; maxSessionAgeDays?: number },
 ): Promise<SessionResumeBrief> {
+  const nowMs = (options?.now ?? new Date()).getTime();
+  const maxSessionAgeDays = options?.maxSessionAgeDays ?? DEFAULT_MAX_SESSION_RESUME_AGE_DAYS;
   const aliasSet = await resolveProjectIds(projectId);
   const [sessions, allObs] = await Promise.all([
     loadAliasSessions(aliasSet),
@@ -294,9 +326,8 @@ export async function getSessionResumeBrief(
     .filter((session) => session.status === 'completed')
     .sort((a, b) => new Date(b.endedAt || b.startedAt).getTime() - new Date(a.endedAt || a.startedAt).getTime())
     .find((session) => (
-      session.summary
-      && session.summary !== '(session ended implicitly by new session start)'
-      && isUsefulSessionSummary(session.summary)
+      isMeaningfulSessionSummary(session.summary)
+      && isFreshSessionForResume(session, nowMs, maxSessionAgeDays)
     ));
 
   const projectTokens = tokenizeProjectId(projectId);
@@ -306,7 +337,7 @@ export async function getSessionResumeBrief(
     .filter((observation) => !isNoiseObservation(observation) && !isSystemSelfObservation(observation))
     .map((observation) => ({
       observation,
-      score: continuationScore(observation, projectTokens, task),
+      score: continuationScore(observation, projectTokens, task, nowMs),
     }))
     .sort((a, b) => (
       b.score - a.score

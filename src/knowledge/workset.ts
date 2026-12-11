@@ -615,8 +615,13 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
   // a per-session MEMORY.md. Lines are pre-truncated by the caller; the
   // enclosing budget still decides whether they fit.
   if (input.alwaysOn) {
+    const prevSummary = input.continuation?.previousSession?.summary;
+    const dedupedState = input.alwaysOn.state
+      && (!prevSummary || !prevSummary.includes(input.alwaysOn.state.replace(/\.\.\.$/, '')))
+      ? input.alwaysOn.state
+      : undefined;
     const hasAlwaysOn = input.alwaysOn.profile.length > 0
-      || Boolean(input.alwaysOn.state)
+      || Boolean(dedupedState)
       || input.alwaysOn.durable.length > 0;
     if (hasAlwaysOn) {
       appendLine(lines, '', maxTokens, omitted, 'always-on-heading');
@@ -629,8 +634,8 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
           trust: 'source-backed',
         });
       }
-      if (input.alwaysOn.state) {
-        appendLine(lines, '- Recently: ' + short(input.alwaysOn.state, 40), maxTokens, omitted, 'always-on-state', selected, {
+      if (dedupedState) {
+        appendLine(lines, '- Recently: ' + short(dedupedState, 40), maxTokens, omitted, 'always-on-state', selected, {
           kind: 'continuation',
           id: 'workspace-state',
           reason: 'latest session summary for this workspace',
@@ -866,7 +871,7 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     appendLine(lines, '', maxTokens, omitted, 'knowledge-heading');
     appendLine(lines, 'Project knowledge', maxTokens, omitted, 'knowledge-heading');
     for (const claim of input.claims.slice(0, 3)) {
-      appendLine(lines, '- ' + claim.assertion + ' [' + claim.id + ']', maxTokens, omitted, 'claim', selected, {
+      appendLine(lines, '- ' + short(claim.assertion, 22) + ' [' + claim.id + ']', maxTokens, omitted, 'claim', selected, {
         kind: 'claim',
         id: 'claim:' + claim.id,
         reason: 'source-qualified task match',
@@ -1004,9 +1009,52 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     }
   }
 
+  // Prune orphan headings whose body items were omitted by the token budget,
+  // collapse consecutive blank lines, and trim trailing blank lines so the
+  // brief never injects empty headings or trailing whitespace noise.
+  const SECTION_HEADINGS = new Set([
+    'Task continuity',
+    'You and this workspace',
+    'Resume from prior work',
+    'Cautions',
+    'Current project facts',
+    'Project state',
+    'Code changes since prior scan',
+    'Start here',
+    'Reliable memory',
+    'Project knowledge',
+    'Durable memory',
+    'Relevant workflows',
+    'Verify',
+    'Semantic code outline',
+  ]);
+  const isSectionHeading = (line: string): boolean => (
+    SECTION_HEADINGS.has(line)
+    || line === 'Project workflow'
+    || line.startsWith('Agent loadout (')
+  );
+  const cleaned: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (isSectionHeading(line)) {
+      const next = lines[i + 1];
+      if (!next || next.trim() === '' || isSectionHeading(next)) {
+        continue;
+      }
+    }
+    if (line === '' && (cleaned.length === 0 || cleaned[cleaned.length - 1] === '')) {
+      continue;
+    }
+    cleaned.push(line);
+  }
+  while (cleaned.length > 0 && cleaned[cleaned.length - 1] === '') {
+    cleaned.pop();
+  }
+  const prompt = cleaned.join('\n');
+
   return {
-    prompt: lines.join('\n'),
-    tokenCount: countTextTokens(lines.join('\n')),
+    prompt,
+    tokenCount: countTextTokens(prompt),
     omitted: unique(omitted),
     omittedItems: omitted,
     selected,

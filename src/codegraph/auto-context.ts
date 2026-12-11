@@ -30,7 +30,11 @@ import {
 } from './project-context.js';
 import { CodeGraphStore } from './store.js';
 import { isEligibleForAutomaticDelivery } from '../memory/admission.js';
-import { getSessionResumeBrief } from '../memory/session.js';
+import {
+  getSessionResumeBrief,
+  isFreshSessionForResume,
+  isMeaningfulSessionSummary,
+} from '../memory/session.js';
 import { listLongTermMemories } from '../memory/long-term.js';
 import { filterReadableObservations } from '../memory/visibility.js';
 import { initSessionStore } from '../store/session-store.js';
@@ -112,6 +116,7 @@ async function buildAlwaysOnBlock(input: {
   projectId: string;
   reader: ObservationReader;
   eligible: ProjectContextObservation[];
+  now: Date;
 }): Promise<{ profile: string[]; state?: string; durable: string[] }> {
   // Profile: personal-visibility observations the guidance teaches as
   // entityName 'user-profile'. Only their owner's reader sees them.
@@ -125,14 +130,20 @@ async function buildAlwaysOnBlock(input: {
     .slice(0, 2)
     .map(observation => compactContinuationText(observation.title, 22));
 
-  // Workspace state: the latest completed session with a summary.
+  // Workspace state: the latest fresh, meaningful completed session summary.
+  // Filters out implicit-end placeholders and stale sessions (>14 days old).
   let state: string | undefined;
   try {
     await initSessionStore(input.dataDir);
     const { getSessionStore } = await import('../store/session-store.js');
     const sessions = await getSessionStore().loadByProject(input.projectId);
+    const nowMs = input.now.getTime();
     const latest = sessions
-      .filter(session => session.endedAt && session.summary?.trim())
+      .filter(session => (
+        session.endedAt
+        && isMeaningfulSessionSummary(session.summary)
+        && isFreshSessionForResume(session, nowMs)
+      ))
       .sort((a, b) => Date.parse(b.endedAt ?? '') - Date.parse(a.endedAt ?? ''))[0];
     if (latest?.summary) state = compactContinuationText(latest.summary, 40);
   } catch { /* session context is optional enrichment */ }
@@ -413,7 +424,7 @@ export async function buildAutoProjectContext(input: {
   let continuation: WorksetContinuation | undefined;
   if (continuationRequested) {
     await initSessionStore(input.dataDir);
-    continuation = await getSessionResumeBrief(input.project.id, task, input.reader);
+    continuation = await getSessionResumeBrief(input.project.id, task, input.reader, { now });
     const { CompactionCheckpointStore } = await import('../store/compaction-checkpoint-store.js');
     const checkpoint = new CompactionCheckpointStore(input.dataDir).findLatestCompleted(
       input.project.id,
@@ -455,6 +466,7 @@ export async function buildAutoProjectContext(input: {
     projectId: input.project.id,
     reader: input.reader ?? { projectId: input.project.id },
     eligible: deliveryEligibleProjectObservations(input.observations, input.project.id),
+    now,
   });
   const workset = await buildTaskWorkset({
     projectId: input.project.id,

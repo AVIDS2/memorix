@@ -10,6 +10,7 @@
 
 | 编号 | 计划文件 | 核心目标 | 优先级 | 状态 |
 |---|---|---|---|---|
+| **00** | [00-frontier-benchmark-and-strategy.md](00-frontier-benchmark-and-strategy.md) | 2025–2026 前沿高星同行、权威论文与具身/RL 记忆范式对标及 Memorix 三大战役重塑战略 | 战略锚点 | 已定调 |
 | **01** | [01-cleanup-and-hygiene.md](01-cleanup-and-hygiene.md) | 清理外部冗余旧版本/测试目录、Git 过期 worktree/分支、根目录垃圾文件、重写腐化规则/文档并建立 3 大专属 Agent Skills | P0 | 已完成 |
 | **02** | [02-ci-and-release-reliability.md](02-ci-and-release-reliability.md) | 根治 macOS CI 15 分钟超时、修复 Windows `ENOTEMPTY` flaky、补齐 `check:plugin-release` 与发布流水线去重 | P0 | 已完成 |
 | **03** | [03-p0-bugs-and-security.md](03-p0-bugs-and-security.md) | 修复 `resolveObservations` 权威先提交/删键/懒加载缺陷、`withFreshIndex` 击穿懒加载、`CodeGraph` 同步 `VACUUM` + SQL 变量上限、`toml-loader` 原型污染、`memorix-hook` 多层派生与 Issue #431 (Pi/OMP/OpenClaw 同步阻塞) | P0 | 已完成 |

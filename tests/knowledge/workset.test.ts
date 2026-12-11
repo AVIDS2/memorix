@@ -152,7 +152,9 @@ describe('Task Workset', () => {
       'claim:' + written.claim.id,
       'test:test:package-smoke',
     ]));
-    expect(workset.prompt).toContain('Project knowledge');
+    // Claims and knowledge pages are omitted under the default 180-token budget,
+    // so the orphan "Project knowledge" heading must not be emitted without body items.
+    expect(workset.prompt).not.toContain('Project knowledge');
     expect(workset.prompt).toContain('Project workflow');
     expect(workset.budget.tokenCount).toBeLessThanOrEqual(workset.budget.maxTokens);
     expect(workset.receipt).toMatchObject({

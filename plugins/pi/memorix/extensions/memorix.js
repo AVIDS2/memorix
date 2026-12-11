@@ -1,6 +1,8 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 const SESSION_ID = `pi-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const HOOK_TIMEOUT_MS = 10_000;
+const MAX_TELEMETRY_QUEUE = 32;
 
 function asText(value) {
   if (typeof value === 'string') return value;
@@ -52,41 +54,142 @@ function compactionEntryPayload(entry) {
   return payload;
 }
 
-function runHook(payload) {
+function spawnCommandAsync(command, args, input, timeoutMs = HOOK_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (outcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(outcome);
+    };
+
+    let child;
+    try {
+      child = spawn(command, args, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        shell: process.platform === 'win32',
+        windowsHide: true,
+        env: { ...process.env, __MEMORIX_HEAP: '1' },
+      });
+    } catch (error) {
+      finish({ status: null, stdout: '', stderr: '', error });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // ignore kill failure
+      }
+      finish({ status: null, stdout, stderr, error: new Error(`Hook timed out after ${timeoutMs}ms`) });
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+
+    child.stdout?.setEncoding('utf-8');
+    child.stderr?.setEncoding('utf-8');
+    child.stdout?.on('data', (chunk) => { stdout += chunk; });
+    child.stderr?.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', (error) => finish({ status: null, stdout, stderr, error }));
+    child.on('close', (status) => finish({ status, stdout, stderr, error: null }));
+
+    try {
+      child.stdin?.on('error', () => {});
+      if (typeof input === 'string') {
+        child.stdin?.end(input);
+      } else {
+        child.stdin?.end();
+      }
+    } catch {
+      // ignore EPIPE if child exited early
+    }
+  });
+}
+
+let preferLegacyCli = false;
+
+async function runHookAsync(payload) {
   const data = JSON.stringify({
     agent: 'pi',
     session_id: SESSION_ID,
     timestamp: new Date().toISOString(),
     ...payload,
   });
-  const command = process.platform === 'win32' ? 'memorix.cmd' : 'memorix';
-  try {
-    const result = spawnSync(command, ['hook', '--agent', 'pi'], {
-      input: data,
-      encoding: 'utf-8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-      shell: process.platform === 'win32',
-      timeout: 10_000,
-    });
-    if (result.status !== 0) {
-      console.error(
-        '[memorix-pi] hook failed:',
-        payload.hook_event_name,
-        (result.stderr || result.stdout || '').slice(0, 240),
-      );
+
+  const hookBin = process.platform === 'win32' ? 'memorix-hook.cmd' : 'memorix-hook';
+  const cliBin = process.platform === 'win32' ? 'memorix.cmd' : 'memorix';
+
+  let result;
+  if (!preferLegacyCli) {
+    result = await spawnCommandAsync(hookBin, ['--agent', 'pi'], data);
+    // Fall back to `memorix hook` if an older installation lacks `memorix-hook`.
+    const missingBin =
+      result.error?.code === 'ENOENT' ||
+      (result.status === 127) ||
+      (process.platform === 'win32' && result.status === 1 && /is not recognized/i.test(result.stderr));
+    if (missingBin) {
+      preferLegacyCli = true;
+      result = await spawnCommandAsync(cliBin, ['hook', '--agent', 'pi'], data);
     }
+  } else {
+    result = await spawnCommandAsync(cliBin, ['hook', '--agent', 'pi'], data);
+  }
+
+  if (result.error || result.status !== 0) {
+    const detail = result.error?.message || (result.stderr || result.stdout || '').slice(0, 240);
+    console.error('[memorix-pi] hook failed:', payload.hook_event_name, detail);
+    return undefined;
+  }
+
+  try {
     return result.stdout ? JSON.parse(result.stdout) : undefined;
   } catch (error) {
-    console.error('[memorix-pi] hook delivery failed:', payload.hook_event_name, error?.message ?? error);
+    console.error('[memorix-pi] hook parse failed:', payload.hook_event_name, error?.message ?? error);
     return undefined;
   }
 }
 
+// Bounded single-writer async queue for fire-and-forget telemetry hooks.
+// Preserves ordering without blocking Pi's event loop or spawning parallel storms.
+function createTelemetryQueue() {
+  const pending = [];
+  let running = false;
+
+  const drain = async () => {
+    if (running) return;
+    running = true;
+    try {
+      while (pending.length > 0) {
+        const next = pending.shift();
+        if (next) {
+          await runHookAsync(next);
+        }
+      }
+    } finally {
+      running = false;
+    }
+  };
+
+  return {
+    enqueue(payload) {
+      if (pending.length >= MAX_TELEMETRY_QUEUE) {
+        pending.shift();
+      }
+      pending.push(payload);
+      void drain();
+    },
+  };
+}
+
 export default function memorixPiExtension(pi) {
   let sessionContextMessage = '';
+  const telemetry = createTelemetryQueue();
 
-  pi.on('session_start', (event, ctx) => {
-    const output = runHook({
+  pi.on('session_start', async (event, ctx) => {
+    const output = await runHookAsync({
       hook_event_name: 'pi.session_start',
       cwd: ctx.cwd,
       reason: event.reason,
@@ -96,8 +199,8 @@ export default function memorixPiExtension(pi) {
     }
   });
 
-  pi.on('before_agent_start', (event, ctx) => {
-    const output = runHook({
+  pi.on('before_agent_start', async (event, ctx) => {
+    const output = await runHookAsync({
       hook_event_name: 'pi.before_agent_start',
       cwd: ctx.cwd,
       prompt: event.prompt,
@@ -113,8 +216,11 @@ export default function memorixPiExtension(pi) {
     };
   });
 
+  // Only subscribe to `tool_result` (contains toolName, input, content, details, isError).
+  // Subscribing to both `tool_result` and `tool_execution_end` duplicated every `post_tool`
+  // hook call and doubled per-tool overhead (Issue #431).
   pi.on('tool_result', (event, ctx) => {
-    runHook({
+    telemetry.enqueue({
       hook_event_name: 'pi.tool_result',
       cwd: ctx.cwd,
       tool_name: event.toolName,
@@ -127,28 +233,18 @@ export default function memorixPiExtension(pi) {
     });
   });
 
-  pi.on('tool_execution_end', (event, ctx) => {
-    runHook({
-      hook_event_name: 'pi.tool_execution_end',
-      cwd: ctx.cwd,
-      tool_name: event.toolName,
-      tool_result: event.result,
-      is_error: event.isError,
-    });
-  });
-
   pi.on('agent_end', (event, ctx) => {
     const text = latestAssistantText(event.messages);
     if (!text) return;
-    runHook({
+    telemetry.enqueue({
       hook_event_name: 'pi.agent_end',
       cwd: ctx.cwd,
       ai_response: text,
     });
   });
 
-  pi.on('session_before_compact', (event, ctx) => {
-    runHook({
+  pi.on('session_before_compact', (_event, ctx) => {
+    telemetry.enqueue({
       hook_event_name: 'pi.session_before_compact',
       cwd: ctx.cwd,
       compaction_reason: 'unknown',
@@ -156,7 +252,7 @@ export default function memorixPiExtension(pi) {
   });
 
   pi.on('session_compact', (event, ctx) => {
-    runHook({
+    telemetry.enqueue({
       hook_event_name: 'pi.session_compact',
       cwd: ctx.cwd,
       compaction_entry: compactionEntryPayload(event.compactionEntry),
@@ -165,7 +261,7 @@ export default function memorixPiExtension(pi) {
   });
 
   pi.on('session_shutdown', (event, ctx) => {
-    runHook({
+    telemetry.enqueue({
       hook_event_name: 'pi.session_shutdown',
       cwd: ctx.cwd,
       reason: event.reason,

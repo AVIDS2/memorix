@@ -12,6 +12,13 @@ export const cliBanner = [
   'const require = __memorix_cjsRequire(import.meta.url);',
 ].join('\n');
 
+// Lightweight hook entrypoints must never respawn a second Node process just
+// to set a heap flag; keep only the ESM createRequire shim.
+export const hookBanner = [
+  'import {createRequire as __memorix_cjsRequire} from "module";',
+  'const require = __memorix_cjsRequire(import.meta.url);',
+].join('\n');
+
 export const cliExternal = [
   'fastembed',
   '@huggingface/transformers',

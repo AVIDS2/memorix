@@ -1,6 +1,6 @@
-/** Small Antigravity hook executable, separate from the full interactive CLI bundle. */
+/** Low-overhead hook executable, separate from the full interactive CLI bundle. */
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveCliHeapMb } from './heap.js';
 import { readHookStdin, resolveHookStdinTimeoutMs } from '../hooks/lifecycle.js';
 import { isAntigravityAllowOnlyEvent } from '../hooks/fast-path.js';
@@ -23,21 +23,26 @@ if (isAntigravityAllowOnlyEvent(agent, event)) {
   process.exit(0);
 }
 
-// Load only the hook runtime for lifecycle and capture events; the all-command
-// CLI and bundled terminal agent are not part of this per-event process.
+// Execute hook-runtime in-process by default to avoid an extra Node cold start.
+// Only respawn when the operator explicitly asks for a custom MEMORIX_HOOK_HEAP_MB
+// and this process has not already been respawned.
 const hookRuntime = fileURLToPath(new URL('./hook-runtime.js', import.meta.url));
-const result = spawnSync(process.execPath, [
-  `--max-old-space-size=${resolveCliHeapMb(['hook'])}`,
-  hookRuntime,
-  ...args,
-], {
-  stdio: 'inherit',
-  env: { ...process.env, __MEMORIX_HEAP: '1' },
-  windowsHide: true,
-});
+if (process.env.MEMORIX_HOOK_HEAP_MB && !process.env.__MEMORIX_HEAP) {
+  const result = spawnSync(process.execPath, [
+    `--max-old-space-size=${resolveCliHeapMb(['hook'])}`,
+    hookRuntime,
+    ...args,
+  ], {
+    stdio: 'inherit',
+    env: { ...process.env, __MEMORIX_HEAP: '1' },
+    windowsHide: true,
+  });
 
-if (result.error) {
-  process.stderr.write(`[memorix] could not start hook handler: ${result.error.message}\n`);
-  process.exit(1);
+  if (result.error) {
+    process.stderr.write(`[memorix] could not start hook handler: ${result.error.message}\n`);
+    process.exit(1);
+  }
+  process.exit(result.status ?? 1);
 }
-process.exit(result.status ?? 1);
+
+await import(pathToFileURL(hookRuntime).href);

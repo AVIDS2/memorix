@@ -1130,49 +1130,11 @@ export default defineCommand({
     // Resolve static directory (dist/dashboard/static)
     const cliDir = pathModule.default.dirname(fileURLToPath(import.meta.url));
     const dashStaticDir = pathModule.default.join(cliDir, '..', 'dashboard', 'static');
-
-    const MIME_TYPES: Record<string, string> = {
-      '.html': 'text/html; charset=utf-8',
-      '.css': 'text/css; charset=utf-8',
-      '.js': 'application/javascript; charset=utf-8',
-      '.json': 'application/json; charset=utf-8',
-      '.svg': 'image/svg+xml',
-      '.png': 'image/png',
-      '.ico': 'image/x-icon',
-    };
+    const sharedDash = await import('../../dashboard/shared-routes.js');
 
     /** Serve dashboard static files */
     async function serveDashStatic(req: IncomingMessage, res: ServerResponse) {
-      let urlPath = new URL(req.url || '/', `http://localhost:${port}`).pathname;
-      if (urlPath === '/' || !urlPath.includes('.')) urlPath = '/index.html';
-      const filePath = pathModule.default.join(dashStaticDir, urlPath);
-      if (!filePath.startsWith(dashStaticDir)) {
-        res.writeHead(403); res.end('Forbidden'); return;
-      }
-      try {
-        const data = await fsPromises.readFile(filePath);
-        const ext = pathModule.default.extname(filePath);
-        res.writeHead(200, {
-          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-          'Pragma': 'no-cache',
-          'Expires': '0',
-        });
-        res.end(data);
-      } catch {
-        try {
-          const idx = await fsPromises.readFile(pathModule.default.join(dashStaticDir, 'index.html'));
-          res.writeHead(200, {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-            'Pragma': 'no-cache',
-            'Expires': '0',
-          });
-          res.end(idx);
-        } catch {
-          res.writeHead(404); res.end('Not found');
-        }
-      }
+      await sharedDash.serveDashboardStaticAsset(req, res, dashStaticDir, `localhost:${port}`);
     }
 
     /** Handle dashboard API routes */
@@ -1206,33 +1168,12 @@ export default defineCommand({
             : {};
           const { projectId: maintenanceProjectId, dataDir: maintenanceDataDir } = await resolveRequestProject(url);
           const maintenanceStore = await getDashboardObservationStore(maintenanceDataDir);
-          const context = {
+          const result = await sharedDash.dispatchDashboardMaintenanceAction(apiPath, body, {
             dataDir: maintenanceDataDir,
             projectId: maintenanceProjectId,
             projectRoot: maintenanceProjectId === defaultProject.id ? projectRoot : null,
             store: maintenanceStore,
-          };
-          const maintenance = await import('../../dashboard/maintenance.js');
-          const action = maintenanceMatch[1];
-          const phase = maintenanceMatch[2];
-          let result: unknown;
-          if (action === 'cleanup') {
-            result = phase === 'preview'
-              ? await maintenance.previewCleanup(context, body.includeNoise === true)
-              : await maintenance.executeCleanup(context, body.payload, body.token);
-          } else if (action === 'deduplicate') {
-            result = phase === 'preview'
-              ? await maintenance.previewDeduplicate(context)
-              : await maintenance.executeDeduplicate(context, body.payload, body.token);
-          } else if (action === 'consolidate') {
-            result = phase === 'preview'
-              ? await maintenance.previewConsolidate(context)
-              : await maintenance.executeConsolidate(context, body.payload, body.token);
-          } else {
-            result = phase === 'preview'
-              ? await maintenance.previewRetentionArchive(context)
-              : await maintenance.executeRetentionArchive(context, body.payload, body.token);
-          }
+          });
           sendJson(result);
           return;
         }
@@ -1962,54 +1903,29 @@ export default defineCommand({
           const obsId = parseInt(deleteMatch[1], 10);
           const { projectId: delProjectId, dataDir: delDataDir } = await resolveRequestProject(url);
           const store = await getDashboardObservationStore(delDataDir);
-          const matchObs = await store.getById(obsId);
-          if (!matchObs) {
-            sendJson({ error: 'Observation not found' }, 404);
-          } else if ((matchObs as any).projectId !== delProjectId) {
-            sendJson({ error: `Observation #${obsId} belongs to project "${(matchObs as any).projectId}", not "${delProjectId}"` }, 403);
-          } else if (!canManageObservation(matchObs, { projectId: delProjectId })) {
-            sendJson({ error: `Observation #${obsId} is not manageable from the unbound dashboard.` }, 403);
-          } else {
-            await store.remove(obsId);
-            // Sync: clean up graph entity references
-            try {
-              const { initGraphStore } = await import('../../store/graph-store.js');
-              const gStore = await initGraphStore(delDataDir, delProjectId);
-              const prefix = `[#${obsId}] `;
-              const deletions: { entityName: string; observations: string[] }[] = [];
-              for (const entity of gStore.loadEntities()) {
-                const toRemove = entity.observations.filter((o: string) => o.startsWith(prefix));
-                if (toRemove.length > 0) deletions.push({ entityName: entity.name, observations: toRemove });
-              }
-              if (deletions.length > 0) gStore.deleteObservations(deletions);
-            } catch { /* graph sync is best-effort */ }
-            sendJson({ ok: true, deleted: obsId });
-          }
+          const outcome = await sharedDash.deleteDashboardObservation({
+            obsId,
+            projectId: delProjectId,
+            dataDir: delDataDir,
+            store,
+          });
+          sendJson(outcome.body, outcome.status);
           return;
         }
 
         // GET /api/export — export observations as JSON
         if (apiPath === '/export') {
           const { projectId: expProjectId, projectName: expProjectName, dataDir: expDataDir } = await resolveRequestProject(url);
-          const { initGraphStore } = await import('../../store/graph-store.js');
-          const gStore = await initGraphStore(expDataDir, expProjectId);
-          const fullGraph = { entities: gStore.loadEntities(), relations: gStore.loadRelations() };
           const observations = await loadDashboardProjectObservations(expDataDir, expProjectId, 'active');
           const expStore = await getDashboardObservationStore(expDataDir);
-          const nextId = await expStore.loadIdCounter();
-          const scoped = scopeKnowledgeGraphToProject(fullGraph, observations);
-          const exportData = {
-            project: { id: expProjectId, name: expProjectName },
-            exportedAt: new Date().toISOString(),
-            graph: { entities: scoped.entities, relations: scoped.relations },
+          await sharedDash.sendDashboardExportResponse({
+            res,
+            dataDir: expDataDir,
+            projectId: expProjectId,
+            projectName: expProjectName,
             observations,
-            nextId,
-          };
-          res.writeHead(200, {
-            'Content-Type': 'application/json',
-            'Content-Disposition': `attachment; filename="memorix-${expProjectId.replace(/\//g, '-')}-export.json"`,
+            store: expStore,
           });
-          res.end(JSON.stringify(exportData, null, 2));
           return;
         }
 

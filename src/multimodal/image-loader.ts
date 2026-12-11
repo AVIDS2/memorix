@@ -13,13 +13,15 @@ import {
 } from '../llm/provider.js';
 import { sanitizeCredentials } from '../memory/secret-filter.js';
 import {
+  getProviderSpec,
+  isOpenAICompatibleProvider,
+} from '../config/provider-registry.js';
+import {
   decodeBase64ImagePayload,
   MAX_VISION_IMAGE_BYTES,
   normalizeVisionImageMimeType,
 } from './image-payload.js';
 
-// Providers that use the OpenAI-compatible /chat/completions Vision endpoint
-const OPENAI_COMPATIBLE_PROVIDERS = new Set(['openai', 'openrouter', 'atlascloud', 'requesty', 'apiroute', 'cheaperinference', 'runcrate', 'morse', 'litellm', 'custom']);
 const MAX_VISION_PROMPT_CHARS = 12_000;
 const MAX_VISION_DESCRIPTION_CHARS = 12_000;
 const MAX_VISION_LABELS = 50;
@@ -56,7 +58,7 @@ async function callVisionLLM(
 ): Promise<string> {
   const config = getLLMConfig();
   const apiKey = config?.apiKey ?? getLLMApiKey();
-  const allowKeyless = config?.provider === 'litellm';
+  const allowKeyless = getProviderSpec(config?.provider)?.allowKeyless === true;
   if (!apiKey && !allowKeyless) {
     throw new Error('No LLM API key configured for image analysis.');
   }
@@ -141,7 +143,7 @@ export async function analyzeImage(input: ImageInput): Promise<ImageAnalysisResu
   }
 
   const config = getLLMConfig()!;
-  if (!OPENAI_COMPATIBLE_PROVIDERS.has(config.provider)) {
+  if (!isOpenAICompatibleProvider(config.provider)) {
     throw new Error(
       `Image analysis requires an OpenAI-compatible provider (openai, openrouter, requesty, apiroute, cheaperinference, runcrate, morse, or custom). ` +
       `Current provider "${config.provider}" uses a different API shape. ` +

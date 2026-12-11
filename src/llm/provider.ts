@@ -18,10 +18,11 @@ import {
   getLLMModel,
   getLLMProvider,
 } from '../config.js';
-import { bearerHeaders, isLiteLLMProvider, LITELLM_DEFAULT_BASE_URL } from './litellm.js';
+import { bearerHeaders, isLiteLLMProvider } from './litellm.js';
+import { getProviderDefaults, type LLMProviderId } from '../config/provider-registry.js';
 
 export interface LLMConfig {
-  provider: 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'litellm' | 'custom';
+  provider: LLMProviderId;
   apiKey: string;
   model?: string;
   baseUrl?: string;
@@ -197,21 +198,6 @@ export interface ChatMessage {
   name?: string;             // for role='tool': function name
 }
 
-/** Provider defaults per provider type */
-const PROVIDER_DEFAULTS: Record<string, { baseUrl: string; model: string }> = {
-  openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-nano' },
-  anthropic: { baseUrl: 'https://api.anthropic.com/v1', model: 'claude-3-5-haiku-latest' },
-  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4.1-nano' },
-  requesty: { baseUrl: 'https://router.requesty.ai/v1', model: 'openai/gpt-4.1-nano' },
-  apiroute: { baseUrl: 'https://global.api-route.com/v1', model: 'deepseek-v4.1-flash' },
-  cheaperinference: { baseUrl: 'https://api.cheaperinference.com/v1', model: 'gpt-5.4-mini' },
-  runcrate: { baseUrl: 'https://api.runcrate.ai/v1', model: 'deepseek-ai/DeepSeek-V4.1-Flash' },
-  morse: { baseUrl: 'https://inference.trymorse.ai/v1', model: 'z-ai/glm-5.3-flash' },
-  atlascloud: { baseUrl: 'https://api.atlascloud.ai/v1', model: 'deepseek-ai/deepseek-v3.2' },
-  litellm: { baseUrl: LITELLM_DEFAULT_BASE_URL, model: '' },
-  custom: { baseUrl: 'http://localhost:11434/v1', model: 'llama3' },
-};
-
 let currentConfig: LLMConfig | null = null;
 
 export type LLMConfigScope = 'memory' | 'agent';
@@ -243,7 +229,7 @@ export function initLLM(options: InitLLMOptions = {}): LLMConfig | null {
     return null;
   }
 
-  const defaults = PROVIDER_DEFAULTS[provider] ?? PROVIDER_DEFAULTS.openai;
+  const defaults = getProviderDefaults(provider);
   const model = scope === 'agent'
     ? getAgentLLMModel(defaults.model, configOptions)
     : getLLMModel(defaults.model, configOptions);

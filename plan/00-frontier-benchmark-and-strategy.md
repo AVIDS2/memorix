@@ -72,5 +72,5 @@
    - 提供只读/可控同步的 Markdown / 虚拟路径视图，让开发者能直接审阅、修正或 Git 跟踪核心项目记忆。
 4. **本地常驻 IPC Hook 通道（Unix Socket / Windows Named Pipe）**：
    - 后台守护进程存活时 Hook 直接 `<5ms` 零冷启动通信，未存活时无缝回退单进程 `memorix-hook`。
-5. **非核心重资产边界收敛（待掌舵人定调）**：
-   - 明确 `packages/*`（20.5 万行 Pi fork / `memcode` / 半成品 OpenTUI）、`src/media/`（付费图视频生成）、`src/orchestrate/`（独立编排器）的长期归属（冻结投入或拆仓独立），让主仓重新轻盈敏捷。
+5. **非核心重资产边界定调（已决策：Freeze & Isolate，v2.0 按需拆仓）**：
+   - `packages/*`（20.5 万行 Pi fork / `memcode` / 半成品 OpenTUI）、`src/media/`（付费图视频生成）、`src/orchestrate/`（独立编排器）：在 1.11.x 周期保持现有 CLI 兼容并**冻结新增功能投入**，90% 研发火力聚焦核心 Memory Kernel；在 `v2.0` 架构升级窗口再评估拆分为独立伴生包/仓库。

@@ -19,13 +19,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { parse as parseYamlDocument } from 'yaml';
 import { getGlobalYamlPath, getProjectYamlPath } from './config-paths.js';
+import type { LLMProviderId } from './provider-registry.js';
 
 // ─── Types ───────────────────────────────────────────────────────────
 
 export interface MemorixYamlConfig {
   /** LLM provider configuration */
   llm?: {
-    provider?: 'openai' | 'anthropic' | 'openrouter' | 'atlascloud' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'litellm' | string;
+    provider?: LLMProviderId | string;
     model?: string;
     apiKey?: string;
     baseUrl?: string;
@@ -33,7 +34,7 @@ export interface MemorixYamlConfig {
 
   /** TUI / chat agent LLM provider configuration */
   agent?: {
-    provider?: 'openai' | 'anthropic' | 'openrouter' | 'atlascloud' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'litellm' | string;
+    provider?: LLMProviderId | string;
     model?: string;
     apiKey?: string;
     baseUrl?: string;

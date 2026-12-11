@@ -13,6 +13,7 @@ import { loadTomlConfig, type MemorixTomlConfig } from './toml-loader.js';
 import { loadYamlConfig, type MemorixYamlConfig } from './yaml-loader.js';
 import { loadDotenv } from './dotenv-loader.js';
 import { firstRetrievalStrategy, type RetrievalStrategy } from './retrieval-strategy.js';
+import { getProviderSpec, normalizeProviderId } from './provider-registry.js';
 import { isLiteLLMProvider } from '../llm/litellm.js';
 
 export interface ResolvedLaneOptions {
@@ -125,31 +126,23 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
     yaml.llm?.baseUrl,
     legacy.llm?.baseUrl,
   );
-  const openRouterMemoryLlmApiKey = isOpenRouterMemoryLane(memoryLlmProvider, memoryLlmBaseUrl)
+  const normalizedMemoryLlmProvider = normalizeProviderId(memoryLlmProvider);
+  const memoryProviderSpec = getProviderSpec(normalizedMemoryLlmProvider);
+  const usesPresetKeyOnly = memoryProviderSpec?.usesPresetKeyOnly ?? false;
+  const dedicatedPresetKey = usesPresetKeyOnly && memoryProviderSpec?.apiKeyEnv
+    ? process.env[memoryProviderSpec.apiKeyEnv]
+    : undefined;
+  const openRouterMemoryLlmApiKey = isOpenRouterMemoryLane(normalizedMemoryLlmProvider, memoryLlmBaseUrl)
     ? process.env.OPENROUTER_API_KEY
     : undefined;
-  const isAtlasCloud = memoryLlmProvider === 'atlascloud';
-  const isRequesty = memoryLlmProvider === 'requesty';
-  const isApiRoute = memoryLlmProvider === 'apiroute';
-  const isCheaperInference = memoryLlmProvider === 'cheaperinference';
-  const isRuncrate = memoryLlmProvider === 'runcrate';
-  const isMorse = memoryLlmProvider === 'morse';
-  const isLiteLLM = isLiteLLMProvider(memoryLlmProvider);
-  const usesPresetKeyOnly = isAtlasCloud || isRequesty || isApiRoute || isCheaperInference || isRuncrate || isMorse || isLiteLLM;
   const memoryLlmApiKey = first(
     process.env.MEMORIX_LLM_API_KEY,
     process.env.MEMORIX_API_KEY,
     toml.memory?.llm?.api_key,
     yaml.llm?.apiKey,
     legacy.llm?.apiKey,
-    // Never borrow another provider's credentials for these gateway presets.
-    isAtlasCloud ? process.env.ATLASCLOUD_API_KEY
-      : isRequesty ? process.env.REQUESTY_API_KEY
-        : isApiRoute ? process.env.API_ROUTE_API_KEY
-          : isCheaperInference ? process.env.CHEAPER_INFERENCE_API_KEY
-            : isRuncrate ? process.env.RUNCRATE_API_KEY
-              : isLiteLLM ? process.env.LITELLM_API_KEY
-                : isMorse ? process.env.MORSE_API_KEY : process.env.OPENAI_API_KEY,
+    // Never borrow another provider's credentials for gateway presets.
+    usesPresetKeyOnly ? dedicatedPresetKey : process.env.OPENAI_API_KEY,
     usesPresetKeyOnly ? undefined : process.env.ANTHROPIC_API_KEY,
     usesPresetKeyOnly ? undefined : openRouterMemoryLlmApiKey,
   );

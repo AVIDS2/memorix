@@ -23,6 +23,7 @@ import { resetDotenv } from '../config/dotenv-loader.js';
 import { initProjectRoot } from '../config/yaml-loader.js';
 import { clearProjectRoot } from '../config/yaml-loader.js';
 import { getResolvedConfig } from '../config/resolved-config.js';
+import { getDashboardMemoryKeyEnvs } from '../config/provider-registry.js';
 import { scopeKnowledgeGraphToProject } from '../memory/graph-scope.js';
 import { projectObservationRetention, summarizeRetentionProjections } from '../memory/retention.js';
 import { canManageObservation, filterReadableObservations } from '../memory/visibility.js';
@@ -31,15 +32,13 @@ import { EvidenceCardStore } from '../store/evidence-store.js';
 import { MemoryFeedbackStore } from '../memory/feedback.js';
 import {
     DashboardMaintenanceError,
-    executeCleanup,
-    executeConsolidate,
-    executeDeduplicate,
-    executeRetentionArchive,
-    previewCleanup,
-    previewConsolidate,
-    previewDeduplicate,
-    previewRetentionArchive,
 } from './maintenance.js';
+import {
+    deleteDashboardObservation,
+    dispatchDashboardMaintenanceAction,
+    sendDashboardExportResponse,
+    serveDashboardStaticAsset,
+} from './shared-routes.js';
 import { resolveDashboardKeySource } from './config-provenance.js';
 
 // MIME types for static file serving
@@ -116,39 +115,10 @@ async function handleMaintenanceMutation(
         }
     }
 
-    const maintenanceContext = {
+    const result = await dispatchDashboardMaintenanceAction(apiPath, body, {
         ...context,
         store: getObservationStore(),
-    };
-    let result: unknown;
-    switch (apiPath) {
-        case '/maintenance/cleanup/preview':
-            result = await previewCleanup(maintenanceContext, body.includeNoise === true);
-            break;
-        case '/maintenance/cleanup/execute':
-            result = await executeCleanup(maintenanceContext, body.payload, body.token);
-            break;
-        case '/maintenance/deduplicate/preview':
-            result = await previewDeduplicate(maintenanceContext);
-            break;
-        case '/maintenance/deduplicate/execute':
-            result = await executeDeduplicate(maintenanceContext, body.payload, body.token);
-            break;
-        case '/maintenance/consolidate/preview':
-            result = await previewConsolidate(maintenanceContext);
-            break;
-        case '/maintenance/consolidate/execute':
-            result = await executeConsolidate(maintenanceContext, body.payload, body.token);
-            break;
-        case '/maintenance/retention/preview':
-            result = await previewRetentionArchive(maintenanceContext);
-            break;
-        case '/maintenance/retention/execute':
-            result = await executeRetentionArchive(maintenanceContext, body.payload, body.token);
-            break;
-        default:
-            throw new DashboardMaintenanceError('Unknown maintenance action.', 404);
-    }
+    });
     sendJson(res, result);
 }
 
@@ -674,36 +644,7 @@ async function handleApi(
                 if (resolved.memory.llm.model) values.push({ key: 'llm.model', value: resolved.memory.llm.model, source: source('MEMORIX_LLM_MODEL') });
 
                 const llmKey = resolved.memory.llm.apiKey;
-                const memoryKeyEnv = [
-                    'MEMORIX_LLM_API_KEY',
-                    'MEMORIX_API_KEY',
-                    'OPENAI_API_KEY',
-                    'ANTHROPIC_API_KEY',
-                    ...(resolved.memory.llm.provider === 'openrouter' || resolved.memory.llm.baseUrl?.includes('openrouter.ai')
-                        ? ['OPENROUTER_API_KEY']
-                        : []),
-                    ...(resolved.memory.llm.provider === 'requesty'
-                        ? ['REQUESTY_API_KEY']
-                        : []),
-                    ...(resolved.memory.llm.provider === 'apiroute'
-                        ? ['API_ROUTE_API_KEY']
-                        : []),
-                    ...(resolved.memory.llm.provider === 'cheaperinference'
-                        ? ['CHEAPER_INFERENCE_API_KEY']
-                        : []),
-                    ...(resolved.memory.llm.provider === 'runcrate'
-                        ? ['RUNCRATE_API_KEY']
-                        : []),
-                    ...(resolved.memory.llm.provider === 'atlascloud'
-                        ? ['ATLASCLOUD_API_KEY']
-                        : []),
-                    ...(resolved.memory.llm.provider === 'morse'
-                        ? ['MORSE_API_KEY']
-                        : []),
-                    ...(resolved.memory.llm.provider === 'litellm'
-                        ? ['LITELLM_API_KEY']
-                        : []),
-                ];
+                const memoryKeyEnv = getDashboardMemoryKeyEnvs(resolved.memory.llm.provider, resolved.memory.llm.baseUrl);
                 if (llmKey) {
                     const src = resolveDashboardKeySource({ value: llmKey, envKeys: memoryKeyEnv, configSource });
                     values.push({ key: 'llm.apiKey', value: '****' + llmKey.slice(-4), source: src, sensitive: true });
@@ -854,56 +795,29 @@ async function handleApi(
                 const deleteMatch = apiPath.match(/^\/observations\/(\d+)$/);
                 if (deleteMatch && req.method === 'DELETE') {
                     const obsId = parseInt(deleteMatch[1], 10);
-                    const obsStore = getObservationStore();
-                    const matchObs = await obsStore.getById(obsId);
-                    if (!matchObs) {
-                        sendError(res, 'Observation not found', 404);
-                    } else if (matchObs.projectId !== effectiveProjectId) {
-                        // Cross-project deletion guard: reject if obs belongs to a different project
-                        sendError(res, `Observation #${obsId} belongs to project "${matchObs.projectId}", not "${effectiveProjectId}"`, 403);
-                    } else if (!canManageObservation(matchObs, { projectId: effectiveProjectId })) {
-                        sendError(res, `Observation #${obsId} is not manageable from the unbound dashboard.`, 403);
-                    } else {
-                        await obsStore.remove(obsId);
-
-                        // Sync: clean up graph entity references for this observation
-                        try {
-                            const gStore = await initGraphStore(effectiveDataDir, effectiveProjectId);
-                            const prefix = `[#${obsId}] `;
-                            const deletions: { entityName: string; observations: string[] }[] = [];
-                            for (const entity of gStore.loadEntities()) {
-                                const toRemove = entity.observations.filter((o: string) => o.startsWith(prefix));
-                                if (toRemove.length > 0) deletions.push({ entityName: entity.name, observations: toRemove });
-                            }
-                            if (deletions.length > 0) gStore.deleteObservations(deletions);
-                        } catch { /* graph sync is best-effort */ }
-
-                        sendJson(res, { ok: true, deleted: obsId });
-                    }
+                    const outcome = await deleteDashboardObservation({
+                        obsId,
+                        projectId: effectiveProjectId,
+                        dataDir: effectiveDataDir,
+                        store: getObservationStore(),
+                    });
+                    sendJson(res, outcome.body, outcome.status);
                     break;
                 }
 
                 if (apiPath === '/export') {
-                    const gStore = await initGraphStore(effectiveDataDir, effectiveProjectId);
-                    const fullGraph = { entities: gStore.loadEntities(), relations: gStore.loadRelations() };
                     const observations = filterDashboardObservations(
                         await getObservationStore().loadByProject(effectiveProjectId, { status: 'active' }),
                         effectiveProjectId,
                     );
-                    const nextId = await getObservationStore().loadIdCounter();
-                    const scoped = scopeKnowledgeGraphToProject(fullGraph, observations);
-                    const exportData = {
-                        project: { id: effectiveProjectId, name: effectiveProjectName },
-                        exportedAt: new Date().toISOString(),
-                        graph: { entities: scoped.entities, relations: scoped.relations },
+                    await sendDashboardExportResponse({
+                        res,
+                        dataDir: effectiveDataDir,
+                        projectId: effectiveProjectId,
+                        projectName: effectiveProjectName,
                         observations,
-                        nextId,
-                    };
-                    res.writeHead(200, {
-                        'Content-Type': 'application/json',
-                        'Content-Disposition': `attachment; filename="memorix-${effectiveProjectId.replace(/\//g, '-')}-export.json"`,
+                        store: getObservationStore(),
                     });
-                    res.end(JSON.stringify(exportData, null, 2));
                     break;
                 }
 
@@ -921,46 +835,7 @@ async function handleApi(
  * Serve static files from the dashboard/static directory
  */
 async function serveStatic(req: IncomingMessage, res: ServerResponse, staticDir: string) {
-    let urlPath = new URL(req.url || '/', `http://${req.headers.host}`).pathname;
-
-    // SPA: serve index.html for all non-file routes
-    if (urlPath === '/' || !urlPath.includes('.')) {
-        urlPath = '/index.html';
-    }
-
-    const filePath = path.join(staticDir, urlPath);
-
-    // Security: prevent directory traversal
-    if (!filePath.startsWith(staticDir)) {
-        sendError(res, 'Forbidden', 403);
-        return;
-    }
-
-    try {
-        const data = await fs.readFile(filePath);
-        const ext = path.extname(filePath);
-        res.writeHead(200, {
-            'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-            'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-            'Pragma': 'no-cache',
-            'Expires': '0',
-        });
-        res.end(data);
-    } catch {
-        // Fallback to index.html for SPA routing
-        try {
-            const indexData = await fs.readFile(path.join(staticDir, 'index.html'));
-            res.writeHead(200, {
-                'Content-Type': 'text/html; charset=utf-8',
-                'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-                'Pragma': 'no-cache',
-                'Expires': '0',
-            });
-            res.end(indexData);
-        } catch {
-            sendError(res, 'Not found', 404);
-        }
-    }
+    await serveDashboardStaticAsset(req, res, staticDir);
 }
 
 /**

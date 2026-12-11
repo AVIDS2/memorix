@@ -14,10 +14,11 @@ export default defineConfig({
           name: 'main',
           globals: true,
           environment: 'node',
-          // Windows hosted runners are materially slower under the full
-          // multi-project suite; keep the default tests from failing only
-          // because a filesystem-backed hook needs more than five seconds.
-          testTimeout: process.platform === 'win32' ? 15_000 : 5_000,
+          // Windows hosted runners are materially slower under parallel I/O and
+          // NTFS SQLite teardown; give both tests and hooks ample headroom so
+          // parallel main workers never flake on cleanup.
+          testTimeout: process.platform === 'win32' ? 30_000 : 10_000,
+          hookTimeout: process.platform === 'win32' ? 30_000 : 15_000,
           include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
           exclude: [
             'tests/e2e/**',

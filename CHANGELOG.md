@@ -2,6 +2,66 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.11.1] - 2026-12-11
+
+### Fixed
+- **Non-blocking Pi, Oh-my-Pi, and OpenClaw hooks (#431)** -- switched
+  `plugins/pi`, `plugins/omp`, and `plugins/openclaw` from synchronous
+  `spawnSync` to async `spawn` preferring the lightweight `memorix-hook` entry,
+  with bounded single-writer telemetry queues (`max 32`) and `__MEMORIX_HEAP=1`.
+  Removed the duplicate `tool_execution_end` handler in Pi and OMP that doubled
+  per-tool overhead.
+- **Single-process `memorix-hook` entrypoint** -- removed the heap-respawn
+  banner from `dist/cli/hook.js` and `dist/cli/hook-runtime.js` and switched
+  `src/cli/hook-entry.ts` to in-process dynamic import by default, eliminating
+  extra Node forks on per-tool hooks (Windows `PreToolUse` measured ~63 ms).
+- **Non-Latin `suggestTopicKey` collisions (#434)** -- preserved all Unicode
+  letters, digits, and combining marks with NFC normalization and code-point
+  truncation so Korean, Japanese, Russian, Hindi, and Thai titles no longer
+  collapse onto the same key and overwrite unrelated memories (thanks
+  @agerescue).
+- **Root-commit & non-ASCII Git extraction (#435)** -- `getCommitInfo()` now
+  runs `git diff-tree --root --numstat -z` so parentless initial commits report
+  their files and line counts accurately and non-ASCII filenames are stored
+  verbatim rather than C-quoted (thanks @HeyImBG).
+- **Canonical-first `resolveObservations()` & lazy-corpus safety** --
+  `resolveObservations()` now commits SQLite + outbox before updating memory or
+  Orama, queries SQLite under `largeCorpusLazyMode`, and removes Orama docs
+  using the canonical `makeOramaObservationId(projectId, id)` key.
+  `updateObservationAdmission()` and `compactDetail()` no longer force full
+  corpus hydration, and `backfillVectorEmbeddings()` preserves non-active
+  missing vectors.
+- **CodeGraph snapshot cleanup scalability** -- chunked stale-symbol and
+  snapshot deletions into 400-ID batches to avoid SQLite variable-limit errors,
+  and replaced hot-path synchronous `VACUUM` with non-blocking
+  `wal_checkpoint(PASSIVE)`.
+- **Config security hardening** -- blocked `__proto__`, `constructor`, and
+  `prototype` prototype-pollution keys/segments in `toml-loader.ts`, and
+  blocked untrusted project `.env` files from injecting protected host and
+  control-plane security variables.
+- **Autopilot Brief temporal freshness & noise pruning** -- filtered out
+  implicit session-end placeholders and stale sessions older than 14 days from
+  automatic resume briefs, added recency scoring for continuation memories,
+  deduplicated always-on vs resume summaries, and pruned orphan empty headings
+  and trailing blank lines under tight token budgets.
+- **Plugin skill parity & provider coverage** -- synchronized
+  `memorix-memory/SKILL.md` across Claude, CodeBuddy, Codex, Copilot, and
+  Cursor plugins with an automated parity test, fixed the `claude-code.ts`
+  adapter path in `src/integrations/registry.ts`, and centralized LLM provider
+  defaults and credential isolation in `src/config/provider-registry.ts`.
+
+### Changed
+- **Shared Dashboard route helpers** -- extracted `src/dashboard/shared-routes.ts`
+  with strict `path.relative` traversal checks, deduplicating static serving,
+  maintenance action dispatch, observation deletion, and JSON export between
+  standalone Dashboard and `serve-http`.
+- **Faster cross-platform CI** -- moved heavy multi-thousand-record stress
+  suites behind `npm run test:stress`, restored bounded parallel Vitest
+  execution (`--maxWorkers=2`) alongside the `sequential` project, injected
+  `__MEMORIX_HEAP=1` in CI test runs, fixed Windows `ENOTEMPTY` teardown retry
+  in `mcp-discovery.test.ts`, added `check:plugin-release` to CI, and removed
+  redundant double build+test steps in `publish.yml`.
+
 ## [1.11.0] - 2026-12-06
 
 ### Added

@@ -79,6 +79,7 @@ const COMMAND_TRACE_PATTERNS = [
   /^Ran:\s/i,
   /^Command:\s/i,
   /^Executed:\s/i,
+  /^Used\s+(?:edit_file|write_file|read_file|run_command|grep_search|find_by_name|replace_file_content|multi_replace_file_content)\b/i,
   /\b2>&1\b/,
   /\bSelect-String\b/i,
   /\bGet-Content\b/i,

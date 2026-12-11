@@ -1759,7 +1759,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       const reasons = labelMatchReasons(fieldHits, requestMode);
 
       // Prepend a single evidence-type tag (max 1) ahead of field-match labels.
-      // Priority: git evidence > synthesized > core core
+      // Priority: git evidence > synthesized > core
       // This surfaces WHY this result is notable beyond the query match.
       const isGitEvidence = doc.sourceDetail === 'git-ingest' || doc.source === 'git';
       const isSynthesized = doc.sourceDetail === 'explicit' &&
@@ -1773,7 +1773,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       } else if (isSynthesized) {
         entry.matchedFields = ['synthesized', ...reasons];
       } else if (isCore) {
-        entry.matchedFields = ['core core', ...reasons];
+        entry.matchedFields = ['core', ...reasons];
       } else {
         entry.matchedFields = reasons;
       }

@@ -1089,11 +1089,15 @@ export class CodeGraphStore {
       const staleSymbolIds = this.db.prepare(
         'SELECT id FROM code_symbols WHERE projectId = ? AND stale = 1',
       ).all(input.projectId).map((row: { id: string }) => row.id);
+      const DELETE_BATCH_SIZE = 400;
       if (staleSymbolIds.length > 0) {
-        const placeholders = staleSymbolIds.map(() => '?').join(', ');
-        this.db.prepare(
-          `DELETE FROM code_edges WHERE projectId = ? AND (fromSymbolId IN (${placeholders}) OR toSymbolId IN (${placeholders}))`,
-        ).run(input.projectId, ...staleSymbolIds, ...staleSymbolIds);
+        for (let offset = 0; offset < staleSymbolIds.length; offset += DELETE_BATCH_SIZE) {
+          const chunk = staleSymbolIds.slice(offset, offset + DELETE_BATCH_SIZE);
+          const placeholders = chunk.map(() => '?').join(', ');
+          this.db.prepare(
+            `DELETE FROM code_edges WHERE projectId = ? AND (fromSymbolId IN (${placeholders}) OR toSymbolId IN (${placeholders}))`,
+          ).run(input.projectId, ...chunk, ...chunk);
+        }
         this.db.prepare('DELETE FROM code_symbols WHERE projectId = ? AND stale = 1').run(input.projectId);
         compactNeeded = true;
       }
@@ -1101,9 +1105,12 @@ export class CodeGraphStore {
         'SELECT id FROM code_state_snapshots WHERE projectId = ? ORDER BY sourceEpoch DESC LIMIT -1 OFFSET 2',
       ).all(input.projectId).map((row: { id: string }) => row.id);
       if (oldSnapshots.length > 0) {
-        const placeholders = oldSnapshots.map(() => '?').join(', ');
-        this.db.prepare(`DELETE FROM code_state_snapshot_files WHERE snapshotId IN (${placeholders})`).run(...oldSnapshots);
-        this.db.prepare(`DELETE FROM code_state_snapshots WHERE id IN (${placeholders})`).run(...oldSnapshots);
+        for (let offset = 0; offset < oldSnapshots.length; offset += DELETE_BATCH_SIZE) {
+          const chunk = oldSnapshots.slice(offset, offset + DELETE_BATCH_SIZE);
+          const placeholders = chunk.map(() => '?').join(', ');
+          this.db.prepare(`DELETE FROM code_state_snapshot_files WHERE snapshotId IN (${placeholders})`).run(...chunk);
+          this.db.prepare(`DELETE FROM code_state_snapshots WHERE id IN (${placeholders})`).run(...chunk);
+        }
         compactNeeded = true;
       }
       snapshot = {
@@ -1114,7 +1121,12 @@ export class CodeGraphStore {
       };
     });
     tx();
-    if (compactNeeded) this.compactStorage();
+    // Avoid blocking the shared canonical memorix.db with a synchronous VACUUM
+    // on every snapshot refresh; run a non-blocking PASSIVE checkpoint here and
+    // leave full VACUUM to explicit compactStorage() / maintenance sweeps.
+    if (compactNeeded) {
+      try { this.db.pragma('wal_checkpoint(PASSIVE)'); } catch { /* best effort */ }
+    }
     return snapshot!;
   }
 

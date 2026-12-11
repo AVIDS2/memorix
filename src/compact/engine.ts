@@ -277,7 +277,7 @@ export async function compactDetail(
   // Security: refs WITHOUT projectId are treated as ambiguous — the in-memory
   // lookup may return a wrong-project observation. Callers (memorix_detail tool)
   // should always inject projectId for bare numeric IDs.
-  await ensureFreshIndex(); // unified freshness gate: observations + mini-skills
+  await ensureFreshIndex({ loadCorpus: false }); // avoid hydrating full 10k+ corpus for ID lookups
   const toRefKey = (ref: ObservationRef) => `${ref.projectId ?? ''}::${ref.id}`;
   const documentMap = new Map<string, MemorixDocument>();
   const missingRefs: ObservationRef[] = [];

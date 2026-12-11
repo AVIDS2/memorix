@@ -128,7 +128,7 @@ function parseTomlConfig(content: string, filePath: string): MemorixTomlConfig {
 
     const tableMatch = line.match(/^\[([A-Za-z0-9_.-]+)\]$/);
     if (tableMatch) {
-      current = ensureTable(root, tableMatch[1].split('.'));
+      current = ensureTable(root, tableMatch[1].split('.'), filePath, index + 1);
       continue;
     }
 
@@ -136,16 +136,30 @@ function parseTomlConfig(content: string, filePath: string): MemorixTomlConfig {
     if (!assignment) {
       throw new Error(`Invalid TOML syntax in ${filePath}:${index + 1}`);
     }
-    current[assignment[1]] = parseTomlValue(assignment[2].trim(), filePath, index + 1);
+    const key = assignment[1];
+    if (FORBIDDEN_TOML_KEYS.has(key)) {
+      throw new Error(`Forbidden TOML key "${key}" in ${filePath}:${index + 1}`);
+    }
+    current[key] = parseTomlValue(assignment[2].trim(), filePath, index + 1);
   }
 
   return root as MemorixTomlConfig;
 }
 
-function ensureTable(root: Record<string, unknown>, path: string[]): Record<string, unknown> {
+const FORBIDDEN_TOML_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function ensureTable(
+  root: Record<string, unknown>,
+  path: string[],
+  filePath: string,
+  line: number,
+): Record<string, unknown> {
   let cursor = root;
   for (const part of path) {
-    const value = cursor[part];
+    if (FORBIDDEN_TOML_KEYS.has(part)) {
+      throw new Error(`Forbidden TOML table segment "${part}" in ${filePath}:${line}`);
+    }
+    const value = Object.hasOwn(cursor, part) ? cursor[part] : undefined;
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       cursor[part] = {};
     }

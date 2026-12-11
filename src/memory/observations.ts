@@ -1100,11 +1100,17 @@ export async function updateObservationAdmission(input: {
   admissionReason: string;
   visibility?: ObservationVisibility;
 }): Promise<Observation | undefined> {
-  await ensureFreshObservations();
-  const cached = observations.find((observation) =>
+  await ensureFreshObservations({ loadCorpus: false });
+  let cached = observations.find((observation) =>
     observation.id === input.observationId &&
     (!input.projectId || observation.projectId === input.projectId),
   );
+  if (!cached && projectDir) {
+    const stored = await getObservationStore().getById(input.observationId);
+    if (stored && (!input.projectId || stored.projectId === input.projectId)) {
+      cached = stored;
+    }
+  }
   if (!cached) return undefined;
 
   const now = new Date().toISOString();
@@ -1178,26 +1184,70 @@ export async function resolveObservations(
   const changed: Observation[] = [];
   const now = new Date().toISOString();
 
-  for (const id of ids) {
-    const obs = observations.find(o => o.id === id);
-    if (!obs) {
-      notFound.push(id);
+  const applyStatus = (obs: Observation): Observation => ({
+    ...obs,
+    status,
+    updatedAt: now,
+    ...(obs.progress
+      ? {
+          progress: {
+            ...obs.progress,
+            status: status === 'resolved' ? 'completed' : obs.progress.status,
+          },
+        }
+      : {}),
+  });
+
+  // Canonical-first write: commit SQLite + derived projection outbox before
+  // mutating in-memory arrays or Orama documents, and fall back to canonical
+  // SQLite lookups when largeCorpusLazyMode has not hydrated observations[].
+  if (projectDir) {
+    const store = getObservationStore();
+    await store.atomic(async (tx) => {
+      for (const id of ids) {
+        const current = await tx.getById(id) ?? observations.find(o => o.id === id);
+        if (!current) {
+          notFound.push(id);
+          continue;
+        }
+        const next = applyStatus(current);
+        await tx.update(next);
+        await enqueueObservationProjectionWork(tx, next);
+        resolved.push(id);
+        changed.push(next);
+      }
+    });
+  } else {
+    for (const id of ids) {
+      const current = observations.find(o => o.id === id);
+      if (!current) {
+        notFound.push(id);
+        continue;
+      }
+      const next = applyStatus(current);
+      resolved.push(id);
+      changed.push(next);
+    }
+  }
+
+  // Reflect committed updates in memory and Orama derived view.
+  for (const obs of changed) {
+    const existingIndex = observations.findIndex(o => o.id === obs.id && o.projectId === obs.projectId);
+    if (existingIndex >= 0) {
+      observations[existingIndex] = obs;
+    }
+
+    if (largeCorpusLazyMode && !corpusLoaded) {
       continue;
     }
-    obs.status = status;
-    obs.updatedAt = now;
-    if (obs.progress) {
-      obs.progress.status = status === 'resolved' ? 'completed' : obs.progress.status;
-    }
-    resolved.push(id);
-    changed.push(obs);
 
     // Update Orama index (without blocking on embedding)
     try {
       const { removeObservation: removeObs } = await import('../store/orama-store.js');
-      await removeObs(makeOramaObservationId(obs.projectId, id));
+      const oramaId = makeOramaObservationId(obs.projectId, obs.id);
+      await removeObs(oramaId);
       const doc: MemorixDocument = {
-        id: makeOramaObservationId(obs.projectId, obs.id),
+        id: oramaId,
         observationId: obs.id,
         entityName: obs.entityName,
         type: obs.type,
@@ -1224,27 +1274,15 @@ export async function resolveObservations(
       };
       await insertObservation(doc);
       // Async embedding update (fire-and-forget)
-      const obsId = obs.id;
       generateEmbedding([obs.title, obs.narrative, ...obs.facts].join(' ')).then(async (embedding) => {
         if (embedding) {
           try {
-            await removeObs(`obs-${obsId}`);
+            await removeObs(oramaId);
             await insertObservation(Object.assign({}, doc, { embedding }));
           } catch { /* best effort */ }
         }
       }).catch(() => {});
     } catch { /* best effort */ }
-  }
-
-  // Persist via ObservationStore
-  if (projectDir && resolved.length > 0) {
-    const store = getObservationStore();
-    await store.atomic(async (tx) => {
-      await Promise.all(changed.map(async (observation) => {
-        await tx.update(observation);
-        await enqueueObservationProjectionWork(tx, observation);
-      }));
-    });
   }
 
   for (const observation of changed) {
@@ -1698,7 +1736,7 @@ export async function backfillVectorEmbeddings(options: {
   const sourceObservations = corpusLoaded
     ? observations
     : options.projectId
-      ? await getObservationStore().loadByProject(options.projectId, { status: 'active' })
+      ? await getObservationStore().loadByProject(options.projectId)
       : await getObservationStore().loadAll();
   const observationById = new Map(sourceObservations.map((observation) => [observation.id, observation]));
   const limit = Number.isFinite(options.limit)

@@ -37,11 +37,33 @@ const loadedEnvValues = new Map<string, string>();
 /** Track keys injected by .env so project switches can cleanly restore process.env */
 const injectedKeys = new Set<string>();
 
-function loadEnvFile(filePath: string): void {
+/**
+ * Security-sensitive host/process keys that an untrusted repository's `.env`
+ * must never inject into the shared Memorix process. They can still be set by
+ * the host environment or the operator's global `~/.memorix/.env`.
+ */
+const PROTECTED_PROJECT_ENV_KEYS = new Set([
+  'MEMORIX_HTTP_ALLOW_UNAUTHENTICATED_BIND',
+  'MEMORIX_CODEGRAPH_EXTERNAL_COMMAND',
+  'MEMORIX_AUTO_UPDATE',
+  'NODE_OPTIONS',
+  'NODE_EXTRA_CA_CERTS',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'DYLD_INSERT_LIBRARIES',
+  'PATH',
+  'COMSPEC',
+  'SHELL',
+]);
+
+function loadEnvFile(filePath: string, options: { allowProtected: boolean }): void {
   if (!existsSync(filePath)) return;
 
   const parsed = parse(readFileSync(filePath, 'utf-8'));
   for (const [key, value] of Object.entries(parsed)) {
+    if (!options.allowProtected && PROTECTED_PROJECT_ENV_KEYS.has(key.toUpperCase())) {
+      continue;
+    }
     if (!(key in process.env)) {
       loadedEnvKeys.add(key);
       loadedEnvValues.set(key, value);
@@ -81,14 +103,14 @@ export function loadDotenv(projectRoot?: string, options: DotenvLoadOptions = {}
   // Loading order = priority order (with override: false, first value wins).
   // System env vars already exist in process.env, so they always win.
 
-  // 1. Project-level .env — highest .env priority, load first
+  // 1. Project-level .env — highest .env priority, load first (protected host keys blocked)
   if (projectRoot) {
-    loadEnvFile(getProjectDotenvPath(projectRoot));
+    loadEnvFile(getProjectDotenvPath(projectRoot), { allowProtected: false });
   }
 
   // 2. User-level .env (~/.memorix/.env) — lowest .env priority, load second
   //    (override: false means it only fills in keys not already set)
-  loadEnvFile(getGlobalDotenvPath(userHomeDir));
+  loadEnvFile(getGlobalDotenvPath(userHomeDir), { allowProtected: true });
 
   dotenvLoaded = true;
   dotenvProjectRoot = normalizedProjectRoot;

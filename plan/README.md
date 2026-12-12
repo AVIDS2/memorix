@@ -15,7 +15,8 @@
 | **02** | [02-ci-and-release-reliability.md](02-ci-and-release-reliability.md) | 根治 macOS CI 15 分钟超时、修复 Windows `ENOTEMPTY` flaky、补齐 `check:plugin-release` 与发布流水线去重 | P0 | 已完成 |
 | **03** | [03-p0-bugs-and-security.md](03-p0-bugs-and-security.md) | 修复 `resolveObservations` 权威先提交/删键/懒加载缺陷、`withFreshIndex` 击穿懒加载、`CodeGraph` 同步 `VACUUM` + SQL 变量上限、`toml-loader` 原型污染、`memorix-hook` 多层派生与 Issue #431 (Pi/OMP/OpenClaw 同步阻塞) | P0 | 已完成 |
 | **04** | [04-community-and-1.11.1.md](04-community-and-1.11.1.md) | 审阅集成社区 PR `#434`、`#435`、`#432`，闭环 Issue `#431` 并完成 `v1.11.1` 全渠道发布 | P0 | 已完成（npm / GitHub / MCP Registry 全绿） |
-| **05** | [05-architecture-convergence.md](05-architecture-convergence.md) | 1.11/1.12 P2/P3 内核真落地与前沿演进（Provider 单一注册表、Dashboard 去重、`server.ts` 领域拆解、原生 MCP v2 去套娃桥、`DerivedViewLifecycle`、全 Store SQLite 重试 + Outbox 闭环、`RuntimeContext` 收敛、Sleep-Time 反思巩固、Bi-Temporal + `RetrievalPolicy`、Markdown 投影视图、本地常驻 IPC Hook 通道） | P1 | 全部完成（`main` 处于 `v1.12.0` Release-Ready） |
+| **05** | [05-architecture-convergence.md](05-architecture-convergence.md) | 1.11/1.12 P2/P3 内核真落地与前沿演进（Provider 单一注册表、Dashboard 去重、`server.ts` 领域拆解、原生 MCP v2 去套娃桥、`DerivedViewLifecycle`、全 Store SQLite 重试 + Outbox 闭环、`RuntimeContext` 收敛、Sleep-Time 反思巩固、Bi-Temporal + `RetrievalPolicy`、Markdown 投影视图、本地常驻 IPC Hook 通道） | P1 | 全部完成（`v1.12.0` 已全渠道上线） |
+| **06** | [06-v2-roadmap-and-embodied-extension.md](06-v2-roadmap-and-embodied-extension.md) | `v1.13 → v2.0` 公开 Benchmark 实证、路线 A（Pi 官方 `@earendil-works/pi-coding-agent@1.10+` 薄封装与主包瘦身）、无锁控制面及面向具身智能/端侧软硬件的 `MemoryAnchor` 与 IPC 扩展 | P1 | 进行中（Stage 1 & 2.1 启动） |
 
 ---
 

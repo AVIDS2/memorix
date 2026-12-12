@@ -13,6 +13,35 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
+## Post-1.11.1 Campaign 3: Memory Kernel Hardening, DerivedView Lifecycle & Sleep-Time Reflection (2026-12-12)
+
+- **Community PR #432 (`octo-patch`)**: integrated MiniMax M4 direct Messages
+  catalog & adaptive effort support (`708d925`), verified across `packages/ai`
+  (50/50) and `packages/memcode` (74/74) suites.
+- **Campaign 3A — `DerivedViewLifecycle` & SQLite disconnect safety**: removed
+  destructive `closeDatabase(dataDir)` calls from `src/search/fts-view.ts` and
+  `src/codegraph/derived-view.ts` so closing a derived view can never sever the
+  shared authoritative SQLite handle; added `DerivedViewLifecycle` in
+  `src/core/derived-view.ts`, wired it into `src/server/server-runtime.ts`
+  (isolating `orama` reset in control-plane mode) and `codegraph-refresh`.
+- **Campaign 3B — SQLite busy retry & canonical write outbox closure**: added
+  `retrySqliteBusySync` in `src/store/sqlite-reliability.ts` and protected
+  `SqliteBackend`, `CodeGraphStore`, `GraphSqliteStore`, `EvidenceCardStore`,
+  and `LongTermMemoryStore` init/write transactions against transient
+  `SQLITE_BUSY` contention. Fixed `tx.enqueueMaintenanceJob` pending payload
+  updates & `vector-backfill` failed-job revival, extended `observation-project`
+  to prune deleted `evidence_cards`, `observation_code_refs`, and LanceDB
+  vectors, and wired canonical outbox jobs into deduplication, consolidation,
+  retention, cleanup, JSON import, and Dashboard deletion.
+- **Campaign 3C — `RuntimeContext` convergence & Sleep-Time Reflection**:
+  converged hot-path `memorix_store` formation settings, `memorix_project_context`
+  (`buildAutoProjectContext`), and `deferredInit` onto immutable
+  `RuntimeContext`. Added `src/memory/sleep-reflection.ts` wired into the
+  durable `MaintenanceJobWorker` (`kind: 'sleep-reflection'`) to cluster
+  recurring project observations into provenance-backed `LongTermMemory`
+  candidates (`procedural`/`semantic`) and idempotently mark superseded/stale
+  `EvidenceCard` records without mutating canonical observations.
+
 ## Post-1.11.1 Campaign 2: MCP Server Decomposition & Native MCP v2 (2026-12-12)
 
 - **Decomposed `src/server.ts` (5,896 lines → 90 lines)**: extracted shared

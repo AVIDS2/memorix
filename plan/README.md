@@ -15,7 +15,7 @@
 | **02** | [02-ci-and-release-reliability.md](02-ci-and-release-reliability.md) | 根治 macOS CI 15 分钟超时、修复 Windows `ENOTEMPTY` flaky、补齐 `check:plugin-release` 与发布流水线去重 | P0 | 已完成 |
 | **03** | [03-p0-bugs-and-security.md](03-p0-bugs-and-security.md) | 修复 `resolveObservations` 权威先提交/删键/懒加载缺陷、`withFreshIndex` 击穿懒加载、`CodeGraph` 同步 `VACUUM` + SQL 变量上限、`toml-loader` 原型污染、`memorix-hook` 多层派生与 Issue #431 (Pi/OMP/OpenClaw 同步阻塞) | P0 | 已完成 |
 | **04** | [04-community-and-1.11.1.md](04-community-and-1.11.1.md) | 审阅集成社区 PR `#434`、`#435`（评估 `#432`），闭环 Issue `#431` 并完成 `v1.11.1` 全渠道发布 | P0 | 已完成（npm / GitHub / MCP Registry 全绿） |
-| **05** | [05-architecture-convergence.md](05-architecture-convergence.md) | 1.11 P2/P3 内核真落地与中长期拆债（Provider 单一注册表、Plugin Skills 校验、Dashboard 后端去重、`server.ts` 领域拆解、原生 MCP v2 去套娃桥、`micro` 工具面精炼） | P1 | Phase A + 战役二（MCP 内核现代化）已落地，持续演进 |
+| **05** | [05-architecture-convergence.md](05-architecture-convergence.md) | 1.11 P2/P3 内核真落地与中长期拆债（Provider 单一注册表、Dashboard 去重、`server.ts` 领域拆解、原生 MCP v2 去套娃桥、`DerivedViewLifecycle`、全 Store SQLite 重试 + Outbox 闭环、`RuntimeContext` 热路径收敛、Sleep-Time 反思巩固） | P1 | Phase A + 战役二 + 战役三主体全部落地 |
 
 ---
 

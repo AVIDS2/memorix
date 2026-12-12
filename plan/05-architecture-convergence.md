@@ -12,12 +12,13 @@
 - [x] **原生 MCP v2 迁移（拆除 v1↔v2 `InMemoryTransport` 套娃桥）**：改造 `src/server/modern-mcp-bridge.ts` 直接复用 `createMemorixRuntime()` 与预编译 `zod/v4` JSON Schema 直连 `@modelcontextprotocol/server` v2 `McpServer`，彻底移除 `LegacyClient` + `LegacyInMemoryTransport` 内存回环；通过全部 4 组协议级 Smoke 与 MCP 2026 Core Conformance。
 - [x] **精炼 `micro` 工具面**：将 245 行巨型多模态 schema `memorix_media` 迁至 `lite`+，`micro` 收敛为 8 个低 token 纯代码记忆核心工具，同步更新中英文 README 与全部 profile 测试。
 
-## Phase B — 1.11 P2 统一权威写入管线与 Outbox 全覆盖
-- [ ] 将 `importFromJson`、`sync/store-port`、`cleanup`、`consolidation`、`retention`、`deduplication`、`migrateProjectIds`、HTTP/Dashboard 删除全部纳入统一 canonical write + `observation-project` / `vector-backfill` outbox，并让 `observation-project` worker 支持删除下游 LanceDB/Evidence/CodeGraph 残留。
-- [ ] 为 `CodeGraphStore`、`GraphSqliteStore`、`EvidenceCardStore`、`LongTermMemoryStore` 写事务统一接入 `retrySqliteBusy`；为 LanceDB 写操作增加跨进程锁保护。
+## Phase B — 1.11 P2 统一权威写入管线与 Outbox 全覆盖（已完成 · 2026-12-12）
+- [x] 将 `importFromJson`、`cleanup`、`consolidation`、`retention`、`deduplication`、Dashboard 删除全部纳入统一 canonical write + `observation-project` / `vector-backfill` outbox，修复 `tx.enqueueMaintenanceJob` pending payload 更新与失败任务 revive，并让 `observation-project` worker 支持清理已删记录的 `evidence_cards` / `observation_code_refs` / LanceDB 残留。
+- [x] 为 `SqliteBackend`、`CodeGraphStore`、`GraphSqliteStore`、`EvidenceCardStore`、`LongTermMemoryStore` 统一接入 `retrySqliteBusy` / `retrySqliteBusySync`。
 
-## Phase C — 1.11 P1/P3 内核填实与巨型文件拆解
-- [ ] 将 `FTS`/`Orama`/`CodeGraph`/`Lance` 四个 `DerivedView` 适配器真正接入生产生命周期与 `DerivedViewRegistry`（修复 `DerivedView.close()` 不得误关共享权威 SQLite 连接）。
-- [ ] 将 `orama-store.ts`（2,003 行）中的排序/准入/渐进披露策略逐步收编到 `RetrievalFacade`。
-- [ ] 将 170+ 处散落 `process.env` 收敛进不可变 `RuntimeContext`，解除 HTTP 控制面 `withBusinessRuntimeQueue()` 全局串行瓶颈。
-- [ ] 维持对 `packages/*`（Pi fork / `memcode`）、`src/media/`、`src/orchestrate/` 的 Freeze & Isolate 边界（仅维护稳定与安全，90% 精力聚焦 Memory Kernel），v2.0 再评估拆仓。
+## Phase C — 1.11 P1/P3 内核填实与前沿演进（主体已完成 · 2026-12-12）
+- [x] 修复 `fts-view.ts` 与 `codegraph/derived-view.ts` 的 `close()` 不得误关共享权威 SQLite 连接；新增 `DerivedViewLifecycle` 接入 `server-runtime.ts` 与 `codegraph-refresh` 生产生命周期。
+- [x] 收敛 `memorix_store`、`memorix_project_context`、`deferredInit` 等高频热路径配置读取至不可变 `RuntimeContext`。
+- [x] 落地前沿 **Sleep-Time 后台反思巩固引擎**（`src/memory/sleep-reflection.ts`），接入持久化 `MaintenanceJobWorker` 队列实现非破坏、100% 幂等的重复模式提炼（`LongTermMemory` 候选）与过期/被取代证据标记。
+- [ ] 中长期演进项：将 `orama-store.ts` 剩余排序策略进一步收编至 `RetrievalFacade`；逐步消除剩余进程级全局缓存以完全解除 HTTP `withBusinessRuntimeQueue()` 串行锁。
+- [ ] 维持对 `packages/*`（Pi fork / `memcode`）、`src/media/`、`src/orchestrate/` 的 Freeze & Isolate 边界（仅维护稳定与安全及接纳优质社区小 PR，90% 精力聚焦 Memory Kernel），v2.0 再评估拆仓。

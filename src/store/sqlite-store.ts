@@ -69,6 +69,8 @@ function obsToRow(obs: Observation): Record<string, unknown> {
     sharedWithAgentIds: obs.sharedWithAgentIds ? JSON.stringify(obs.sharedWithAgentIds) : null,
     createdByAgentId: obs.createdByAgentId ?? null,
     writeGeneration: obs.writeGeneration ?? 0,
+    spatialContext: obs.spatialContext ? JSON.stringify(obs.spatialContext) : null,
+    executionOutcome: obs.executionOutcome ? JSON.stringify(obs.executionOutcome) : null,
   };
 }
 
@@ -108,6 +110,8 @@ function rowToObs(row: any): Observation {
     ...(row.sharedWithAgentIds ? { sharedWithAgentIds: safeJsonParse(row.sharedWithAgentIds, []) } : {}),
     ...(row.createdByAgentId ? { createdByAgentId: row.createdByAgentId } : {}),
     ...(row.writeGeneration ? { writeGeneration: row.writeGeneration } : {}),
+    ...(row.spatialContext ? { spatialContext: safeJsonParse(row.spatialContext, undefined) } : {}),
+    ...(row.executionOutcome ? { executionOutcome: safeJsonParse(row.executionOutcome, undefined) } : {}),
   } as Observation;
 }
 
@@ -164,13 +168,13 @@ export class SqliteBackend implements ObservationStore {
          createdAt, updatedAt, projectId, hasCausalLanguage, topicKey, revisionCount,
          sessionId, status, supersededBy, validFrom, validUntil, progress, source, commitHash, relatedCommits, relatedEntities,
          attachments, sourceDetail, valueCategory, admissionState, admissionReason, visibility, sharedWithAgentIds,
-         createdByAgentId, writeGeneration)
+         createdByAgentId, writeGeneration, spatialContext, executionOutcome)
       VALUES
         (@id, @entityName, @type, @title, @narrative, @facts, @filesModified, @concepts, @tokens,
          @createdAt, @updatedAt, @projectId, @hasCausalLanguage, @topicKey, @revisionCount,
          @sessionId, @status, @supersededBy, @validFrom, @validUntil, @progress, @source, @commitHash, @relatedCommits, @relatedEntities,
          @attachments, @sourceDetail, @valueCategory, @admissionState, @admissionReason, @visibility, @sharedWithAgentIds,
-         @createdByAgentId, @writeGeneration)
+         @createdByAgentId, @writeGeneration, @spatialContext, @executionOutcome)
       ON CONFLICT(id) DO UPDATE SET
         entityName = excluded.entityName,
         type = excluded.type,
@@ -204,7 +208,9 @@ export class SqliteBackend implements ObservationStore {
         visibility = excluded.visibility,
         sharedWithAgentIds = excluded.sharedWithAgentIds,
         createdByAgentId = excluded.createdByAgentId,
-        writeGeneration = excluded.writeGeneration
+        writeGeneration = excluded.writeGeneration,
+        spatialContext = excluded.spatialContext,
+        executionOutcome = excluded.executionOutcome
     `);
     this.stmtUpdate = this.stmtInsert;
     this.stmtSetStatus = this.db.prepare(`

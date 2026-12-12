@@ -632,6 +632,8 @@ export async function storeObservation(input: {
   validFrom?: string;
   validUntil?: string;
   supersededBy?: number;
+  spatialContext?: import('../types.js').SpatialContext;
+  executionOutcome?: import('../types.js').ExecutionOutcome;
   /** Optional caller-bound write scope for topic-key upserts. */
   visibilityReader?: ObservationReader;
   /**
@@ -772,6 +774,8 @@ export async function storeObservation(input: {
           visibility: input.visibility ?? 'project',
           sharedWithAgentIds: input.sharedWithAgentIds,
           createdByAgentId: input.createdByAgentId,
+          ...(input.spatialContext ? { spatialContext: input.spatialContext } : {}),
+          ...(input.executionOutcome ? { executionOutcome: input.executionOutcome } : {}),
           // Predict the generation that atomic() will commit after this callback.
           // bumpGeneration() runs after fn(tx) returns, incrementing by 1.
           writeGeneration: transactionGeneration + 1,
@@ -858,6 +862,8 @@ export async function storeObservation(input: {
         visibility: input.visibility ?? 'project',
         sharedWithAgentIds: input.sharedWithAgentIds,
         createdByAgentId: input.createdByAgentId,
+        ...(input.spatialContext ? { spatialContext: input.spatialContext } : {}),
+        ...(input.executionOutcome ? { executionOutcome: input.executionOutcome } : {}),
         writeGeneration: 0,
       };
       observations.push(observation);
@@ -963,6 +969,8 @@ async function upsertObservation(
     sharedWithAgentIds?: string[];
     validFrom?: string;
     validUntil?: string;
+    spatialContext?: import('../types.js').SpatialContext;
+    executionOutcome?: import('../types.js').ExecutionOutcome;
     onPersisted?: (observation: Observation) => void | Promise<void>;
   },
   now: string,
@@ -1008,6 +1016,8 @@ async function upsertObservation(
     ...(input.admissionReason !== undefined ? { admissionReason: sanitizeCredentials(input.admissionReason) } : {}),
     ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
     ...(input.sharedWithAgentIds !== undefined ? { sharedWithAgentIds: input.sharedWithAgentIds } : {}),
+    ...(input.spatialContext !== undefined ? { spatialContext: input.spatialContext } : {}),
+    ...(input.executionOutcome !== undefined ? { executionOutcome: input.executionOutcome } : {}),
   });
 
   let updated = applyUpdate(existing);

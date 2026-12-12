@@ -184,6 +184,9 @@ function renderObservationFile(
           evidence_verification: evidenceCard.verification,
         }
       : {}),
+    ...(obs.spatialContext?.zone ? { spatial_zone: obs.spatialContext.zone } : {}),
+    ...(obs.spatialContext?.frameId ? { spatial_frame: obs.spatialContext.frameId } : {}),
+    ...(obs.executionOutcome?.status ? { execution_outcome: obs.executionOutcome.status } : {}),
   };
 
   const lines: string[] = [];
@@ -240,6 +243,35 @@ function renderObservationFile(
     lines.push('## Concepts');
     lines.push('');
     lines.push([...obs.concepts].sort().map((concept) => `\`${concept}\``).join(' '));
+    lines.push('');
+  }
+
+  if (obs.spatialContext || obs.executionOutcome) {
+    lines.push('## Embodiment Context');
+    lines.push('');
+    if (obs.spatialContext) {
+      const sc = obs.spatialContext;
+      const parts = [
+        sc.zone ? `Zone: \`${sc.zone}\`` : '',
+        sc.location ? `Location: \`${sc.location}\`` : '',
+        sc.frameId ? `Frame: \`${sc.frameId}\`` : '',
+        sc.anchorEntity ? `Anchor: \`${sc.anchorEntity}\`` : '',
+        sc.pose
+          ? `Pose: \`(${sc.pose.x}, ${sc.pose.y}, ${sc.pose.z}${sc.pose.yaw !== undefined ? `, yaw=${sc.pose.yaw}` : ''})\``
+          : '',
+      ].filter(Boolean);
+      if (parts.length > 0) lines.push(`- **Spatial**: ${parts.join(' · ')}`);
+    }
+    if (obs.executionOutcome) {
+      const eo = obs.executionOutcome;
+      const parts = [
+        `Status: \`${eo.status}\``,
+        eo.rewardSignal !== undefined ? `Reward: \`${eo.rewardSignal}\`` : '',
+        eo.taskId ? `Task: \`${eo.taskId}\`` : '',
+        eo.note ? `Note: ${eo.note}` : '',
+      ].filter(Boolean);
+      lines.push(`- **Outcome**: ${parts.join(' · ')}`);
+    }
     lines.push('');
   }
 

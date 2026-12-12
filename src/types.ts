@@ -119,6 +119,46 @@ export interface ProgressInfo {
   completion?: number;
 }
 
+/**
+ * Optional physical/spatial metadata for embodied robotics and edge hardware.
+ * Ignored by ordinary coding-agent workflows when absent.
+ */
+export interface SpatialContext {
+  /** Coordinate frame identifier (e.g. 'map', 'odom', 'base_link', 'floor-2') */
+  frameId?: string;
+  /** Semantic zone or room name (e.g. 'kitchen', 'charging-dock', 'aisle-3') */
+  zone?: string;
+  /** Fine-grained location description (e.g. 'countertop-left', 'shelf-b2') */
+  location?: string;
+  /** Optional 3D pose in the specified frame */
+  pose?: {
+    x: number;
+    y: number;
+    z: number;
+    yaw?: number;
+  };
+  /** Physical anchor entity or landmark associated with this observation */
+  anchorEntity?: string;
+}
+
+/** Execution outcome status for RL / embodied feedback loops (Memory-R1 paradigm). */
+export type ExecutionOutcomeStatus = 'success' | 'failure' | 'partial' | 'human_corrected';
+
+/**
+ * Optional task execution outcome attached to an observation so Sleep-Time
+ * reflection can prioritize failure / human-corrected trajectories into
+ * reusable procedural skills.
+ */
+export interface ExecutionOutcome {
+  status: ExecutionOutcomeStatus;
+  /** Optional scalar reward/score signal (e.g. -1.0 .. 1.0) */
+  rewardSignal?: number;
+  /** Optional external task/episode identifier */
+  taskId?: string;
+  /** Short diagnostic or human correction note */
+  note?: string;
+}
+
 /** Safe media reference for an observation. Raw inline media is never persisted. */
 export interface ObservationAttachment {
   modality: 'image' | 'audio' | 'video' | 'document';
@@ -186,6 +226,10 @@ export interface Observation {
   createdByAgentId?: string;
   /** Phase 4a: Monotonic write generation — snapshot of storage_generation at write time (watermark coherence) */
   writeGeneration?: number;
+  /** Optional spatial/physical context for embodied robotics & edge devices */
+  spatialContext?: SpatialContext;
+  /** Optional task execution outcome & feedback signal for procedural skill consolidation */
+  executionOutcome?: ExecutionOutcome;
 }
 
 // ============================================================

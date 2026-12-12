@@ -67,7 +67,9 @@ CREATE TABLE IF NOT EXISTS observations (
   admissionState  TEXT,
   admissionReason TEXT,
   visibility      TEXT,
-  sharedWithAgentIds TEXT
+  sharedWithAgentIds TEXT,
+  spatialContext  TEXT,
+  executionOutcome TEXT
 );
 `;
 
@@ -1186,6 +1188,13 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       addColumnIfMissing(db, 'observations', 'validFrom', 'validFrom TEXT');
       addColumnIfMissing(db, 'observations', 'validUntil', 'validUntil TEXT');
       db.exec('CREATE INDEX IF NOT EXISTS idx_observations_project_validity ON observations(projectId, status, validUntil, id)');
+    },
+  },
+  {
+    id: '1.13-embodiment-metadata',
+    apply: (db) => {
+      addColumnIfMissing(db, 'observations', 'spatialContext', 'spatialContext TEXT');
+      addColumnIfMissing(db, 'observations', 'executionOutcome', 'executionOutcome TEXT');
     },
   },
 ];

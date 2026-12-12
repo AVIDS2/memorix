@@ -175,6 +175,14 @@ function topicFamilyKey(topicKey?: string): string | null {
 
 function classifyFamily(obs: Observation): Extract<LongTermMemoryKind, 'procedural' | 'semantic'> | null {
   if (EXCLUDED_CLUSTER_TYPES.has(obs.type)) return null;
+  // Embodied / RL outcome-driven promotion: repeated failure or human-corrected
+  // trajectories become reusable procedural skills regardless of observation type.
+  if (
+    obs.executionOutcome?.status === 'failure' ||
+    obs.executionOutcome?.status === 'human_corrected'
+  ) {
+    return 'procedural';
+  }
   if (PROCEDURAL_TYPES.has(obs.type)) return 'procedural';
   if (SEMANTIC_TYPES.has(obs.type)) return 'semantic';
   return null;

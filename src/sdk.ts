@@ -27,8 +27,16 @@ import type {
   DetectionResult,
   ObservationReader,
   RetrievalQuality,
+  SpatialContext,
+  ExecutionOutcome,
 } from './types.js';
 import path from 'node:path';
+import {
+  createDeviceMemoryAnchor,
+  createGitMemoryAnchor,
+  createWorkspaceMemoryAnchor,
+  type MemoryAnchor,
+} from './core/memory-anchor.js';
 import {
   canManageObservation,
   canReadObservation,
@@ -41,14 +49,32 @@ import { retrievalFacade } from './search/retrieval-facade.js';
 export { createMemorixServer } from './server.js';
 export type { CreateMemorixServerOptions } from './server.js';
 export { detectProject, detectProjectWithDiagnostics } from './project/detector.js';
+export {
+  createDeviceMemoryAnchor,
+  createGitMemoryAnchor,
+  createWorkspaceMemoryAnchor,
+  isDeviceMemoryAnchor,
+  type MemoryAnchor,
+  type MemoryAnchorKind,
+  type CreateDeviceAnchorInput,
+  type CreateWorkspaceAnchorInput,
+} from './core/memory-anchor.js';
 export * from './types.js';
 
 // ── SDK Client ──────────────────────────────────────────────────────
 
-/** Options for creating a MemoryClient */
+/** Options for creating a MemoryClient (supports Git repos and non-Git embodied devices). */
 export interface MemoryClientOptions {
-  /** Absolute path to a Git project root. Required. */
-  projectRoot: string;
+  /** Absolute path to a Git project root (standard coding-agent anchor). */
+  projectRoot?: string;
+  /** Embodied / edge device identifier (enables Git-free local SQLite memory). */
+  deviceId?: string;
+  /** Optional physical environment or deployment site for a device anchor. */
+  environmentId?: string;
+  /** Explicit pre-built MemoryAnchor (overrides projectRoot / deviceId). */
+  anchor?: MemoryAnchor;
+  /** Optional explicit SQLite data directory override (useful on edge hardware). */
+  dataDir?: string;
   /**
    * If true, suppress console.error diagnostic logs during initialization.
    * Default: false.
@@ -78,6 +104,10 @@ export interface StoreInput {
   validFrom?: string;
   /** Optional ISO-8601 timestamp when this fact expires / becomes invalid */
   validUntil?: string;
+  /** Optional physical/spatial metadata for embodied robotics & edge hardware */
+  spatialContext?: SpatialContext;
+  /** Optional execution outcome & reward signal for procedural consolidation */
+  executionOutcome?: ExecutionOutcome;
 }
 
 /** Result from storing an observation */
@@ -128,6 +158,7 @@ export class MemoryClient {
   private _projectId: string;
   private _projectRoot: string;
   private _dataDir: string;
+  private _anchor: MemoryAnchor;
   /** SDK calls are unbound by default, so they see only project-shared records. */
   private _reader: ObservationReader;
   private _closed = false;
@@ -140,17 +171,21 @@ export class MemoryClient {
   private _sdkRefRegistered = false;
 
   /** @internal — use createMemoryClient() instead */
-  constructor(projectId: string, projectRoot: string, dataDir: string) {
+  constructor(projectId: string, projectRoot: string, dataDir: string, anchor?: MemoryAnchor) {
     this._projectId = projectId;
     this._projectRoot = projectRoot;
     this._dataDir = dataDir;
+    this._anchor = anchor ?? createGitMemoryAnchor({ id: projectId, rootPath: projectRoot });
     this._reader = { projectId };
   }
 
-  /** The canonical project ID (derived from Git remote or local path) */
+  /** The canonical project/anchor ID (Git `owner/repo` or `device/<id>` / `workspace/<id>`) */
   get projectId(): string { return this._projectId; }
 
-  /** The project root path */
+  /** The domain anchor metadata (git, device, or workspace) */
+  get anchor(): MemoryAnchor { return this._anchor; }
+
+  /** The project root path (empty string for pure device anchors without a filesystem root) */
   get projectRoot(): string { return this._projectRoot; }
 
   /** The Memorix data directory for this project */
@@ -388,24 +423,39 @@ export class MemoryClient {
  * ```
  */
 export async function createMemoryClient(options: MemoryClientOptions): Promise<MemoryClient> {
-  const { projectRoot, silent = false } = options;
+  const { projectRoot, deviceId, environmentId, silent = false } = options;
+  let anchor: MemoryAnchor;
 
-  // Detect project from Git root
-  const { detectProject: detect } = await import('./project/detector.js');
-  const project = detect(projectRoot);
-  if (!project) {
-    throw new Error(
-      `[memorix-sdk] No Git repository found at "${projectRoot}". ` +
-      'Memorix requires a Git-tracked project for identity resolution.',
-    );
+  if (options.anchor) {
+    anchor = options.anchor;
+  } else if (deviceId) {
+    anchor = createDeviceMemoryAnchor({
+      deviceId,
+      environmentId,
+      ...(projectRoot ? { rootPath: projectRoot } : {}),
+    });
+  } else {
+    if (!projectRoot) {
+      throw new Error(
+        '[memorix-sdk] Either `projectRoot` (Git repository), `deviceId` (embodied/edge device), or `anchor` is required.',
+      );
+    }
+    const { detectProject: detect } = await import('./project/detector.js');
+    const project = detect(projectRoot);
+    if (!project) {
+      throw new Error(
+        `[memorix-sdk] No Git repository found at "${projectRoot}". ` +
+        'Pass a Git-tracked projectRoot, or pass `deviceId` / `anchor` for non-Git edge devices.',
+      );
+    }
+    anchor = createGitMemoryAnchor(project);
   }
 
-  // SDK, CLI, hooks, and HTTP MCP must share the same flat data directory.
-  // Project identity is stored in each row, not encoded in the directory.
+  // SDK, CLI, hooks, and HTTP MCP share the same flat SQLite data directory by default.
   const { getProjectDataDir } = await import('./store/persistence.js');
-  const dataDir = await getProjectDataDir(project.id);
+  const dataDir = options.dataDir ? path.resolve(options.dataDir) : await getProjectDataDir(anchor.id);
 
-  const client = new MemoryClient(project.id, projectRoot, dataDir);
+  const client = new MemoryClient(anchor.id, anchor.rootPath ?? '', dataDir, anchor);
   await client._init(silent);
   return client;
 }

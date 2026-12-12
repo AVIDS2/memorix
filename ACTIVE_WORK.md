@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-11
+**Last updated:** 2026-12-12
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -55,12 +55,20 @@ artifacts for the VPS/hosted build path only.
   from CodeBuddy), fixed `claude-code.ts` path in `src/integrations/registry.ts`,
   and added missing `atlascloud`/`litellm` coverage in `image-loader.ts`,
   `dashboard/server.ts`, and `yaml-loader.ts`.
-- **Community integration (live state 2026-12-11)**:
+- **Community integration & `v1.11.1` release (verified 2026-12-12)**:
   - Integrated PR #434 (`agerescue`, non-Latin `suggestTopicKey` collision fix)
     and PR #435 (`HeyImBG`, root-commit and non-ASCII git path extraction) on
-    local `main` preserving original contributor commits/authors.
-  - PR #432 (MiniMax M4) remains open for independent API/pricing review; Issue
-    #431 is fixed on local `main` ready for reply and `v1.11.1` release.
+    `main` preserving original contributor commits/authors; thanked and closed
+    both PRs.
+  - Replied to and closed Issue #431 after `v1.11.1` shipped across all public
+    channels. PR #432 (MiniMax M4) remains open for independent review.
+  - Cleaned 94 stale remote `codex/*` and `worktree-*` branches on GitHub.
+  - Verified `v1.11.1` across all public surfaces: GitHub CI 7/7 green on
+    `e60ccd7` (Linux, macOS, Windows, Docker, native-sqlite, typecheck,
+    mcp-registry-metadata), GitHub Release `v1.11.1`, npm `memorix@1.11.1`
+    (`dist.shasum = a22bbe5b5d9cffb2e3ddd75621bb679fddcb7c41`, Sigstore
+    provenance logIndex `4348609667`), and official MCP Registry
+    `io.github.AVIDS2/memorix@1.11.1` (`status: active`, `isLatest: true`).
 - **Local verification**: full `npm run build`, `npm run lint`,
   `check:mcp-registry`, `check:plugin-release`, full test suite (`365` passed,
   `2` skipped; `3,432` tests passed, `2` skipped in ~231s on Windows/Node 24),

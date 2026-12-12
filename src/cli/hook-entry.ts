@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveCliHeapMb } from './heap.js';
 import { readHookStdin, resolveHookStdinTimeoutMs } from '../hooks/lifecycle.js';
 import { isAntigravityAllowOnlyEvent } from '../hooks/fast-path.js';
+import { tryRunHookViaIpc } from '../hooks/ipc-client.js';
 
 const args = process.argv.slice(2);
 function option(name: string): string | undefined {
@@ -20,6 +21,16 @@ if (isAntigravityAllowOnlyEvent(agent, event)) {
   // broken/held-open stdin must not consume Antigravity's ten-second budget.
   await readHookStdin(process.stdin, Math.min(resolveHookStdinTimeoutMs(), 100));
   await new Promise<void>((resolve) => process.stdout.write(JSON.stringify({ decision: 'allow' }), () => resolve()));
+  process.exit(0);
+}
+
+// Fast resident IPC channel: if the local Memorix daemon is listening on its
+// Named Pipe / Unix Domain Socket, dispatch the hook payload in a few ms
+// without loading the 7MB+ hook-runtime.js bundle. Falls back transparently
+// with zero stdin loss when no daemon is active.
+const ipcResult = await tryRunHookViaIpc({ agent, event: event || undefined });
+if (ipcResult.handled) {
+  await new Promise<void>((resolve) => process.stdout.write(ipcResult.stdout, () => resolve()));
   process.exit(0);
 }
 

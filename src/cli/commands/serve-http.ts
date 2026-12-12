@@ -2160,6 +2160,29 @@ export default defineCommand({
       throw error;
     }
 
+    // Start local resident Hook IPC server (Windows Named Pipe / POSIX UDS)
+    // so short-lived agent hooks can execute through the warm daemon runtime.
+    let hookIpcServer: import('../../hooks/ipc-server.js').HookIpcServerHandle | null = null;
+    try {
+      const { startHookIpcServer } = await import('../../hooks/ipc-server.js');
+      const { executeHookRequest } = await import('../../hooks/handler.js');
+      hookIpcServer = await startHookIpcServer({
+        handleRequest: (req) => withBusinessRuntimeQueue(() => executeHookRequest({
+          agentOverride: req.agent,
+          eventOverride: req.event,
+          rawInput: req.rawInput,
+          cwd: req.cwd,
+          env: req.env,
+          runtimeMode: 'daemon',
+        })),
+      });
+      if (hookIpcServer.started) {
+        console.error(`[memorix] Resident Hook IPC: ${hookIpcServer.endpoint}`);
+      }
+    } catch (ipcErr) {
+      console.error(`[memorix] Resident Hook IPC disabled (${ipcErr instanceof Error ? ipcErr.message : String(ipcErr)})`);
+    }
+
     // Session timeout GC — close sessions idle past the configured threshold.
     // MEMORIX_SESSION_TIMEOUT_MS lets operators work around HTTP clients that do
     // not transparently reinitialize after stale session IDs (notably Codex/rmcp).
@@ -2190,6 +2213,9 @@ export default defineCommand({
         console.error(`[memorix] ${suppressedProbeCount} probe connection(s) suppressed during this session`);
       }
       console.error('[memorix] Shutting down HTTP server...');
+      if (hookIpcServer) {
+        try { await hookIpcServer.close(); } catch { /* best-effort */ }
+      }
       controlPlaneMaintenanceWorker.stop();
       // Clean up readiness and heartbeat files
       try {

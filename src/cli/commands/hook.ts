@@ -36,11 +36,21 @@ export default defineCommand({
     },
   },
   run: async ({ args }) => {
-    const { runHook } = await import('../../hooks/handler.js');
     const { resolveHookTimeoutMs, runHookWithDeadline } = await import('../../hooks/lifecycle.js');
+    const { tryRunHookViaIpc } = await import('../../hooks/ipc-client.js');
+    const agent = args.agent as string | undefined;
+    const event = args.event as string | undefined;
     await runHookWithDeadline({
       timeoutMs: resolveHookTimeoutMs(),
-      run: () => runHook(args.agent as string | undefined, args.event as string | undefined),
+      run: async () => {
+        const ipcResult = await tryRunHookViaIpc({ agent, event });
+        if (ipcResult.handled) {
+          process.stdout.write(ipcResult.stdout);
+          return;
+        }
+        const { runHook } = await import('../../hooks/handler.js');
+        await runHook(agent, event);
+      },
     });
   },
 });

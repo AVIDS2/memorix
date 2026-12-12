@@ -1,7 +1,7 @@
 {
   "name": "memorix",
   "mcpName": "io.github.AVIDS2/memorix",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "Local-first shared memory layer for AI coding agents across MCP clients, Git history, reasoning context, and project sessions.",
   "type": "module",
   "sideEffects": false,
@@ -49,6 +49,9 @@
     "!docs/memcode",
     "!docs/superpowers",
     "plugins",
+    "clients",
+    "!clients/**/__pycache__",
+    "!clients/**/*.pyc",
     "TEAM.md",
     "LICENSE",
     "CHANGELOG.md",
@@ -121,7 +124,11 @@
     "session-memory",
     "vector-search",
     "rules-sync",
-    "project-skills"
+    "project-skills",
+    "embodied-ai",
+    "robotics-memory",
+    "ros2-memory",
+    "edge-ai"
   ],
   "author": "AVIDS2",
   "license": "Apache-2.0",

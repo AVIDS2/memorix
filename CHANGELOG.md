@@ -2,6 +2,48 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.13.0] - 2026-12-12
+
+### Added
+- **Embodied AI & Edge Hardware Memory Core (`MemoryAnchor`, `SpatialContext`, `ExecutionOutcome`)** --
+  added domain-agnostic `MemoryAnchor` (`src/core/memory-anchor.ts`) so
+  `createMemoryClient({ deviceId, environmentId, dataDir })` / `{ anchor }`
+  runs completely Git-free on edge computers, Jetson/Raspberry Pi nodes, and
+  robots. Added SQLite migration `1.13-embodiment-metadata` persisting
+  `SpatialContext` (`frameId`, `zone`, `location`, `pose`, `anchorEntity`) and
+  `ExecutionOutcome` (`status`: `success`/`failure`/`partial`/`human_corrected`,
+  `rewardSignal`, `taskId`, `note`) across SQLite, SDK, Sleep-Time reflection
+  (auto-promoting failure and human-corrected trajectories into `procedural`
+  skill candidates), and Markdown projection (`## Embodiment Context`).
+- **Cross-language local Memory IPC server & zero-dependency Python/ROS2 client** --
+  added `src/runtime/memory-ipc.ts` (hosted automatically inside
+  `memorix serve` over Windows Named Pipe / POSIX Unix Domain Socket, with
+  `MEMORIX_MEMORY_IPC=0` and `MEMORIX_MEMORY_IPC_ENDPOINT` overrides) supporting
+  `ping`, `store`, `search` (with `zone` spatial filtering and `asOf`
+  bi-temporal time-travel), `get`, `invalidate`, and `reflect`. Added a
+  zero-dependency stdlib Python client (`clients/python/memorix_ipc.py` +
+  `clients/python/README.md`) verified end-to-end across Node.js and Python 3.12.
+- **Official Pi thin-wrapper engine mode (`MEMORIX_MEMCODE_ENGINE=pi|auto|bundled`)** --
+  updated `src/cli/memcode-bootstrap.ts` to auto-detect upstream
+  `@earendil-works/pi-coding-agent` (`pi` / `MEMORIX_PI_BIN`) and launch it
+  with Memorix's native Pi extension (`plugins/pi/memorix/extensions/memorix.js`)
+  while keeping the bundled engine as the non-breaking 1.x default.
+- **Reproducible offline Benchmark Suite & SDK Bi-Temporal API** --
+  added `scripts/benchmark-suite.mjs` (`npm run benchmark:suite`),
+  `docs/BENCHMARKS.md`, and light/dark benchmark SVGs in bilingual READMEs;
+  exposed Bi-Temporal fields (`validFrom`, `validUntil`, `supersededBy`,
+  `asOf`, `includeExpired`) directly on `MemoryClient` in `src/sdk.ts`.
+
+### Changed
+- **Zero `src/` → `packages/*` runtime coupling (66%–85% core bundle shrink, 5.4× faster runtime build)** --
+  decoupled `src/media/minimax.ts` and `src/cli/commands/media.ts` from
+  `@memorix/ai` using native Node `https`/`fetch`, and locked the boundary with
+  CI architecture guard `tests/core/no-packages-coupling.test.ts`. Core
+  artifacts shrank dramatically (`dist/index.js` 6.45 → 1.83 MB, `dist/sdk.js`
+  6.40 → 1.79 MB, `dist/cli/hook-runtime.js` 7.76 → 2.61 MB,
+  `dist/maintenance-runner.js` 5.45 MB → 848 KB) and `build:runtime` dropped
+  from ~2.1s to ~0.39s.
+
 ## [1.12.0] - 2026-12-12
 
 ### Added

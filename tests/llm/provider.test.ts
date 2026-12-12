@@ -222,6 +222,58 @@ describe('initLLM config scopes', () => {
     expect(initLLM({ scope: 'memory', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })?.apiKey).toBe('');
   });
 
+  it('normalizes mixed-case and whitespace provider names before looking up defaults', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const options = { scope: 'memory' as const, projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+
+    // Mixed-case LiteLLM without a model must stay disabled rather than falling back to OpenAI defaults.
+    process.env.MEMORIX_LLM_PROVIDER = ' LiteLLM ';
+    expect(initLLM(options)).toBeNull();
+    expect(warn.mock.calls.flat().join(' ')).toContain('[memory.llm] model');
+
+    process.env.MEMORIX_LLM_MODEL = 'proxy-claude';
+    expect(initLLM(options)).toEqual({
+      provider: 'litellm',
+      apiKey: '',
+      model: 'proxy-claude',
+      baseUrl: 'http://localhost:4000/v1',
+    });
+
+    delete process.env.MEMORIX_LLM_MODEL;
+    process.env.MEMORIX_LLM_PROVIDER = ' Anthropic ';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    expect(initLLM(options)).toEqual({
+      provider: 'anthropic',
+      apiKey: 'anthropic-test-key',
+      model: 'claude-3-5-haiku-latest',
+      baseUrl: 'https://api.anthropic.com/v1',
+    });
+
+    delete process.env.MEMORIX_LLM_PROVIDER;
+    delete process.env.ANTHROPIC_API_KEY;
+    process.env.MEMORIX_AGENT_PROVIDER = ' LiteLLM ';
+    process.env.MEMORIX_AGENT_MODEL = 'agent-proxy-alias';
+    expect(initLLM({ scope: 'agent', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toEqual({
+      provider: 'litellm',
+      apiKey: '',
+      model: 'agent-proxy-alias',
+      baseUrl: 'http://localhost:4000/v1',
+    });
+
+    delete process.env.MEMORIX_AGENT_PROVIDER;
+    delete process.env.MEMORIX_AGENT_MODEL;
+    process.env.MEMORIX_LLM_PROVIDER = '   ';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-auto-key';
+    expect(initLLM(options)).toEqual({
+      provider: 'anthropic',
+      apiKey: 'anthropic-auto-key',
+      model: 'claude-3-5-haiku-latest',
+      baseUrl: 'https://api.anthropic.com/v1',
+    });
+
+    warn.mockRestore();
+  });
+
   it('uses agent-specific LLM env vars for TUI agent scope', () => {
     process.env.MEMORIX_LLM_API_KEY = 'sk-memory';
     process.env.MEMORIX_LLM_MODEL = 'memory-model';

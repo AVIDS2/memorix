@@ -568,6 +568,22 @@ describe('resolved config', () => {
     ]));
   });
 
+  it('normalizes mixed-case and whitespace preset provider names for key resolution and isolation', () => {
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+
+    process.env.MEMORIX_LLM_PROVIDER = ' AtlasCloud ';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    process.env.ATLASCLOUD_API_KEY = 'atlas-mixed-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('atlas-mixed-key');
+
+    process.env.MEMORIX_LLM_PROVIDER = ' Morse ';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    process.env.MORSE_API_KEY = 'morse-mixed-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('morse-mixed-key');
+  });
+
   it('uses git TOML settings in runtime getGitConfig after project root detection', () => {
     writeFileSync(join(PROJECT, 'memorix.toml'), [
       '[git]',

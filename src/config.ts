@@ -17,6 +17,7 @@ import {
   getResolvedMemoryLane,
   type ResolvedLaneOptions,
 } from './config/resolved-config.js';
+import { normalizeProviderId } from './config/provider-registry.js';
 import { isLiteLLMProvider, LITELLM_DEFAULT_BASE_URL } from './llm/litellm.js';
 export { loadDotenv, resetDotenv, getLoadedEnvFiles } from './config/dotenv-loader.js';
 export { loadFileConfig, resetConfigCache, type MemorixConfig } from './config/legacy-loader.js';
@@ -30,7 +31,7 @@ export function getLLMApiKey(options: ResolvedLaneOptions = {}): string | undefi
 
 /** LLM provider: env > memorix.yml > config.json > auto-detect */
 export function getLLMProvider(options: ResolvedLaneOptions = {}): string {
-  const provider = getResolvedMemoryLane(options).llm.provider;
+  const provider = normalizeProviderId(getResolvedMemoryLane(options).llm.provider);
   if (provider) return provider;
   // Auto-detect from env var names
   if (process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY) return 'anthropic';
@@ -55,7 +56,8 @@ export function getAgentLLMApiKey(options: ResolvedLaneOptions = {}): string | u
 
 /** TUI/chat agent provider: agent env > agent config > memory LLM fallback */
 export function getAgentLLMProvider(options: ResolvedLaneOptions = {}): string {
-  return getResolvedAgentLane(options).provider || getLLMProvider(options);
+  const provider = normalizeProviderId(getResolvedAgentLane(options).provider);
+  return provider || getLLMProvider(options);
 }
 
 /** TUI/chat agent model: agent env > agent config > memory LLM fallback */

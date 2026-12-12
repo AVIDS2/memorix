@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
 import { getDatabase } from './sqlite-db.js';
-import { retrySqliteBusy, retrySqliteBusySync } from './sqlite-reliability.js';
+import { retrySqliteBusySync } from './sqlite-reliability.js';
 
 export type EvidenceCandidateKind = 'observation' | 'code' | 'git' | 'test' | 'document' | 'workflow' | 'graph';
 export type EvidenceVerification = 'unverified' | 'verified' | 'conflicted';
@@ -98,7 +98,7 @@ export class EvidenceCardStore {
   private db: any = null;
 
   async init(dataDir: string): Promise<void> {
-    this.db = await retrySqliteBusy(async () => getDatabase(dataDir), 'EvidenceCardStore init');
+    this.db = retrySqliteBusySync(() => getDatabase(dataDir), 'EvidenceCardStore init');
   }
 
   private requireDb(): any {

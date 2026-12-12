@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getDatabase } from '../store/sqlite-db.js';
-import { retrySqliteBusy, retrySqliteBusySync } from '../store/sqlite-reliability.js';
+import { retrySqliteBusySync } from '../store/sqlite-reliability.js';
 import type {
   LongTermMemory,
   LongTermMemoryEvidence,
@@ -78,7 +78,7 @@ export class LongTermMemoryStore {
   private db: any = null;
 
   async init(dataDir: string): Promise<void> {
-    this.db = await retrySqliteBusy(async () => getDatabase(dataDir), 'LongTermMemoryStore init');
+    this.db = retrySqliteBusySync(() => getDatabase(dataDir), 'LongTermMemoryStore init');
   }
 
   transaction<T>(fn: () => T): T {

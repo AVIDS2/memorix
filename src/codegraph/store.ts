@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { posix as pathPosix } from 'node:path';
 import { getDatabase } from '../store/sqlite-db.js';
-import { retrySqliteBusy, retrySqliteBusySync } from '../store/sqlite-reliability.js';
+import { retrySqliteBusySync } from '../store/sqlite-reliability.js';
 import type {
   CodeEdge,
   CodeFile,
@@ -201,7 +201,7 @@ export class CodeGraphStore {
 
   async init(dataDir: string): Promise<void> {
     this.dataDir = dataDir;
-    this.db = await retrySqliteBusy(async () => getDatabase(dataDir), 'CodeGraphStore init');
+    this.db = retrySqliteBusySync(() => getDatabase(dataDir), 'CodeGraphStore init');
   }
 
   /** Data directory shared with the rest of the local project evidence stores. */

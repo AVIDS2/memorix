@@ -13,6 +13,16 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
+## v1.12.0 Release & Modernized Bilingual README (2026-12-12)
+
+- **Bilingual README modernization (`77fcfe0`)**: refreshed `README.md`, `README.zh-CN.md`, and `llms.txt` to align with `v1.12.0` capabilities; added light/dark Hero banners (`assets/readme-hero.svg` + `assets/readme-hero-dark.svg`), light/dark architecture diagrams (`assets/readme-architecture.svg` + `assets/readme-architecture-dark.svg`), and highlighted the Terminal Workbench TUI (`assets/readme-tui-workbench.png`) alongside the `memorix memory project-md` tree.
+- **Public release verified across all 3 channels (`ba7dbe1` / tag `v1.12.0`)**:
+  - **GitHub Actions CI (Run `48975005521`)**: 7/7 cross-platform checks green (Linux, macOS, Windows, Docker, native-sqlite-node26, typecheck, mcp-registry-metadata).
+  - **GitHub Release**: `v1.12.0` (`https://github.com/AVIDS2/memorix/releases/tag/v1.12.0`).
+  - **npm**: `memorix@1.12.0` (`latest`, `dist.shasum = 392d739da7ffaa461018c25e398daf55c7c1119a`, Sigstore provenance `logIndex = 4370250863`).
+  - **Official MCP Registry**: `io.github.AVIDS2/memorix@1.12.0` (`status: active`, `isLatest: true`, `publishedAt: 2026-12-12T14:42:00Z`).
+- **Local verification**: full `build`, `lint`, `check:mcp-registry`, `check:plugin-release`, `gate:memory-quality`, `gate:context-matrix`, `test:hook-stdin-file-smoke`, `http-session-lifecycle-smoke.mjs`, and full Vitest suite (`373` passed, `2` skipped; `3,459` tests passed, `2` skipped).
+
 ## Post-1.11.1 Campaign 3 Completed: Bi-Temporal Invalidation, Markdown Projection & Resident Hook IPC (2026-12-12)
 
 - **Bi-Temporal Invalidation & `RetrievalPolicy` consolidation**:

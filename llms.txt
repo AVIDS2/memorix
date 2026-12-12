@@ -9,7 +9,8 @@ Memorix gives coding agents persistent, project-aware memory across sessions, ID
 - `memorix setup --agent <agent> --global` installs the recommended user-level integration package or config.
 - `memorix setup --list` lists supported agent entry points.
 - `memorix serve` starts the manual stdio MCP server for IDEs and agents.
-- `memorix background start` starts the HTTP MCP service and dashboard.
+- `memorix background start` starts the HTTP MCP service, dashboard, Sleep-Time reflection worker, and local resident Hook IPC (Windows Named Pipe / POSIX Unix Socket).
+- `memorix memory project-md [--out <dir>] [--dry-run]` projects canonical SQLite memory into a deterministic, privacy-filtered Markdown + `[[wikilinks]]` tree with YAML frontmatter and `.projection-manifest.json` idempotency.
 - `memorix memory`, `codegraph`, `knowledge`, `reasoning`, `session`, `team`, `task`, `handoff`, `poll`, `receipt`, `sync`, `media`, `ingest`, and `orchestrate` expose the CLI command set.
 - `memorix integrate --agent <agent>` and `memorix hooks install --agent <agent>` are manual/fallback generation commands.
 - `memorix` and `memcode` open memcode, the bundled terminal agent that uses the same project memory pool.
@@ -21,7 +22,8 @@ Memorix gives coding agents persistent, project-aware memory across sessions, ID
 
 Memorix combines durable memory with a bounded task Workset:
 
-- **Observation Memory**: facts, gotchas, fixes, implementation notes, what changed
+- **Observation Memory**: facts, gotchas, fixes, implementation notes, and what changed, tracked with Bi-Temporal validity (`validFrom`, `validUntil`, `supersededBy`) and `asOf` time-travel filtering
+- **Sleep-Time Reflection**: non-destructive, idempotent background consolidation (`kind: 'sleep-reflection'`) that clusters recurring active observations into source-backed long-term candidates and flags stale/superseded evidence cards
 - **Reasoning Memory**: why decisions were made, alternatives, constraints, risks
 - **Git Memory**: commit-derived engineering facts with source provenance
 - **Code State**: versioned local file/symbol/import facts and freshness links that keep memory tied to the current checkout

@@ -1,12 +1,16 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/AVIDS2/memorix/main/assets/readme-hero.svg" alt="Memorix" width="720">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme-hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme-hero.svg">
+    <img src="assets/readme-hero.svg" alt="Memorix — 面向 AI Coding Agent 的本地优先时序记忆内核" width="760">
+  </picture>
 </p>
 
 <h1 align="center">Memorix</h1>
 
 <p align="center">
-  <strong>面向 AI Coding Agent 的本地优先共享记忆层。</strong><br>
-  让 Claude Code、Codex、CodeBuddy Code、Cursor、Windsurf、Copilot、Gemini CLI、OpenCode、Grok Build、OpenClaw、Hermes Agent、Oh-my-Pi、Pi、Kiro、Antigravity、Trae、DeepSeek Harness、WorkBuddy 和任何 MCP Agent 共用同一套项目记忆。
+  <strong>面向 AI Coding Agent 的本地优先、代码证据驱动的时序记忆内核。</strong><br>
+  让 Claude Code、Codex、CodeBuddy Code、Cursor、Windsurf、Copilot、Gemini CLI、OpenCode、Grok Build、OpenClaw、Hermes Agent、Oh-my-Pi、Pi、Kiro、Antigravity、Trae、DeepSeek Harness、WorkBuddy 和任何 MCP 客户端共用同一套项目记忆。
 </p>
 
 <p align="center">
@@ -19,286 +23,258 @@
 
 <p align="center">
   <a href="https://registry.modelcontextprotocol.io/?q=io.github.AVIDS2%2Fmemorix">已收录至官方 MCP Registry</a>
-  <br>
-  <a href="https://mcptoplist.com/server/io.github.AVIDS2%2Fmemorix"><img src="https://mcptoplist.com/badge/io.github.AVIDS2%2Fmemorix.svg" alt="在 MCP Toplist 查看 Memorix"></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://mcptoplist.com/server/io.github.AVIDS2%2Fmemorix"><img src="https://mcptoplist.com/badge/io.github.AVIDS2%2Fmemorix.svg" alt="在 MCP Toplist 查看 Memorix" height="20"></a>
 </p>
 
 <p align="center">
-  <strong>共享项目记忆</strong> | <strong>MCP</strong> | <strong>Git Memory</strong> | <strong>Reasoning Memory</strong> | <strong>插件包</strong> | <strong>编排</strong>
-</p>
-
-<p align="center">
-  <a href="https://mem.rglens.com">官网</a> |
-  <a href="README.md">English</a> |
-  <a href="#安装">安装</a> |
-  <a href="#能力矩阵">能力矩阵</a> |
-  <a href="#支持你的-agent">Agents</a> |
-  <a href="#快速开始">快速开始</a> |
-  <a href="#记忆模型">记忆模型</a> |
-  <a href="#memcode内置终端-agent">memcode</a> |
-  <a href="ACTIVE_WORK.md">当前工作</a> |
+  <a href="https://mem.rglens.com">官网</a> &middot;
+  <a href="README.md">English</a> &middot;
+  <a href="#系统架构">系统架构</a> &middot;
+  <a href="#安装">安装</a> &middot;
+  <a href="#支持你的-agent">Agents</a> &middot;
+  <a href="#快速开始">快速开始</a> &middot;
+  <a href="#记忆模型">记忆模型</a> &middot;
+  <a href="#memcode内置终端-agent">memcode</a> &middot;
+  <a href="ACTIVE_WORK.md">当前工作</a> &middot;
   <a href="#文档">文档</a>
 </p>
 
 ---
 
-> 维护者当前工作状态和公开边界统一记录在
-> [ACTIVE_WORK.md](ACTIVE_WORK.md)，这是仓库唯一的活动工作文档。
+> 维护者当前工作状态和公开边界统一记录在 [ACTIVE_WORK.md](ACTIVE_WORK.md)。
 
-<h2 id="memorix-是什么"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-overview.svg"><img src="assets/tags/section-overview.svg" alt="Memorix" height="32" /></picture></h2>
+<h2 id="memorix-是什么"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-overview.svg"><img src="assets/tags/section-overview.svg" alt="Memorix 概览" height="32" /></picture></h2>
 
-Memorix 给你已经在用的 AI 编程 Agent 加上一套共享、可检索的项目记忆，让它跨越新对话、切换 IDE、重开终端 session 和交接都不丢失。记忆归属于 Git 项目，不会只困在某个聊天窗口或工具里。
+Memorix 给你已经在用的 AI 编程 Agent 装上一套共享、可检索且**具备时间感知能力**的项目记忆，让关键上下文跨越新对话、切换 IDE、重开终端与多人交接都不丢失。记忆归属于真实的 Git 仓库，不再被锁死在某个单一聊天窗口或工具孤岛里。
 
-今天用 Claude Code，明天用 Codex，下午切到 Cursor。Agent 可以换，项目记忆不用重来。
+上午用 **Claude Code**，中午切 **Codex**，下午换 **Cursor** 或 **Antigravity**。Agent 可以随时换，项目记忆始终在线、保鲜、且可对照最新源码核验。
 
-**什么时候该用 Memorix：** 当你一遍遍向新 Agent 重新解释同一个项目时：上个 session 已经搞明白的事丢了，另一个 IDE 看不到这边学到的东西，某个设计决策埋在旧聊天里找不到。
+<h3 id="系统架构">系统架构一览</h3>
 
-| 问题 | Memorix 提供什么 |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme-architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme-architecture.svg">
+    <img src="assets/readme-architecture.svg" alt="Memorix v1.12 架构全景图" width="100%">
+  </picture>
+</p>
+
+### Memorix v1.12 核心代差能力
+
+| 核心支柱 | 解决什么痛点 | 实现机制 |
+| --- | --- | --- |
+| **原生 MCP v2 内核** | 告别 v1↔v2 内存套娃桥接与臃肿工具列表导致的大模型选型混乱 | 直连 `@modelcontextprotocol/server` v2（通过 `MCP 2026 Core` 一致性校验），提供极简 `micro`（8 工具）与 `lite`（21 工具）profile |
+| **Bi-Temporal 双时态失效链** | 代码演进飞快，半年前的过期结论直接注入只会“毒害”当前任务 | 每条记忆持久化 `validFrom` / `validUntil` / `supersededBy`；`RetrievalFacade` 默认过滤已过期/被取代事实，并支持 `asOf` 时间旅行回溯 |
+| **Sleep-Time 后台睡眠反思** | 复杂的去重、聚簇和长期提炼绝不该阻塞前台编码热路径 | 后台持久化 `sleep-reflection` 任务在闲时自动聚簇高频模式生成带证据溯源的长期记忆候选，并幂等标记过时证据卡 |
+| **透明可审查 Markdown 投影** | 工程师更信任能直接阅读、Git Diff 和用 Obsidian 浏览的记忆 | `memorix memory project-md` 生成确定性 Markdown 目录树，自带 YAML frontmatter、双时态表、证据溯源与双向 `[[wikilinks]]` |
+| **本地常驻 IPC Hook 通道** | 每次工具调用都冷启动重型运行时会拖慢 IDE 和终端响应 | 仅 **10.7 KB** 的轻量 Hook 入口通过 Windows Named Pipe / POSIX Unix Socket 直连常驻守护进程，跳过 7.7 MB 冷启动；未启动时零 stdin 丢失回退 |
+| **SQLite 权威库 + 可重建视图** | 彻底本地优先、零厂商锁定、不怕索引损坏 | SQLite 为唯一真相（ACID Outbox + `SQLITE_BUSY` 自动重试）；Orama、SQLite FTS5、LanceDB、CodeGraph 均作为可安全重建的衍生视图 |
+
+### 为什么开发者选择 Memorix
+
+| 常见痛点 | Memorix 提供的解法 |
 | --- | --- |
-| 下一个 session 忘了上一个 session 学到的东西 | 项目级记忆、session 摘要、timeline 和 detail 检索 |
-| 不同 Agent 各记各的 | 通过 MCP、hooks、CLI、SDK 和内置终端 Agent 共用同一套本地记忆池 |
-| Git 记录了改动，但 Agent 很难检索工程事实 | Git Memory 把 commit 转成可搜索的工程记忆 |
-| 架构决策散落在旧聊天里 | Reasoning Memory 存储原因、替代方案和 trade-off |
-| 静态规则文件容易过期 | 坑点、修复和项目技能从真实工作中持续沉淀 |
-| 并行 Agent 工作容易乱 | `memorix orchestrate` 负责协调任务上下文、交接、文件锁、验证和 review 流程 |
+| 新开的对话忘了上一轮刚查出来的结论 | 有预算的 Memory Autopilot 任务简报、会话摘要、时间线与按需展开 |
+| 不同编程工具各记各的、形成信息孤岛 | 通过 MCP、常驻 Hooks、CLI、SDK 与内置 `memcode` 共享同一本地记忆池 |
+| 旧方案早就被改掉了，Agent 还照旧思路写代码 | 双时态失效窗口（`validUntil` / `supersededBy`）与 CodeGraph 代码新鲜度核验 |
+| Git 记录了 diff，但 Agent 很难检索工程意图 | Git Memory 提取 commit 工程事实；Reasoning Memory 留存决策依据与权衡 |
+| 黑盒向量库看不见、改不了、不敢信 | `memorix workbench` 终端台、本地 Web Dashboard 与可审查 `project-md` Markdown 视图 |
+| 多 Agent 并行开发容易改乱文件与上下文 | `memorix orchestrate` 协调隔离 worktree、文件锁、交接与验证门禁 |
 
-Memorix 是本地优先的。SQLite 是权威存储。小项目使用进程内 Orama；数据量较大时，关键词检索使用持久化的 SQLite FTS5 候选索引，并在可用时使用本地 LanceDB 语义影子索引。索引都可以重建，也不会限制你能长期保存多少条记忆。LLM 记忆整理和 embedding 仍然是可选能力。
-
-### 能力矩阵
-
-Memorix 不只是一个记忆库。它还负责安装 Agent 接入、保留有用的工作事件、把 commit 转成工程事实、提供本地控制面，并在需要时协调多 Agent 工作。
+<h3 id="能力矩阵">能力矩阵</h3>
 
 | 能力 | 作用 | 入口 |
 | --- | --- | --- |
-| Memory Autopilot | 给新 Agent session 一份有预算的任务 Workset，包含起步文件、当前记忆、来源知识、工作流首步、风险提示和验证建议。CLI 回退可用紧凑 JSON 回执，不再读取整套内部对象。 | `memorix context "..." --brief-json`、`memorix resume "..." --brief-json`、`memorix_project_context` |
-| Observation Memory | 当前 Git 项目内可检索的事实、修复、坑点、session 摘要和实现记录 | `memorix memory`、MCP memory tools |
-| 受管理的长期记忆 | 有来源证据、可审核的情景/语义/程序记忆；只有明确标为可携带的用户记忆才可在本机跨项目使用 | `memorix memory long-term` |
-| Code State 和 Code Memory | 可版本化的本地代码快照、来源可追溯的 TypeScript/JavaScript 符号和关系、文件 / symbol 关联及 freshness 检查。其它语言保留诚实的 Lite 兜底；已有本地 CodeGraph 或 SCIP 结果可以补充有预算的外部轮廓，但不会接管本地索引。 | `memorix codegraph status\|refresh\|init\|sync`、自动 context refresh |
-| Git Memory | 从 commit 中提取工程事实，回答改了什么、在哪里改、为什么重要 | `memorix ingest commit`、git hook |
-| Reasoning Memory | 保存设计原因、备选方案、trade-off 和风险，不让决策只留在一次聊天里 | `memorix reasoning`、memory formation |
-| Knowledge Workspace | 有审核门槛的来源证据 Claim、Markdown 知识页和规范化项目工作流；提案不会悄悄覆盖已审阅页面 | `memorix knowledge`、`memorix knowledge workflow` |
-| Agent setup | 按目标 Agent 写入 MCP、rules、hooks、skills、plugin、bundle 或 extension | `memorix setup --agent <agent>` |
-| Agent doctor | 检查 Agent 的 MCP 配置和规则是否是当前版本，并修复 Memorix 自己管理的条目 | `memorix doctor agents`、`memorix repair agents` |
-| Hooks 和 skills | 在支持的 Agent 中可选捕获工作事件，并把稳定知识提升成可复用项目技能 | `memorix hooks`、`memorix skills` |
-| Dashboard 和 HTTP | 本地 Web UI 与共享 MCP endpoint，用于浏览记忆、项目状态、团队和诊断，并在预览确认后执行清理、合并、去重和保留归档 | `memorix dashboard`、`memorix background start` |
-| Orchestration 和团队协作 | 任务规划、worker 交接、文件锁、消息、验证门和 review loop | `memorix orchestrate`、`memorix team`、`memorix lock` |
-| memcode | 内置终端 Coding Agent，默认读写同一套项目记忆 | `memorix`、`memcode` |
-| CLI 和 SDK | 给自动化、导入导出、诊断和自定义集成使用的本地接口 | `memorix ...`、`createMemoryClient()` |
-| 可选多设备同步 | 经过隐私过滤的记忆事件同步；本地 SQLite 仍是主库；默认按当前项目，可用 `--scope user` 覆盖全部本地项目 | `memorix sync store status\|push\|pull` |
+| **Memory Autopilot** | 按任务类型（bugfix / feature / release / onboarding / refactor）生成紧凑 Workset，附起步文件、当前事实、风险提示与紧凑 JSON 回执 | `memorix context "..." --brief-json`、`memorix resume "..."`、`memorix_project_context` |
+| **Observation 与双时态记忆** | 当前 Git 项目内可检索的事实、修复、坑点与决策，完整记录 `validFrom` / `validUntil` / `supersededBy` | `memorix memory`、MCP memory tools |
+| **受管理的长期记忆** | 有来源证据、可审核的情景/语义/程序记忆；仅显式标记的 `user + portable` 条目可跨本机项目复用 | `memorix memory long-term` |
+| **Sleep-Time 后台反思** | 非破坏、100% 幂等的闲时记忆整理：自动沉淀重复模式为长期记忆候选并标记过期/被取代证据 | `memorix background start` 自动驱动 |
+| **透明可审查 Markdown 投影** | 按隐私边界导出确定性 Markdown 目录树（`INDEX.md`、`entities/`、`observations/`、`long-term/`），支持增量跳过与保护用户手写笔记 | `memorix memory project-md [--out <dir>] [--dry-run]` |
+| **Code Memory 与 Git Memory** | 本地代码快照、TS/JS 符号图谱、记忆到代码新鲜度检查，以及从 commit 提炼工程事实 | `memorix codegraph`、`memorix ingest commit`、git hook |
+| **Reasoning 与知识工作区** | 架构权衡与决策依据、有审核门槛的 Claim、Markdown 知识页与规范化项目工作流 | `memorix reasoning`、`memorix knowledge` |
+| **Agent 一键接入与体检** | 为 18+ Agent 一键安装插件包 / 扩展 / MCP / hooks / rules / skills，并支持配置漂移检查与自动修复 | `memorix setup --agent <agent> --global`、`memorix doctor agents` |
+| **常驻 IPC Hooks 与 Skills** | 极速 Named Pipe / UDS 钩子捕获（自动无缝回退），以及从高价值经验提炼出的可复用项目技能 | `memorix hooks`、`memorix skills` |
+| **Workbench、Dashboard 与 HTTP** | 交互式终端控制台、本地 Web UI 与共享 HTTP MCP 控制面，支持预览确认式清理、合并与去重 | `memorix workbench`、`memorix dashboard`、`memorix background start` |
+| **多 Agent 编排与团队锁** | 任务规划、隔离 worktree、文件锁、收件箱消息、验证门禁与 review loop | `memorix orchestrate`、`memorix team`、`memorix lock` |
+| **memcode、CLI 与 SDK** | 内置终端 Coding Agent、可脚本化运维 CLI 与强类型 `createMemoryClient()` SDK | `memorix`、`memcode`、`memorix/sdk` |
+| **可选多设备同步** | 经过隐私过滤的记忆事件同步（绝不上传 SQLite/WAL 原库），支持 GitHub JSONL / 文件系统 / S3 / Postgres | `memorix sync store status\|push\|pull` |
 
-<h2 id="支持你的-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="Works with every agent" height="32" /></picture></h2>
+<h2 id="支持你的-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="支持你的 Agent" height="32" /></picture></h2>
 
-Memorix 通过目标 Agent 已有的接口接入：插件包、MCP、项目规则、hooks、skills，或者内置终端 Agent。`memorix setup` 会为每个 Agent 选择合适的接入方式，默认使用 stdio MCP。
+Memorix 直接复用每个 Agent 原生支持的扩展形态：插件包、MCP、hooks、项目规则、skills 或内置终端 Agent。`memorix setup` 会自动选择最合适的接入形态，并默认采用轻量 stdio MCP。
 
 <table>
 <tr>
-<td align="center" width="12.5%">
-<a href="https://claude.com/product/claude-code"><img src="https://github.com/anthropics.png?size=120" alt="Claude Code" width="48" height="48"></a><br>
+<td align="center" width="16.6%">
+<a href="https://claude.com/product/claude-code"><img src="https://github.com/anthropics.png?size=120" alt="Claude Code" width="46" height="46"></a><br>
 <strong>Claude Code</strong><br>
 <sub>官方插件 + MCP + hooks + skills</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://github.com/openai/codex"><img src="https://github.com/openai.png?size=120" alt="Codex CLI" width="48" height="48"></a><br>
+<td align="center" width="16.6%">
+<a href="https://github.com/openai/codex"><img src="https://github.com/openai.png?size=120" alt="Codex CLI" width="46" height="46"></a><br>
 <strong>Codex CLI</strong><br>
-<sub>官方插件 + MCP + AGENTS.md</sub>
+<sub>官方插件 + MCP + hooks + AGENTS.md</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://github.com/features/copilot"><img src="https://github.githubassets.com/images/modules/site/copilot/copilot.png" alt="GitHub Copilot CLI" width="48" height="48"></a><br>
-<strong>GitHub Copilot CLI</strong><br>
+<td align="center" width="16.6%">
+<a href="https://github.com/features/copilot"><img src="https://github.githubassets.com/images/modules/site/copilot/copilot.png" alt="GitHub Copilot CLI" width="46" height="46"></a><br>
+<strong>Copilot CLI</strong><br>
 <sub>插件 + MCP + hooks + skills</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://cursor.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://svgl.app/library/cursor_dark.svg"><img src="https://svgl.app/library/cursor_light.svg" alt="Cursor" width="48" height="48"></picture></a><br>
+<td align="center" width="16.6%">
+<a href="https://cursor.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://svgl.app/library/cursor_dark.svg"><img src="https://svgl.app/library/cursor_light.svg" alt="Cursor" width="46" height="46"></picture></a><br>
 <strong>Cursor</strong><br>
 <sub>MCP + rules + skills</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://windsurf.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://svgl.app/library/windsurf-dark.svg"><img src="https://svgl.app/library/windsurf-light.svg" alt="Windsurf" width="48" height="48"></picture></a><br>
+<td align="center" width="16.6%">
+<a href="https://windsurf.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://svgl.app/library/windsurf-dark.svg"><img src="https://svgl.app/library/windsurf-light.svg" alt="Windsurf" width="46" height="46"></picture></a><br>
 <strong>Windsurf</strong><br>
 <sub>MCP + rules + hooks</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://github.com/google-gemini/gemini-cli"><img src="https://github.com/google-gemini.png?size=120" alt="Gemini CLI" width="48" height="48"></a><br>
+<td align="center" width="16.6%">
+<a href="https://github.com/google-gemini/gemini-cli"><img src="https://github.com/google-gemini.png?size=120" alt="Gemini CLI" width="46" height="46"></a><br>
 <strong>Gemini CLI</strong><br>
 <sub>extension + MCP + hooks + skills</sub>
 </td>
 </tr>
 <tr>
-<td align="center" width="12.5%">
-<a href="https://github.com/opencode-ai/opencode"><picture><source media="(prefers-color-scheme: dark)" srcset="https://svgl.app/library/opencode-dark.svg"><img src="https://svgl.app/library/opencode.svg" alt="OpenCode" width="48" height="48"></picture></a><br>
+<td align="center" width="16.6%">
+<a href="https://antigravity.google"><img src="https://antigravity.google/assets/image/antigravity-logo.png" alt="Antigravity" width="46" height="46"></a><br>
+<strong>Antigravity</strong><br>
+<sub>官方插件 + MCP + hooks + skills</sub>
+</td>
+<td align="center" width="16.6%">
+<a href="https://github.com/opencode-ai/opencode"><picture><source media="(prefers-color-scheme: dark)" srcset="https://svgl.app/library/opencode-dark.svg"><img src="https://svgl.app/library/opencode.svg" alt="OpenCode" width="46" height="46"></picture></a><br>
 <strong>OpenCode</strong><br>
-<sub>local plugin + MCP + skills + AGENTS.md</sub>
+<sub>本地插件 + MCP + skills</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://pi.dev"><img src="https://pi.dev/favicon.svg" alt="pi coding agent" width="48" height="48"></a><br>
+<td align="center" width="16.6%">
+<a href="https://pi.dev"><img src="https://pi.dev/favicon.svg" alt="pi coding agent" width="46" height="46"></a><br>
 <strong>pi coding agent</strong><br>
-<sub>package + extension + skill</sub>
+<sub>package + extension + MCP</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://kiro.dev"><img src="https://kiro.dev/icon.svg" alt="Kiro" width="48" height="48"></a><br>
+<td align="center" width="16.6%">
+<a href="https://kiro.dev"><img src="https://kiro.dev/icon.svg" alt="Kiro" width="46" height="46"></a><br>
 <strong>Kiro</strong><br>
 <sub>MCP + steering + hooks</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://antigravity.google"><img src="https://antigravity.google/assets/image/antigravity-logo.png" alt="Antigravity" width="48" height="48"></a><br>
-<strong>Antigravity</strong><br>
-<sub>plugin + MCP + hooks + skills</sub>
-</td>
-<td align="center" width="12.5%">
-<a href="https://www.trae.ai"><img src="https://github.com/Trae-AI.png?size=120" alt="Trae" width="48" height="48"></a><br>
+<td align="center" width="16.6%">
+<a href="https://www.trae.ai"><img src="https://github.com/Trae-AI.png?size=120" alt="Trae" width="46" height="46"></a><br>
 <strong>Trae</strong><br>
 <sub>MCP + project rules</sub>
 </td>
-<td align="center" width="12.5%">
-<img src="https://raw.githubusercontent.com/AVIDS2/memorix/main/assets/logo.png" alt="memcode" width="48" height="48"><br>
+<td align="center" width="16.6%">
+<img src="assets/logo.png" alt="memcode" width="46" height="46"><br>
 <strong>memcode</strong><br>
 <sub>内置终端 Agent</sub>
 </td>
 </tr>
 <tr>
-<td align="center" width="12.5%">
-<a href="https://docs.openclaw.ai"><img src="https://raw.githubusercontent.com/openclaw/openclaw/main/ui/public/favicon.svg" alt="OpenClaw" width="48" height="48"></a><br>
+<td align="center" width="16.6%">
+<a href="https://docs.openclaw.ai"><img src="https://raw.githubusercontent.com/openclaw/openclaw/main/ui/public/favicon.svg" alt="OpenClaw" width="46" height="46"></a><br>
 <strong>OpenClaw</strong><br>
-<sub>bundle + MCP + hooks + skills</sub>
+<sub>bundle + MCP + 异步 hooks</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://hermes-agent.nousresearch.com"><img src="https://hermes-agent.nousresearch.com/icon.png" alt="Hermes Agent" width="48" height="48"></a><br>
+<td align="center" width="16.6%">
+<a href="https://hermes-agent.nousresearch.com"><img src="https://hermes-agent.nousresearch.com/icon.png" alt="Hermes Agent" width="46" height="46"></a><br>
 <strong>Hermes Agent</strong><br>
-<sub>plugin + MCP + hooks + skills</sub>
+<sub>插件 + MCP + hooks + skills</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://omp.sh"><img src="https://omp.sh/favicon.png" alt="Oh-my-Pi" width="48" height="48"></a><br>
+<td align="center" width="16.6%">
+<a href="https://omp.sh"><img src="https://omp.sh/favicon.png" alt="Oh-my-Pi" width="46" height="46"></a><br>
 <strong>Oh-my-Pi</strong><br>
-<sub>package + MCP + hooks + skills</sub>
+<sub>package + MCP + 异步 hooks</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://github.com/deepseek-ai.png?size=120" alt="DeepSeek Harness" width="48" height="48"></a><br>
+<td align="center" width="16.6%">
+<a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://github.com/deepseek-ai.png?size=120" alt="DeepSeek Harness" width="46" height="46"></a><br>
 <strong>DeepSeek Harness</strong><br>
 <sub>MCP patch + AGENTS.md + skills</sub>
 </td>
-<td align="center" width="12.5%">
-<a href="https://modelcontextprotocol.io"><img src="https://github.com/modelcontextprotocol.png?size=120" alt="Any MCP Client" width="48" height="48"></a><br>
-<strong>Any MCP Client</strong><br>
-<sub>stdio or HTTP MCP</sub>
-</td>
-<td align="center" width="12.5%">
-<a href="https://github.com/xai-org/grok-build"><picture><source media="(prefers-color-scheme: dark)" srcset="https://media.x.ai/v1/website/spacexai-symbol-white-transparent-0c31957f.png"><img src="https://media.x.ai/v1/website/spacexai-symbol-black-transparent-6435cf42.png" alt="Grok Build" width="48" height="48"></picture></a><br>
+<td align="center" width="16.6%">
+<a href="https://github.com/xai-org/grok-build"><picture><source media="(prefers-color-scheme: dark)" srcset="https://media.x.ai/v1/website/spacexai-symbol-white-transparent-0c31957f.png"><img src="https://media.x.ai/v1/website/spacexai-symbol-black-transparent-6435cf42.png" alt="Grok Build" width="46" height="46"></picture></a><br>
 <strong>Grok Build</strong><br>
 <sub>原生 hooks + AGENTS.md</sub>
+</td>
+<td align="center" width="16.6%">
+<a href="https://modelcontextprotocol.io"><img src="https://github.com/modelcontextprotocol.png?size=120" alt="Any MCP Client" width="46" height="46"></a><br>
+<strong>任何 MCP 客户端</strong><br>
+<sub>CodeBuddy · WorkBuddy · stdio/HTTP</sub>
 </td>
 </tr>
 </table>
 
 <p align="center">
-  <sub>支持 MCP、hooks/rules 或插件/包入口的 Agent。所有 Agent 共用同一套本地优先记忆层。</sub>
+  <sub>完整支持矩阵与生成文件说明见 <a href="docs/INTEGRATIONS.md">docs/INTEGRATIONS.md</a></sub>
 </p>
 
-接入面：
-
-| 接入面 | 作用 | Memorix 入口 |
+| 入口形态 | 职责 | 启动命令 |
 | --- | --- | --- |
-| Setup 命令 | 一次性安装推荐的用户级 Memorix 接入 | `memorix setup --agent <agent> --global` |
-| MCP | 给 Agent 提供搜索、详情检索、写入、reasoning 和协同工具 | setup 包内置，或手动运行 `memorix serve` |
-| 使用规范 | 告诉 Agent 什么时候、怎么使用 Memorix，而不是每轮都强制查记忆 | 由 `memorix setup` 打包或生成 |
-| Hooks | 在 Agent 支持时可选地捕获 prompt、tool 事件、文件编辑、session 生命周期和原生上下文压缩检查点 | 由 `memorix setup` 打包或生成 |
-| 插件 / Bundle / Package | 给支持插件、兼容 bundle 或 package 的 Agent 安装对应文件 | Claude Code、Codex、CodeBuddy Code、GitHub Copilot CLI、Antigravity、OpenClaw、Hermes Agent、Oh-my-Pi、Pi |
-| Extension | 给支持 extension 的 Agent 安装对应文件 | Gemini CLI |
-| 本地插件 | 给直接加载本地插件文件的 Agent 安装插件 | OpenCode |
-| MCP / rules 配置 | 给支持 MCP、rules、steering、guidance 或 hooks 的 IDE 和 Agent 写入配置 | Cursor、Windsurf、Kiro、Trae、DeepSeek Harness |
-| Skills | 把沉淀下来的项目知识提升成可复用任务指导 | `memorix skills` 和 `memorix_promote` |
-| memcode | 打开已经接好 Memorix 记忆的内置终端 Agent | `memorix` 或 `memcode` |
-
-当前支持矩阵和各类生成文件说明见 [集成形态](docs/INTEGRATIONS.md)。
-
-如果你想给某个仓库写项目级指导、规则或 hooks，再在那个仓库里运行一次不带 `--global` 的 `memorix setup --agent <agent>`。
-
-CLI、MCP 和 HTTP 是不同入口：
-
-- `memorix` CLI 用于直接操作：setup、记忆搜索/写入、Git Memory、导入导出、Dashboard、编排、诊断和自动化。
-- `memorix serve` 是给 IDE / Coding Agent 使用的 stdio MCP 桥。
-- `memorix background start` / `memorix serve-http` 是 HTTP 服务，用于共享端点、Dashboard、VPS Docker 部署或多客户端。
-
-多设备记忆同步是可选功能，和 HTTP 共享服务不是一回事。它不会上传
-`memorix.db`、WAL 或 SHM 文件。默认只同步当前 Git 项目中已确认且项目可见的
-观察记录；个人、指定 Agent、候选和短期记录会留在本地。传入 `--scope user`
-可覆盖全部本地项目。设置 `MEMORIX_SYNC_PROVIDER` 后，先运行
-`memorix sync store status --json` 再 push。
+| **CLI (`memorix`)** | 直接运维入口：安装、检索/写入、Markdown 投影、Git Memory、Dashboard、编排与体检 | `memorix ...` |
+| **Stdio MCP (`memorix serve`)** | 面向 IDE 与 Agent 的轻量 stdio MCP 服务；默认 `--mode micro`（8 工具）降低 token 占用 | `memorix serve` |
+| **常驻 HTTP + IPC (`memorix background start`)** | 共享 HTTP MCP 端点（`:3211/mcp`）、Web Dashboard、Sleep-Time 反思引擎与本地 Named Pipe / UDS Hook IPC | `memorix background start` |
+| **多设备同步（可选）** | 经隐私过滤的事件中继（不上传 SQLite/WAL 原库）；默认当前项目，可选 `--scope user` | `memorix sync store status` |
 
 <h2 id="安装"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-install.svg"><img src="assets/tags/section-install.svg" alt="安装" height="32" /></picture></h2>
 
-要求：
-
-- Node.js `>=22.18.0`
-- Git，因为项目身份来自真实 Git root
-
-安装并初始化：
+**环境要求：** Node.js `>=22.18.0` 与 Git（项目身份锚定到真实 Git 根目录）。
 
 ```bash
 npm install -g memorix
-memorix init --global                   # 可选默认配置
-memorix setup --agent claude --global   # 也可以是 codex、copilot、cursor、pi、gemini-cli、opencode、
-                                       # codebuddy、windsurf、kiro、antigravity、trae、openclaw、hermes、omp
+memorix init --global                   # 可选：生成 ~/.memorix/config.toml
+memorix setup --agent claude --global   # 或 codex、cursor、antigravity、copilot、windsurf、pi ...
 ```
 
-`memorix init` 是可选的，它会创建或更新 TOML 配置：
-
-- `~/.memorix/config.toml`：全局默认配置
-- `<git-root>/memorix.toml`：可选项目覆盖配置
-
-旧的 `memorix.yml`、`.env` 和 `~/.memorix/config.json` 仍兼容读取，但新文档和新初始化流程都以 TOML 为准。
-
-如果你想给某个仓库加项目级指导或 hooks，就在那个仓库目录里再跑一次不带 `--global` 的 `memorix setup --agent <agent>`。
+`memorix init` 会写入全局 `~/.memorix/config.toml` 与可选仓库级 `<git-root>/memorix.toml`（仍兼容读取旧版 `memorix.yml`、`.env` 与 `config.json`）。只有需要单独给某个仓库写本地规则或 hooks 时，才在该仓库目录里运行不带 `--global` 的 `memorix setup`。
 
 <h2 id="快速开始"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-quick-start.svg"><img src="assets/tags/section-quick-start.svg" alt="快速开始" height="32" /></picture></h2>
 
-### 连接现有 Agent
-
-先用 setup 命令。全局形式是一键接入的默认路径：
+### 1. 一条命令接入你的 Agent
 
 ```bash
-memorix setup --agent claude --global
-memorix setup --agent codex --global
-memorix setup --agent copilot --global
-memorix setup --agent cursor --global
-memorix setup --agent pi --global
-memorix setup --agent gemini-cli --global
-memorix setup --agent opencode --global
-memorix setup --agent windsurf --global
-memorix setup --agent kiro --global
-memorix setup --agent antigravity --global
-memorix setup --agent trae --global
-memorix setup --agent openclaw --global
-memorix setup --agent hermes --global
-memorix setup --agent codebuddy --global
-memorix setup --agent omp --global
-memorix setup --agent dsh --global
-memorix setup --agent workbuddy --global
-memorix setup --agent grok --global
+memorix setup --agent claude --global       # Claude Code
+memorix setup --agent codex --global        # OpenAI Codex CLI
+memorix setup --agent cursor --global       # Cursor
+memorix setup --agent antigravity --global  # Antigravity
+memorix setup --agent copilot --global      # GitHub Copilot CLI
+memorix setup --agent windsurf --global     # Windsurf
+memorix setup --agent gemini-cli --global   # Gemini CLI
+memorix setup --agent opencode --global     # OpenCode
+memorix setup --agent pi --global           # pi coding agent
+memorix setup --agent kiro --global         # Kiro
+memorix setup --agent trae --global         # Trae
+memorix setup --agent codebuddy --global    # CodeBuddy Code
+memorix setup --agent openclaw --global     # OpenClaw
+memorix setup --agent hermes --global       # Hermes Agent
+memorix setup --agent omp --global          # Oh-my-Pi
+memorix setup --agent dsh --global          # DeepSeek Harness
+memorix setup --agent workbuddy --global    # WorkBuddy
+memorix setup --agent grok --global         # Grok Build
 ```
 
-它会做的事情取决于目标 Agent，但目标是一致的：你以后在哪里打开这个 Agent，Memorix 就可以在哪里被使用，而不是让你一个仓库一个仓库重复配置。
+如果你只想保留 MCP 与使用规范、不需要自动 hook 捕获，加上 `--noHooks` 即可。
 
-- Claude Code：安装 Memorix 插件包，写入 `CLAUDE.md` 使用规范；不加 `--noHooks` 时会启用自动捕获。
-- Codex：安装包含 stdio MCP、skills 和生命周期 hooks 的 Memorix 插件包，并写入 `AGENTS.md` 使用规范。Codex 首次要求时，在 `/hooks` 中审核一次插件 hook；使用 `--noHooks` 可跳过自动捕获。
-- GitHub Copilot CLI：安装 Copilot 插件包和官方 Memorix skills。
-- Pi：安装 Pi extension/skills package 和原生 MCP 配置（Pi 1.0+）：`--global` 写入 `~/.pi/agent/mcp.json`，项目级安装写入 `.pi/mcp.json`。
-- Cursor：写入 Cursor 的 MCP / rules / 配置。
-- Gemini CLI：安装 extension package、`GEMINI.md` 上下文、hooks 和 skills。Antigravity CLI 有官方 Gemini CLI migration 路径，但 Gemini CLI 仍是活跃的独立 target。
-- OpenCode：安装本地插件文件、`opencode.json`、skills 和 `AGENTS.md` 指引。
-- Windsurf、Kiro、Trae：写入目标支持的 MCP / rules / hooks 文件。
-- Antigravity：安装官方 plugin package，包含 `plugin.json`、`mcp_config.json`、`hooks.json`、rules 和 skills，路径为 `~/.gemini/config/plugins/memorix` 或 `.agents/plugins/memorix`。
-- OpenClaw：安装 OpenClaw 兼容 bundle，包含 `.mcp.json`、官方 skills 和 OpenClaw `HOOK.md` / `handler.ts` hook pack。
-- Hermes Agent：安装到 Hermes home（Windows native 默认为 `%LOCALAPPDATA%\hermes`，其他平台默认为 `~/.hermes`，也支持 `HERMES_HOME`），在 `config.yaml` 启用插件，注册 plugin hooks、slash/CLI commands、skills，并写入 MCP 配置。
-- CodeBuddy Code：安装用户级本地市场插件到 `~/.codebuddy/memorix-local`，包含 MCP、skills 和 hooks。它不会修改既有的 CodeBuddy 模型、权限或 settings 文件；第三方 hook 仍由 CodeBuddy 自己的 `/hooks` 流程确认。
-- Oh-my-Pi：安装 `omp.extensions` package，包含 extension hook 事件、`memorix` command、官方 skills，并写入 MCP 配置。
-- DeepSeek Harness：向 `$DSH_HOME/cordis.patch.yml`（默认 `~/.dsh/cordis.patch.yml`）写入一行 Memorix `@deepseek-ai/dsh-mcp-client`，向 harness 的 `AGENTS.md` 追加使用规范，并把官方 skills 安装到 `$DSH_HOME/skills`。这一行遵循 DSH 自带的 Memorix 参考配置，因此工具以 `mcp__memorix__*` 形式出现。
-- Grok Build：把原生生命周期 hooks 安装到 `~/.grok/hooks/memorix.json`，把使用规范写入 `~/.grok/AGENTS.md`。默认仍由 Grok 自己管理 MCP；传入 `--mcp http` 时会写入 `[mcp_servers.memorix]`（`url = "http://localhost:3211/mcp"`）。项目级 hooks 需要在 Grok 中执行 `/hooks-trust`，全局 hooks 默认可信；也可以用 `GROK_HOME` 指定自定义 Grok 目录。
+<details>
+<summary><strong>查看各 Agent（18 个目标）的具体安装内容</strong></summary>
 
-如果你想要更安静一点的安装，可以对那些 setup 能独立控制 hook capture 的 target 加 `--noHooks`。它会保留 MCP 和使用规范，只跳过 Memorix 的 hook 自动捕获。
+- **Claude Code**：安装官方 Memorix 插件包、追加 `CLAUDE.md` 使用规范，未加 `--noHooks` 时启用自动捕获。
+- **Codex**：安装用户级 Memorix 插件（含 stdio MCP、skills 和生命周期 hooks），不改动项目级 `.codex` 或模型/权限设置；首次提示时在 `/hooks` 确认一次即可。
+- **GitHub Copilot CLI**：安装 Copilot 插件包与官方 Memorix skills。
+- **Pi**：安装 Pi extension/skills 包与原生 MCP 配置（`~/.pi/agent/mcp.json` 或 `.pi/mcp.json`），全部采用异步非阻塞 hooks。
+- **Cursor / Windsurf / Kiro / Trae**：写入各 IDE 支持的 MCP、rules、steering 与 hooks 配置。
+- **Gemini CLI**：安装 extension 包、`GEMINI.md`、hooks 与 skills。
+- **OpenCode**：安装本地插件、`opencode.json`、skills 与 `AGENTS.md` 指引。
+- **Antigravity**：安装官方插件包（`plugin.json`、`mcp_config.json`、`hooks.json`、rules、skills）到 `~/.gemini/config/plugins/memorix` 或 `.agents/plugins/memorix`。
+- **OpenClaw**：安装兼容 bundle（`.mcp.json`、官方 skills 与异步 `HOOK.md`/`handler.ts` hook pack）。
+- **Hermes Agent**：安装至 Hermes home（`%LOCALAPPDATA%\hermes`、`~/.hermes` 或 `HERMES_HOME`），启用插件、注册 hooks/命令/skills 并写入 MCP 配置。
+- **CodeBuddy Code**：安装用户级本地市场插件至 `~/.codebuddy/memorix-local`，不改动既有模型与权限配置。
+- **Oh-my-Pi**：安装 `omp.extensions` 包（含异步 extension hooks、`memorix` 命令、skills）并写入 MCP 配置。
+- **DeepSeek Harness**：向 `$DSH_HOME/cordis.patch.yml` 写入 `@deepseek-ai/dsh-mcp-client`，追加 `AGENTS.md` 规范并安装 skills。
+- **WorkBuddy**：向 `~/.workbuddy/mcp.json`（或 `<project>/.workbuddy/mcp.json`）写入 Memorix MCP 配置并追加 `AGENTS.md` 规范。
+- **Grok Build**：安装原生生命周期 hooks 至 `~/.grok/hooks/memorix.json` 并写入 `~/.grok/AGENTS.md`（传 `--mcp http` 可同时写入 HTTP MCP 配置）。
 
-如果你明确想要项目级指导或 hooks，就在那个仓库目录里再跑一次不带 `--global` 的 `memorix setup --agent <agent>`。
+</details>
 
-如果你的 Agent 只需要手动 MCP 配置，使用 stdio：
+**通用手动 stdio MCP 配置**（适用于任何 MCP 宿主）：
 
 ```json
 {
@@ -311,172 +287,150 @@ memorix setup --agent grok --global
 }
 ```
 
-如果是 npm 方式启动 MCP 客户端或收录平台测试器，请使用完整命令
-`npx -y memorix serve`。`serve` 参数不能省略：人类在终端里直接运行
-`memorix` 会打开内置 memcode，而 MCP 客户端应明确启动 stdio MCP 服务。
+> 使用 `npx` 启动或测试收录平台时请使用完整命令 `npx -y memorix serve`。手动维护 Claude Code 配置时建议加入 `"alwaysLoad": true`（`memorix doctor agents --agent claude` 可自动检查修复）。
 
-如果是手动维护 Claude Code 的 MCP 配置，需要在 `memorix` server 对象里加上 `"alwaysLoad": true`。这样 Claude Code 在 print-mode 启动时就会暴露 Memorix tools；`memorix doctor agents --agent claude` 可以检查并修复缺失的设置。
-
-普通安装不需要 HTTP。只有在你明确需要共享后台服务、Dashboard、VPS Docker 部署，或多个客户端共用一个端点时才使用。本机开发直接运行 Node 服务，不需要 Docker：
+**可选：启动共享 HTTP 后台服务 + 常驻 Hook IPC + Web Dashboard：**
 
 ```bash
 memorix background start
+# MCP 端点：http://localhost:3211/mcp · Web Dashboard：http://localhost:3211
+# 同时自动拉起本地 Named Pipe / Unix Domain Socket，实现 <5ms 常驻 Hook 通信
 ```
 
-然后让客户端连接：
-
-```text
-http://localhost:3211/mcp
-```
-
-HTTP 模式下，如果客户端能提供工作区路径，Agent 应使用 `memorix_session_start(projectRoot=...)` 显式绑定当前仓库。最终项目身份仍以 Git 为准。
-
-### 卸载
-
-先预览：
+### 2. 从 CLI 直接运维与投影
 
 ```bash
-memorix uninstall --dry-run
-```
+# 按任务视角获取 Memory Autopilot 简报与续接上下文
+memorix --cwd /path/to/repo context "排查 SSE 重连偶发 409" --brief-json
+memorix --cwd /path/to/repo resume "继续推进发布检查"
 
-停止后台服务并移除 hooks：
-
-```bash
-memorix uninstall --background --hooks
-```
-
-完整清理：
-
-```bash
-memorix uninstall --yes --background --hooks --purge-data
-npm uninstall -g memorix
-```
-
-`memorix uninstall` 会把需要手动清理的 MCP 配置路径列出来，不会悄悄去改你所有 MCP 文件。
-
-### 从 CLI 管理记忆
-
-```bash
-memorix --cwd /path/to/repo resume "继续处理发布阻塞问题"
-memorix checkpoint list
+# 检索记忆与架构决策
 memorix memory search --query "release blocker"
-memorix memory --help
-
-# 可选：只在需要个人/团队记忆或协同时激活本地身份。
-memorix identity join --agent-type codex --name codex-main
-memorix memory store --text "个人排查笔记" --visibility personal
-memorix task create --description "验证发布包"
-
-# 有意沉淀长期记忆：先创建候选，再审核，审核前不会进入 Agent 的 Workset。
-memorix memory long-term add --kind procedural --scope user --portability portable --title "发布验证偏好" --text "发布 npm 包前运行 focused tests 和打包后的 package smoke。" --applicability "发布 npm 包时。"
-memorix memory long-term qualify --id <id> --reason "用户明确确认了这项偏好。"
-memorix memory long-term approve --id <id> --reason "已审核，可在本机其它项目中使用。"
-
-memorix transfer export --format json --out ./.memorix-export.json
-memorix transfer import --file ./.memorix-export.json
 memorix reasoning search --query "why sqlite"
+
+# 将 SQLite 记忆投影为人类/Obsidian/Git 可审查的 Markdown + [[wikilinks]] 目录树
+memorix memory project-md --dry-run
+memorix memory project-md --out ./.memorix/projection
+
+# 受管理的长期记忆生命周期
+memorix memory long-term add --kind procedural --scope user --portability portable \
+  --title "发版验证规范" --text "发布前必须跑通全量测试与打包 smoke。"
+memorix memory long-term approve --id <id> --reason "已由维护者确认"
+
+# Git Memory 与交互式终端控制台
 memorix git-hook --force
 memorix ingest log --count 20
 memorix workbench
 ```
 
-CLI 是直接入口，不依赖 MCP 会话。它默认绑定当前 Git 项目，也可以用 `--cwd` 指定项目。没有激活身份时，只会读写和导出项目公开记忆；只有明确需要个人/团队记忆或协同任务时，才运行 `memorix identity join` 或 `memorix identity use --agent-id <id>`。`memorix identity clear` 会回到项目公开范围；脚本可用一次性的 `--as <active-agent-id>`。已有 camelCase 参数仍兼容，kebab-case 也可直接使用。
+### 3. 图文预览：终端控制台与透明 Markdown 投影
 
-### 管理受控媒体
+<table>
+<tr>
+<td width="58%" valign="top">
+<strong>交互式终端控制台（<code>memorix workbench</code>）</strong><br><br>
+<img src="assets/readme-tui-workbench.png" alt="Memorix 终端工作台 TUI" width="100%">
+</td>
+<td width="42%" valign="top">
+<strong>可审查 Markdown 投影（<code>memorix memory project-md</code>）</strong><br><br>
 
-媒体是显式、可控的。导入本地文件后，Memorix 会将其复制到本地数据目录、计算哈希，并放在 Git 工作区之外；只有执行附着操作后，资产才会进入普通项目记忆。它不会自动抓取每一张截图或工具输出。默认媒体资产上限为 100 MiB；自动视觉分析单独限制为 20 MiB。更大的图片仍可保存和附着，但不会被强行发送给模型，而是会留下明确的文本回退说明。
+```text
+.memorix/projection/
+├── INDEX.md
+├── .projection-manifest.json
+├── entities/
+│   └── auth-gateway-a89f3dbe.md
+├── observations/
+│   └── obs-42-bearer-tokens.md
+└── long-term/
+    ├── semantic/
+    │   └── ltm-9c2a-api-auth.md
+    └── procedural/
+        └── ltm-4f1b-release-gate.md
+```
+
+<sub>确定性 YAML frontmatter、<code>valid_from</code> / <code>valid_until</code> / <code>superseded_by</code> 双时态表、Evidence 溯源与双向 <code>[[wikilinks]]</code>。二次运行零冗余写盘，清理旧投影时绝不碰你的手写笔记。</sub>
+</td>
+</tr>
+</table>
+
+<details>
+<summary><strong>受控媒体与完整卸载命令</strong></summary>
+
+#### 受控媒体（显式按需启用）
+
+导入的本地资产会被哈希并存放在 Git 工作区之外（默认上限 100 MiB；自动视觉分析上限 20 MiB，超限时留下清晰的文本回退）。`memorix_media` 包含在 `lite`、`team` 和 `full` profile 中（已移出极简 `micro` profile）。MCP 付费图像/视频生成默认关闭，仅在显式设置 `MEMORIX_MCP_MEDIA_GENERATION=1` 时开启。
 
 ```bash
 memorix media import --path ./architecture.png --json
-memorix media attach --asset <asset-id> --title "架构图" --json
-memorix media list --kind image --json
-memorix media show --asset <asset-id> --json
-memorix media remove --asset <asset-id> --force --json
-
-# 受控派生：显式、有边界、可附着进记忆。
+memorix media attach --asset <asset-id> --title "系统架构图" --json
 memorix media derive-pdf --asset <asset-id> --attach --json
 memorix media derive-audio --asset <asset-id> --attach --json
-
-# 旧的图像分析命令现在也会走同一套受控资产生命周期。
-memorix ingest image --path ./architecture.png --json
-```
-
-MiniMax 图像生成是需要明确执行的 CLI 操作。视频生成会立即返回一个可持久查询的任务，不会把 Agent 请求卡在等待生成结果上。
-
-```bash
-# 在用户环境变量或 .env 中配置 MINIMAX_API_KEY，绝不要提交进 Git。
 memorix media generate image --prompt "清晰的系统架构图" --json
-# 图生图（MiniMax image-01 / image-01-live，通过 subject_reference）：
-memorix media generate image --prompt "保留主体、更换背景" --image ./reference.png --json
-memorix media generate video --prompt "简短的产品演示" --json
 memorix media status --job <media-job-id> --json
-memorix media cancel --job <media-job-id> --json
 ```
 
-`memorix_media` 是 `lite`（`memorix setup` 默认写入的模式）、`team` 与 `full` profile 中的紧凑 MCP 对应入口（已移出极简 `micro` profile 以降低纯代码记忆场景的 schema token 开销），可导入、附着、列出、查看、派生 PDF/音频、生成并查询任务状态。因为图像/视频生成可能产生 provider 费用，MCP 默认禁止生成；只有你明确允许 Agent 付费调用时，才设置 `MEMORIX_MCP_MEDIA_GENERATION=1`。默认的 OpenRouter 文本 embedding 仍然只是文本向量；只有明确声明支持该模态的 provider 才会生成媒体向量。文本描述和附着信息仍可通过普通检索使用。
-
-### 使用内置终端 Agent
+#### 卸载
 
 ```bash
-memorix
-# 或
-memcode
+memorix uninstall --dry-run
+memorix uninstall --background --hooks
+memorix uninstall --yes --background --hooks --purge-data
+npm uninstall -g memorix
 ```
 
-这会打开 memcode：一个已经接好 Memorix 记忆的终端 Coding Agent。
+`memorix uninstall` 会列出需手动清理的 MCP 配置文件路径，不会悄悄改动第三方配置文件。
+
+</details>
 
 <h2 id="记忆模型"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memory-model.svg"><img src="assets/tags/section-memory-model.svg" alt="记忆模型" height="32" /></picture></h2>
 
-| 层 | 存什么 | 适合回答 |
+| 层级 | 存什么 | 适合回答 |
 | --- | --- | --- |
-| Observation Memory | 事实、坑点、修复、实现说明 | “这里是怎么工作的？” |
-| Reasoning Memory | 原因、替代方案、约束、风险 | “当时为什么这么选？” |
-| Git Memory | 从 commit 提炼出的工程事实 | “最近改了什么，在哪些文件？” |
-| Code Memory | 文件、符号、import 关系、记忆到代码的新鲜度 | “现在应该先看哪些代码？” |
-| 受管理的长期记忆 | 有来源证据、经过审核的情景事件、稳定事实或可复用流程 | “以后还应记住什么、按什么方式做？” |
-| Compact Continuity | 最近一次宿主原生压缩的摘要或生命周期标记 | “上次上下文压缩后留下了什么？” |
+| **Observation Memory** | 事实、坑点、修复、实现说明，附带双时态有效性（`validFrom` / `validUntil` / `supersededBy`） | “这套机制**现在**是怎么工作的？” |
+| **Reasoning Memory** | 设计依据、备选方案、约束、权衡与风险 | “当时为什么做这个选择？” |
+| **Git Memory** | 从 commit 提炼出的工程事实 | “最近改了什么、动了哪些文件？” |
+| **Code Memory** | 文件、TS/JS 符号、import 关系与记忆到源码的新鲜度 | “现在应该优先看哪几个文件？” |
+| **受管理的长期记忆** | 有来源证据、经过审核的情景/语义/程序锚点 | “以后遇到同类任务应遵循什么经验？” |
+| **Compact Continuity** | 近期宿主原生上下文压缩摘要与生命周期检查点 | “上次上下文压缩后保留了什么？” |
 
-默认搜索当前项目。`scope="global"` 可以跨项目搜索。“改了什么”优先匹配 Git Memory，“为什么”优先匹配 reasoning / decision 记录。
-
-长期记忆不是把所有笔记自动堆进去。Observation、Claim、工作流、session 和代码快照仍各自承担原来的职责。Agent 可以在 `memorix_store` 时要求额外生成长期记忆**候选**，但候选绝不会自动进入任务上下文；用 `memorix memory long-term qualify|approve|archive|supersede` 留下带证据的生命周期记录。只有人工创建或用户确认的 `user + portable` 记忆，才可能在同一台机器的其它项目中按任务相关性被使用；项目代码、Git 事实、测试、工作流、session 和 Observation 都不能被提升成可携带的用户记忆。
-
-`memorix context "..."` 是默认的 Memory Autopilot 入口。它会按任务生成紧凑 brief：修 bug 时偏向测试和复现，发版时偏向 package/changelog/build 检查，接手项目时偏向文档和入口文件；过期或不相关的记忆只作为 warning，不会一股脑塞进 prompt。只有 MCP 不可用时才使用 CLI 回退，并带上 `--fallback --brief-json`，它只返回同一份有预算的 brief 和“选了什么、略了什么”的回执；`--json` 保留给详细诊断。普通新任务不会自动得到旧会话的文本倾倒；明确要继续之前工作时，用 `memorix resume "..."`，只会补入最近一份有用的会话总结、最多三条当前可读的长期记忆锚点，以及最多一条带来源标识的近期宿主压缩检查点。每个长期锚点都有 `durable:<id>` 引用，Agent 只在确实需要完整已审核记录时才通过 `memorix_detail` 展开。关键词仍优先；没有命中而且用户已配置 embedding 时，Memorix 才会做一次 1.8 秒、不重试的语义回退，用于模型改写或跨语言任务。服务变慢或不可用时，正常的关键词 Workset 会原样返回。检查点只是生命周期证据，不是长期记忆，也不是聊天记录备份。Agent 应该先读 suggested files，再相信历史记忆。
+- **默认开启双时态保鲜**：`RetrievalFacade` 统一执行 `RetrievalPolicy`（时间衰减、准入加权、已展示降权与双时态过滤），已过期或被新方案取代的记忆不会干扰当前任务；传入 `asOf` 即可回看任意历史时刻的项目真相。
+- **Sleep-Time 后台睡眠整理**：后台守护进程闲时运行 `sleep-reflection`，将高频重复的工程观测聚簇提炼为带溯源证据的长期记忆候选，并自动标记过时/被取代的证据卡，非破坏且 100% 幂等。
+- **严格的准入与隐私边界**：显式通过 `memorix_store` 请求生成的长期记忆会携证据自动 qualify；hook / Git 自动捕获保持 pending 候选直至审核。只有人工创建或用户确认的 `user + portable` 条目可跨本机项目复用；`personal` 个人记忆绝不会泄露到共享导出或 Markdown 投影。
+- **恒定预算的 Memory Autopilot**：`memorix context "..."` 按任务视角生成紧凑 Workset 与选择回执；`memorix resume "..."` 仅补入新鲜有效的续接上下文，拒绝把半年前的聊天记录整段倾倒进提示词。
 
 <h2 id="运行模式"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-runtime.svg"><img src="assets/tags/section-runtime.svg" alt="运行模式" height="32" /></picture></h2>
 
-| 你想做什么 | 运行 |
+| 你想做什么 | 运行命令 |
 | --- | --- |
-| 安装某个 Agent 的接入包 | `memorix setup --agent <agent> --global` |
-| 检查或修复某个 Agent 接入 | `memorix doctor agents --agent <agent>`、`memorix repair agents --agent <agent>` |
-| 手动暴露 stdio MCP | `memorix serve` |
-| 启动共享 HTTP MCP 和 Dashboard | `memorix background start` |
+| 为某个 Agent 安装接入包 | `memorix setup --agent <agent> --global` |
+| 检查或修复 Agent 接入配置 | `memorix doctor agents`、`memorix repair agents` |
+| 手动启动极简 stdio MCP（`micro`，8 工具） | `memorix serve` |
+| 启动共享 HTTP MCP + Dashboard + 常驻 Hook IPC + Sleep-Time 引擎 | `memorix background start` |
 | 前台调试 HTTP MCP | `memorix serve-http --port 3211` |
-| 直接检查或管理记忆 | `memorix memory`、`memorix reasoning`、`memorix session`、`memorix ingest`、`memorix media` |
-| 管理已审核的长期记忆 | `memorix memory long-term list|show|add|promote|qualify|approve|archive|supersede` |
-| 检查原生上下文压缩连续性 | `memorix checkpoint list|show|context|archive` |
-| 使用交互式终端记忆控制台 | `memorix workbench` |
-| 使用内置终端 Agent | `memorix` 或 `memcode` |
-| 运行编排式 subagent 工作 | `memorix orchestrate --goal "..."` |
+| 投影生成透明可审查 Markdown 视图 | `memorix memory project-md [--out <dir>] [--dry-run]` |
+| 管理长期记忆生命周期 | `memorix memory long-term list\|show\|add\|promote\|qualify\|approve\|archive\|supersede` |
+| 从检索中退役/清空记忆 | `memorix purge`（当前项目） / `memorix purge --all --yes` |
+| 查看原生上下文压缩检查点 | `memorix checkpoint list\|show\|context\|archive` |
+| 打开交互式终端记忆控制台 | `memorix workbench` |
+| 打开内置终端 Coding Agent | `memorix` 或 `memcode` |
+| 启动多 worker 编排任务 | `memorix orchestrate --goal "..."` |
 
-`memorix serve` 默认使用 `--mode micro`（8 个工具），保持纯代码记忆场景的 MCP 工具 schema 紧凑。`memorix setup` 写入 `--mode lite`（21 个工具），覆盖常用记忆、连续性、媒体、会话、证据和反馈入口。需要协作工具时使用 `--mode team`（29 个工具），需要高级和兼容工具时使用 `--mode full`（48 个工具）。
-
-`memorix orchestrate` 单 worker 默认使用当前 checkout；多 worker 时会在 `.worktrees/` 下为任务创建隔离 worktree，并把成功的任务分支 merge 回来。用 `--isolated` 可强制单 worker 也隔离，用 `--no-worktree` 禁用 worktree，用 `--allow-dirty` 允许带未提交改动运行，用 `--no-auto-merge` 保留任务 worktree 方便人工 review。
+**MCP 工具档位（Profiles）：** `memorix serve` 默认 `--mode micro`（**8 个工具**），最大限度减少纯代码记忆场景的 schema token 消耗；`memorix setup` 默认写入 `--mode lite`（**21 个工具**）覆盖日常记忆、连续性、媒体与会话；团队协作使用 `--mode team`（**29 个工具**）；完整高级与兼容工具使用 `--mode full`（**48 个工具**）。
 
 <h2 id="memcode内置终端-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memcode.svg"><img src="assets/tags/section-memcode.svg" alt="memcode" height="32" /></picture></h2>
 
-memcode 是 Memorix 内置的终端 Coding Agent。它能读文件、改代码、运行命令、恢复 session、切换模型，并提供 `/memory` 命令；读写的仍然是同一套 Memorix 项目记忆。
+`memcode` 是 Memorix 内置的终端 Coding Agent。它支持读文件、改代码、执行命令、恢复会话、多模型切换（包含 OpenAI、Anthropic、Gemini 与 MiniMax M4）以及 `/memory` 指令，并与你的 MCP Agent 实时共享同一套 Git 项目记忆池。
 
-想要一个开箱即用、已经带记忆的终端 Agent 时用它。
-
-```text
-one Git project -> one shared Memorix memory pool
+```bash
+memorix   # 或：memcode
 ```
 
-memcode 专门说明见 [docs/MEMCODE.md](docs/MEMCODE.md)。
+详细用法见 [docs/MEMCODE.md](docs/MEMCODE.md)。
 
 <h2 id="配置"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-configuration.svg"><img src="assets/tags/section-configuration.svg" alt="配置" height="32" /></picture></h2>
 
-最小 `~/.memorix/config.toml`：
+最小 `~/.memorix/config.toml`（LLM 记忆整理与 Embedding 均为可选能力，零配置下本地 BM25 / FTS5 开箱即用）：
 
 ```toml
 [agent]
@@ -497,46 +451,38 @@ inject = "minimal"
 formation = "active"
 ```
 
-`[memory.llm]` 和 `[embedding]` 负责记忆质量和检索；`[agent]` 是 memcode 编码时使用的模型。凭据放全局配置或环境变量，不要提交 secrets。
+密钥请存放在 `~/.memorix/config.toml` 或用户环境变量中，绝不要提交进 Git。
 
-如需使用可选的 Atlas Cloud 记忆模型预设，可以运行 `memorix init` 选择
-Atlas Cloud，或在 `[memory.llm]` 中设置 `provider = "atlascloud"`。它使用
-OpenAI-compatible 的 `https://api.atlascloud.ai/v1` endpoint，并读取
-`ATLASCLOUD_API_KEY` 或显式的 `MEMORIX_LLM_API_KEY`。
+<details>
+<summary><strong>支持的记忆 LLM 与 Embedding 预设（OpenRouter、LiteLLM、Atlas Cloud、Requesty、API Route、Cheaper Inference、Runcrate、Morse、MiniMax）</strong></summary>
 
-如果使用 OpenRouter embedding，可以设置 `provider = "api"`、`base_url = "https://openrouter.ai/api/v1"`、`model = "qwen/qwen3-embedding-8b"`。这个 endpoint 下 Memorix 会读取官方 `OPENROUTER_API_KEY`；需要单独覆盖 embedding key 时仍可用 `MEMORIX_EMBEDDING_API_KEY`。
+| 预设 | `[memory.llm] provider` | Endpoint | 环境变量（或 `MEMORIX_LLM_API_KEY`） |
+| --- | --- | --- | --- |
+| **OpenRouter Embeddings** | `embedding.provider = "api"` | `https://openrouter.ai/api/v1`（`qwen/qwen3-embedding-8b`） | `OPENROUTER_API_KEY` / `MEMORIX_EMBEDDING_API_KEY` |
+| **LiteLLM Proxy** | `litellm` | 本地或托管 LiteLLM OpenAI 兼容代理 | `LITELLM_API_KEY` |
+| **Atlas Cloud** | `atlascloud` | `https://api.atlascloud.ai/v1` | `ATLASCLOUD_API_KEY` |
+| **Requesty** | `requesty` | `https://router.requesty.ai/v1` | `REQUESTY_API_KEY` |
+| **[API Route](https://www.api-route.com)** | `apiroute` | `https://global.api-route.com/v1`（`deepseek-v4.1-flash`） | `API_ROUTE_API_KEY` |
+| **[Cheaper Inference](https://cheaperinference.com)** | `cheaperinference` | `https://api.cheaperinference.com/v1`（`gpt-5.4-mini`） | `CHEAPER_INFERENCE_API_KEY` |
+| **[Runcrate](https://runcrate.ai)** | `runcrate` | `https://api.runcrate.ai/v1`（`deepseek-ai/DeepSeek-V4.1-Flash`） | `RUNCRATE_API_KEY` |
+| **[Morse](https://trymorse.ai/inference?src=gh-memorix)** | `morse` | `https://inference.trymorse.ai/v1`（`z-ai/glm-5.3-flash-uncensored`） | `MORSE_API_KEY` |
+| **MiniMax 媒体生成** | CLI / 按需开启 MCP | 国际区与中国区 Endpoint | `MINIMAX_API_KEY` / `MINIMAX_CN_API_KEY` |
 
-使用 Requesty 时，可在 `memorix init` 中选择 Requesty，或在 `[memory.llm]` 中设置 `provider = "requesty"`（endpoint 为 `https://router.requesty.ai/v1`，key 读取 `REQUESTY_API_KEY` 或 `MEMORIX_LLM_API_KEY`）。Requesty embedding 使用 `provider = "api"`、`base_url = "https://router.requesty.ai/v1"`、`model = "openai/text-embedding-3-small"`，并读取 `REQUESTY_API_KEY`。
+完整预设参数与说明见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
 
-使用 [API Route](https://www.api-route.com) 时，可在 `memorix init` 中选择 API Route，或在 `[memory.llm]` 中设置 `provider = "apiroute"`。预设使用 `https://global.api-route.com/v1` 和 `deepseek-v4.1-flash`，密钥读取自己的 `API_ROUTE_API_KEY` 或 `MEMORIX_LLM_API_KEY`。这是显式启用的记忆 LLM 处理；embedding 和 memcode 模型注册表仍需单独配置。详见[配置说明](docs/CONFIGURATION.md#api-route-memory-preset)。
-
-使用 [Cheaper Inference](https://cheaperinference.com) 时，可在 `memorix init` 中选择 Cheaper Inference，或在 `[memory.llm]` 中设置 `provider = "cheaperinference"`。预设使用 `https://api.cheaperinference.com/v1` 和 `gpt-5.4-mini`，密钥读取自己的 `CHEAPER_INFERENCE_API_KEY` 或 `MEMORIX_LLM_API_KEY`。这是显式启用的记忆 LLM 处理；embedding 和 memcode 模型注册表仍需单独配置。详见[配置说明](docs/CONFIGURATION.md#cheaper-inference-memory-preset)。
-
-使用 [Runcrate](https://runcrate.ai) 时，可在 `memorix init` 中选择 Runcrate，或在 `[memory.llm]` 中设置 `provider = "runcrate"`。预设使用 `https://api.runcrate.ai/v1` 和开放权重模型 `deepseek-ai/DeepSeek-V4.1-Flash`，密钥读取自己的 `RUNCRATE_API_KEY` 或 `MEMORIX_LLM_API_KEY`。这是显式启用的记忆 LLM 处理；embedding 和 memcode 模型注册表仍需单独配置。详见[配置说明](docs/CONFIGURATION.md#runcrate-memory-preset)。
-
-使用 [Morse](https://trymorse.ai/inference?src=gh-memorix) 时，可在 `memorix init` 中选择 Morse，或在 `[memory.llm]` 中设置 `provider = "morse"`。Morse 是一个私密的 OpenAI 兼容推理 API，模型目录除标准模型外还包含无审查的开放权重模型。预设使用 `https://inference.trymorse.ai/v1` 和 `z-ai/glm-5.3-flash-uncensored`，密钥读取自己的 `MORSE_API_KEY` 或 `MEMORIX_LLM_API_KEY`。这是显式启用的记忆 LLM 处理；embedding 和 memcode 模型注册表仍需单独配置。详见[配置说明](docs/CONFIGURATION.md#morse-memory-preset)。
-
-受控 MiniMax 媒体生成可在环境变量或 `.env` 中设置全局 `MINIMAX_API_KEY`，或中国区 `MINIMAX_CN_API_KEY`。媒体库不会保存该 key、临时签名 URL 或 base64 负载。CLI 生成本身就是显式操作；若要让 MCP 中的 Agent 发起生成，还必须明确设置 `MEMORIX_MCP_MEDIA_GENERATION=1`。
+</details>
 
 <h2 id="docker"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-docker.svg"><img src="assets/tags/section-docker.svg" alt="Docker" height="32" /></picture></h2>
 
-Docker 只作为 VPS/托管环境的 HTTP 部署方式，不是本机开发或 stdio MCP 的必需品：
+Docker 仅作为 VPS / 托管环境的 HTTP 部署方式（本机开发与 stdio MCP 不需要 Docker）：
 
 ```bash
 docker compose up --build -d
 ```
 
-启动后：
-
-- Dashboard：`http://localhost:3211`
-- MCP：`http://localhost:3211/mcp`
-- Health：`http://localhost:3211/health`
-
-如果要使用项目级 Git / 配置行为，容器必须能看到传给 `projectRoot` 的仓库路径。
+服务地址：Dashboard `http://localhost:3211` · MCP `http://localhost:3211/mcp` · Health `http://localhost:3211/health`。如需项目级 Git 与配置识别，请确保容器可访问传入 `projectRoot` 的仓库路径。
 
 <h2 id="sdk"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-sdk.svg"><img src="assets/tags/section-sdk.svg" alt="SDK" height="32" /></picture></h2>
-
-在 TypeScript 中直接使用 Memorix：
 
 ```ts
 import { createMemoryClient } from 'memorix/sdk';
@@ -546,8 +492,8 @@ const client = await createMemoryClient({ projectRoot: '/path/to/repo' });
 await client.store({
   entityName: 'auth-module',
   type: 'decision',
-  title: 'Use JWT for API auth',
-  narrative: 'Chose JWT because the API is stateless and used by multiple clients.',
+  title: 'Use short-lived bearer tokens for local HTTP control plane',
+  narrative: 'Replaced session cookies to support stateless MCP v2 clients safely.',
 });
 
 const results = await client.search({ query: 'auth decision' });
@@ -556,21 +502,21 @@ await client.close();
 
 <h2 id="文档"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-docs.svg"><img src="assets/tags/section-docs.svg" alt="文档" height="32" /></picture></h2>
 
-| 从这里开始 | 适合场景 |
+| 文档 | 适用场景 |
 | --- | --- |
-| [文档地图](docs/README.md) | 快速找到正确文档 |
-| [安装与接入](docs/SETUP.md) | 安装、使用 `memorix setup`、选择 stdio vs HTTP |
-| [集成形态](docs/INTEGRATIONS.md) | 插件包、MCP、项目规则、hooks 和 skills 支持 |
-| [配置指南](docs/CONFIGURATION.md) | TOML 配置、模型 lane、兼容文件 |
-| [API 参考](docs/API_REFERENCE.md) | MCP 工具和 CLI 命令 |
-| [Git Memory](docs/GIT_MEMORY.md) | commit 摄入和工程事实检索 |
-| [Docker](docs/DOCKER.md) | 容器化 HTTP 服务 |
-| [memcode](docs/MEMCODE.md) | 使用内置终端 Agent |
-| [Agent Playbook](docs/AGENT_OPERATOR_PLAYBOOK.md) | 面向 AI Agent 的安装、绑定、hooks、排障手册 |
-| [开发指南](docs/DEVELOPMENT.md) | 贡献、测试、发布检查 |
-| [更新日志](CHANGELOG.md) | 每个版本改了什么 |
+| [文档地图](docs/README.md) | 快速找到对应专题 |
+| [安装与接入](docs/SETUP.md) | 安装、`memorix setup`、stdio vs HTTP 选择 |
+| [集成形态](docs/INTEGRATIONS.md) | 插件包、MCP、项目规则、hooks 与 skills 支持矩阵 |
+| [配置指南](docs/CONFIGURATION.md) | TOML 配置、Provider 预设与兼容文件 |
+| [API 参考](docs/API_REFERENCE.md) | MCP 工具与 CLI 命令参考 |
+| [Git Memory](docs/GIT_MEMORY.md) | commit 摄入与工程事实检索 |
+| [Docker](docs/DOCKER.md) | 容器化 HTTP 控制面部署 |
+| [memcode](docs/MEMCODE.md) | 使用内置终端 Coding Agent |
+| [Agent Playbook](docs/AGENT_OPERATOR_PLAYBOOK.md) | 面向 AI Agent 的安装、绑定、hooks 与排障手册 |
+| [开发指南](docs/DEVELOPMENT.md) | 贡献、测试与发布检查 |
+| [更新日志](CHANGELOG.md) | 各版本变更记录 |
 
-LLM 友好摘要：[llms.txt](llms.txt) 和 [llms-full.txt](llms-full.txt)。
+LLM 友好摘要：[llms.txt](llms.txt) · [llms-full.txt](llms-full.txt)。
 
 <h2 id="开发"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-development.svg"><img src="assets/tags/section-development.svg" alt="开发" height="32" /></picture></h2>
 
@@ -578,14 +524,22 @@ LLM 友好摘要：[llms.txt](llms.txt) 和 [llms-full.txt](llms-full.txt)。
 git clone https://github.com/AVIDS2/memorix.git
 cd memorix
 npm install
+npm run build
 npm run lint
 npm test
-npm run build
 ```
+
+## 社区生态
+
+基于 Memorix 构建的桌面与 Shell 集成：
+
+- [omarchy-memorix](https://github.com/mbot11/omarchy-memorix) — 原生 [Omarchy](https://omarchy.org) 状态栏组件：展示记忆池统计、实时全局搜索、按项目分布、近期记忆与 workbench 快捷启动器。直接只读访问 `~/.memorix/data`，无守护进程、无遥测。
+
+如果你也基于 Memorix 做出了好东西，欢迎提 PR 列在这里。
 
 <h2 id="鸣谢"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-acknowledgements.svg"><img src="assets/tags/section-acknowledgements.svg" alt="鸣谢" height="32" /></picture></h2>
 
-Memorix 借鉴了 MCP 生态和 mcp-memory-service、MemCP、claude-mem、Mem0 等记忆项目的做法。memcode 基于 Pi coding-agent codebase，针对 Memorix 生态做了适配。
+Memorix 汲取了 MCP 生态及 `mcp-memory-service`、`MemCP`、`claude-mem`、`Mem0`、`Zep/Graphiti`、`Letta`、`OpenViking`、`Basic Memory` 等前沿记忆系统的设计灵感。`memcode` 基于 Pi coding-agent 架构并深度适配 Memorix 记忆层。
 
 <h2 id="license"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-license.svg"><img src="assets/tags/section-license.svg" alt="License" height="32" /></picture></h2>
 

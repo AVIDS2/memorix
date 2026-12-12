@@ -172,6 +172,7 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
     { key: 'runcrate', label: 'Runcrate', hint: 'open-weight models' },
     { key: 'morse', label: 'Morse', hint: 'open-weight inference' },
     { key: 'atlascloud', label: 'Atlas Cloud', hint: 'DeepSeek V3.2' },
+    { key: 'atlara', label: 'Atlara', hint: 'local-first API' },
     { key: 'custom', label: 'Custom endpoint', hint: 'OpenAI-compatible' },
     { key: 'disable', label: 'Disable LLM', hint: 'free heuristic mode', color: COLORS.warning },
     { key: 'back', label: 'Back', hint: '', color: COLORS.muted },
@@ -458,5 +459,6 @@ function getDefaultModel(provider: string): string {
   if (provider === 'runcrate') return 'deepseek-ai/DeepSeek-V4.1-Flash';
   if (provider === 'morse') return 'z-ai/glm-5.3-flash';
   if (provider === 'atlascloud') return 'deepseek-ai/deepseek-v3.2';
+  if (provider === 'atlara') return 'DeepSeek-V4.1-Flash';
   return 'gpt-4o-mini';
 }

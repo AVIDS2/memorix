@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Atlara memory preset** -- optional background memory LLM processing through
+  Atlara's OpenAI-compatible endpoint, using an isolated `ATLARA_API_KEY` and
+  CLI/TUI setup.
+
 ## [1.11.1] - 2026-12-11
 
 ### Fixed

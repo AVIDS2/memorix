@@ -544,6 +544,8 @@ For [Runcrate](https://runcrate.ai), choose Runcrate in `memorix init` or set `p
 
 For [Morse](https://trymorse.ai/inference?src=gh-memorix), choose Morse in `memorix init` or set `provider = "morse"` in `[memory.llm]`. Morse is a private, OpenAI-compatible inference API whose catalog includes uncensored open-weight models alongside standard ones. The preset uses `https://inference.trymorse.ai/v1` and `z-ai/glm-5.3-flash-uncensored`, with your own `MORSE_API_KEY` or `MEMORIX_LLM_API_KEY`. It is opt-in memory LLM processing; embeddings and memcode's model registry are configured separately. See [configuration](docs/CONFIGURATION.md#morse-memory-preset).
 
+For Atlara, choose Atlara in `memorix init` or set `provider = "atlara"` in `[memory.llm]`. Atlara is a local-first, OpenAI-compatible AI API. The preset uses `https://api.atlara.ai/v1` and `DeepSeek-V4.1-Flash`, with your own `ATLARA_API_KEY` or `MEMORIX_LLM_API_KEY`. It is opt-in memory LLM processing; embeddings and memcode's model registry are configured separately. See [configuration](docs/CONFIGURATION.md#atlara-memory-preset).
+
 For controlled MiniMax media generation, set `MINIMAX_API_KEY` (global) or
 `MINIMAX_CN_API_KEY` (China region) in your environment or `.env`. The media
 library never stores that key, a signed output URL, or base64 payloads. CLI

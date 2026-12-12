@@ -516,6 +516,8 @@ OpenAI-compatible 的 `https://api.atlascloud.ai/v1` endpoint，并读取
 
 使用 [Morse](https://trymorse.ai/inference?src=gh-memorix) 时，可在 `memorix init` 中选择 Morse，或在 `[memory.llm]` 中设置 `provider = "morse"`。Morse 是一个私密的 OpenAI 兼容推理 API，模型目录除标准模型外还包含无审查的开放权重模型。预设使用 `https://inference.trymorse.ai/v1` 和 `z-ai/glm-5.3-flash-uncensored`，密钥读取自己的 `MORSE_API_KEY` 或 `MEMORIX_LLM_API_KEY`。这是显式启用的记忆 LLM 处理；embedding 和 memcode 模型注册表仍需单独配置。详见[配置说明](docs/CONFIGURATION.md#morse-memory-preset)。
 
+使用 Atlara 时，可在 `memorix init` 中选择 Atlara，或在 `[memory.llm]` 中设置 `provider = "atlara"`。Atlara 是一个本地优先、兼容 OpenAI 的 AI API。预设使用 `https://api.atlara.ai/v1` 和 `DeepSeek-V4.1-Flash`，密钥读取自己的 `ATLARA_API_KEY` 或 `MEMORIX_LLM_API_KEY`。这是显式启用的记忆 LLM 处理；embedding 和 memcode 模型注册表仍需单独配置。详见[配置说明](docs/CONFIGURATION.md#atlara-memory-preset)。
+
 受控 MiniMax 媒体生成可在环境变量或 `.env` 中设置全局 `MINIMAX_API_KEY`，或中国区 `MINIMAX_CN_API_KEY`。媒体库不会保存该 key、临时签名 URL 或 base64 负载。CLI 生成本身就是显式操作；若要让 MCP 中的 Agent 发起生成，还必须明确设置 `MEMORIX_MCP_MEDIA_GENERATION=1`。
 
 <h2 id="docker"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-docker.svg"><img src="assets/tags/section-docker.svg" alt="Docker" height="32" /></picture></h2>

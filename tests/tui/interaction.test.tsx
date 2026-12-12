@@ -911,6 +911,7 @@ describe('ConfigureView', () => {
     expect(frame).toContain('Runcrate');
     expect(frame).toContain('Morse');
     expect(frame).toContain('Atlas Cloud');
+    expect(frame).toContain('Atlara');
     expect(frame).toContain('Disable LLM');
     unmount();
   });

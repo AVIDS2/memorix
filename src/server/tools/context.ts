@@ -123,6 +123,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         agent,
         ...(refresh ? { refresh } : {}),
         reader: getObservationReader(),
+        runtimeContext: ctx.runtimeContext,
         enqueueRefresh: () => {
           enqueueCodegraphRefresh({
             dataDir: ctx.projectDir,

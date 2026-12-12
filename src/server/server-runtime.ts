@@ -513,10 +513,10 @@ export async function createMemorixRuntime(
       }
     } catch { /* skip */ }
 
+    // Git auto-hook: read from project-scoped RuntimeContext (not process cwd).
     try {
-      const { getGitConfig } = await import('../config.js');
-      const gitCfg = getGitConfig();
-      if (gitCfg.autoHook && project.rootPath) {
+      const autoHook = runtimeContext.config.git.autoHook ?? false;
+      if (autoHook && project.rootPath) {
         const { ensureHooksDir } = await import('../git/hooks-path.js');
         const resolved = ensureHooksDir(project.rootPath);
         if (resolved) {
@@ -539,11 +539,10 @@ export async function createMemorixRuntime(
       }
     } catch { /* git auto-hook is best-effort */ }
 
-    let behaviorConfig: { syncAdvisory: boolean; autoCleanup: boolean } = { syncAdvisory: true, autoCleanup: true };
-    try {
-      const { getBehaviorConfig } = await import('../config/behavior.js');
-      behaviorConfig = getBehaviorConfig({ projectRoot: project.rootPath });
-    } catch { /* defaults */ }
+    const behaviorConfig = {
+      syncAdvisory: runtimeContext.config.memory.syncAdvisory ?? true,
+      autoCleanup: runtimeContext.config.memory.autoCleanup ?? true,
+    };
 
     if (!behaviorConfig.syncAdvisory) {
       console.error('[memorix] Sync advisory disabled via config.');

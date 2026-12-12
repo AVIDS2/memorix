@@ -157,15 +157,12 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       // - shadow: Formation observes only, old compact decides
       // - active: Formation decides storage behavior (new/merge/evolve/discard) [default]
       // - fallback: old compact decides (safe rollback)
-      let formationMode: 'shadow' | 'active' | 'fallback' = 'active';
-      if (process.env.MEMORIX_FORMATION_MODE) {
-        formationMode = process.env.MEMORIX_FORMATION_MODE as typeof formationMode;
-      } else {
-        try {
-          const { getBehaviorConfig } = await import('../../config/behavior.js');
-          formationMode = getBehaviorConfig({ projectRoot: ctx.project.rootPath }).formationMode;
-        } catch { /* default to active */ }
-      }
+      const envFormation = process.env.MEMORIX_FORMATION_MODE?.trim().toLowerCase();
+      const formationMode: 'shadow' | 'active' | 'fallback' =
+        (envFormation === 'active' || envFormation === 'shadow' || envFormation === 'fallback')
+          ? envFormation
+          : (ctx.runtimeContext.config.memory.formation ?? 'active');
+      const formationTimeoutMs = ctx.runtimeContext.config.memory.formationTimeoutMs ?? FORMATION_TIMEOUT_MS;
       const useFormation = formationMode === 'active';
 
       // ── Formation Pipeline (active mode: decides storage) ─────────────
@@ -235,7 +232,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
               source: 'explicit',
             }, formationConfig);
           },
-            FORMATION_TIMEOUT_MS,
+            formationTimeoutMs,
             'Formation pipeline',
           );
 
@@ -253,7 +250,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
           const elapsedMs = Date.now() - formationStartTime;
           const stageSummary = formatFormationStageDurations(completedFormationStages);
           console.error(
-            `[memorix] Formation ${isTimeout ? 'timed out' : 'failed'} in memorix_store after ${elapsedMs}ms/${FORMATION_TIMEOUT_MS}ms at stage ${currentFormationStage}${stageSummary ? ` | completed: ${stageSummary}` : ''}`,
+            `[memorix] Formation ${isTimeout ? 'timed out' : 'failed'} in memorix_store after ${elapsedMs}ms/${formationTimeoutMs}ms at stage ${currentFormationStage}${stageSummary ? ` | completed: ${stageSummary}` : ''}`,
           );
           if (!isTimeout && formationErr instanceof Error) {
             console.error(`[memorix] Formation error: ${formationErr.message}`);

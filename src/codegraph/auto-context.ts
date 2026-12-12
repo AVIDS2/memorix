@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { truncateToTokenBudget } from '../compact/token-budget.js';
 import { getResolvedConfig } from '../config/resolved-config.js';
-import { createRuntimeContext } from '../core/runtime-context.js';
+import { createRuntimeContext, type RuntimeContext } from '../core/runtime-context.js';
 import {
   buildTaskWorkset,
   type TaskWorkset,
@@ -235,13 +235,15 @@ export async function buildAutoProjectContext(input: {
   enqueueRefresh?: () => void | Promise<void>;
   /** The caller surface is recorded in the Workset receipt, not its prompt. */
   deliveryTarget?: ContextDeliveryTarget;
+  /** Optional pre-resolved immutable RuntimeContext to avoid re-reading config files per call. */
+  runtimeContext?: RuntimeContext;
 }): Promise<AutoProjectContext> {
   const now = input.now ?? new Date();
   const task = input.task?.trim();
   const lens = resolveTaskLens(task);
   const continuationRequested = input.continuation === 'always'
     || (input.continuation !== 'never' && isContinuationTask(task));
-  const runtime = createRuntimeContext({
+  const runtime = input.runtimeContext ?? createRuntimeContext({
     projectId: input.project.id,
     projectRoot: input.project.rootPath,
     dataDir: input.dataDir,

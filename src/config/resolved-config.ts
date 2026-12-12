@@ -15,6 +15,7 @@ import { loadDotenv } from './dotenv-loader.js';
 import { firstRetrievalStrategy, type RetrievalStrategy } from './retrieval-strategy.js';
 import { getProviderSpec, normalizeProviderId } from './provider-registry.js';
 import { isLiteLLMProvider } from '../llm/litellm.js';
+import { parseFormationTimeoutMs } from '../server/formation-timeout.js';
 
 export interface ResolvedLaneOptions {
   projectRoot?: string | null;
@@ -31,6 +32,9 @@ export interface ResolvedMemorixConfig {
   memory: {
     inject?: 'full' | 'minimal' | 'silent';
     formation?: 'active' | 'shadow' | 'fallback';
+    formationTimeoutMs: number;
+    oramaHydrationThreshold?: number;
+    userId?: string;
     autoCleanup?: boolean;
     syncAdvisory?: boolean;
     llm: {
@@ -80,6 +84,8 @@ export interface ResolvedMemorixConfig {
     dashboard?: boolean;
     dashboardPort?: number;
     port?: number;
+    mcpMediaGeneration: boolean;
+    mcpMediaTranscription: boolean;
   };
   sources: {
     toml: string[];
@@ -180,7 +186,14 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
     },
     memory: {
       inject: first(toml.memory?.inject, yaml.behavior?.sessionInject),
-      formation: first(toml.memory?.formation, yaml.behavior?.formationMode),
+      formation: first(
+        normalizeFormationMode(process.env.MEMORIX_FORMATION_MODE),
+        toml.memory?.formation,
+        yaml.behavior?.formationMode,
+      ),
+      formationTimeoutMs: parseFormationTimeoutMs(process.env.MEMORIX_FORMATION_TIMEOUT_MS),
+      oramaHydrationThreshold: parseNumber(process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD),
+      userId: first(process.env.MEMORIX_USER_ID),
       autoCleanup: firstBool(toml.memory?.auto_cleanup, yaml.behavior?.autoCleanup),
       syncAdvisory: firstBool(toml.memory?.sync_advisory, yaml.behavior?.syncAdvisory),
       llm: {
@@ -241,6 +254,8 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
       dashboard: firstBool(toml.server?.dashboard, yaml.server?.dashboard),
       dashboardPort: firstNumber(toml.server?.dashboard_port, yaml.server?.dashboardPort),
       port: firstNumber(toml.server?.port, yaml.server?.port),
+      mcpMediaGeneration: process.env.MEMORIX_MCP_MEDIA_GENERATION === '1',
+      mcpMediaTranscription: process.env.MEMORIX_MCP_MEDIA_TRANSCRIPTION === '1',
     },
     sources: {
       toml: getExistingConfigSources([
@@ -347,6 +362,12 @@ function getEnvSourceNames(): string[] {
     'MEMORIX_CODEGRAPH_EXTERNAL_CONTEXT',
     'MEMORIX_CODEGRAPH_EXTERNAL_COMMAND',
     'MEMORIX_CODEGRAPH_EXTERNAL_TIMEOUT_MS',
+    'MEMORIX_FORMATION_MODE',
+    'MEMORIX_FORMATION_TIMEOUT_MS',
+    'MEMORIX_ORAMA_HYDRATION_THRESHOLD',
+    'MEMORIX_USER_ID',
+    'MEMORIX_MCP_MEDIA_GENERATION',
+    'MEMORIX_MCP_MEDIA_TRANSCRIPTION',
     'OPENROUTER_API_KEY',
     'REQUESTY_API_KEY',
     'API_ROUTE_API_KEY',
@@ -441,6 +462,14 @@ function sameTrustedEndpoint(left?: string, right?: string): boolean {
   const a = normalizeTrustedEndpoint(left);
   const b = normalizeTrustedEndpoint(right);
   return Boolean(a && b && a === b);
+}
+
+function normalizeFormationMode(value?: string): 'active' | 'shadow' | 'fallback' | undefined {
+  const normalized = value?.trim().toLowerCase();
+  if (normalized === 'active' || normalized === 'shadow' || normalized === 'fallback') {
+    return normalized;
+  }
+  return undefined;
 }
 
 function normalizeTrustedEndpoint(value?: string): string | undefined {

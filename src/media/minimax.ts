@@ -1,20 +1,29 @@
-import {
-  generateImages,
-  getImageModel,
-  MINIMAX_H3_IMAGE_MODELS,
-  MINIMAX_H3_IMAGE_TIMEOUT_MS,
-  isMiniMaxH3ImageModel,
-  type ImageContent,
-  type ImagesInputContent,
-} from '@memorix/ai';
+import { request as httpsRequest } from 'node:https';
+import { isIP } from 'node:net';
+import { text as consumeStreamText } from 'node:stream/consumers';
 
 import { sanitizeCredentials } from '../memory/secret-filter.js';
 import { importMediaBuffer } from './asset-store.js';
 import type { MediaImportResult } from './types.js';
 
+export const MINIMAX_H3_IMAGE_MODELS = ['MiniMax-H3-Image', 'MiniMax-H3-Image-Highspeed'] as const;
+export const MINIMAX_H3_IMAGE_TIMEOUT_MS = 600_000;
+
+export function isMiniMaxH3ImageModel(id: string): boolean {
+  return (MINIMAX_H3_IMAGE_MODELS as readonly string[]).includes(id);
+}
+
+export interface MiniMaxImageContent {
+  type: 'image';
+  data: string;
+  mimeType: string;
+}
+
 const IMAGE_MODELS = ['image-01', 'image-01-live', ...MINIMAX_H3_IMAGE_MODELS] as const;
 const MAX_PROMPT_LENGTH = 12_000;
 const DEFAULT_IMAGE_TIMEOUT_MS = 90_000;
+const MAX_GENERATED_IMAGE_BYTES = 100 * 1024 * 1024;
+const MAX_STANDARD_IMAGE_COUNT = 4;
 
 export type MiniMaxImageModel = typeof IMAGE_MODELS[number];
 export type MiniMaxRegion = 'global' | 'cn';
@@ -88,7 +97,7 @@ export interface MiniMaxImageGenerator {
     promptOptimizer?: boolean;
     subjectImages?: Array<{ data: string; mimeType: string }>;
     timeoutMs: number;
-  }): Promise<{ responseId?: string; output: ImageContent[]; warnings?: string[] }>;
+  }): Promise<{ responseId?: string; output: MiniMaxImageContent[]; warnings?: string[] }>;
 }
 
 function requiredString(value: string | undefined, label: string): string {
@@ -349,38 +358,223 @@ export async function queryMiniMaxVideoTask(
   }
 }
 
+function resolveDefaultImageEndpoint(provider: 'minimax' | 'minimax-cn', model: MiniMaxImageModel): string {
+  const host = provider === 'minimax-cn' ? 'https://api.minimaxi.com' : 'https://api.minimax.io';
+  return isMiniMaxH3ImageModel(model) ? `${host}/v1/images/generations` : `${host}/v1/image_generation`;
+}
+
+function detectImageMimeType(bytes: Uint8Array): string | undefined {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif';
+  return undefined;
+}
+
+function decodeBase64Image(value: string): MiniMaxImageContent {
+  const match = value.match(/^data:([^;,]+);base64,(.+)$/s);
+  const data = (match?.[2] ?? value).replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
+    throw new Error('MiniMax image generation returned invalid base64 image data');
+  }
+  const bytes = Buffer.from(data, 'base64');
+  if (bytes.length === 0 || bytes.length > MAX_GENERATED_IMAGE_BYTES) {
+    throw new Error(`MiniMax image generation returned an image outside the ${MAX_GENERATED_IMAGE_BYTES}-byte limit`);
+  }
+  const mimeType = detectImageMimeType(bytes);
+  if (!mimeType) throw new Error('MiniMax image generation returned an unrecognized image payload');
+  return { type: 'image', mimeType, data };
+}
+
+async function downloadImageUrlToContent(rawUrl: string, timeoutMs: number): Promise<MiniMaxImageContent> {
+  if (rawUrl.startsWith('data:')) return decodeBase64Image(rawUrl);
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('MiniMax returned an invalid image download URL');
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password
+    || host === 'localhost' || host.endsWith('.local') || isIP(host) !== 0) {
+    throw new Error('Refused unsafe MiniMax image download URL');
+  }
+  const res = await fetch(parsed, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`Failed to download generated image: HTTP ${res.status}`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.length === 0 || bytes.length > MAX_GENERATED_IMAGE_BYTES) {
+    throw new Error(`MiniMax image generation returned an image outside the ${MAX_GENERATED_IMAGE_BYTES}-byte limit`);
+  }
+  const mimeType = detectImageMimeType(bytes);
+  if (!mimeType) throw new Error('MiniMax image generation returned an unrecognized image payload');
+  return { type: 'image', mimeType, data: Buffer.from(bytes).toString('base64') };
+}
+
+function postHttpsWithLongTimeout(
+  url: string,
+  body: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<{ status: number; ok: boolean; text: () => Promise<string> }> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  return new Promise((resolvePromise, rejectPromise) => {
+    const req = httpsRequest(url, { method: 'POST', headers, agent: false, signal }, (res) => {
+      const status = res.statusCode ?? 0;
+      resolvePromise({
+        status,
+        ok: status >= 200 && status < 300,
+        text: () => consumeStreamText(res),
+      });
+    });
+    req.on('error', rejectPromise);
+    req.end(body);
+  });
+}
+
 const defaultImageGenerator: MiniMaxImageGenerator = async (input) => {
-  const model = getImageModel(input.provider, input.model);
-  if (!model) throw new Error(`MiniMax image model is not registered: ${input.model}`);
-  const configuredModel = input.baseUrl ? { ...model, baseUrl: input.baseUrl } : model;
-  const content: ImagesInputContent[] = [
-    ...(input.subjectImages ?? []).map((image) => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType })),
-    { type: 'text' as const, text: input.prompt },
-  ];
-  const response = await generateImages(
-    configuredModel,
-    { input: content },
-    {
-      apiKey: input.apiKey,
-      timeoutMs: input.timeoutMs,
-      maxRetries: 0,
-      responseFormat: 'base64',
+  const endpoint = input.baseUrl ?? resolveDefaultImageEndpoint(input.provider, input.model);
+  const h3 = isMiniMaxH3ImageModel(input.model);
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${input.apiKey}`,
+    'Content-Type': 'application/json',
+  };
+
+  let payload: Record<string, unknown>;
+  if (h3) {
+    if (input.subjectImages && input.subjectImages.length > 0) {
+      throw new Error('MiniMax H3 image generation accepts text input only');
+    }
+    if (input.seed !== undefined) throw new Error('MiniMax H3 image generation does not support seed');
+    if (input.n !== undefined && (!Number.isSafeInteger(input.n) || input.n < 1 || input.n > 10)) {
+      throw new Error('MiniMax H3 image count must be an integer between 1 and 10');
+    }
+    let size: string | undefined;
+    if (input.width !== undefined || input.height !== undefined) {
+      const w = input.width;
+      const h = input.height;
+      if (!w || !h || !Number.isSafeInteger(w) || !Number.isSafeInteger(h)
+        || w < 1 || h < 1 || w * h < 655_360 || w * h > 20_000_000 || w > 3 * h || h > 3 * w) {
+        throw new Error('MiniMax H3 requires both dimensions, 655360 to 20000000 pixels, and a ratio from 1:3 to 3:1');
+      }
+      if (input.aspectRatio !== undefined) {
+        throw new Error('MiniMax H3 accepts either explicit dimensions or an aspect ratio');
+      }
+      size = `${w}x${h}`;
+    }
+    if (input.promptOptimizer === false && !size && !input.aspectRatio) {
+      throw new Error('MiniMax H3 requires dimensions or an aspect ratio when prompt enhancement is disabled');
+    }
+    payload = {
+      model: input.model,
+      prompt: input.prompt,
+      response_format: 'b64_json',
+      ...(size ? { size } : {}),
+      ...(input.aspectRatio !== undefined ? { aspect_ratio: input.aspectRatio } : {}),
       ...(input.n !== undefined ? { n: input.n } : {}),
-      ...(input.aspectRatio !== undefined ? { aspectRatio: input.aspectRatio } : {}),
+      ...(input.promptOptimizer !== undefined ? { disable_prompt_enhanced: !input.promptOptimizer } : {}),
+    };
+  } else {
+    if (input.n !== undefined && (!Number.isSafeInteger(input.n) || input.n < 1 || input.n > MAX_STANDARD_IMAGE_COUNT)) {
+      throw new Error(`MiniMax image generation n must be an integer between 1 and ${MAX_STANDARD_IMAGE_COUNT}`);
+    }
+    const subjectReference = (input.subjectImages ?? []).map((img) => ({
+      type: 'character',
+      image_file: `data:${img.mimeType};base64,${img.data}`,
+    }));
+    payload = {
+      model: input.model,
+      prompt: input.prompt,
+      response_format: 'base64',
+      ...(subjectReference.length > 0 ? { subject_reference: subjectReference } : {}),
+      ...(input.aspectRatio !== undefined ? { aspect_ratio: input.aspectRatio } : {}),
       ...(input.width !== undefined ? { width: input.width } : {}),
       ...(input.height !== undefined ? { height: input.height } : {}),
       ...(input.seed !== undefined ? { seed: input.seed } : {}),
-      ...(input.promptOptimizer !== undefined ? { promptOptimizer: input.promptOptimizer } : {}),
-    },
-  );
-  if (response.stopReason !== 'stop') {
-    throw new Error(response.errorMessage || 'MiniMax image generation did not complete');
+      ...(input.n !== undefined ? { n: input.n } : {}),
+      ...(input.promptOptimizer !== undefined ? { prompt_optimizer: input.promptOptimizer } : {}),
+    };
   }
-  const warnings = response.output.flatMap(item => item.type === 'text' ? [sanitizeCredentials(item.text)] : []);
+
+  const body = JSON.stringify(payload);
+  const response = h3
+    ? await postHttpsWithLongTimeout(endpoint, body, headers, input.timeoutMs)
+    : await fetch(endpoint, { method: 'POST', headers, body, signal: AbortSignal.timeout(input.timeoutMs) });
+  const responseText = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (responseText) {
+    try {
+      const json = JSON.parse(responseText);
+      if (isRecord(json)) parsed = json;
+    } catch {
+      throw new Error('MiniMax image generation returned invalid JSON');
+    }
+  }
+
+  if (h3) {
+    const errObj = isRecord(parsed.error) ? parsed.error : undefined;
+    if (!response.ok || errObj) {
+      throw new Error(
+        (typeof errObj?.message === 'string' && errObj.message)
+        || `MiniMax H3 image generation failed with HTTP ${response.status}`,
+      );
+    }
+    const items = Array.isArray(parsed.data) ? parsed.data : [];
+    const output: MiniMaxImageContent[] = [];
+    const warnings: string[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!isRecord(item)) {
+        warnings.push(`Image ${i + 1}: missing image data`);
+        continue;
+      }
+      if (isRecord(item.error)) {
+        const msg = typeof item.error.message === 'string' ? item.error.message : typeof item.error.code === 'string' ? item.error.code : 'generation failed';
+        warnings.push(sanitizeCredentials(`Image ${i + 1}: ${msg}`));
+      } else if (typeof item.b64_json === 'string') {
+        output.push(decodeBase64Image(item.b64_json));
+      } else if (typeof item.url === 'string') {
+        output.push(await downloadImageUrlToContent(item.url, input.timeoutMs));
+      } else {
+        warnings.push(`Image ${i + 1}: missing image data`);
+      }
+    }
+    if (output.length === 0) {
+      throw new Error(warnings.join('; ') || 'MiniMax H3 image generation returned no images');
+    }
+    return {
+      ...(typeof parsed.request_id === 'string' ? { responseId: parsed.request_id } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+      output,
+    };
+  }
+
+  const baseResp = isRecord(parsed.base_resp) ? parsed.base_resp : undefined;
+  const statusCode = typeof baseResp?.status_code === 'number' ? baseResp.status_code : undefined;
+  if (!response.ok || (statusCode !== undefined && statusCode !== 0)) {
+    const msg = typeof baseResp?.status_msg === 'string' && baseResp.status_msg.trim()
+      ? `MiniMax image generation failed: ${baseResp.status_msg.trim()}`
+      : statusCode !== undefined
+        ? `MiniMax image generation failed with status code ${statusCode}`
+        : `MiniMax image generation failed with HTTP ${response.status}`;
+    throw new Error(msg);
+  }
+  const dataObj = isRecord(parsed.data) ? parsed.data : undefined;
+  const output: MiniMaxImageContent[] = [];
+  if (Array.isArray(dataObj?.image_urls)) {
+    for (const url of dataObj.image_urls) {
+      if (typeof url === 'string') output.push(await downloadImageUrlToContent(url, input.timeoutMs));
+    }
+  }
+  if (Array.isArray(dataObj?.image_base64)) {
+    for (const b64 of dataObj.image_base64) {
+      if (typeof b64 === 'string') output.push(decodeBase64Image(b64));
+    }
+  }
+  if (output.length === 0) throw new Error('MiniMax image generation returned no images');
   return {
-    responseId: response.responseId,
-    ...(warnings.length ? { warnings } : {}),
-    output: response.output.filter((item): item is ImageContent => item.type === 'image'),
+    ...(typeof parsed.id === 'string' ? { responseId: parsed.id } : {}),
+    output,
   };
 };
 
@@ -409,7 +603,7 @@ export async function generateMiniMaxImages(
     throw new Error(`MiniMax image timeout must be between ${minTimeout} and ${maxTimeout} milliseconds`);
   }
 
-  let generated: { responseId?: string; output: ImageContent[]; warnings?: string[] };
+  let generated: { responseId?: string; output: MiniMaxImageContent[]; warnings?: string[] };
   try {
     generated = await (dependencies.generate ?? defaultImageGenerator)({
       provider,

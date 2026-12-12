@@ -413,7 +413,7 @@ memorix media status --job <media-job-id> --json
 memorix media cancel --job <media-job-id> --json
 ```
 
-`memorix_media` 是所有 profile（包括 `micro`）中都有的紧凑 MCP 对应入口，可导入、附着、列出、查看、派生 PDF/音频、生成并查询任务状态。因为图像/视频生成可能产生 provider 费用，MCP 默认禁止生成；只有你明确允许 Agent 付费调用时，才设置 `MEMORIX_MCP_MEDIA_GENERATION=1`。默认的 OpenRouter 文本 embedding 仍然只是文本向量；只有明确声明支持该模态的 provider 才会生成媒体向量。文本描述和附着信息仍可通过普通检索使用。
+`memorix_media` 是 `lite`（`memorix setup` 默认写入的模式）、`team` 与 `full` profile 中的紧凑 MCP 对应入口（已移出极简 `micro` profile 以降低纯代码记忆场景的 schema token 开销），可导入、附着、列出、查看、派生 PDF/音频、生成并查询任务状态。因为图像/视频生成可能产生 provider 费用，MCP 默认禁止生成；只有你明确允许 Agent 付费调用时，才设置 `MEMORIX_MCP_MEDIA_GENERATION=1`。默认的 OpenRouter 文本 embedding 仍然只是文本向量；只有明确声明支持该模态的 provider 才会生成媒体向量。文本描述和附着信息仍可通过普通检索使用。
 
 ### 使用内置终端 Agent
 
@@ -458,7 +458,7 @@ memcode
 | 使用内置终端 Agent | `memorix` 或 `memcode` |
 | 运行编排式 subagent 工作 | `memorix orchestrate --goal "..."` |
 
-`memorix serve` 默认使用 `--mode micro`（9 个工具），保持 MCP 工具 schema 紧凑。`memorix setup` 写入 `--mode lite`（21 个工具），覆盖常用记忆、连续性、会话、证据和反馈入口。需要协作工具时使用 `--mode team`（29 个工具），需要高级和兼容工具时使用 `--mode full`（48 个工具）。
+`memorix serve` 默认使用 `--mode micro`（8 个工具），保持纯代码记忆场景的 MCP 工具 schema 紧凑。`memorix setup` 写入 `--mode lite`（21 个工具），覆盖常用记忆、连续性、媒体、会话、证据和反馈入口。需要协作工具时使用 `--mode team`（29 个工具），需要高级和兼容工具时使用 `--mode full`（48 个工具）。
 
 `memorix orchestrate` 单 worker 默认使用当前 checkout；多 worker 时会在 `.worktrees/` 下为任务创建隔离 worktree，并把成功的任务分支 merge 回来。用 `--isolated` 可强制单 worker 也隔离，用 `--no-worktree` 禁用 worktree，用 `--allow-dirty` 允许带未提交改动运行，用 `--no-auto-merge` 保留任务 worktree 方便人工 review。
 

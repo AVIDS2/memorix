@@ -429,8 +429,9 @@ memorix media status --job <media-job-id> --json
 memorix media cancel --job <media-job-id> --json
 ```
 
-`memorix_media` is the compact MCP companion in every profile, including
-`micro`. It supports import, attach, list, show, PDF/audio derivations,
+`memorix_media` is the compact MCP companion available in `lite` (the default
+installed by `memorix setup`), `team`, and `full` profiles (kept out of `micro`
+to minimize coding-agent tool schema tokens). It supports import, attach, list, show, PDF/audio derivations,
 generation, and job status. MCP image and video generation are disabled by
 default because they may incur provider costs.
 Set `MEMORIX_MCP_MEDIA_GENERATION=1` only after you deliberately want an agent
@@ -483,7 +484,7 @@ Long-term memory is deliberately not an automatic dump of every note. A source o
 | Use the bundled terminal agent | `memorix` or `memcode` |
 | Run orchestrated subagent work | `memorix orchestrate --goal "..."` |
 
-`memorix serve` defaults to `--mode micro` (9 tools) to keep MCP tool schemas small for agents. `memorix setup` writes `--mode lite` (21 tools) into the installed MCP config so the normal memory, continuity, and session surface is reachable. Use `--mode team` (29 tools) for coordination tools, or `--mode full` (48 tools) for advanced and compatibility tools such as checkpoint inspection.
+`memorix serve` defaults to `--mode micro` (8 tools) to keep MCP tool schemas small for agents. `memorix setup` writes `--mode lite` (21 tools) into the installed MCP config so the normal memory, continuity, media, and session surface is reachable. Use `--mode team` (29 tools) for coordination tools, or `--mode full` (48 tools) for advanced and compatibility tools such as checkpoint inspection.
 
 Shortcuts and aliases: `memorix search` / `remember` / `recent` are direct query shortcuts, `bg`/`bs` start the background service, `hook` runs the hook launcher, and `memorix config get|path|migrate` inspects or migrates config files.
 

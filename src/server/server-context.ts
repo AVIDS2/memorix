@@ -9,6 +9,7 @@
 import type { z } from 'zod/v4';
 import type { KnowledgeGraphManager } from '../memory/graph.js';
 import type { RuntimeContext } from '../core/runtime-context.js';
+import type { DerivedViewStatus } from '../core/derived-view.js';
 import type { ObservationReader, ProjectInfo } from '../types.js';
 import type { ToolProfile } from './tool-profile.js';
 import type {
@@ -132,4 +133,5 @@ export interface ServerContext {
 
   ensureProjectRuntimeInitialized(): Promise<void>;
   switchProject(newCwd: string, source?: ProjectBindingSource): Promise<boolean>;
+  getDerivedViewsStatus(): Promise<Record<string, DerivedViewStatus>>;
 }

@@ -314,27 +314,33 @@ export function createProjectMaintenanceHandler(
       }
       const [
         { CodeGraphStore },
-        { refreshProjectLite },
+        { createCodeGraphDerivedView },
         { backfillMissingObservationCodeRefs },
         { getObservationStore },
         { getResolvedConfig },
       ] = await Promise.all([
         import('../codegraph/store.js'),
-        import('../codegraph/lite-provider.js'),
+        import('../codegraph/derived-view.js'),
         import('../codegraph/binder.js'),
         import('../store/obs-store.js'),
         import('../config/resolved-config.js'),
       ]);
+      const codegraphConfig = getResolvedConfig({ projectRoot }).codegraph;
+      const codeGraphView = createCodeGraphDerivedView(projectDir);
+      try {
+        await codeGraphView.refresh({
+          projectId,
+          projectRoot,
+          exclude: codegraphConfig.excludePatterns,
+          maxFiles: codeGraphMaxFiles(job.payload),
+          maxFileBytes: codegraphConfig.maxFileBytes,
+        });
+        await codeGraphView.compact();
+      } finally {
+        await codeGraphView.close();
+      }
       const store = new CodeGraphStore();
       await store.init(projectDir);
-      const codegraphConfig = getResolvedConfig({ projectRoot }).codegraph;
-      await refreshProjectLite(store, {
-        projectId,
-        projectRoot,
-        exclude: codegraphConfig.excludePatterns,
-        maxFiles: codeGraphMaxFiles(job.payload),
-        maxFileBytes: codegraphConfig.maxFileBytes,
-      });
       const activeObservations = await getObservationStore().loadByProject(projectId, { status: 'active' });
       await backfillMissingObservationCodeRefs(store, activeObservations);
       const snapshot = store.latestSnapshot(projectId);

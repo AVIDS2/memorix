@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createCodeGraphDerivedView } from '../../src/codegraph/derived-view.js';
-import { closeAllDatabases } from '../../src/store/sqlite-db.js';
+import { closeAllDatabases, getDatabase } from '../../src/store/sqlite-db.js';
 
 describe('CodeGraph derived view', () => {
   let dataDir = '';
@@ -29,5 +29,7 @@ describe('CodeGraph derived view', () => {
     await view.compact();
     await view.close();
     expect((await view.status()).state).toBe('missing');
+    // Closing the CodeGraph derived view must never sever the shared canonical SQLite DB.
+    expect(getDatabase(dataDir).prepare('SELECT 1 AS ok').get()).toEqual({ ok: 1 });
   });
 });

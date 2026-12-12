@@ -1,5 +1,5 @@
 import type { DerivedView } from '../core/derived-view.js';
-import { closeDatabase, getDatabase } from '../store/sqlite-db.js';
+import { getDatabase } from '../store/sqlite-db.js';
 import {
   isObservationLexicalIndexEnabled,
   rebuildObservationLexicalIndex,
@@ -47,7 +47,8 @@ export function createFtsDerivedView(dataDir: string): DerivedView<FtsRefreshInp
       // separate vacuum-like operation that should run in a request handler.
     },
     async close() {
-      closeDatabase(dataDir);
+      // Shared canonical SQLite handles are owned at process level by sqlite-db.ts.
+      // Closing a derived view must never sever the shared authoritative connection.
     },
   };
 }

@@ -18,6 +18,12 @@ import { getProjectDataDir } from '../store/persistence.js';
 import { WorkspaceSyncEngine } from '../workspace/engine.js';
 import { initLLM } from '../llm/provider.js';
 import { createRuntimeContext, type RuntimeContext } from '../core/runtime-context.js';
+import { DerivedViewLifecycle } from '../core/derived-view.js';
+import { createFtsDerivedView } from '../search/fts-view.js';
+import { createOramaDerivedView } from '../search/orama-view.js';
+import { createCodeGraphDerivedView } from '../codegraph/derived-view.js';
+import { createSemanticDerivedView } from '../search/semantic-view.js';
+import { getActiveSemanticIndexProfile } from '../store/orama-store.js';
 import { getResolvedConfig } from '../config/resolved-config.js';
 import type { ObservationReader, ProjectInfo } from '../types.js';
 import {
@@ -177,6 +183,19 @@ export async function createMemorixRuntime(
       config: getResolvedConfig({ projectRoot: project.rootPath }),
     });
   };
+
+  const buildDerivedViews = (targetDir: string): DerivedViewLifecycle => {
+    const lifecycle = new DerivedViewLifecycle()
+      .register('fts', createFtsDerivedView(targetDir))
+      .register('orama', createOramaDerivedView())
+      .register('codegraph', createCodeGraphDerivedView(targetDir));
+    const semanticProfile = getActiveSemanticIndexProfile();
+    if (semanticProfile) {
+      lifecycle.register('semantic', createSemanticDerivedView(targetDir, semanticProfile));
+    }
+    return lifecycle;
+  };
+  let derivedViews = buildDerivedViews(projectDir);
 
   const registerMaintenanceTarget = async (): Promise<void> => {
     if (!projectResolved) return;
@@ -585,6 +604,10 @@ export async function createMemorixRuntime(
 
     maintenanceWorker?.stop();
     maintenanceWorker = null;
+    void derivedViews.closeAll({
+      // Never reset the process-global Orama facade while other HTTP sessions may share it.
+      skipNames: dashboardMode === 'control-plane' ? new Set(['orama']) : undefined,
+    });
 
     console.error(`[memorix] Switching project: ${project.id} → ${newCanonicalId}`);
 
@@ -613,6 +636,7 @@ export async function createMemorixRuntime(
       loadDotenv(project.rootPath);
     } catch { /* best-effort */ }
     refreshRuntimeContext();
+    derivedViews = buildDerivedViews(canonicalProjectDir);
 
     try {
       if (!initTeamStoreForProject) throw new Error('Team store init unavailable');
@@ -644,6 +668,9 @@ export async function createMemorixRuntime(
   const handleTransportClose = (): void => {
     maintenanceWorker?.stop();
     maintenanceWorker = null;
+    void derivedViews.closeAll({
+      skipNames: dashboardMode === 'control-plane' ? new Set(['orama']) : undefined,
+    });
     const agentId = currentAgentId;
     currentAgentId = undefined;
     if (!teamFeaturesEnabled || !agentId) return;
@@ -684,6 +711,7 @@ export async function createMemorixRuntime(
     blockReadOnlyAutopilotWrite,
     ensureProjectRuntimeInitialized,
     switchProject,
+    getDerivedViewsStatus: () => derivedViews.statusAll(),
   };
 
   return {

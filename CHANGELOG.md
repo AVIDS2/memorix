@@ -2,6 +2,75 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.12.0] - 2026-12-12
+
+### Added
+- **Bi-Temporal invalidation & `RetrievalPolicy` consolidation** -- added SQLite
+  migration `1.12-observation-bitemporal` (`validFrom`, `validUntil`,
+  `supersededBy` + `idx_observations_project_validity`) across `SqliteBackend`,
+  `observations.ts`, and `orama-store.ts`. Consolidated recency decay,
+  bi-temporal validity filtering (`asOf` time-travel and `includeExpired`),
+  admission preference, surfaced demotion, temporal range filtering, and token
+  budgeting into `src/core/retrieval-policy.ts` and `RetrievalFacade`.
+- **Sleep-Time Reflection engine (`src/memory/sleep-reflection.ts`)** --
+  non-destructive, 100% idempotent background consolidation wired into the
+  durable `MaintenanceJobWorker` (`kind: 'sleep-reflection'`). Clusters
+  recurring active observations into provenance-backed `LongTermMemory`
+  candidates (`procedural` / `semantic`) and marks expired or superseded
+  `EvidenceCard` records without mutating canonical observations.
+- **Transparent auditable Markdown projection (`memorix memory project-md` / `export-md`)** --
+  added `src/memory/markdown-projection.ts` and CLI options (`--out`,
+  `--include-inactive`, `--dry-run`, `--json`) generating a deterministic
+  Obsidian/Git-friendly Markdown tree (`INDEX.md`, `entities/`, `observations/`,
+  `long-term/<kind>/`) with YAML frontmatter, Bi-Temporal metadata, Evidence
+  provenance, bidirectional `[[wikilinks]]`, strict privacy filtering, and
+  `.projection-manifest.json` idempotent incremental writes that preserve
+  user-authored notes.
+- **Local resident IPC Hook channel (Windows Named Pipe / POSIX UDS)** -- added
+  `src/hooks/ipc-protocol.ts`, `src/hooks/ipc-client.ts`, and
+  `src/hooks/ipc-server.ts`, hosted inside `serve-http.ts` and probed directly
+  from the 10.76 KB `dist/cli/hook.js` launcher before loading the 7.76 MB
+  `hook-runtime.js` bundle. Connects before touching `stdin` for zero-loss
+  in-process fallback when no daemon is active, supports `MEMORIX_HOOK_IPC=0`,
+  and reclaims stale POSIX sockets safely with `0o600` permissions.
+- **MiniMax M4 direct Messages & adaptive effort support (#432)** -- added
+  MiniMax M4 catalog entries and adaptive effort handling in `packages/ai` and
+  `packages/memcode` (thanks @octo-patch).
+- **Modernized bilingual README with light/dark diagrams** -- added light/dark
+  Hero banners and v1.12 architecture SVGs, highlighted the Terminal Workbench
+  TUI and Markdown projection tree, and aligned English and Chinese docs.
+
+### Changed
+- **Native MCP v2 direct runtime (removed v1↔v2 loopback bridge)** --
+  refactored `src/server/modern-mcp-bridge.ts` to bind pre-compiled `zod/v4`
+  JSON Schemas and `MemorixRuntime` directly onto `@modelcontextprotocol/server`
+  v2 `McpServer`, removing the in-process `LegacyClient` + `InMemoryTransport`
+  loopback while preserving legacy HTTP sessions and MCP 2026 Core conformance.
+- **Decomposed `src/server.ts` (5,896 → 90 lines)** -- split the monolith into
+  `src/server/server-context.ts`, `src/server/server-runtime.ts`,
+  `src/server/tools/coercion.ts`, and 10 domain tool modules covering all 48
+  tools, eliminating the `server.registerTool` monkey-patch.
+- **Trimmed `micro` MCP tool profile (9 → 8 tools)** -- moved the large
+  multimodal `memorix_media` schema to `lite`+ (still installed by default via
+  `memorix setup`) to minimize schema token overhead in compact stdio sessions.
+- **Hardened storage, Outbox, and `DerivedViewLifecycle`** -- prevented
+  `fts-view.ts` and `codegraph/derived-view.ts` `close()` from severing the
+  shared authoritative SQLite handle; added `DerivedViewLifecycle` and
+  `retrySqliteBusySync` across all SQLite stores; extended canonical write
+  outbox coverage to deduplication, consolidation, retention, cleanup, JSON
+  import, and Dashboard deletion; converged hot-path config reads onto
+  immutable `RuntimeContext`.
+
+### Fixed
+- **macOS SSE reconnect transient 409 race** -- added bounded transient 409
+  retry in `scripts/http-session-lifecycle-smoke.mjs` when reconnecting
+  immediately after an aborted stream before TCP FIN propagation completes.
+- **Maintenance job queue payload staleness & vector backfill revival** --
+  updated `tx.enqueueMaintenanceJob` to refresh pending payloads (e.g. update →
+  delete transitions), revive failed `vector-backfill` jobs, and prune deleted
+  `evidence_cards`, `observation_code_refs`, and LanceDB vectors in
+  `observation-project`.
+
 ## [1.11.1] - 2026-12-11
 
 ### Fixed

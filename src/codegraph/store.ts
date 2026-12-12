@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { posix as pathPosix } from 'node:path';
 import { getDatabase } from '../store/sqlite-db.js';
+import { retrySqliteBusy, retrySqliteBusySync } from '../store/sqlite-reliability.js';
 import type {
   CodeEdge,
   CodeFile,
@@ -200,7 +201,7 @@ export class CodeGraphStore {
 
   async init(dataDir: string): Promise<void> {
     this.dataDir = dataDir;
-    this.db = getDatabase(dataDir);
+    this.db = await retrySqliteBusy(async () => getDatabase(dataDir), 'CodeGraphStore init');
   }
 
   /** Data directory shared with the rest of the local project evidence stores. */
@@ -234,7 +235,7 @@ export class CodeGraphStore {
         });
       }
     });
-    tx(files);
+    retrySqliteBusySync(() => tx(files), 'CodeGraphStore upsertFiles');
   }
 
   upsertSymbols(symbols: CodeSymbol[]): void {
@@ -265,7 +266,7 @@ export class CodeGraphStore {
         });
       }
     });
-    tx(symbols);
+    retrySqliteBusySync(() => tx(symbols), 'CodeGraphStore upsertSymbols');
   }
 
   upsertEdges(edges: CodeEdge[]): void {
@@ -293,7 +294,7 @@ export class CodeGraphStore {
         });
       }
     });
-    tx(edges);
+    retrySqliteBusySync(() => tx(edges), 'CodeGraphStore upsertEdges');
   }
 
   replaceProjectIndex(
@@ -379,7 +380,7 @@ export class CodeGraphStore {
       }
     });
 
-    tx();
+    retrySqliteBusySync(() => tx(), 'CodeGraphStore replaceProjectIndex');
     this.reconcileLocalImportTargets(projectId);
   }
 
@@ -517,7 +518,7 @@ export class CodeGraphStore {
 
       for (const file of metadataOnly) writeFile(file);
     });
-    tx();
+    retrySqliteBusySync(() => tx(), 'CodeGraphStore applyFileDeltas');
     this.reconcileLocalImportTargets(projectId);
   }
 
@@ -547,7 +548,7 @@ export class CodeGraphStore {
         });
       }
     });
-    tx(refs);
+    retrySqliteBusySync(() => tx(refs), 'CodeGraphStore upsertObservationRefs');
   }
 
   replaceObservationRefs(projectId: string, observationId: number, refs: ObservationCodeRef[]): void {
@@ -600,7 +601,7 @@ export class CodeGraphStore {
         update.run(target?.id ?? null, edge.id);
       }
     });
-    tx();
+    retrySqliteBusySync(() => tx(), 'CodeGraphStore reconcileLocalImportTargets');
   }
 
   getFile(projectId: string, path: string): CodeFile | null {
@@ -881,7 +882,7 @@ export class CodeGraphStore {
       }
       deleteEdges.run(...edgeParams);
     });
-    tx();
+    retrySqliteBusySync(() => tx(), 'CodeGraphStore markSemanticSliceFailed');
   }
 
   listObservationRefs(projectId: string, observationId: number): ObservationCodeRef[] {
@@ -1120,7 +1121,7 @@ export class CodeGraphStore {
         ...(previousSnapshotId ? { previousSnapshotId } : {}),
       };
     });
-    tx();
+    retrySqliteBusySync(() => tx(), 'CodeGraphStore recordCodeStateSnapshot');
     // Avoid blocking the shared canonical memorix.db with a synchronous VACUUM
     // on every snapshot refresh; run a non-blocking PASSIVE checkpoint here and
     // leave full VACUUM to explicit compactStorage() / maintenance sweeps.

@@ -557,7 +557,14 @@ export async function archiveExpiredBatch(
       const updates = await Promise.all(
         candidateIds.map((id) => tx.setStatus(id, 'archived', 'active')),
       );
-      return updates.filter(Boolean).length;
+      const changedIds = candidateIds.filter((_, index) => updates[index]);
+      await Promise.all(changedIds.map((id) => tx.enqueueMaintenanceJob?.({
+        projectId: options.projectId,
+        kind: 'observation-project',
+        dedupeKey: `observation-project:${id}`,
+        payload: { observationId: id },
+      })));
+      return changedIds.length;
     });
 
   const nextCursor = hasMore && scanned.length > 0
@@ -617,7 +624,7 @@ export async function archiveExpired(
       (observation.status ?? 'active') === 'active' &&
       (!projectId || observation.projectId === projectId),
     );
-    const archivedIds: number[] = [];
+    const archivedTargets: Array<{ id: number; projectId: string }> = [];
 
     for (const obs of activeObs) {
       const retention = projectObservationRetention(obs, {
@@ -626,16 +633,23 @@ export async function archiveExpired(
         ...(feedback ? { feedback: feedback.getState(obs.projectId, 'observation', String(obs.id)) } : {}),
       });
       if (retention.zone === 'archive-candidate') {
-        archivedIds.push(obs.id);
+        archivedTargets.push({ id: obs.id, projectId: obs.projectId });
       }
     }
 
-    if (archivedIds.length === 0) {
+    if (archivedTargets.length === 0) {
       return { archived: 0, remaining: activeObs.length };
     }
 
-    const updates = await Promise.all(archivedIds.map((id) => tx.setStatus(id, 'archived', 'active')));
-    const archived = updates.filter(Boolean).length;
+    const updates = await Promise.all(archivedTargets.map((item) => tx.setStatus(item.id, 'archived', 'active')));
+    const changed = archivedTargets.filter((_, index) => updates[index]);
+    await Promise.all(changed.map((item) => tx.enqueueMaintenanceJob?.({
+      projectId: item.projectId,
+      kind: 'observation-project',
+      dedupeKey: `observation-project:${item.id}`,
+      payload: { observationId: item.id },
+    })));
+    const archived = changed.length;
 
     return { archived, remaining: activeObs.length - archived };
   });

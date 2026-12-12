@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getDatabase } from '../store/sqlite-db.js';
+import { retrySqliteBusy, retrySqliteBusySync } from '../store/sqlite-reliability.js';
 import type {
   LongTermMemory,
   LongTermMemoryEvidence,
@@ -77,11 +78,11 @@ export class LongTermMemoryStore {
   private db: any = null;
 
   async init(dataDir: string): Promise<void> {
-    this.db = getDatabase(dataDir);
+    this.db = await retrySqliteBusy(async () => getDatabase(dataDir), 'LongTermMemoryStore init');
   }
 
   transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
+    return retrySqliteBusySync(() => this.db.transaction(fn)(), 'LongTermMemoryStore transaction');
   }
 
   get(id: string): LongTermMemory | undefined {
@@ -109,7 +110,8 @@ export class LongTermMemoryStore {
   }
 
   insert(memory: LongTermMemory): void {
-    this.db.prepare(`
+    retrySqliteBusySync(() => {
+      this.db.prepare(`
       INSERT INTO long_term_memories (
         id, originProjectId, ownerId, scope, kind, state, portability,
         title, content, factsJson, tagsJson, applicability, origin,
@@ -122,21 +124,23 @@ export class LongTermMemoryStore {
         @supersededBy, @lastValidatedAt, @accessCount, @lastAccessedAt
       )
     `).run({
-      ...memory,
-      factsJson: JSON.stringify(memory.facts),
-      tagsJson: JSON.stringify(memory.tags),
-      applicability: memory.applicability ?? null,
-      qualifiedAt: memory.qualifiedAt ?? null,
-      approvedAt: memory.approvedAt ?? null,
-      archivedAt: memory.archivedAt ?? null,
-      supersededBy: memory.supersededBy ?? null,
-      lastValidatedAt: memory.lastValidatedAt ?? null,
-      lastAccessedAt: memory.lastAccessedAt ?? null,
-    });
+        ...memory,
+        factsJson: JSON.stringify(memory.facts),
+        tagsJson: JSON.stringify(memory.tags),
+        applicability: memory.applicability ?? null,
+        qualifiedAt: memory.qualifiedAt ?? null,
+        approvedAt: memory.approvedAt ?? null,
+        archivedAt: memory.archivedAt ?? null,
+        supersededBy: memory.supersededBy ?? null,
+        lastValidatedAt: memory.lastValidatedAt ?? null,
+        lastAccessedAt: memory.lastAccessedAt ?? null,
+      });
+    }, 'LongTermMemoryStore insert');
   }
 
   update(memory: LongTermMemory): void {
-    this.db.prepare(`
+    retrySqliteBusySync(() => {
+      this.db.prepare(`
       UPDATE long_term_memories SET
         scope = @scope,
         kind = @kind,
@@ -157,17 +161,18 @@ export class LongTermMemoryStore {
         lastAccessedAt = @lastAccessedAt
       WHERE id = @id
     `).run({
-      ...memory,
-      factsJson: JSON.stringify(memory.facts),
-      tagsJson: JSON.stringify(memory.tags),
-      applicability: memory.applicability ?? null,
-      qualifiedAt: memory.qualifiedAt ?? null,
-      approvedAt: memory.approvedAt ?? null,
-      archivedAt: memory.archivedAt ?? null,
-      supersededBy: memory.supersededBy ?? null,
-      lastValidatedAt: memory.lastValidatedAt ?? null,
-      lastAccessedAt: memory.lastAccessedAt ?? null,
-    });
+        ...memory,
+        factsJson: JSON.stringify(memory.facts),
+        tagsJson: JSON.stringify(memory.tags),
+        applicability: memory.applicability ?? null,
+        qualifiedAt: memory.qualifiedAt ?? null,
+        approvedAt: memory.approvedAt ?? null,
+        archivedAt: memory.archivedAt ?? null,
+        supersededBy: memory.supersededBy ?? null,
+        lastValidatedAt: memory.lastValidatedAt ?? null,
+        lastAccessedAt: memory.lastAccessedAt ?? null,
+      });
+    }, 'LongTermMemoryStore update');
   }
 
   insertEvidence(input: Omit<LongTermMemoryEvidence, 'id' | 'createdAt'> & { createdAt?: string }): LongTermMemoryEvidence {
@@ -176,20 +181,22 @@ export class LongTermMemoryStore {
       ...input,
       createdAt: input.createdAt ?? new Date().toISOString(),
     };
-    this.db.prepare(`
+    retrySqliteBusySync(() => {
+      this.db.prepare(`
       INSERT INTO long_term_memory_evidence (
         id, memoryId, kind, referenceId, relation, locator, capturedHash, createdAt
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      evidence.id,
-      evidence.memoryId,
-      evidence.kind,
-      evidence.referenceId,
-      evidence.relation,
-      evidence.locator ?? null,
-      evidence.capturedHash ?? null,
-      evidence.createdAt,
-    );
+        evidence.id,
+        evidence.memoryId,
+        evidence.kind,
+        evidence.referenceId,
+        evidence.relation,
+        evidence.locator ?? null,
+        evidence.capturedHash ?? null,
+        evidence.createdAt,
+      );
+    }, 'LongTermMemoryStore insertEvidence');
     return evidence;
   }
 
@@ -205,18 +212,20 @@ export class LongTermMemoryStore {
       ...input,
       createdAt: input.createdAt ?? new Date().toISOString(),
     };
-    this.db.prepare(`
+    retrySqliteBusySync(() => {
+      this.db.prepare(`
       INSERT INTO long_term_memory_events (id, memoryId, kind, fromState, toState, detail, createdAt)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
-      event.id,
-      event.memoryId,
-      event.kind,
-      event.fromState ?? null,
-      event.toState ?? null,
-      event.detail ?? null,
-      event.createdAt,
-    );
+        event.id,
+        event.memoryId,
+        event.kind,
+        event.fromState ?? null,
+        event.toState ?? null,
+        event.detail ?? null,
+        event.createdAt,
+      );
+    }, 'LongTermMemoryStore recordEvent');
     return event;
   }
 
@@ -234,9 +243,11 @@ export class LongTermMemoryStore {
       SET accessCount = accessCount + 1, lastAccessedAt = ?
       WHERE id = ?
     `);
-    this.db.transaction(() => {
-      for (const id of unique) statement.run(at, id);
-    })();
+    retrySqliteBusySync(() => {
+      this.db.transaction(() => {
+        for (const id of unique) statement.run(at, id);
+      })();
+    }, 'LongTermMemoryStore markAccess');
   }
 
 }

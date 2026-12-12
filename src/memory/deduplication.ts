@@ -171,7 +171,14 @@ export async function applyDeduplicationPlan(
     ? []
     : await store.atomic(async (tx) => {
       const updates = await Promise.all(manageable.map((id) => tx.setStatus(id, 'resolved', 'active')));
-      return manageable.filter((_, index) => updates[index]);
+      const changedIds = manageable.filter((_, index) => updates[index]);
+      await Promise.all(changedIds.map((id) => tx.enqueueMaintenanceJob?.({
+        projectId,
+        kind: 'observation-project',
+        dedupeKey: `observation-project:${id}`,
+        payload: { observationId: id },
+      })));
+      return changedIds;
     });
 
   return { resolved, skipped };

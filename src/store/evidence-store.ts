@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
 import { getDatabase } from './sqlite-db.js';
+import { retrySqliteBusy, retrySqliteBusySync } from './sqlite-reliability.js';
 
 export type EvidenceCandidateKind = 'observation' | 'code' | 'git' | 'test' | 'document' | 'workflow' | 'graph';
 export type EvidenceVerification = 'unverified' | 'verified' | 'conflicted';
@@ -97,7 +98,7 @@ export class EvidenceCardStore {
   private db: any = null;
 
   async init(dataDir: string): Promise<void> {
-    this.db = getDatabase(dataDir);
+    this.db = await retrySqliteBusy(async () => getDatabase(dataDir), 'EvidenceCardStore init');
   }
 
   private requireDb(): any {
@@ -129,7 +130,8 @@ export class EvidenceCardStore {
       createdAt: observation.createdAt,
       updatedAt: now,
     };
-    db.prepare(`
+    retrySqliteBusySync(() => {
+      db.prepare(`
       INSERT INTO evidence_cards (
         id, project_id, candidate_kind, candidate_id, title, summary, entity_name,
         source_kind, source_ref, locator, captured_hash, session_id, status,
@@ -152,26 +154,27 @@ export class EvidenceCardStore {
         related_entities_json = excluded.related_entities_json,
         updated_at = excluded.updated_at
     `).run(
-      card.id,
-      card.projectId,
-      card.candidateKind,
-      card.candidateId,
-      card.title,
-      card.summary,
-      card.entityName ?? null,
-      card.sourceKind,
-      card.sourceRef,
-      card.locator ?? null,
-      card.capturedHash ?? null,
-      card.sessionId ?? null,
-      card.status,
-      card.verification,
-      card.freshness,
-      JSON.stringify(card.files),
-      JSON.stringify(card.relatedEntities),
-      card.createdAt,
-      card.updatedAt,
-    );
+        card.id,
+        card.projectId,
+        card.candidateKind,
+        card.candidateId,
+        card.title,
+        card.summary,
+        card.entityName ?? null,
+        card.sourceKind,
+        card.sourceRef,
+        card.locator ?? null,
+        card.capturedHash ?? null,
+        card.sessionId ?? null,
+        card.status,
+        card.verification,
+        card.freshness,
+        JSON.stringify(card.files),
+        JSON.stringify(card.relatedEntities),
+        card.createdAt,
+        card.updatedAt,
+      );
+    }, 'EvidenceCardStore upsertObservation');
     return this.get(card.projectId, card.candidateKind, card.candidateId) ?? card;
   }
 
@@ -218,14 +221,57 @@ export class EvidenceCardStore {
         changed++;
       }
     });
-    run();
+    retrySqliteBusySync(() => run(), 'EvidenceCardStore markStaleForPaths');
     return changed;
   }
 
+  /**
+   * Idempotently mark an observation's evidence card as stale without mutating
+   * the canonical observation record. Returns true only when state changed.
+   */
+  markObservationStale(
+    observation: Observation,
+    reason: string,
+    eventKind = 'sleep-reflection-stale',
+  ): boolean {
+    const existing = this.get(observation.projectId, 'observation', String(observation.id))
+      ?? this.upsertObservation(observation);
+    if (existing.freshness === 'stale' && existing.staleReason === reason) {
+      return false;
+    }
+    const db = this.requireDb();
+    const now = new Date().toISOString();
+    const run = db.transaction(() => {
+      db.prepare(`
+        UPDATE evidence_cards SET freshness = 'stale', stale_reason = ?, updated_at = ?
+        WHERE project_id = ? AND id = ?
+      `).run(reason, now, observation.projectId, existing.id);
+      db.prepare(`
+        INSERT INTO evidence_card_events (id, project_id, card_id, kind, detail, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(randomUUID(), observation.projectId, existing.id, eventKind, reason.slice(0, 2_000), now);
+    });
+    retrySqliteBusySync(() => run(), 'EvidenceCardStore markObservationStale');
+    return true;
+  }
+
+  /** Remove an evidence card (and cascaded events) when its canonical record is deleted. */
+  deleteByCandidate(projectId: string, candidateKind: EvidenceCandidateKind, candidateId: string): boolean {
+    const result = retrySqliteBusySync(
+      () => this.requireDb().prepare(`
+        DELETE FROM evidence_cards WHERE project_id = ? AND candidate_kind = ? AND candidate_id = ?
+      `).run(projectId, candidateKind, candidateId),
+      'EvidenceCardStore deleteByCandidate',
+    );
+    return Number(result.changes) > 0;
+  }
+
   setVerification(projectId: string, cardId: string, verification: EvidenceVerification): void {
-    this.requireDb().prepare(`
-      UPDATE evidence_cards SET verification = ?, updated_at = ? WHERE project_id = ? AND id = ?
-    `).run(verification, new Date().toISOString(), projectId, cardId);
+    retrySqliteBusySync(() => {
+      this.requireDb().prepare(`
+        UPDATE evidence_cards SET verification = ?, updated_at = ? WHERE project_id = ? AND id = ?
+      `).run(verification, new Date().toISOString(), projectId, cardId);
+    }, 'EvidenceCardStore setVerification');
   }
 
   recordEvent(projectId: string, cardId: string, kind: string, detail?: string): EvidenceCardEvent {
@@ -237,10 +283,12 @@ export class EvidenceCardStore {
       ...(detail ? { detail: detail.slice(0, 2_000) } : {}),
       createdAt: new Date().toISOString(),
     };
-    this.requireDb().prepare(`
-      INSERT INTO evidence_card_events (id, project_id, card_id, kind, detail, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(event.id, event.projectId, event.cardId, event.kind, event.detail ?? null, event.createdAt);
+    retrySqliteBusySync(() => {
+      this.requireDb().prepare(`
+        INSERT INTO evidence_card_events (id, project_id, card_id, kind, detail, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(event.id, event.projectId, event.cardId, event.kind, event.detail ?? null, event.createdAt);
+    }, 'EvidenceCardStore recordEvent');
     return event;
   }
 

@@ -201,6 +201,19 @@ export async function importFromJson(
     }
 
     await Promise.all(observationsToInsert.map((observation) => tx.insert(observation)));
+    await Promise.all(observationsToInsert.map((observation) => tx.enqueueMaintenanceJob?.({
+      projectId: observation.projectId,
+      kind: 'observation-project',
+      dedupeKey: `observation-project:${observation.id}`,
+      payload: { observationId: observation.id },
+    })));
+    const importedProjects = new Set(observationsToInsert.map((observation) => observation.projectId));
+    await Promise.all([...importedProjects].map((pid) => tx.enqueueMaintenanceJob?.({
+      projectId: pid,
+      kind: 'vector-backfill',
+      dedupeKey: 'vector-backfill',
+      payload: { limit: 12 },
+    })));
     await tx.saveIdCounter(nextId);
     // Persist imported sessions via store
     for (const session of data.sessions) {

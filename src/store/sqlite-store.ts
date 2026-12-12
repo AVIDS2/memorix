@@ -435,45 +435,63 @@ export class SqliteBackend implements ObservationStore {
   // ── Public write (each bumps generation) ─────────────────────────
 
   async insert(obs: Observation): Promise<void> {
-    this.stmtInsert.run(obsToRow(obs));
-    this.bumpGeneration();
+    await retrySqliteBusy(async () => {
+      this.db.transaction(() => {
+        this.stmtInsert.run(obsToRow(obs));
+        this.bumpGeneration();
+      })();
+    }, 'Observation insert');
   }
 
   async update(obs: Observation): Promise<void> {
-    this.stmtUpdate.run(obsToRow(obs));
-    this.bumpGeneration();
+    await retrySqliteBusy(async () => {
+      this.db.transaction(() => {
+        this.stmtUpdate.run(obsToRow(obs));
+        this.bumpGeneration();
+      })();
+    }, 'Observation update');
   }
 
   async remove(id: number): Promise<void> {
-    this.stmtDelete.run(id);
-    this.bumpGeneration();
+    await retrySqliteBusy(async () => {
+      this.db.transaction(() => {
+        this.stmtDelete.run(id);
+        this.bumpGeneration();
+      })();
+    }, 'Observation remove');
   }
 
   async bulkReplace(obs: Observation[]): Promise<void> {
-    const run = this.db.transaction((obsList: Observation[]) => {
-      this.db.prepare(`DELETE FROM observations`).run();
-      for (const o of obsList) {
-        this.stmtInsert.run(obsToRow(o));
-      }
-    });
-    run(obs);
-    this.bumpGeneration();
+    await retrySqliteBusy(async () => {
+      const run = this.db.transaction((obsList: Observation[]) => {
+        this.db.prepare(`DELETE FROM observations`).run();
+        for (const o of obsList) {
+          this.stmtInsert.run(obsToRow(o));
+        }
+        this.bumpGeneration();
+      });
+      run(obs);
+    }, 'Observation bulkReplace');
   }
 
   async bulkRemoveByIds(ids: number[]): Promise<void> {
     if (ids.length === 0) return;
-    const run = this.db.transaction((idList: number[]) => {
-      const stmt = this.db.prepare(`DELETE FROM observations WHERE id = ?`);
-      for (const id of idList) {
-        stmt.run(id);
-      }
-    });
-    run(ids);
-    this.bumpGeneration();
+    await retrySqliteBusy(async () => {
+      const run = this.db.transaction((idList: number[]) => {
+        const stmt = this.db.prepare(`DELETE FROM observations WHERE id = ?`);
+        for (const id of idList) {
+          stmt.run(id);
+        }
+        this.bumpGeneration();
+      });
+      run(ids);
+    }, 'Observation bulkRemoveByIds');
   }
 
   async saveIdCounter(nextId: number): Promise<void> {
-    this.rawSaveIdCounter(nextId);
+    await retrySqliteBusy(async () => {
+      this.rawSaveIdCounter(nextId);
+    }, 'Observation saveIdCounter');
   }
 
   // ── Compound atomic operation ────────────────────────────────────
@@ -491,6 +509,7 @@ export class SqliteBackend implements ObservationStore {
           const tx: StoreTransaction = {
             enqueueMaintenanceJob: async (input) => {
               const payloadJson = JSON.stringify(input.payload ?? {});
+              const now = Date.now();
               const existing = this.db.prepare(`
                 SELECT id, status FROM maintenance_jobs
                 WHERE project_id = ? AND kind = ? AND dedupe_key = ?
@@ -503,11 +522,41 @@ export class SqliteBackend implements ObservationStore {
                     UPDATE maintenance_jobs
                     SET rerun_requested = 1, payload_json = ?, updated_at = ?
                     WHERE id = ?
-                  `).run(payloadJson, Date.now(), existing.id);
+                  `).run(payloadJson, now, existing.id);
+                } else if (existing.status === 'pending') {
+                  // Keep latest payload (e.g. update -> delete transition) without losing dedupe.
+                  this.db.prepare(`
+                    UPDATE maintenance_jobs
+                    SET payload_json = ?, updated_at = ?
+                    WHERE id = ?
+                  `).run(payloadJson, now, existing.id);
+                } else if (existing.status === 'retry' && input.kind !== 'vector-backfill') {
+                  // Preserve retry cooldown for vector-backfill, but refresh non-vector payloads.
+                  this.db.prepare(`
+                    UPDATE maintenance_jobs
+                    SET payload_json = ?, updated_at = ?
+                    WHERE id = ?
+                  `).run(payloadJson, now, existing.id);
                 }
                 return;
               }
-              const now = Date.now();
+              if (input.kind === 'vector-backfill') {
+                const failed = this.db.prepare(`
+                  SELECT id FROM maintenance_jobs
+                  WHERE project_id = ? AND kind = ? AND dedupe_key = ? AND status = 'failed'
+                  ORDER BY updated_at DESC LIMIT 1
+                `).get(input.projectId, input.kind, input.dedupeKey);
+                if (failed) {
+                  this.db.prepare(`
+                    UPDATE maintenance_jobs
+                    SET status = 'pending', attempts = 0, payload_json = ?, run_after = ?,
+                        lease_owner = NULL, lease_expires_at = NULL, last_error = NULL,
+                        rerun_requested = 0, updated_at = ?
+                    WHERE id = ?
+                  `).run(payloadJson, now, now, failed.id);
+                  return;
+                }
+              }
               this.db.prepare(`
                 INSERT INTO maintenance_jobs (
                   id, project_id, kind, dedupe_key, payload_json, status, attempts,

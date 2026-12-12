@@ -225,10 +225,18 @@ async function runAutomaticConsolidation(
     }
   }
   if (toResolve.length > 0) {
+    const uniqueToResolve = [...new Set(toResolve)];
     await store.atomic(async (tx) => {
-      await Promise.all(
-        [...new Set(toResolve)].map((id) => tx.setStatus(id, 'resolved', 'active')),
+      const updates = await Promise.all(
+        uniqueToResolve.map((id) => tx.setStatus(id, 'resolved', 'active')),
       );
+      const changedIds = uniqueToResolve.filter((_, index) => updates[index]);
+      await Promise.all(changedIds.map((id) => tx.enqueueMaintenanceJob?.({
+        projectId,
+        kind: 'observation-project',
+        dedupeKey: `observation-project:${id}`,
+        payload: { observationId: id },
+      })));
     });
   }
   return nextCursor === undefined ? {} : { nextCursor };
@@ -361,9 +369,6 @@ export function createProjectMaintenanceHandler(
     }
 
     if (job.kind === 'observation-project') {
-      if (!projectRoot) {
-        throw new Error(`Observation projection requires a project root for ${projectId}`);
-      }
       const id = observationId(job.payload);
       if (!id) return { action: 'complete' };
       const [
@@ -378,12 +383,29 @@ export function createProjectMaintenanceHandler(
         import('../store/obs-store.js'),
       ]);
       const observation = await getObservationStore().getById(id);
-      if (!observation || observation.projectId !== projectId) return { action: 'complete' };
       const codeStore = new CodeGraphStore();
       await codeStore.init(projectDir);
-      await bindObservationToCode(codeStore, observation);
       const evidence = new EvidenceCardStore();
       await evidence.init(projectDir);
+      if (!observation || observation.projectId !== projectId) {
+        // Canonical record was deleted or moved out of this project: prune stale downstream views.
+        evidence.deleteByCandidate(projectId, 'observation', String(id));
+        codeStore.replaceObservationRefs(projectId, id, []);
+        try {
+          const [{ getActiveSemanticIndexProfile }, { deleteSemanticVector }] = await Promise.all([
+            import('../store/orama-store.js'),
+            import('../search/semantic-index.js'),
+          ]);
+          const profile = getActiveSemanticIndexProfile();
+          if (profile) {
+            await deleteSemanticVector(projectDir, profile, projectId, id);
+          }
+        } catch {
+          // Semantic vector pruning is best-effort; SQLite evidence & code refs are already clean.
+        }
+        return { action: 'complete' };
+      }
+      await bindObservationToCode(codeStore, observation);
       evidence.upsertObservation(observation);
       return { action: 'complete' };
     }

@@ -63,6 +63,31 @@ export async function retrySqliteBusy<T>(operation: () => Promise<T>, label: str
   }
 }
 
+const SQLITE_BUSY_SYNC_MAX_ATTEMPTS = 3;
+
+/**
+ * Synchronous retry helper for better-sqlite3 / node:sqlite write transactions.
+ * Re-entry relies on SQLite's configured PRAGMA busy_timeout (5000ms) per attempt,
+ * avoiding async contagion across synchronous store interfaces.
+ */
+export function retrySqliteBusySync<T>(
+  operation: () => T,
+  label: string,
+  maxAttempts = SQLITE_BUSY_SYNC_MAX_ATTEMPTS,
+): T {
+  const attempts = Math.max(1, Math.floor(maxAttempts));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return operation();
+    } catch (error) {
+      if (!isTransientSqliteError(error) || attempt + 1 >= attempts) throw error;
+      console.error(
+        `[memorix] ${label} SQLite busy (sync attempt ${attempt + 1}/${attempts}), retrying`,
+      );
+    }
+  }
+}
+
 /**
  * Establish one complete store instance. Runtime lock errors are retried with
  * fresh instances; a missing SQLite runtime is classified separately so the

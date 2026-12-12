@@ -81,6 +81,110 @@ describe('RulesSyncer', () => {
       const rules = await syncer.scanRules();
       expect(rules).toEqual([]);
     });
+
+    it('should scan wildcard skill directories for codex and antigravity', async () => {
+      await writeFile(
+        '.agents/skills/tdd/SKILL.md',
+        '---\nname: tdd\ndescription: "TDD workflow"\n---\n- Write failing tests first',
+      );
+      await writeFile(
+        '.agent/skills/legacy-skill/SKILL.md',
+        '---\nname: legacy-skill\ndescription: "Legacy workflow"\n---\n- Keep commits focused',
+      );
+      // Plain file inside .agents/skills should be ignored when matching */SKILL.md
+      await writeFile('.agents/skills/README.md', '# Skills directory');
+
+      const syncer = new RulesSyncer(testDir);
+      const rules = await syncer.scanRules();
+
+      expect(rules.some(r => r.source === 'codex' && r.content.includes('Write failing tests first'))).toBe(true);
+      expect(rules.some(r => r.source === 'antigravity' && r.content.includes('Write failing tests first'))).toBe(true);
+      expect(rules.some(r => r.source === 'antigravity' && r.content.includes('Keep commits focused'))).toBe(true);
+      expect(rules.some(r => r.content.includes('Skills directory'))).toBe(false);
+
+      const status = await syncer.syncStatus();
+      expect(status.uniqueRules).toBe(2);
+    });
+
+    it('should follow symlinked skill directories and ignore broken symlinks', async () => {
+      const externalSkillDir = path.join(testDir, 'external-skill');
+      await fs.mkdir(externalSkillDir, { recursive: true });
+      await fs.writeFile(
+        path.join(externalSkillDir, 'SKILL.md'),
+        '---\nname: linked\ndescription: "Linked skill"\n---\n- Reuse linked skill rules',
+        'utf-8',
+      );
+      await fs.mkdir(path.join(testDir, '.agents', 'skills'), { recursive: true });
+      await fs.symlink(
+        externalSkillDir,
+        path.join(testDir, '.agents', 'skills', 'linked-skill'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+      const brokenTarget = path.join(testDir, 'removed-skill');
+      await fs.mkdir(brokenTarget, { recursive: true });
+      await fs.symlink(
+        brokenTarget,
+        path.join(testDir, '.agents', 'skills', 'broken-skill'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+      await fs.rm(brokenTarget, { recursive: true, force: true });
+
+      const syncer = new RulesSyncer(testDir);
+      const rules = await syncer.scanRules();
+
+      expect(rules.some(r => r.source === 'codex' && r.content.includes('Reuse linked skill rules'))).toBe(true);
+      expect(rules.some(r => r.source === 'antigravity' && r.content.includes('Reuse linked skill rules'))).toBe(true);
+    });
+
+    it('should not double-scan overlapping patterns within the same adapter', async () => {
+      await writeFile('.trae/rules/project_rules.md', '- Keep API contracts stable');
+      await writeFile('.trae/rules/style.md', '- Prefer explicit return types');
+
+      const syncer = new RulesSyncer(testDir);
+      const rules = await syncer.scanRules();
+      const traeRules = rules.filter(r => r.source === 'trae');
+
+      expect(traeRules).toHaveLength(2);
+      expect(traeRules.filter(r => r.content.includes('Keep API contracts stable'))).toHaveLength(1);
+      expect(traeRules.find(r => r.content.includes('Keep API contracts stable'))?.priority).toBe(10);
+      expect(traeRules.find(r => r.content.includes('Prefer explicit return types'))?.priority).toBe(5);
+    });
+
+    it('should ignore directories whose names match a file glob', async () => {
+      await fs.mkdir(path.join(testDir, '.claude', 'rules', 'nested.md'), { recursive: true });
+      await writeFile('.claude/rules/real.md', '- Keep modules small');
+
+      const syncer = new RulesSyncer(testDir);
+      const rules = await syncer.scanRules();
+      const claudeRules = rules.filter(r => r.source === 'claude-code');
+
+      expect(claudeRules).toHaveLength(1);
+      expect(claudeRules[0].content).toContain('Keep modules small');
+    });
+
+    it('should round-trip generated codex SKILL.md files through scanRules', async () => {
+      const syncer = new RulesSyncer(testDir);
+      const generated = syncer.generateForTarget(
+        [
+          {
+            id: 'cursor:testing',
+            content: '- Run focused regression tests before pushing',
+            description: 'Testing policy',
+            source: 'cursor',
+            scope: 'project',
+            priority: 5,
+            hash: 'testing-hash',
+          },
+        ],
+        'codex',
+      );
+      for (const file of generated) {
+        await writeFile(file.filePath, file.content);
+      }
+
+      const scanned = await syncer.scanRules();
+      expect(scanned.some(r => r.source === 'codex' && r.content.includes('Run focused regression tests before pushing'))).toBe(true);
+    });
   });
 
   describe('deduplicateRules', () => {

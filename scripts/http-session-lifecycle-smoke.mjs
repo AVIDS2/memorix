@@ -56,11 +56,20 @@ async function initialize() {
   return sid;
 }
 
-async function openStream(sid) {
-  const controller = new AbortController();
-  const response = await fetch(`${base}/mcp`, {
-    headers: { Accept: 'text/event-stream', 'Mcp-Session-Id': sid }, signal: controller.signal,
-  });
+async function openStream(sid, { retryOn409 = false } = {}) {
+  let controller;
+  let response;
+  for (let attempt = 0; attempt < (retryOn409 ? 10 : 1); attempt++) {
+    controller = new AbortController();
+    response = await fetch(`${base}/mcp`, {
+      headers: { Accept: 'text/event-stream', 'Mcp-Session-Id': sid }, signal: controller.signal,
+    });
+    if (response.status === 200) break;
+    await response.text().catch(() => {});
+    if (response.status !== 409 || !retryOn409) break;
+    // Wait briefly for the server's socket close handler to observe the client FIN on reconnect.
+    await pause(50);
+  }
   assert.equal(response.status, 200);
   // Consume continuously so client-side buffering does not close an idle stream.
   const reading = (async () => { for await (const _ of response.body) { /* drain */ } })().catch(() => {});
@@ -114,7 +123,7 @@ try {
   await (await openStream(active)).close();
   const reconnected = await initialize();
   await (await openStream(reconnected)).close();
-  await openStream(reconnected);
+  await openStream(reconnected, { retryOn409: true });
 
   await pause(grace / 2);
   assert.equal((await post('ping', active)).response.status, 200);

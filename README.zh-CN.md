@@ -60,6 +60,22 @@ Memorix 给你已经在用的 AI 编程 Agent 装上一套共享、可检索且*
   </picture>
 </p>
 
+<h3 id="实测性能">实测性能基准（100% 离线可复现）</h3>
+
+<p align="center">
+  <a href="docs/BENCHMARKS.md">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/readme-benchmarks-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="assets/readme-benchmarks.svg">
+      <img src="assets/readme-benchmarks.svg" alt="Memorix v1.12 实测基准数据" width="100%">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <sub>使用 <code>npm run benchmark:suite</code> 即可在本地一键复现。完整指标与测试方法见 <a href="docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>。</sub>
+</p>
+
 ### Memorix v1.12 核心代差能力
 
 | 核心支柱 | 解决什么痛点 | 实现机制 |

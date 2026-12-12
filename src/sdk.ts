@@ -74,6 +74,10 @@ export interface StoreInput {
   relatedEntities?: string[];
   sourceDetail?: 'explicit' | 'hook' | 'git-ingest';
   valueCategory?: 'core' | 'contextual' | 'ephemeral';
+  /** ISO-8601 timestamp when this fact became valid (defaults to createdAt) */
+  validFrom?: string;
+  /** Optional ISO-8601 timestamp when this fact expires / becomes invalid */
+  validUntil?: string;
 }
 
 /** Result from storing an observation */
@@ -95,6 +99,10 @@ export interface ClientSearchOptions {
   limit?: number;
   /** Retrieval profile. Default: balanced. */
   quality?: RetrievalQuality;
+  /** Point-in-time ISO-8601 timestamp for Bi-Temporal time-travel queries */
+  asOf?: string;
+  /** Include expired or superseded observations in results */
+  includeExpired?: boolean;
 }
 
 /** Result from resolving observations */
@@ -239,6 +247,8 @@ export class MemoryClient {
       source: options.source,
       status: options.status ?? 'active',
       quality: options.quality,
+      asOf: options.asOf,
+      includeExpired: options.includeExpired,
       reader: this._reader,
     };
 
@@ -291,7 +301,11 @@ export class MemoryClient {
    * await client.resolve([4], 'archived');
    * ```
    */
-  async resolve(ids: number[], status: ObservationStatus = 'resolved'): Promise<ResolveResult> {
+  async resolve(
+    ids: number[],
+    status: ObservationStatus = 'resolved',
+    options?: { supersededBy?: number; validUntil?: string },
+  ): Promise<ResolveResult> {
     this._ensureOpen();
     await this._observations.ensureCorpusLoaded();
     const manageableIds = ids.filter((id) => {
@@ -299,7 +313,7 @@ export class MemoryClient {
       return observation && canManageObservation(observation, this._reader);
     });
     const deniedIds = ids.filter((id) => !manageableIds.includes(id));
-    const result = await this._observations.resolveObservations(manageableIds, status);
+    const result = await this._observations.resolveObservations(manageableIds, status, options);
     return {
       resolved: result.resolved,
       notFound: [...new Set([...result.notFound, ...deniedIds])],

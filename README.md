@@ -60,6 +60,22 @@ Use **Claude Code** in the morning, **Codex** at noon, and **Cursor** or **Antig
   </picture>
 </p>
 
+<h3 id="benchmarks">Verified Offline Benchmarks</h3>
+
+<p align="center">
+  <a href="docs/BENCHMARKS.md">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/readme-benchmarks-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="assets/readme-benchmarks.svg">
+      <img src="assets/readme-benchmarks.svg" alt="Memorix v1.12 Verified Benchmarks" width="100%">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <sub>100% offline and reproducible with <code>npm run benchmark:suite</code>. Full methodology and percentile breakdown in <a href="docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>.</sub>
+</p>
+
 ### What Sets Memorix v1.12 Apart
 
 | Pillar | Why it matters | How Memorix implements it |

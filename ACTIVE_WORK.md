@@ -13,6 +13,21 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
+## Post-1.11.1 Campaign 3 Completed: Bi-Temporal Invalidation, Markdown Projection & Resident Hook IPC (2026-12-12)
+
+- **Bi-Temporal Invalidation & `RetrievalPolicy` consolidation**:
+  - Added SQLite schema migration `1.12-observation-bitemporal` (`validFrom`, `validUntil`, `supersededBy` + `idx_observations_project_validity`) in `src/store/sqlite-db.ts` and persisted full bi-temporal lifecycle through `SqliteBackend`, `observations.ts` (`storeObservation`, `upsertObservation`, `resolveObservations`), and `orama-store.ts`.
+  - Consolidated `computeRecencyBoost`, `isValidAtTimestamp`, `applyBiTemporalValidity`, `applyAdmissionPreference`, `applySurfacedDemotion`, `applyTemporalRangeFilter`, and `applyTokenBudget` into `src/core/retrieval-policy.ts` + `RetrievalFacade` (`asOf` time-travel & `includeExpired` opt-in).
+  - Updated `src/memory/sleep-reflection.ts` to detect `validUntil <= now` expiration and exclude superseded/expired observations from Stage 1 clustering.
+- **Transparent Auditable Markdown Projection (`memorix memory project-md` / `export-md`)**:
+  - Added `src/memory/markdown-projection.ts` (`planMarkdownProjection` + `projectMemoryToMarkdown`) and wired CLI actions into `src/cli/commands/memory.ts` (`--out`, `--include-inactive`, `--dry-run`, `--json`).
+  - Generates deterministic Obsidian/Git-friendly Markdown files (`INDEX.md`, `entities/`, `observations/`, `long-term/<kind>/`) with YAML frontmatter, Bi-Temporal metadata, Evidence provenance, bidirectional `[[wikilinks]]`, privacy filtering, and `.projection-manifest.json` idempotent incremental writes that preserve user-authored notes.
+- **Local Resident IPC Hook Channel (Windows Named Pipe / POSIX UDS)**:
+  - Added `src/hooks/ipc-protocol.ts`, `src/hooks/ipc-client.ts`, and `src/hooks/ipc-server.ts`; decoupled `executeHookRequest` in `src/hooks/handler.ts` (with `cwd`-scoped bounded cooldowns and daemon-safe `embeddingWriteMode: 'background'`) and optional `env` in `src/hooks/normalizer.ts`.
+  - Wired fast IPC probing into `src/cli/hook-entry.ts` (10.76 KB bundle skips loading 7.76 MB `hook-runtime.js` when daemon is live) and `src/cli/commands/hook.ts`, with connect-before-stdin zero-loss fallback and `MEMORIX_HOOK_IPC=0` escape hatch.
+  - Hosted `startHookIpcServer` inside `src/cli/commands/serve-http.ts` under `withBusinessRuntimeQueue()` with clean shutdown and POSIX `0o600` + stale-socket reclamation.
+- **Status**: All planned campaigns (`plan/00`–`plan/05`) are 100% complete on `main` (release-ready for `v1.12.0` on operator approval).
+
 ## Post-1.11.1 Campaign 3: Memory Kernel Hardening, DerivedView Lifecycle & Sleep-Time Reflection (2026-12-12)
 
 - **Community PR #432 (`octo-patch`)**: integrated MiniMax M4 direct Messages

@@ -16,9 +16,11 @@
 - [x] 将 `importFromJson`、`cleanup`、`consolidation`、`retention`、`deduplication`、Dashboard 删除全部纳入统一 canonical write + `observation-project` / `vector-backfill` outbox，修复 `tx.enqueueMaintenanceJob` pending payload 更新与失败任务 revive，并让 `observation-project` worker 支持清理已删记录的 `evidence_cards` / `observation_code_refs` / LanceDB 残留。
 - [x] 为 `SqliteBackend`、`CodeGraphStore`、`GraphSqliteStore`、`EvidenceCardStore`、`LongTermMemoryStore` 统一接入 `retrySqliteBusy` / `retrySqliteBusySync`。
 
-## Phase C — 1.11 P1/P3 内核填实与前沿演进（主体已完成 · 2026-12-12）
+## Phase C — 1.11/1.12 P1/P3 内核填实与前沿代差能力（已完成 · 2026-12-12）
 - [x] 修复 `fts-view.ts` 与 `codegraph/derived-view.ts` 的 `close()` 不得误关共享权威 SQLite 连接；新增 `DerivedViewLifecycle` 接入 `server-runtime.ts` 与 `codegraph-refresh` 生产生命周期。
 - [x] 收敛 `memorix_store`、`memorix_project_context`、`deferredInit` 等高频热路径配置读取至不可变 `RuntimeContext`。
 - [x] 落地前沿 **Sleep-Time 后台反思巩固引擎**（`src/memory/sleep-reflection.ts`），接入持久化 `MaintenanceJobWorker` 队列实现非破坏、100% 幂等的重复模式提炼（`LongTermMemory` 候选）与过期/被取代证据标记。
-- [ ] 中长期演进项：将 `orama-store.ts` 剩余排序策略进一步收编至 `RetrievalFacade`；逐步消除剩余进程级全局缓存以完全解除 HTTP `withBusinessRuntimeQueue()` 串行锁。
-- [ ] 维持对 `packages/*`（Pi fork / `memcode`）、`src/media/`、`src/orchestrate/` 的 Freeze & Isolate 边界（仅维护稳定与安全及接纳优质社区小 PR，90% 精力聚焦 Memory Kernel），v2.0 再评估拆仓。
+- [x] **Bi-Temporal 失效链与 `RetrievalPolicy` 收编**：SQLite 迁移 `1.12-observation-bitemporal` 持久化 `validFrom` / `validUntil` / `supersededBy`，将时间衰减、双时态过滤（`asOf` / `includeExpired`）、准入偏好、已展示降权与 Token 预算裁剪统一收编至 `src/core/retrieval-policy.ts` 与 `RetrievalFacade`。
+- [x] **透明可审查 Markdown 投影视图**：新增 `src/memory/markdown-projection.ts` 与 CLI `memorix memory project-md` / `export-md`，支持 YAML frontmatter、双向 `[[wikilinks]]`、Bi-Temporal 字段、Evidence 溯源、`--dry-run` 预览与 `.projection-manifest.json` 幂等增量落盘。
+- [x] **本地常驻 IPC Hook 高速通道**：新增 `src/hooks/ipc-protocol.ts`、`ipc-client.ts`、`ipc-server.ts` 并接入 `hook-entry.ts`（10.76 KB）、`commands/hook.ts` 与 `serve-http.ts`（Windows Named Pipe / POSIX UDS），实现先连后读 stdin 零丢失回退与 daemon 单例隔离保护。
+- [x] **长期资产治理边界定调（Freeze & Isolate）**：明确 `packages/*`、`src/media/`、`src/orchestrate/` 在 1.11.x/1.12.x 周期仅做稳定维护与小 PR 接纳，90% 研发聚焦核心 Memory Kernel；彻底去除进程级全局缓存/拆仓留待 `v2.0` 架构大版本推进。

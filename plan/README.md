@@ -10,12 +10,12 @@
 
 | 编号 | 计划文件 | 核心目标 | 优先级 | 状态 |
 |---|---|---|---|---|
-| **00** | [00-frontier-benchmark-and-strategy.md](00-frontier-benchmark-and-strategy.md) | 2025–2026 前沿高星同行、权威论文与具身/RL 记忆范式对标及 Memorix 三大战役重塑战略 | 战略锚点 | 已定调 |
+| **00** | [00-frontier-benchmark-and-strategy.md](00-frontier-benchmark-and-strategy.md) | 2025–2026 前沿高星同行、权威论文与具身/RL 记忆范式对标及 Memorix 三大战役重塑战略 | 战略锚点 | 全部三大战役已落地 |
 | **01** | [01-cleanup-and-hygiene.md](01-cleanup-and-hygiene.md) | 清理外部冗余旧版本/测试目录、Git 过期 worktree/分支、根目录垃圾文件、重写腐化规则/文档并建立 3 大专属 Agent Skills | P0 | 已完成 |
 | **02** | [02-ci-and-release-reliability.md](02-ci-and-release-reliability.md) | 根治 macOS CI 15 分钟超时、修复 Windows `ENOTEMPTY` flaky、补齐 `check:plugin-release` 与发布流水线去重 | P0 | 已完成 |
 | **03** | [03-p0-bugs-and-security.md](03-p0-bugs-and-security.md) | 修复 `resolveObservations` 权威先提交/删键/懒加载缺陷、`withFreshIndex` 击穿懒加载、`CodeGraph` 同步 `VACUUM` + SQL 变量上限、`toml-loader` 原型污染、`memorix-hook` 多层派生与 Issue #431 (Pi/OMP/OpenClaw 同步阻塞) | P0 | 已完成 |
-| **04** | [04-community-and-1.11.1.md](04-community-and-1.11.1.md) | 审阅集成社区 PR `#434`、`#435`（评估 `#432`），闭环 Issue `#431` 并完成 `v1.11.1` 全渠道发布 | P0 | 已完成（npm / GitHub / MCP Registry 全绿） |
-| **05** | [05-architecture-convergence.md](05-architecture-convergence.md) | 1.11 P2/P3 内核真落地与中长期拆债（Provider 单一注册表、Dashboard 去重、`server.ts` 领域拆解、原生 MCP v2 去套娃桥、`DerivedViewLifecycle`、全 Store SQLite 重试 + Outbox 闭环、`RuntimeContext` 热路径收敛、Sleep-Time 反思巩固） | P1 | Phase A + 战役二 + 战役三主体全部落地 |
+| **04** | [04-community-and-1.11.1.md](04-community-and-1.11.1.md) | 审阅集成社区 PR `#434`、`#435`、`#432`，闭环 Issue `#431` 并完成 `v1.11.1` 全渠道发布 | P0 | 已完成（npm / GitHub / MCP Registry 全绿） |
+| **05** | [05-architecture-convergence.md](05-architecture-convergence.md) | 1.11/1.12 P2/P3 内核真落地与前沿演进（Provider 单一注册表、Dashboard 去重、`server.ts` 领域拆解、原生 MCP v2 去套娃桥、`DerivedViewLifecycle`、全 Store SQLite 重试 + Outbox 闭环、`RuntimeContext` 收敛、Sleep-Time 反思巩固、Bi-Temporal + `RetrievalPolicy`、Markdown 投影视图、本地常驻 IPC Hook 通道） | P1 | 全部完成（`main` 处于 `v1.12.0` Release-Ready） |
 
 ---
 

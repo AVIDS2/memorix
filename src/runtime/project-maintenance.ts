@@ -256,7 +256,8 @@ export function createProjectMaintenanceHandler(
     if (
       (job.kind === 'retention-archive'
         || job.kind === 'consolidation'
-        || job.kind === 'long-term-maintenance')
+        || job.kind === 'long-term-maintenance'
+        || job.kind === 'sleep-reflection')
       && !(await automaticCleanupEnabled(projectRoot))
     ) {
       return { action: 'complete' };
@@ -297,6 +298,43 @@ export function createProjectMaintenanceHandler(
       // Decay and supersede thresholds are measured in days: one daily pass is
       // plenty. Rescheduling the same row keeps a quiet, durable heartbeat.
       return { action: 'reschedule', delayMs: 24 * 60 * 60 * 1000, resetAttempts: true };
+    }
+
+    if (job.kind === 'sleep-reflection') {
+      const { runSleepReflection } = await import('../memory/sleep-reflection.js');
+      const limit = consolidationBatchSize(job.payload);
+      const result = await runSleepReflection({
+        dataDir: projectDir,
+        projectId,
+        afterId: consolidationCursor(job.payload),
+        limit,
+        useLLM: job.payload.useLLM !== false,
+      });
+      const progress = {
+        attempted: result.scanned,
+        succeeded: result.scanned,
+        failed: 0,
+        remaining: result.nextCursor !== undefined ? 1 : 0,
+      };
+      if (result.nextCursor !== undefined) {
+        return {
+          action: 'reschedule',
+          delayMs: 0,
+          resetAttempts: true,
+          payload: { ...job.payload, cursor: result.nextCursor, limit },
+          progress,
+        };
+      }
+      if (job.payload.periodic === true) {
+        return {
+          action: 'reschedule',
+          delayMs: 12 * 60 * 60 * 1000,
+          resetAttempts: true,
+          payload: { source: 'heartbeat', periodic: true, limit },
+          progress: { ...progress, remaining: 0 },
+        };
+      }
+      return { action: 'complete', progress: { ...progress, remaining: 0 } };
     }
 
     if (job.kind === 'consolidation') {
@@ -398,7 +436,7 @@ export function createProjectMaintenanceHandler(
           ]);
           const profile = getActiveSemanticIndexProfile();
           if (profile) {
-            await deleteSemanticVector(projectDir, profile, projectId, id);
+            await deleteSemanticVector(projectDir, profile, id, projectId);
           }
         } catch {
           // Semantic vector pruning is best-effort; SQLite evidence & code refs are already clean.

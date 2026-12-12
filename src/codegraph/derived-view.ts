@@ -51,7 +51,7 @@ export function createCodeGraphDerivedView(dataDir: string): DerivedView<CodeGra
       return true;
     },
     async compact() {
-      store?.compactStorage();
+      store?.compactStorage?.();
     },
     async close() {
       // Detach local store reference only; shared authoritative SQLite connections

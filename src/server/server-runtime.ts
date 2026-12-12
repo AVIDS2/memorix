@@ -371,6 +371,14 @@ export async function createMemorixRuntime(
         source: 'startup',
         queue,
       });
+      lifecycle.enqueueSleepReflection({
+        dataDir: projectDir,
+        projectId: project.id,
+        source: 'startup',
+        periodic: true,
+        runAfter: Date.now() + 60_000,
+        queue,
+      });
     }
 
     try {

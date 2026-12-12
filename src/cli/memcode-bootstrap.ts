@@ -1,7 +1,21 @@
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+export type MemcodeEngineMode = 'bundled' | 'pi' | 'auto';
+
+export interface MemcodeCliModule {
+  engine?: 'bundled' | 'pi';
+  runCli: (args: string[]) => Promise<void> | void;
+}
+
+export interface OfficialPiBootstrapOptions {
+  env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
+  probePiBin?: () => string | undefined;
+  spawnProcess?: typeof spawn;
+  exitProcess?: (code: number) => void;
+}
 
 function isMemorixPackageRoot(dir: string): boolean {
   const packageJsonPath = join(dir, 'package.json');
@@ -55,10 +69,137 @@ function ensureBundledMemcodePackageDir(packageRoot: string): void {
   }
 }
 
+/**
+ * Resolve which terminal coding agent engine backs `memorix` / `memcode`:
+ * - `bundled` (default in 1.x): uses the bundled memcode runtime
+ * - `pi`: thin wrapper around the official `@earendil-works/pi-coding-agent`
+ *   CLI with the Memorix extension auto-injected
+ * - `auto`: prefers official Pi when installed, falls back to bundled memcode
+ */
+export function resolveMemcodeEngineMode(
+  env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
+): MemcodeEngineMode {
+  const raw = env.MEMORIX_MEMCODE_ENGINE?.trim().toLowerCase();
+  if (!raw || raw === 'bundled' || raw === 'legacy') return 'bundled';
+  if (raw === 'pi' || raw === 'official' || raw === 'upstream') return 'pi';
+  if (raw === 'auto') return 'auto';
+  return 'bundled';
+}
+
+export function resolveOfficialPiExtensionPath(packageRoot?: string): string | undefined {
+  if (!packageRoot) return undefined;
+  const extPath = join(packageRoot, 'plugins', 'pi', 'memorix', 'extensions', 'memorix.js');
+  return existsSync(extPath) ? extPath : undefined;
+}
+
+function probeOfficialPiOnPath(): string | undefined {
+  const locator = process.platform === 'win32' ? 'where.exe' : 'which';
+  const result = spawnSync(locator, ['pi'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 2_000,
+  });
+  if (result.status !== 0 || !result.stdout) return undefined;
+  const firstLine = result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0 && existsSync(line));
+  return firstLine;
+}
+
+export function resolveOfficialPiBin(
+  env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
+  probePiBin: () => string | undefined = probeOfficialPiOnPath,
+): string | undefined {
+  const explicit = env.MEMORIX_PI_BIN?.trim();
+  if (explicit) return explicit;
+  return probePiBin();
+}
+
+export function buildOfficialPiArgs(userArgs: string[], extensionPath?: string): string[] {
+  if (!extensionPath) return [...userArgs];
+  if (userArgs.includes('--no-extensions')) return [...userArgs];
+
+  const normalizedExt = resolve(extensionPath).toLowerCase();
+  for (let i = 0; i < userArgs.length; i++) {
+    const token = userArgs[i];
+    if ((token === '-e' || token === '--extension') && userArgs[i + 1]) {
+      if (resolve(userArgs[i + 1]).toLowerCase() === normalizedExt) {
+        return [...userArgs];
+      }
+    }
+  }
+  return ['-e', extensionPath, ...userArgs];
+}
+
+export function createOfficialPiLauncher(options: {
+  piBin: string;
+  extensionPath?: string;
+  env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
+  spawnProcess?: typeof spawn;
+  exitProcess?: (code: number) => void;
+}): MemcodeCliModule {
+  const spawnImpl = options.spawnProcess ?? spawn;
+  const exitImpl = options.exitProcess ?? ((code: number) => { process.exitCode = code; });
+
+  return {
+    engine: 'pi',
+    runCli: async (userArgs: string[]) => {
+      const piArgs = buildOfficialPiArgs(userArgs, options.extensionPath);
+      const childEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        ...(options.env as NodeJS.ProcessEnv | undefined),
+        MEMORIX_PI_WRAPPER: '1',
+      };
+
+      await new Promise<void>((resolveRun, rejectRun) => {
+        const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(options.piBin);
+        const child = spawnImpl(options.piBin, piArgs, {
+          stdio: 'inherit',
+          env: childEnv,
+          shell: useShell,
+        });
+        child.once('error', (err) => rejectRun(err));
+        child.once('exit', (code, signal) => {
+          if (signal) {
+            exitImpl(1);
+          } else if (typeof code === 'number' && code !== 0) {
+            exitImpl(code);
+          }
+          resolveRun();
+        });
+      });
+    },
+  };
+}
+
 export async function importBundledMemcode(
   startDir: string = dirname(fileURLToPath(import.meta.url)),
-): Promise<{ runCli: (args: string[]) => Promise<void> | void }> {
+  options: OfficialPiBootstrapOptions = {},
+): Promise<MemcodeCliModule> {
+  const env = options.env ?? process.env;
   const packageRoot = ensureMemorixPackageRoot(startDir);
+  const mode = resolveMemcodeEngineMode(env);
+
+  if (mode === 'pi' || mode === 'auto') {
+    const piBin = resolveOfficialPiBin(env, options.probePiBin);
+    if (piBin) {
+      return createOfficialPiLauncher({
+        piBin,
+        extensionPath: resolveOfficialPiExtensionPath(packageRoot),
+        env,
+        spawnProcess: options.spawnProcess,
+        exitProcess: options.exitProcess,
+      });
+    }
+    if (mode === 'pi') {
+      throw new Error(
+        'MEMORIX_MEMCODE_ENGINE=pi requested, but the official Pi coding agent (`pi`) was not found on PATH. ' +
+        'Install it with `npm install -g @earendil-works/pi-coding-agent` or set MEMORIX_PI_BIN.',
+      );
+    }
+  }
+
   if (packageRoot) {
     const bundledEntry = join(packageRoot, 'dist', 'memcode', 'index.js');
     if (existsSync(bundledEntry)) {

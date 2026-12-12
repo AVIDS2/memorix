@@ -13,6 +13,25 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
+## Post-1.11.1 Campaign 2: MCP Server Decomposition & Native MCP v2 (2026-12-12)
+
+- **Decomposed `src/server.ts` (5,896 lines → 90 lines)**: extracted shared
+  contracts (`src/server/server-context.ts`), canonical project lifecycle
+  runtime (`src/server/server-runtime.ts`, deduplicating alias migrations and
+  initializing `teamStore` eagerly before tool registration), parameter
+  coercion helpers (`src/server/tools/coercion.ts`), and 10 domain tool modules
+  under `src/server/tools/` covering all 48 tools. Removed the previous
+  `server.registerTool` monkey-patch in favor of a typed `ToolRegistrar`.
+- **Native MCP v2 direct binding (removed v1↔v2 loopback bridge)**: refactored
+  `src/server/modern-mcp-bridge.ts` to bind pre-compiled `zod/v4` JSON Schemas
+  and `MemorixRuntime` directly onto `@modelcontextprotocol/server` v2
+  `McpServer`, removing the in-process v1 `Client` + `InMemoryTransport`
+  loopback entirely while keeping legacy HTTP sessions intact.
+- **Trimmed `micro` tool profile (9 → 8 tools)**: moved the large multimodal
+  `memorix_media` schema to `lite`+ (still installed by default via `memorix
+  setup --mode lite`) to cut `tools/list` schema token overhead for compact
+  coding-agent stdio sessions.
+
 ## 1.11.1 Stabilization & Repository Cleanup (2026-12-11)
 
 - **Global planning & standards**: added the repository-level `plan/` directory

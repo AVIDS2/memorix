@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS observations (
   revisionCount   INTEGER DEFAULT 1,
   sessionId       TEXT,
   status          TEXT NOT NULL DEFAULT 'active',
+  supersededBy    INTEGER,
+  validFrom       TEXT,
+  validUntil      TEXT,
   progress        TEXT,
   source          TEXT DEFAULT 'agent',
   commitHash      TEXT,
@@ -885,6 +888,7 @@ CREATE INDEX IF NOT EXISTS idx_observations_status ON observations(status);
 CREATE INDEX IF NOT EXISTS idx_observations_project_status_id ON observations(projectId, status, id);
 CREATE INDEX IF NOT EXISTS idx_observations_project_admission ON observations(projectId, status, admissionState, id);
 CREATE INDEX IF NOT EXISTS idx_observations_project_visibility ON observations(projectId, status, visibility, id);
+CREATE INDEX IF NOT EXISTS idx_observations_project_validity ON observations(projectId, status, validUntil, id);
 CREATE INDEX IF NOT EXISTS idx_mini_skills_projectId ON mini_skills(projectId);
 CREATE INDEX IF NOT EXISTS idx_sessions_projectId ON sessions(projectId);
 CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(projectId, status);
@@ -1173,6 +1177,15 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
     id: '1.11-maintenance-rerun',
     apply: (db) => {
       addColumnIfMissing(db, 'maintenance_jobs', 'rerun_requested', 'rerun_requested INTEGER NOT NULL DEFAULT 0');
+    },
+  },
+  {
+    id: '1.12-observation-bitemporal',
+    apply: (db) => {
+      addColumnIfMissing(db, 'observations', 'supersededBy', 'supersededBy INTEGER');
+      addColumnIfMissing(db, 'observations', 'validFrom', 'validFrom TEXT');
+      addColumnIfMissing(db, 'observations', 'validUntil', 'validUntil TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_observations_project_validity ON observations(projectId, status, validUntil, id)');
     },
   },
 ];

@@ -152,8 +152,12 @@ export interface Observation {
   sessionId?: string;
   /** Lifecycle status: active (default) → resolved → archived */
   status?: ObservationStatus;
-  /** ID of the observation that superseded this one (set when auto-resolved by topicKey upsert) */
+  /** ID of the observation that superseded this one (set when auto-resolved by topicKey upsert or explicit supersede) */
   supersededBy?: number;
+  /** Bi-temporal validity start timestamp (ISO-8601; defaults to createdAt when omitted). */
+  validFrom?: string;
+  /** Bi-temporal validity end timestamp (ISO-8601; set when resolved, archived, superseded, or expired). */
+  validUntil?: string;
   /** Progress tracking for task/feature observations */
   progress?: ProgressInfo;
   /** Origin of this observation: agent (IDE hooks/MCP), git (commit ingest), manual (CLI) */
@@ -284,6 +288,12 @@ export interface IndexEntry {
   feedbackWeight?: number;
   /** Feedback lifecycle projection used to avoid recalling conflicted records. */
   feedbackStatus?: ObservationStatus;
+  /** Bi-temporal validity start timestamp (ISO-8601). */
+  validFrom?: string;
+  /** Bi-temporal validity end timestamp (ISO-8601). */
+  validUntil?: string;
+  /** ID of the observation that superseded this one, if known. */
+  supersededBy?: number;
 }
 
 /** Explicit reference to an observation, optionally scoped to a project. */
@@ -334,6 +344,10 @@ export interface SearchOptions {
   quality?: RetrievalQuality;
   /** Abort provider-backed retrieval when the owning request is cancelled. */
   signal?: AbortSignal;
+  /** Bi-temporal point-in-time query timestamp (ISO-8601). Evaluates [validFrom, validUntil) at this instant. */
+  asOf?: string;
+  /** Include observations whose validUntil has already elapsed (default: false unless status === 'all'). */
+  includeExpired?: boolean;
 }
 
 /** Topic key family heuristics for suggesting stable topic keys */
@@ -398,6 +412,12 @@ export interface MemorixDocument {
   feedbackWeight?: number;
   /** Feedback lifecycle projection used by retention and retrieval. */
   feedbackStatus?: ObservationStatus;
+  /** Bi-temporal validity start timestamp (ISO-8601). */
+  validFrom?: string;
+  /** Bi-temporal validity end timestamp (ISO-8601). */
+  validUntil?: string;
+  /** ID of the superseding observation (0 when not superseded). */
+  supersededBy?: number;
 }
 
 // ============================================================

@@ -52,6 +52,9 @@ function obsToRow(obs: Observation): Record<string, unknown> {
     revisionCount: obs.revisionCount ?? 1,
     sessionId: obs.sessionId ?? null,
     status: obs.status ?? 'active',
+    supersededBy: obs.supersededBy ?? null,
+    validFrom: obs.validFrom ?? null,
+    validUntil: obs.validUntil ?? null,
     progress: obs.progress ? JSON.stringify(obs.progress) : null,
     source: obs.source ?? 'agent',
     commitHash: obs.commitHash ?? null,
@@ -88,6 +91,9 @@ function rowToObs(row: any): Observation {
     revisionCount: row.revisionCount ?? 1,
     ...(row.sessionId ? { sessionId: row.sessionId } : {}),
     status: row.status ?? 'active',
+    ...(row.supersededBy != null ? { supersededBy: Number(row.supersededBy) } : {}),
+    ...(row.validFrom ? { validFrom: row.validFrom } : {}),
+    ...(row.validUntil ? { validUntil: row.validUntil } : {}),
     ...(row.progress ? { progress: safeJsonParse(row.progress, undefined) } : {}),
     ...(row.source ? { source: row.source } : {}),
     ...(row.commitHash ? { commitHash: row.commitHash } : {}),
@@ -156,13 +162,13 @@ export class SqliteBackend implements ObservationStore {
       INSERT INTO observations
         (id, entityName, type, title, narrative, facts, filesModified, concepts, tokens,
          createdAt, updatedAt, projectId, hasCausalLanguage, topicKey, revisionCount,
-         sessionId, status, progress, source, commitHash, relatedCommits, relatedEntities,
+         sessionId, status, supersededBy, validFrom, validUntil, progress, source, commitHash, relatedCommits, relatedEntities,
          attachments, sourceDetail, valueCategory, admissionState, admissionReason, visibility, sharedWithAgentIds,
          createdByAgentId, writeGeneration)
       VALUES
         (@id, @entityName, @type, @title, @narrative, @facts, @filesModified, @concepts, @tokens,
          @createdAt, @updatedAt, @projectId, @hasCausalLanguage, @topicKey, @revisionCount,
-         @sessionId, @status, @progress, @source, @commitHash, @relatedCommits, @relatedEntities,
+         @sessionId, @status, @supersededBy, @validFrom, @validUntil, @progress, @source, @commitHash, @relatedCommits, @relatedEntities,
          @attachments, @sourceDetail, @valueCategory, @admissionState, @admissionReason, @visibility, @sharedWithAgentIds,
          @createdByAgentId, @writeGeneration)
       ON CONFLICT(id) DO UPDATE SET
@@ -182,6 +188,9 @@ export class SqliteBackend implements ObservationStore {
         revisionCount = excluded.revisionCount,
         sessionId = excluded.sessionId,
         status = excluded.status,
+        supersededBy = excluded.supersededBy,
+        validFrom = excluded.validFrom,
+        validUntil = excluded.validUntil,
         progress = excluded.progress,
         source = excluded.source,
         commitHash = excluded.commitHash,
@@ -198,10 +207,20 @@ export class SqliteBackend implements ObservationStore {
         writeGeneration = excluded.writeGeneration
     `);
     this.stmtUpdate = this.stmtInsert;
-    this.stmtSetStatus = this.db.prepare(`UPDATE observations SET status = ? WHERE id = ?`);
-    this.stmtSetStatusIfCurrent = this.db.prepare(
-      `UPDATE observations SET status = ? WHERE id = ? AND status = ?`,
-    );
+    this.stmtSetStatus = this.db.prepare(`
+      UPDATE observations
+      SET status = ?,
+          validUntil = CASE WHEN ? IN ('resolved', 'archived') THEN COALESCE(validUntil, ?) ELSE NULL END,
+          supersededBy = CASE WHEN ? = 'active' THEN NULL ELSE supersededBy END
+      WHERE id = ?
+    `);
+    this.stmtSetStatusIfCurrent = this.db.prepare(`
+      UPDATE observations
+      SET status = ?,
+          validUntil = CASE WHEN ? IN ('resolved', 'archived') THEN COALESCE(validUntil, ?) ELSE NULL END,
+          supersededBy = CASE WHEN ? = 'active' THEN NULL ELSE supersededBy END
+      WHERE id = ? AND status = ?
+    `);
     this.stmtDelete = this.db.prepare(`DELETE FROM observations WHERE id = ?`);
     this.stmtSelectAll = this.db.prepare(`SELECT * FROM observations`);
     this.stmtSelectById = this.db.prepare(`SELECT * FROM observations WHERE id = ?`);
@@ -571,9 +590,10 @@ export class SqliteBackend implements ObservationStore {
             insert: async (obs) => { this.stmtInsert.run(obsToRow(obs)); },
             update: async (obs) => { this.stmtUpdate.run(obsToRow(obs)); },
             setStatus: async (id, status, expectedStatus) => {
+              const nowIso = new Date().toISOString();
               const result = expectedStatus === undefined
-                ? this.stmtSetStatus.run(status, id)
-                : this.stmtSetStatusIfCurrent.run(status, id, expectedStatus);
+                ? this.stmtSetStatus.run(status, status, nowIso, status, id)
+                : this.stmtSetStatusIfCurrent.run(status, status, nowIso, status, id, expectedStatus);
               return Number(result.changes) > 0;
             },
             remove: async (id) => { this.stmtDelete.run(id); },

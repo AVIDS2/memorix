@@ -19,6 +19,8 @@ export interface RetrievalPlan {
   reader?: ObservationReader;
   surfacedIds: number[];
   signal?: AbortSignal;
+  asOf?: string;
+  includeExpired?: boolean;
 }
 
 export interface RetrievalReceipt {
@@ -29,6 +31,7 @@ export interface RetrievalReceipt {
   omittedCount: number;
   omittedByTokenBudget: number;
   omittedByFeedback?: number;
+  omittedByValidity?: number;
   degradedReasons?: string[];
   fallbackUsed: boolean;
   fallbackReason?: string;
@@ -53,5 +56,7 @@ export function createRetrievalPlan(options: SearchOptions): RetrievalPlan {
     reader: options.reader,
     surfacedIds: [...(options.surfacedIds ?? [])],
     signal: options.signal,
+    ...(options.asOf ? { asOf: options.asOf } : {}),
+    ...(options.includeExpired !== undefined ? { includeExpired: options.includeExpired } : {}),
   };
 }

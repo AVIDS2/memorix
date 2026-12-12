@@ -450,6 +450,19 @@ export function detectStaleObservations(
       continue;
     }
 
+    // 1b. Bi-temporal validity window explicitly expired on an active observation
+    if (obs.validUntil) {
+      const untilMs = Date.parse(obs.validUntil);
+      if (Number.isFinite(untilMs) && untilMs <= options.now.getTime()) {
+        findings.push({
+          observationId: obs.id,
+          kind: 'stale-decay',
+          reason: `sleep-reflection: validity window expired at ${obs.validUntil}`,
+        });
+        continue;
+      }
+    }
+
     // 2. Newer near-duplicate active observation in same entity + type
     const peers = byEntityType.get(`${(obs.entityName || '').trim().toLowerCase()}::${obs.type}`) ?? [];
     const obsTs = Date.parse(obs.createdAt) || 0;
@@ -532,8 +545,17 @@ export async function runSleepReflection(options: SleepReflectionOptions): Promi
     resolveObservationVisibility(obs) === 'project' && isEligibleForAutomaticDelivery(obs),
   );
 
-  // Stage 1: Cluster recurring observations and synthesize long-term candidates
-  const clusters = detectReflectionClusters(options.projectId, eligible, maxSyntheses);
+  // Stage 1: Cluster recurring currently-valid observations and synthesize long-term candidates
+  const nowMs = now.getTime();
+  const currentlyValid = eligible.filter((obs) => {
+    if (obs.supersededBy != null) return false;
+    if (obs.validUntil) {
+      const untilMs = Date.parse(obs.validUntil);
+      if (Number.isFinite(untilMs) && untilMs <= nowMs) return false;
+    }
+    return true;
+  });
+  const clusters = detectReflectionClusters(options.projectId, currentlyValid, maxSyntheses);
   const longTermStore = new LongTermMemoryStore();
   await longTermStore.init(options.dataDir);
   const existingClusterTags = new Set<string>();

@@ -75,6 +75,6 @@
 - [x] 核查 Pi 官方发布包（`@earendil-works/pi-coding-agent@1.10.0`）与 `src/` 耦合点（仅 2 处）
 - [x] **Stage 1**：落地 `scripts/benchmark-suite.mjs`、`docs/BENCHMARKS.md` 与明暗自适应实测对比 SVG（已接入中英文 README）
 - [x] **Stage 2.1**：落地 `src/cli/memcode-bootstrap.ts` 官方 Pi 薄封装切换引擎（`MEMORIX_MEMCODE_ENGINE=pi|bundled|auto`）与单元测试
-- [ ] **Stage 2.2**：解耦 `src/media/minimax.ts` 对 `@memorix/ai` 的最后依赖
-- [ ] **Stage 2.3**：`v2.0` 拆出独立 `@memorix/memcode` 伴生包并解除 HTTP 串行锁
-- [ ] **Stage 3**：抽象 `MemoryAnchor`（支持非 Git 具身设备锚点）、时空/反馈字段与跨语言 Python/ROS2 本地 IPC 桥
+- [x] **Stage 2.2**：解耦 `src/media/minimax.ts` 与 `src/cli/commands/media.ts` 对 `@memorix/ai` 的最后依赖，并新增 `tests/core/no-packages-coupling.test.ts` 零耦合架构守卫
+- [x] **Stage 3**：落地通用非 Git `MemoryAnchor`（`src/core/memory-anchor.ts` + SDK `deviceId`/`anchor` 支持）、SQLite 迁移 `1.13-embodiment-metadata`（`SpatialContext` + `ExecutionOutcome` + Sleep-Time 失败/纠偏自动晋升 `procedural` 技能 + Markdown 投影渲染）、跨语言本地 Memory IPC 服务（`src/runtime/memory-ipc.ts` 接入 `serve-http.ts`）与零依赖 Python/ROS2 客户端（`clients/python/memorix_ipc.py`）
+- [ ] **Stage 2.3（`v2.0.0` 大版本窗口）**：正式将 `packages/*` 拆仓发布为独立 `@memorix/memcode` 伴生包（主包体积降至 ~3–4 MB）并解除 HTTP `withBusinessRuntimeQueue()` 串行锁

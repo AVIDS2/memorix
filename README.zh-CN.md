@@ -516,6 +516,8 @@ const results = await client.search({ query: 'auth decision' });
 await client.close();
 ```
 
+**具身智能与边缘硬件（无需 Git）：** 向 `createMemoryClient()` 传入 `{ deviceId, environmentId, dataDir }` 即可无 Git 启动本地时序记忆内核，支持 `spatialContext`（坐标系/区域/3D 位姿）与 `executionOutcome`（任务成败与人工纠偏反馈）；ROS2 / Jetson / Python 节点可直接通过零依赖本地 IPC 客户端（[clients/python/memorix_ipc.py](clients/python/memorix_ipc.py)）亚毫秒级接入。
+
 <h2 id="文档"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-docs.svg"><img src="assets/tags/section-docs.svg" alt="文档" height="32" /></picture></h2>
 
 | 文档 | 适用场景 |

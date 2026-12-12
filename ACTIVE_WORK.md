@@ -13,6 +13,15 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
+## Post-1.12.0 Evolution: Verified Benchmarks, Core Decoupling & Embodied Memory Core (2026-12-12)
+
+- **Reproducible Benchmark Suite (`11bec51`)**: added `scripts/benchmark-suite.mjs` (`npm run benchmark:suite`), `docs/BENCHMARKS.md`, light/dark benchmark SVGs in README, and exposed Bi-Temporal options (`validFrom`, `validUntil`, `supersededBy`, `asOf`, `includeExpired`) directly in `memorix/sdk`. Verified offline on Node 24/win32: 3.83 ms P50 lookup (1K docs), 0.0% Bi-Temporal stale leakage (100% `asOf` accuracy), 0.67 ms resident IPC round-trip (7.69× CLI hook speedup), 98.4% Autopilot token reduction, 0-write idempotent Markdown repeat projection.
+- **Route A Pi Decoupling (`cc5c790`, `8c6a192`)**: added official Pi thin-wrapper engine mode (`MEMORIX_MEMCODE_ENGINE=pi|auto|bundled`) in `src/cli/memcode-bootstrap.ts` targeting `@earendil-works/pi-coding-agent@1.10+` with automatic Memorix extension injection; decoupled `src/media/minimax.ts` and `src/cli/commands/media.ts` from `@memorix/ai` and locked zero `src/` → `packages/*` coupling via `tests/core/no-packages-coupling.test.ts`.
+- **Embodied AI & Edge Hardware Core (`0721a51`, Memory IPC)**:
+  - Added domain-agnostic `MemoryAnchor` (`src/core/memory-anchor.ts`) enabling Git-free `createMemoryClient({ deviceId, environmentId, dataDir })` for robotics and edge devices.
+  - Added SQLite migration `1.13-embodiment-metadata` persisting `SpatialContext` (`frameId`, `zone`, `location`, `pose`, `anchorEntity`) and `ExecutionOutcome` (`status`, `rewardSignal`, `taskId`, `note`) across SQLite, SDK, Sleep-Time reflection (auto-promoting failure/human-corrected trajectories to `procedural` skills), and Markdown projection.
+  - Added cross-language local Memory IPC server (`src/runtime/memory-ipc.ts`, hosted in `serve-http.ts`) and zero-dependency Python/ROS2 client (`clients/python/memorix_ipc.py`) verified end-to-end across Node.js and Python 3.12 over Named Pipe / Unix Domain Socket.
+
 ## v1.12.0 Release & Modernized Bilingual README (2026-12-12)
 
 - **Bilingual README modernization (`77fcfe0`)**: refreshed `README.md`, `README.zh-CN.md`, and `llms.txt` to align with `v1.12.0` capabilities; added light/dark Hero banners (`assets/readme-hero.svg` + `assets/readme-hero-dark.svg`), light/dark architecture diagrams (`assets/readme-architecture.svg` + `assets/readme-architecture-dark.svg`), and highlighted the Terminal Workbench TUI (`assets/readme-tui-workbench.png`) alongside the `memorix memory project-md` tree.

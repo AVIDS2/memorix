@@ -516,6 +516,8 @@ const results = await client.search({ query: 'auth decision' });
 await client.close();
 ```
 
+**Embodied AI & Edge Hardware (Git-free):** Pass `{ deviceId, environmentId, dataDir }` to `createMemoryClient()` with optional `spatialContext` (frame/zone/pose) and `executionOutcome` (success/failure/human_corrected), or connect directly from ROS2 / Jetson / Python via the zero-dependency local IPC client ([clients/python/memorix_ipc.py](clients/python/memorix_ipc.py)).
+
 <h2 id="docs"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-docs.svg"><img src="assets/tags/section-docs.svg" alt="Docs" height="32" /></picture></h2>
 
 | Guide | When to read |

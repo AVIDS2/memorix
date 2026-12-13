@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-12
+**Last updated:** 2026-12-13
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -13,14 +13,22 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
-## Post-1.12.0 Evolution: Verified Benchmarks, Core Decoupling & Embodied Memory Core (2026-12-12)
+## v1.13.0 Release: Embodied Memory Core, Cross-Language IPC & Zero-Coupling Slimming (2026-12-13)
 
-- **Reproducible Benchmark Suite (`11bec51`)**: added `scripts/benchmark-suite.mjs` (`npm run benchmark:suite`), `docs/BENCHMARKS.md`, light/dark benchmark SVGs in README, and exposed Bi-Temporal options (`validFrom`, `validUntil`, `supersededBy`, `asOf`, `includeExpired`) directly in `memorix/sdk`. Verified offline on Node 24/win32: 3.83 ms P50 lookup (1K docs), 0.0% Bi-Temporal stale leakage (100% `asOf` accuracy), 0.67 ms resident IPC round-trip (7.69× CLI hook speedup), 98.4% Autopilot token reduction, 0-write idempotent Markdown repeat projection.
-- **Route A Pi Decoupling (`cc5c790`, `8c6a192`)**: added official Pi thin-wrapper engine mode (`MEMORIX_MEMCODE_ENGINE=pi|auto|bundled`) in `src/cli/memcode-bootstrap.ts` targeting `@earendil-works/pi-coding-agent@1.10+` with automatic Memorix extension injection; decoupled `src/media/minimax.ts` and `src/cli/commands/media.ts` from `@memorix/ai` and locked zero `src/` → `packages/*` coupling via `tests/core/no-packages-coupling.test.ts`.
-- **Embodied AI & Edge Hardware Core (`0721a51`, Memory IPC)**:
-  - Added domain-agnostic `MemoryAnchor` (`src/core/memory-anchor.ts`) enabling Git-free `createMemoryClient({ deviceId, environmentId, dataDir })` for robotics and edge devices.
-  - Added SQLite migration `1.13-embodiment-metadata` persisting `SpatialContext` (`frameId`, `zone`, `location`, `pose`, `anchorEntity`) and `ExecutionOutcome` (`status`, `rewardSignal`, `taskId`, `note`) across SQLite, SDK, Sleep-Time reflection (auto-promoting failure/human-corrected trajectories to `procedural` skills), and Markdown projection.
-  - Added cross-language local Memory IPC server (`src/runtime/memory-ipc.ts`, hosted in `serve-http.ts`) and zero-dependency Python/ROS2 client (`clients/python/memorix_ipc.py`) verified end-to-end across Node.js and Python 3.12 over Named Pipe / Unix Domain Socket.
+- **Public release verified across all 3 channels (`8f7cab1` / tag `v1.13.0`)**:
+  - **GitHub Actions CI (Run `48995723600`)**: 7/7 cross-platform checks green (Linux, macOS, Windows, Docker, native-sqlite-node26, typecheck, mcp-registry-metadata).
+  - **GitHub Release**: `v1.13.0` (`https://github.com/AVIDS2/memorix/releases/tag/v1.13.0`).
+  - **npm**: `memorix@1.13.0` (`latest`, `dist.shasum = 29e964a157012d33a09f8ad59adb886d778a0891`, tarball `10.8 MB` / unpacked `40.2 MB`, Sigstore provenance `logIndex = 4371518709`).
+  - **Official MCP Registry**: `io.github.AVIDS2/memorix@1.13.0` (`status: active`, `isLatest: true`, `publishedAt: 2026-12-13T14:11:58Z`, publish Run `48995869465` attempt #2 green).
+- **Local verification**: full `build` (`build:runtime` ESM `285ms`), `lint`, `check:mcp-registry`, `check:plugin-release`, `gate:memory-quality`, `gate:context-matrix`, `test:hook-stdin-file-smoke`, `http-session-lifecycle-smoke.mjs`, and full Vitest suite (`376` passed, `2` skipped; `3,469` tests passed, `2` skipped).
+- **Included milestones**:
+  - **Reproducible Benchmark Suite (`11bec51`)**: added `scripts/benchmark-suite.mjs` (`npm run benchmark:suite`), `docs/BENCHMARKS.md`, light/dark benchmark SVGs in README, and exposed Bi-Temporal options (`validFrom`, `validUntil`, `supersededBy`, `asOf`, `includeExpired`) directly in `memorix/sdk`. Verified offline on Node 24/win32: 3.83 ms P50 lookup (1K docs), 0.0% Bi-Temporal stale leakage (100% `asOf` accuracy), 0.67 ms resident IPC round-trip (7.69× CLI hook speedup), 98.4% Autopilot token reduction, 0-write idempotent Markdown repeat projection.
+  - **Route A Pi Decoupling (`cc5c790`, `8c6a192`)**: added official Pi thin-wrapper engine mode (`MEMORIX_MEMCODE_ENGINE=pi|auto|bundled`) in `src/cli/memcode-bootstrap.ts` targeting `@earendil-works/pi-coding-agent@1.10+` with automatic Memorix extension injection; decoupled `src/media/minimax.ts` and `src/cli/commands/media.ts` from `@memorix/ai` and locked zero `src/` → `packages/*` coupling via `tests/core/no-packages-coupling.test.ts` (shrinking core bundles by 66%–85%).
+  - **Embodied AI & Edge Hardware Core (`0721a51`, `84c039f`)**:
+    - Added domain-agnostic `MemoryAnchor` (`src/core/memory-anchor.ts`) enabling Git-free `createMemoryClient({ deviceId, environmentId, dataDir })` for robotics and edge devices.
+    - Added SQLite migration `1.13-embodiment-metadata` persisting `SpatialContext` (`frameId`, `zone`, `location`, `pose`, `anchorEntity`) and `ExecutionOutcome` (`status`, `rewardSignal`, `taskId`, `note`) across SQLite, SDK, Sleep-Time reflection (auto-promoting failure/human-corrected trajectories to `procedural` skills), and Markdown projection.
+    - Added cross-language local Memory IPC server (`src/runtime/memory-ipc.ts`, hosted in `serve-http.ts`) and zero-dependency Python/ROS2 client (`clients/python/memorix_ipc.py`, bundled in npm `clients/`) verified end-to-end across Node.js and Python 3.12 over Named Pipe / Unix Domain Socket.
+- **Next milestone (awaiting operator go-ahead)**: `v2.0.0` Stage 2.3 — extract `packages/*` into standalone companion `@memorix/memcode` repository/package.
 
 ## v1.12.0 Release & Modernized Bilingual README (2026-12-12)
 

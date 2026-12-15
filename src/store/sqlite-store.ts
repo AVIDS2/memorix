@@ -17,7 +17,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
-import type { ObservationStore, StoreTransaction } from './obs-store.js';
+import type { ObservationStore, PersistentBrowseOptions, StoreTransaction } from './obs-store.js';
 import { getDatabase, closeDatabase } from './sqlite-db.js';
 import { retrySqliteBusy } from './sqlite-reliability.js';
 import {
@@ -395,6 +395,47 @@ export class SqliteBackend implements ObservationStore {
       : (options.status
         ? this.stmtSelectByProjectStatusAfterId.all(projectId, options.status, afterId, limit)
         : this.stmtSelectByProjectAfterId.all(projectId, afterId, limit));
+    return rows.map(rowToObs);
+  }
+
+  async listRecent(options: PersistentBrowseOptions = {}): Promise<Observation[]> {
+    const projectIds = options.projectId == null
+      ? undefined
+      : (Array.isArray(options.projectId) ? options.projectId : [options.projectId]);
+    if (projectIds && projectIds.length === 0) return [];
+
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (projectIds) {
+      where.push(`projectId IN (${projectIds.map(() => '?').join(', ')})`);
+      params.push(...projectIds);
+    }
+    const status = options.status ?? 'active';
+    if (status !== 'all') {
+      where.push('status = ?');
+      params.push(status);
+    }
+    if (options.type) {
+      where.push('type = ?');
+      params.push(options.type);
+    } else if (options.excludeProbe) {
+      where.push(`type <> 'probe'`);
+    }
+    if (options.source) {
+      where.push('source = ?');
+      params.push(options.source);
+    }
+
+    const requestedLimit = Number.isFinite(options.limit) ? Math.floor(options.limit!) : 20;
+    const limit = Math.max(1, Math.min(requestedLimit, 100_000));
+    params.push(limit);
+
+    const rows = this.db.prepare(`
+      SELECT * FROM observations
+      ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY createdAt DESC, id DESC
+      LIMIT ?
+    `).all(...params);
     return rows.map(rowToObs);
   }
 

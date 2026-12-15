@@ -67,6 +67,15 @@ export interface LexicalSearchHit {
   score: number;
 }
 
+export interface PersistentBrowseOptions {
+  projectId?: string | string[];
+  status?: string | 'all';
+  type?: string;
+  source?: string;
+  excludeProbe?: boolean;
+  limit?: number;
+}
+
 export interface ObservationStore {
   // ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -107,6 +116,12 @@ export interface ObservationStore {
    * Backends without FTS5 return an empty result and callers use the fallback.
    */
   searchLexical?(options: LexicalSearchOptions): Promise<LexicalSearchHit[]>;
+
+  /**
+   * List recent observations from durable storage without loading the full
+   * corpus. Used by persistent-mode browse queries that carry no search term.
+   */
+  listRecent?(options: PersistentBrowseOptions): Promise<Observation[]>;
 
   /** Whether a persistent lexical index is available for this backend. */
   hasLexicalIndex?(): boolean;

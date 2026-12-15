@@ -355,6 +355,76 @@ async function searchPersistentLexically(
   }
 }
 
+function observationInTemporalRange(observation: Observation, sinceMs: number, untilMs: number): boolean {
+  const createdAtMs = Date.parse(observation.createdAt);
+  if (!Number.isFinite(createdAtMs)) return true;
+  if (Number.isFinite(sinceMs) && createdAtMs < sinceMs) return false;
+  if (Number.isFinite(untilMs) && createdAtMs > untilMs) return false;
+  return true;
+}
+
+/**
+ * Browse durable observations when a persistent-mode request carries no search
+ * term. The in-memory Orama index is intentionally empty in large-corpus/lazy
+ * mode, so an empty-term Orama query would otherwise return no memories.
+ */
+async function searchPersistentBrowse(
+  options: SearchOptions,
+  projectIds: string[] | null,
+  requestLimit: number,
+): Promise<SearchResultLike | null> {
+  try {
+    const store = getOptionalObservationStore();
+    if (!store?.listRecent) return null;
+
+    const want = Math.max(1, Math.floor(Number.isFinite(requestLimit) ? requestLimit : 20));
+    const statusFilter = options.status ?? 'active';
+    const explicitAsOfMs = options.asOf ? Date.parse(options.asOf) : Number.NaN;
+    const hasExplicitAsOf = Number.isFinite(explicitAsOfMs);
+    const enforceBiTemporal = hasExplicitAsOf || (statusFilter !== 'all' && options.includeExpired !== true);
+    const effectiveAsOfMs = hasExplicitAsOf ? explicitAsOfMs : Date.now();
+    const sinceMs = options.since ? new Date(options.since).getTime() : Number.NaN;
+    const untilMs = options.until ? new Date(options.until).getTime() : Number.NaN;
+    const allowedProjectIds = projectIds ?? undefined;
+
+    let window = want;
+    for (;;) {
+      const rows = await store.listRecent({
+        projectId: projectIds ?? options.projectId,
+        status: options.status,
+        type: options.type,
+        source: options.source,
+        excludeProbe: !options.type,
+        limit: window,
+      });
+      // Re-apply visibility, range, and validity inside the window so rejected
+      // rows cannot crowd out deliverable observations before the downstream
+      // pipeline sees them.
+      const kept = rows.filter((observation) => {
+        if (projectIds && !projectIds.includes(observation.projectId)) return false;
+        if (statusFilter !== 'all' && (observation.status ?? 'active') !== statusFilter) return false;
+        if (options.type ? observation.type !== options.type : observation.type === 'probe') return false;
+        if (options.source && (observation.source ?? 'agent') !== options.source) return false;
+        if (!canReadObservation(observation, options.reader, allowedProjectIds)) return false;
+        if (!observationInTemporalRange(observation, sinceMs, untilMs)) return false;
+        if (enforceBiTemporal && !isValidAtTimestamp(observation, effectiveAsOfMs)) return false;
+        return true;
+      });
+      if (kept.length >= want || rows.length < window || window >= 100_000) {
+        const hits = kept.slice(0, want).map((observation) => ({
+          id: makeOramaObservationId(observation.projectId, observation.id),
+          score: 1,
+          document: observationToSearchDocument(observation),
+        }));
+        return { count: hits.length, hits };
+      }
+      window = Math.min(100_000, window * 4);
+    }
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Fuse the persistent lexical candidate list with the local LanceDB semantic
  * candidate list. The vector index is a derived accelerator; authoritative
@@ -1272,12 +1342,23 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     persistent = await searchPersistentLexically(options, projectIds, requestLimit);
   }
 
+  let persistentBrowseUsed = false;
+  if (!persistent && !hasQuery && (persistentCorpusEligible || count(database) === 0)) {
+    persistent = await searchPersistentBrowse(options, projectIds, requestLimit);
+    if (persistent) persistentBrowseUsed = true;
+  }
+
   if (persistent) {
     results = persistent;
-    // Keep the public mode label compatible with existing integrations while
-    // exposing the concrete accelerator through performance marks/status.
-    setMode(lanceOrderUsed ? 'vector' : queryVector ? 'hybrid' : quality === 'fast' ? 'fulltext (fast profile)' : 'fulltext');
-    mark(queryVector ? 'persistentHybridSearch' : 'sqliteFtsSearch');
+    if (persistentBrowseUsed) {
+      setMode('sqliteBrowse');
+      mark('sqliteBrowse');
+    } else {
+      // Keep the public mode label compatible with existing integrations while
+      // exposing the concrete accelerator through performance marks/status.
+      setMode(lanceOrderUsed ? 'vector' : queryVector ? 'hybrid' : quality === 'fast' ? 'fulltext (fast profile)' : 'fulltext');
+      mark(queryVector ? 'persistentHybridSearch' : 'sqliteFtsSearch');
+    }
   } else {
     try {
       results = await search(database, searchParams);

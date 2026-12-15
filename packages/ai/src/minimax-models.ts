@@ -21,19 +21,21 @@ export function updateMiniMaxDirectModels(models: Model<Api>[]): void {
 		["minimax", "https://api.minimax.io/anthropic"],
 		["minimax-cn", "https://api.minimaxi.com/anthropic"],
 	] as const) {
-		for (const id of ["MiniMax-M3.1-Flash", "MiniMax-M3"]) {
-			const flash = id === "MiniMax-M3.1-Flash";
+		for (const [id, maxTokens, input, output, cacheRead] of [
+			["MiniMax-M3.1-Flash", 524288, 0.15, 0.6, 0.015],
+			["MiniMax-M3", 524288, 0.3, 1.2, 0.06],
+			["MiniMax-M4", 262144, 0.8, 3.1, 0.05],
+		] as const) {
+			const adaptive = id !== "MiniMax-M3";
 			const current: Model<"anthropic-messages"> = {
 				id, name: id, api: "anthropic-messages", provider, baseUrl,
 				reasoning: true, input: ["text", "image", "video"],
-				contextWindow: 1000000, maxTokens: 524288,
+				contextWindow: 1000000, maxTokens,
 				// cacheWrite=0 is the existing schema's unpriced sentinel, not a free-write claim.
 				// M3's flat card represents Standard <=512k; long-input/Priority rates vary.
-				cost: flash
-					? { input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0 }
-					: { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 },
+				cost: { input, output, cacheRead, cacheWrite: 0 },
 				compat: { forceAdaptiveThinking: true },
-				...(flash ? { thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh" } } : {}),
+				...(adaptive ? { thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh" } } : {}),
 			};
 			const index = models.findIndex(model => model.provider === provider && model.id === id);
 			if (index === -1) models.push(current);

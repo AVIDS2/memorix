@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { defineCommand } from 'citty';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
 import { withFreshIndex } from '../../memory/freshness.js';
@@ -64,6 +65,9 @@ export default defineCommand({
     'superseded-by': { type: 'string', description: 'Kebab-case alias for --supersededBy' },
     reason: { type: 'string', description: 'Evidence review reason for qualify, approve, or archive' },
     all: { type: 'boolean', description: 'Include archived and superseded long-term memories in list output' },
+    out: { type: 'string', description: 'Output directory for Markdown projection (default: <projectRoot>/.memorix/projection)' },
+    includeInactive: { type: 'boolean', description: 'Include resolved, archived, and superseded records in Markdown projection' },
+    'include-inactive': { type: 'boolean', description: 'Kebab-case alias for --includeInactive' },
     json: { type: 'boolean', description: 'Emit machine-readable JSON output' },
   },
   run: async ({ args }) => {
@@ -75,7 +79,7 @@ export default defineCommand({
     const asJson = !!args.json;
 
     try {
-      const readOnlyActions = new Set(['', 'search', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline']);
+      const readOnlyActions = new Set(['', 'search', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'project-md', 'export-md']);
       const needsSearchIndex = action === 'search' || action === 'detail' || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
       const context = readOnlyActions.has(action) || longTermReadOnly
@@ -621,6 +625,34 @@ export default defineCommand({
           return;
         }
 
+        case 'project-md':
+        case 'export-md': {
+          const { projectMemoryToMarkdown } = await import('../../memory/markdown-projection.js');
+          const outArg = asStringArg(args.out) || positional[0]?.trim();
+          const outDir = outArg
+            ? path.resolve(outArg)
+            : path.join(project.rootPath, '.memorix', 'projection');
+          const includeInactive = Boolean(args.includeInactive || args['include-inactive'] || args.all);
+          const dryRun = Boolean(args.dryRun || args['dry-run']);
+          const observations = getProjectObservations(project.id);
+          const result = await projectMemoryToMarkdown({
+            projectId: project.id,
+            dataDir,
+            outDir,
+            observations,
+            reader,
+            includeInactive,
+            dryRun,
+          });
+          const summary = [
+            `${dryRun ? '[dry-run] ' : ''}Markdown projection for ${project.id} -> ${result.outDir}`,
+            `Files: ${result.stats.totalFiles} (created: ${result.created.length}, updated: ${result.updated.length}, unchanged: ${result.unchanged.length}, removed: ${result.removed.length})`,
+            `Records: ${result.stats.observations} observations, ${result.stats.longTermMemories} long-term memories, ${result.stats.entities} entities`,
+          ].join('\n');
+          emitResult({ project, ...result }, summary, asJson);
+          return;
+        }
+
         default:
           if (!action) {
             printMemoryUsage();
@@ -696,6 +728,7 @@ function printMemoryUsage(): void {
   console.log('  memorix memory long-term approve --id <id> --reason "reviewed by operator"');
   console.log('  memorix memory long-term archive --id <id> --reason "no longer current"');
   console.log('  memorix memory long-term supersede --id <old-id> --superseded-by <qualified-id> --reason "replaced"');
+  console.log('  memorix memory project-md [--out <dir>] [--include-inactive] [--dry-run] [--json]');
 }
 
 function longTermKind(value: unknown): 'episodic' | 'semantic' | 'procedural' {

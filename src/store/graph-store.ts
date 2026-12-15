@@ -7,6 +7,7 @@
 
 import type { Entity, Relation } from '../types.js';
 import { getDatabase } from './sqlite-db.js';
+import { retrySqliteBusy, retrySqliteBusySync } from './sqlite-reliability.js';
 import { loadGraphJsonl } from './persistence.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -120,8 +121,10 @@ export class GraphSqliteStore implements GraphStore {
   async init(dataDir: string, projectId = DEFAULT_GRAPH_PROJECT_ID): Promise<void> {
     this.dataDir = dataDir;
     this.projectId = projectId;
-    this.db = getDatabase(dataDir);
-    ensureScopedGraphSchema(this.db);
+    await retrySqliteBusy(async () => {
+      this.db = getDatabase(dataDir);
+      ensureScopedGraphSchema(this.db);
+    }, 'GraphSqliteStore init');
 
     // Prepare entity statements
     this.stmtInsertEntity = this.db.prepare(
@@ -252,7 +255,7 @@ export class GraphSqliteStore implements GraphStore {
         this.stmtInsertEntity.run({ ...entityToRow(entity), projectId: this.projectId });
       }
     });
-    insertAll();
+    retrySqliteBusySync(() => insertAll(), 'GraphSqliteStore insertEntities');
   }
 
   insertRelations(relations: Relation[]): void {
@@ -261,7 +264,7 @@ export class GraphSqliteStore implements GraphStore {
         this.stmtInsertRelation.run({ projectId: this.projectId, from: rel.from, to: rel.to, relationType: rel.relationType });
       }
     });
-    insertAll();
+    retrySqliteBusySync(() => insertAll(), 'GraphSqliteStore insertRelations');
   }
 
   deleteEntities(names: string[]): void {
@@ -271,7 +274,7 @@ export class GraphSqliteStore implements GraphStore {
         this.stmtDeleteEntity.run(this.projectId, name);
       }
     });
-    deleteAll();
+    retrySqliteBusySync(() => deleteAll(), 'GraphSqliteStore deleteEntities');
   }
 
   deleteRelations(relations: Relation[]): void {
@@ -280,7 +283,7 @@ export class GraphSqliteStore implements GraphStore {
         this.stmtDeleteRelation.run(this.projectId, rel.from, rel.to, rel.relationType);
       }
     });
-    deleteAll();
+    retrySqliteBusySync(() => deleteAll(), 'GraphSqliteStore deleteRelations');
   }
 
   addObservations(updates: { entityName: string; contents: string[] }[]): void {
@@ -296,7 +299,7 @@ export class GraphSqliteStore implements GraphStore {
         }
       }
     });
-    updateAll();
+    retrySqliteBusySync(() => updateAll(), 'GraphSqliteStore addObservations');
   }
 
   deleteObservations(deletions: { entityName: string; observations: string[] }[]): void {
@@ -309,7 +312,7 @@ export class GraphSqliteStore implements GraphStore {
         this.stmtUpdateEntityObs.run({ projectId: this.projectId, name: d.entityName, observations: JSON.stringify(filtered) });
       }
     });
-    deleteAll();
+    retrySqliteBusySync(() => deleteAll(), 'GraphSqliteStore deleteObservations');
   }
 
   /**
@@ -327,7 +330,7 @@ export class GraphSqliteStore implements GraphStore {
         this.stmtInsertRelation.run({ projectId: this.projectId, from: rel.from, to: rel.to, relationType: rel.relationType });
       }
     });
-    replaceAll();
+    retrySqliteBusySync(() => replaceAll(), 'GraphSqliteStore replaceAll');
   }
 
   close(): void {

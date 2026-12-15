@@ -97,7 +97,7 @@ describe("ModelRegistry", () => {
 		const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 		expect(registry.find("minimax", "MiniMax-M2.7")).toBeDefined();
 		expect(registry.getAvailable().filter(model => model.provider === "minimax").map(model => model.id))
-			.toEqual(["MiniMax-M3.1-Flash", "MiniMax-M3"]);
+			.toEqual(["MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M4"]);
 	});
 
 	test("does not filter legacy choices on custom MiniMax endpoints", () => {

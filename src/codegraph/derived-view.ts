@@ -1,5 +1,4 @@
 import type { DerivedView } from '../core/derived-view.js';
-import { closeDatabase } from '../store/sqlite-db.js';
 import { CodeGraphStore } from './store.js';
 import { refreshProjectLite } from './lite-provider.js';
 
@@ -52,10 +51,11 @@ export function createCodeGraphDerivedView(dataDir: string): DerivedView<CodeGra
       return true;
     },
     async compact() {
-      store?.compactStorage();
+      store?.compactStorage?.();
     },
     async close() {
-      closeDatabase(dataDir);
+      // Detach local store reference only; shared authoritative SQLite connections
+      // are managed by sqlite-db.ts and must not be closed by a derived view.
       store = undefined;
       lastInput = undefined;
     },

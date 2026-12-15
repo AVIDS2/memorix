@@ -45,32 +45,30 @@
 > **Memorix = 跨 Coding Agent 的本地优先、代码证据驱动的时序记忆内核（Cross-Agent Temporal Memory Kernel）。**  
 > 专注打赢原生 Auto-Memory 的“跨工具孤岛”与通用记忆的“代码漂移/僵尸上下文”两大死穴，坚决告别 30 万行大杂烩包袱。
 
-### 战役一：立刻清屎山 + 治愈“僵尸上下文”体验（当前优先执行）
+### 战役一：立刻清屎山 + 治愈“僵尸上下文”体验（✅ 已完成 · 2026-12-11）
 1. **根治 Autopilot Brief 僵尸注入**：
-   - 给 `Previous session` 续接引入严格的**新鲜度窗口**（超过 14 天或已明显过期/版本跨代的僵尸会话不再作为“上一轮进度”强推）；
-   - 恢复简报的事实与风险排序优先**高近期权重 + 时间衰减**，禁止半年前的旧记录压过今天刚写入的高价值变更；
-   - 空白分区（无内容时的 `Cautions`、`Current project facts`）自动折叠隐藏，杜绝输出空标题污染上下文。
+   - ✅ 已为 `Previous session` 续接引入新鲜度窗口、高近期权重与时间衰减、空白分区自动折叠隐藏。
 2. **大刀砍除重复代码与防御性垃圾**：
-   - 抽提共享 `src/dashboard/api-handler.ts`，直接删除 `src/cli/commands/serve-http.ts` 中复制粘贴的 ~1,025 行重复 Dashboard API 路由；
-   - 建立单一权威 **Provider Registry**（替代散落 7+ 文件的硬编码与 7 层嵌套三元表达式）和 **统一 Agent Capability Registry**（合并 4 套枚举 + 单源同步 `plugins/*/skills`）；
-   - 系统审计并收敛 `src/` 中 282 处静默吞错 `catch {}`，区分“有回执的预期降级”与“必须暴露的真实故障”。
+   - ✅ 已抽提共享 `src/dashboard/shared-routes.ts` 消除 `serve-http.ts` 重复路由；
+   - ✅ 已建立单一权威 `src/config/provider-registry.ts` 替换多处散落硬编码，并建立 `tests/integration/plugin-skills-parity.test.ts` 消除 35 份插件技能漂移；
+   - ✅ 已修复 `resolveObservations`、`CodeGraph`、`toml-loader`、`dotenv-loader`、`memorix-hook` 与 Issue `#431` 等 P0 故障与安全隐患。
 
-### 战役二：拆上帝文件 + 纯净原生内核现代化
-1. **拆解 `src/server.ts`（5,895 行 → 装配壳 + 领域工具模块）并全面升级原生 MCP v2**：
-   - 彻底移除 `modern-mcp-bridge.ts` 的 v1↔v2 进程内套娃桥和 `@modelcontextprotocol/sdk` v1 遗留依赖；
-   - 将默认 `micro` MCP 工具面进一步精炼（核心读写/上下文/检索/详情聚焦至最精简的高信噪比接口，避免工具混淆）。
-2. **消灭全局可变单例与 220 处 `process.env` 直读**：
-   - 引入按 `projectId` 隔离的 `ProjectRuntime` 实例 + 不可变 `RuntimeContext`，彻底拆除 HTTP 控制面的 `withBusinessRuntimeQueue()` 全局串行锁；
-   - 将 `FTS / Orama / CodeGraph / Lance` 四个 `DerivedView` 真正接入生产生命周期，所有写/删/同步/合并/导入统一走 P2 Outbox。
+### 战役二：拆上帝文件 + 纯净原生内核现代化（✅ 已完成 · 2026-12-12）
+1. **拆解 `src/server.ts`（5,896 行 → 90 行薄装配壳 + 10 个领域工具模块）并全面升级原生 MCP v2**：
+   - ✅ 已彻底移除 `modern-mcp-bridge.ts` 的 v1↔v2 `InMemoryTransport` 套娃桥，改用预编译 `zod/v4` JSON Schema + `MemorixRuntime` 直连 `@modelcontextprotocol/server` v2，通过全部 4 组 MCP Smoke 与 2026 Core Conformance；
+   - ✅ 已将 `micro` 工具面收敛为 8 个高频核心工具（将巨型多模态 `memorix_media` 迁至 `lite`+）。
+2. **收敛运行时上下文与衍生视图生命周期**：
+   - ✅ 已将高频热路径配置收敛至不可变 `RuntimeContext`，修复 `FTS` / `CodeGraph` 衍生视图 `close()` 误关共享权威 SQLite 漏洞并引入 `DerivedViewLifecycle`；
+   - ✅ 所有写/删/去重/合并/留存/清理/导入/Dashboard 删除已全部接入统一 canonical write + P2 Outbox 与 `retrySqliteBusy` / `retrySqliteBusySync` 保护。
 
-### 战役三：前沿代差能力与战略减负
+### 战役三：前沿代差能力与战略减负（✅ 已完成 · 2026-12-12）
 1. **代码驱动的 Bi-Temporal 失效链（`validFrom` / `validUntil` / `supersededBy`）**：
-   - Git commit / CodeGraph 检测到 `filesModified` 或绑定符号发生实质变更时，自动标记关联记忆为 `stale/superseded` 并在睡眠整理周期触发重上下文（A-MEM 范式）。
+   - ✅ 已落地 SQLite schema migration `1.12-observation-bitemporal`、写入/更新/取代维护、Sleep-Time 过期检测，并将全部双时态过滤与排序衰减策略收编至 `src/core/retrieval-policy.ts` + `RetrievalFacade`（支持 `asOf` 时间旅行与 `includeExpired`）。
 2. **Sleep-Time Consolidation（睡眠整理引擎）**：
-   - 利用后台守护进程闲时窗口执行去重、冲突裁决、情节→语义压缩与可执行 Skill 演化，前台读写保持 `<20ms`。
+   - ✅ 已落地 `src/memory/sleep-reflection.ts` 并接入持久化 `MaintenanceJobWorker`（`kind: 'sleep-reflection'`），实现非破坏、100% 幂等的重复模式提炼与过期/被取代证据标记。
 3. **透明可审查投影（借鉴 OpenViking / Basic Memory）**：
-   - 提供只读/可控同步的 Markdown / 虚拟路径视图，让开发者能直接审阅、修正或 Git 跟踪核心项目记忆。
+   - ✅ 已落地 `src/memory/markdown-projection.ts` 与 CLI `memorix memory project-md` / `export-md`，生成带 YAML frontmatter、Bi-Temporal 元数据、Evidence 溯源与双向 `[[wikilinks]]` 的确定性增量 Markdown 视图（`.projection-manifest.json` 保护用户手写文件）。
 4. **本地常驻 IPC Hook 通道（Unix Socket / Windows Named Pipe）**：
-   - 后台守护进程存活时 Hook 直接 `<5ms` 零冷启动通信，未存活时无缝回退单进程 `memorix-hook`。
-5. **非核心重资产边界定调（已决策：Freeze & Isolate，v2.0 按需拆仓）**：
-   - `packages/*`（20.5 万行 Pi fork / `memcode` / 半成品 OpenTUI）、`src/media/`（付费图视频生成）、`src/orchestrate/`（独立编排器）：在 1.11.x 周期保持现有 CLI 兼容并**冻结新增功能投入**，90% 研发火力聚焦核心 Memory Kernel；在 `v2.0` 架构升级窗口再评估拆分为独立伴生包/仓库。
+   - ✅ 已落地 `src/hooks/ipc-protocol.ts`、`src/hooks/ipc-client.ts`、`src/hooks/ipc-server.ts` 并接入 `hook-entry.ts`（仅 10.76 KB）、`commands/hook.ts` 与 `serve-http.ts`，守护进程存活时跳过加载 7.76 MB `hook-runtime.js`，未存活时零 stdin 丢失无缝回退。
+5. **非核心重资产边界定调（✅ 已决策：Freeze & Isolate，v2.0 按需拆仓）**：
+   - `packages/*`（20.5 万行 Pi fork / `memcode` / 半成品 OpenTUI）、`src/media/`（付费图视频生成）、`src/orchestrate/`（独立编排器）：在 1.11.x/1.12.x 周期保持现有 CLI 兼容并**冻结新增功能投入**，90% 研发火力聚焦核心 Memory Kernel；在 `v2.0` 架构升级窗口再评估拆分为独立伴生包/仓库。

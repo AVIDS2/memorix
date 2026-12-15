@@ -1,20 +1,26 @@
 /**
- * Modern MCP protocol bridge.
+ * Native MCP v2 server runtime and request-scoped bridge.
  *
- * Memorix's product handlers still use the mature v1 SDK internally. The
- * public modern transport is served by the official v2 SDK; this bridge keeps
- * one source of truth for the tool implementation by forwarding v2 tool calls
- * through an in-process v1 client/server pair.
+ * Registers Memorix's canonical domain tool modules directly onto the official
+ * `@modelcontextprotocol/server` v2 `McpServer`, sharing `MemorixRuntime`
+ * without instantiating a legacy v1 client/server `InMemoryTransport` loopback.
  */
 
 import {
   fromJsonSchema,
   McpServer as ModernMcpServer,
 } from '@modelcontextprotocol/server';
-import { Client as LegacyClient } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport as LegacyInMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { z } from 'zod/v4';
 import { getMcpServerInfo } from './mcp-discovery.js';
-import type { CreateMemorixServerOptions } from '../server.js';
+import { isToolInProfile } from './tool-profile.js';
+import {
+  shouldAwaitProjectRuntime,
+  type CreateMemorixServerOptions,
+  type ToolRegistrar,
+  type ZodRawShapeV4,
+} from './server-context.js';
+import { createMemorixRuntime } from './server-runtime.js';
+import { registerAllMemorixTools } from './tools/index.js';
 import type { ProjectBindingSource } from './request-context.js';
 
 export interface ModernMcpBridgeOptions extends CreateMemorixServerOptions {
@@ -41,7 +47,7 @@ export type ModernMcpBridge = ModernMcpServer & {
 
 let businessRuntimeQueue: Promise<unknown> = Promise.resolve();
 
-/** Serialize access to the legacy process-global store layer. */
+/** Serialize access to the process-global store facade across concurrent HTTP requests. */
 export function withBusinessRuntimeQueue<T>(work: () => Promise<T>): Promise<T> {
   const result = businessRuntimeQueue.then(work);
   businessRuntimeQueue = result.catch(() => undefined);
@@ -61,9 +67,22 @@ interface RuntimePoolEntry {
   lastUsedAt: number;
 }
 
+interface CompiledModernTool {
+  name: string;
+  v2Config: {
+    title?: string;
+    description?: string;
+    inputSchema: ReturnType<typeof fromJsonSchema>;
+  };
+  parseArgs: (rawArgs: unknown) => Record<string, unknown>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  handler: (args: any) => Promise<any>;
+}
+
 /**
- * Reuses the expensive legacy business runtime while giving the v2 handler a
- * fresh protocol server per request, as required by the official SDK.
+ * Reuses the project-scoped MemorixRuntime and pre-compiled tool schemas while
+ * giving each v2 HTTP request a fresh protocol server instance, as required by
+ * the official MCP v2 SDK.
  */
 export class ModernMcpRuntimePool {
   private readonly entries = new Map<string, RuntimePoolEntry>();
@@ -142,17 +161,45 @@ export class ModernMcpRuntimePool {
 }
 
 /**
- * Build an official v2 server whose tools delegate to the existing Memorix
- * implementation. The v1 side is process-local and never becomes a second
- * network endpoint, so project isolation and business behavior stay shared.
+ * Compile a domain tool's zod/v4 input shape once into a Draft-07 JSON Schema
+ * accepted by `@modelcontextprotocol/server`'s `fromJsonSchema`, avoiding
+ * cross-instance Zod v3/v4 mismatches and per-request schema compilation.
+ */
+function compileModernTool(
+  name: string,
+  config: { title?: string; description?: string; inputSchema?: ZodRawShapeV4 },
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  handler: (args: any) => Promise<any>,
+): CompiledModernTool {
+  const shape = config.inputSchema ?? {};
+  const zodObject = z.object(shape);
+  const jsonSchema = z.toJSONSchema(zodObject, {
+    target: 'draft-7',
+    unrepresentable: 'any',
+    io: 'input',
+  }) as Record<string, unknown>;
+
+  return {
+    name,
+    v2Config: {
+      ...(config.title ? { title: config.title } : {}),
+      ...(config.description ? { description: config.description } : {}),
+      inputSchema: fromJsonSchema(jsonSchema),
+    },
+    parseArgs: (rawArgs: unknown) => zodObject.parse(rawArgs ?? {}),
+    handler,
+  };
+}
+
+/**
+ * Build a native MCP v2 runtime whose tools bind directly to Memorix's domain
+ * handlers and canonical `MemorixRuntime` — no legacy v1 server/client bridge.
  */
 export async function createModernMcpRuntime(
   options: ModernMcpBridgeOptions,
 ): Promise<ModernMcpRuntime> {
-  const { createMemorixServer } = await import('../server.js');
-  const legacy = await createMemorixServer(
+  const runtime = await createMemorixRuntime(
     options.projectRoot,
-    undefined,
     undefined,
     {
       ...options,
@@ -162,46 +209,56 @@ export async function createModernMcpRuntime(
     },
   );
 
-  const [clientTransport, serverTransport] = LegacyInMemoryTransport.createLinkedPair();
-  const legacyClient = new LegacyClient({
-    name: 'memorix-modern-bridge',
-    version: getMcpServerInfo().version,
-  });
-  await legacy.server.connect(serverTransport);
-  await legacyClient.connect(clientTransport);
-
-  const listed = await legacyClient.listTools();
-  const callTool = (name: string, args: Record<string, unknown>) =>
-    withBusinessRuntimeQueue(async () => {
-      await legacy.activateProjectRuntime();
-      return await legacyClient.callTool({ name, arguments: args });
-    });
+  const compiledTools: CompiledModernTool[] = [];
+  const collector: ToolRegistrar = {
+    registerTool(
+      name: string,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      config: any,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      handler: (args: any) => Promise<any>,
+    ) {
+      if (!isToolInProfile(name, runtime.context.toolProfile)) {
+        return;
+      }
+      compiledTools.push(compileModernTool(name, config, handler));
+    },
+  };
+  await registerAllMemorixTools(collector, runtime.context);
 
   const lifecycle: ModernMcpBridgeLifecycle = {
-    projectId: legacy.projectId,
-    deferredInit: legacy.deferredInit,
-    activateProjectRuntime: legacy.activateProjectRuntime,
-    switchProject: legacy.switchProject,
-    getProjectDataDir: legacy.getProjectDataDir,
-    isExplicitlyBound: legacy.isExplicitlyBound,
-    handleTransportClose: legacy.handleTransportClose,
+    get projectId() {
+      return runtime.projectId;
+    },
+    deferredInit: runtime.deferredInit,
+    activateProjectRuntime: runtime.activateProjectRuntime,
+    switchProject: runtime.switchProject,
+    getProjectDataDir: runtime.getProjectDataDir,
+    isExplicitlyBound: runtime.isExplicitlyBound,
+    handleTransportClose: runtime.handleTransportClose,
   };
 
   let closed = false;
   return {
-    projectId: legacy.projectId,
-    getProjectDataDir: legacy.getProjectDataDir,
+    get projectId() {
+      return runtime.projectId;
+    },
+    getProjectDataDir: runtime.getProjectDataDir,
     createBridge: () => {
       const requestServer = new ModernMcpServer(getMcpServerInfo()) as ModernMcpBridge;
-      for (const tool of listed.tools) {
+      for (const tool of compiledTools) {
         requestServer.registerTool(
           tool.name,
-          {
-            ...(tool.title ? { title: tool.title } : {}),
-            ...(tool.description ? { description: tool.description } : {}),
-            inputSchema: fromJsonSchema(tool.inputSchema as Record<string, unknown>),
-          },
-          async (args) => await callTool(tool.name, args as Record<string, unknown>) as never,
+          tool.v2Config,
+          async (rawArgs) =>
+            await withBusinessRuntimeQueue(async () => {
+              await runtime.activateProjectRuntime();
+              if (shouldAwaitProjectRuntime(tool.name)) {
+                await runtime.context.ensureProjectRuntimeInitialized();
+              }
+              const parsedArgs = tool.parseArgs(rawArgs);
+              return await tool.handler(parsedArgs);
+            }) as never,
         );
       }
       requestServer.memorix = lifecycle;
@@ -210,9 +267,7 @@ export async function createModernMcpRuntime(
     close: async () => {
       if (closed) return;
       closed = true;
-      await legacyClient.close().catch(() => undefined);
-      await legacy.server.close().catch(() => undefined);
-      legacy.handleTransportClose();
+      runtime.handleTransportClose();
     },
   };
 }

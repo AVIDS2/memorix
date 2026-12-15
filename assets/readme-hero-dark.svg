@@ -1,0 +1,126 @@
+<svg width="1600" height="540" viewBox="0 0 1600 540" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">Memorix</title>
+  <desc id="desc">Local-first temporal memory kernel for AI coding agents.</desc>
+  <defs>
+    <linearGradient id="bgDark" x1="0" y1="0" x2="1600" y2="540" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0D0A16"/>
+      <stop offset="0.52" stop-color="#140F24"/>
+      <stop offset="1" stop-color="#19132D"/>
+    </linearGradient>
+    <radialGradient id="glowLeft" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(340 160) rotate(22) scale(640 320)">
+      <stop stop-color="#8B74C8" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#8B74C8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRight" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1220 280) rotate(-18) scale(520 300)">
+      <stop stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wordDark" x1="0" y1="20" x2="540" y2="140" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="0.58" stop-color="#DDD2F5"/>
+      <stop offset="1" stop-color="#A792DC"/>
+    </linearGradient>
+    <linearGradient id="threadDark" x1="0" y1="0" x2="560" y2="0" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B19CD9" stop-opacity="0"/>
+      <stop offset="0.18" stop-color="#B19CD9" stop-opacity="0.88"/>
+      <stop offset="0.62" stop-color="#38BDF8" stop-opacity="0.68"/>
+      <stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="cardDarkA" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#201936"/>
+      <stop offset="1" stop-color="#151024"/>
+    </linearGradient>
+    <linearGradient id="cardDarkB" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#7F67B9"/>
+      <stop offset="0.55" stop-color="#5B4694"/>
+      <stop offset="1" stop-color="#3A2D66"/>
+    </linearGradient>
+    <linearGradient id="cardDarkC" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#1C1630"/>
+      <stop offset="1" stop-color="#120E20"/>
+    </linearGradient>
+    <filter id="darkShadow" x="-30%" y="-30%" width="160%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="20" stdDeviation="24" flood-color="#04020A" flood-opacity="0.65"/>
+    </filter>
+    <filter id="darkSmallShadow" x="-30%" y="-30%" width="160%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#04020A" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="540" rx="20" fill="url(#bgDark)"/>
+  <rect width="1600" height="540" rx="20" fill="url(#glowLeft)"/>
+  <rect width="1600" height="540" rx="20" fill="url(#glowRight)"/>
+  <rect x="1" y="1" width="1598" height="538" rx="19" stroke="#31254D" stroke-width="1.5"/>
+
+  <g opacity="0.22">
+    <path d="M76 86H500" stroke="#B19CD9" stroke-width="1"/>
+    <path d="M70 108H706" stroke="#B19CD9" stroke-width="1" stroke-opacity="0.55"/>
+    <path d="M904 72H1508" stroke="#38BDF8" stroke-width="1" stroke-opacity="0.55"/>
+    <path d="M88 470H772" stroke="#B19CD9" stroke-width="1" stroke-opacity="0.45"/>
+  </g>
+
+  <g transform="translate(106 108)">
+    <text x="0" y="112" fill="url(#wordDark)" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="118" font-weight="640" letter-spacing="-1">memorix</text>
+    <text fill="#BEB4D4" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="31" font-weight="400">
+      <tspan x="4" y="174">Local-first temporal memory kernel</tspan>
+      <tspan x="4" y="214">shared across all your AI coding agents</tspan>
+    </text>
+    <rect x="4" y="248" width="560" height="4" rx="2" fill="url(#threadDark)"/>
+
+    <g transform="translate(4 294)">
+      <rect x="0" y="0" width="144" height="38" rx="19" fill="#211A38" stroke="#3E3163"/>
+      <circle cx="22" cy="19" r="6" fill="#B19CD9"/>
+      <text x="38" y="24" fill="#EAE4F8" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="600">local-first</text>
+
+      <rect x="158" y="0" width="122" height="38" rx="19" fill="#211A38" stroke="#3E3163"/>
+      <circle cx="180" cy="19" r="6" fill="#38BDF8"/>
+      <text x="196" y="24" fill="#EAE4F8" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="600">MCP v2</text>
+
+      <rect x="294" y="0" width="148" height="38" rx="19" fill="#211A38" stroke="#3E3163"/>
+      <circle cx="316" cy="19" r="6" fill="#C4B5FD"/>
+      <text x="332" y="24" fill="#EAE4F8" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="600">bi-temporal</text>
+
+      <rect x="456" y="0" width="164" height="38" rx="19" fill="#211A38" stroke="#3E3163"/>
+      <circle cx="478" cy="19" r="6" fill="#67E8F9"/>
+      <text x="494" y="24" fill="#EAE4F8" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="600">agent-neutral</text>
+    </g>
+  </g>
+
+  <g transform="translate(800 72)">
+    <path d="M32 352C154 292 251 309 356 250C456 194 520 124 658 91" stroke="#B19CD9" stroke-width="2" stroke-opacity="0.38" stroke-linecap="round"/>
+    <path d="M42 284C169 274 255 238 361 163C445 103 535 99 668 133" stroke="#38BDF8" stroke-width="2" stroke-opacity="0.45" stroke-linecap="round"/>
+    <path d="M136 72C234 122 331 112 428 78C507 50 575 48 692 72" stroke="#DDD6FE" stroke-width="1.6" stroke-opacity="0.3" stroke-linecap="round"/>
+
+    <g filter="url(#darkShadow)" transform="rotate(-5 164 224)">
+      <rect x="76" y="72" width="220" height="286" rx="26" fill="url(#cardDarkA)" stroke="#3D2F60" stroke-width="1.5"/>
+      <rect x="104" y="108" width="96" height="18" rx="9" fill="#B19CD9" fill-opacity="0.42"/>
+      <rect x="104" y="146" width="148" height="12" rx="6" fill="#524675"/>
+      <rect x="104" y="172" width="116" height="12" rx="6" fill="#524675" fill-opacity="0.65"/>
+      <rect x="104" y="224" width="164" height="72" rx="18" fill="#18122B" stroke="#372A58"/>
+      <circle cx="130" cy="260" r="12" fill="#38BDF8" fill-opacity="0.85"/>
+      <rect x="154" y="246" width="72" height="10" rx="5" fill="#B19CD9" fill-opacity="0.72"/>
+      <rect x="154" y="268" width="92" height="8" rx="4" fill="#635687"/>
+      <text x="104" y="332" fill="#B4A6D6" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="14" font-weight="700" letter-spacing="0.08em">SESSION &amp; HOOKS</text>
+    </g>
+
+    <g filter="url(#darkShadow)">
+      <rect x="286" y="114" width="264" height="324" rx="30" fill="url(#cardDarkB)" stroke="#B7A3E3" stroke-opacity="0.55" stroke-width="1.5"/>
+      <rect x="322" y="152" width="112" height="20" rx="10" fill="#FFFFFF" fill-opacity="0.28"/>
+      <rect x="322" y="194" width="176" height="14" rx="7" fill="#FFFFFF" fill-opacity="0.34"/>
+      <rect x="322" y="224" width="142" height="14" rx="7" fill="#FFFFFF" fill-opacity="0.22"/>
+      <rect x="322" y="270" width="192" height="82" rx="20" fill="#17102B" fill-opacity="0.45" stroke="#DDD6FE" stroke-opacity="0.4"/>
+      <path d="M348 304H486" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-opacity="0.88"/>
+      <path d="M348 326H448" stroke="#67E8F9" stroke-width="3" stroke-linecap="round" stroke-opacity="0.75"/>
+      <text x="322" y="394" fill="#FFFFFF" fill-opacity="0.95" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="14" font-weight="750" letter-spacing="0.08em">TEMPORAL KERNEL</text>
+    </g>
+
+    <g filter="url(#darkSmallShadow)" transform="rotate(4 613 231)">
+      <rect x="556" y="92" width="196" height="266" rx="25" fill="url(#cardDarkC)" stroke="#382C58" stroke-width="1.5"/>
+      <rect x="584" y="130" width="84" height="18" rx="9" fill="#38BDF8" fill-opacity="0.42"/>
+      <rect x="584" y="172" width="122" height="12" rx="6" fill="#4D426E"/>
+      <rect x="584" y="198" width="96" height="12" rx="6" fill="#4D426E" fill-opacity="0.65"/>
+      <rect x="584" y="250" width="128" height="54" rx="16" fill="#231B3C" stroke="#3D3060"/>
+      <text x="584" y="332" fill="#A99BC9" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="14" font-weight="700" letter-spacing="0.08em">PROJECTION</text>
+    </g>
+  </g>
+</svg>

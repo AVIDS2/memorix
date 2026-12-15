@@ -17,6 +17,8 @@
 1. **Issue #431**（`zeral189`）：Pi 插件同步阻塞 + 重复事件触发。结合 `03-p0-bugs-and-security.md` 完成根治（覆盖 Pi/OMP/OpenClaw 与 `memorix-hook` 单进程化），起草诚恳、技术详实的回复草稿。
 2. **Issue #327 / #313 / #49**：维持既定透明边界，不误关。
 
-## 验收标准
-- PR `#434`、`#435` 原作者提交完整保留且本地测试 100% 通过。
-- 所有计划合入 `v1.11.1` 的改动记录同步回写 `ACTIVE_WORK.md`。
+## 验收标准（已全部达成 · 2026-12-12）
+- [x] PR `#434`、`#435` 原作者提交完整保留并合入 `main`（`ce1fb2c`、`61c10b9`），已在 GitHub 致谢并关闭。
+- [x] Issue `#431` 已在 `5b55a6a` 根治并于 `v1.11.1` 全渠道发布后回复关闭。
+- [x] `v1.11.1`（tag `v1.11.1` → `e60ccd7`）已通过 7/7 跨平台 CI，完成 GitHub Release、npm（`memorix@1.11.1`, shasum `a22bbe5b5d9cffb2e3ddd75621bb679fddcb7c41`, Sigstore provenance）与官方 MCP Registry（`io.github.AVIDS2/memorix@1.11.1`）全渠道发布。
+- [x] 所有发布实证已同步回写 `ACTIVE_WORK.md`。

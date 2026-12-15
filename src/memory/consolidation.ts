@@ -339,8 +339,30 @@ export async function executeConsolidation(
       });
     }
 
-    await Promise.all([...updated.values()].map((observation) => tx.update(observation)));
-    await Promise.all([...idsToRemove].map((id) => tx.remove(id)));
+    const updatedList = [...updated.values()];
+    const removedList = [...idsToRemove];
+    await Promise.all(updatedList.map((observation) => tx.update(observation)));
+    await Promise.all(removedList.map((id) => tx.remove(id)));
+    await Promise.all(updatedList.map((observation) => tx.enqueueMaintenanceJob?.({
+      projectId,
+      kind: 'observation-project',
+      dedupeKey: `observation-project:${observation.id}`,
+      payload: { observationId: observation.id },
+    })));
+    if (updatedList.length > 0) {
+      await tx.enqueueMaintenanceJob?.({
+        projectId,
+        kind: 'vector-backfill',
+        dedupeKey: 'vector-backfill',
+        payload: { limit: 12 },
+      });
+    }
+    await Promise.all(removedList.map((id) => tx.enqueueMaintenanceJob?.({
+      projectId,
+      kind: 'observation-project',
+      dedupeKey: `observation-project:${id}`,
+      payload: { observationId: id, deleted: true },
+    })));
   });
 
   result.observationsAfter = await store.countByProject(projectId);

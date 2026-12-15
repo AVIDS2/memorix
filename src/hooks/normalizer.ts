@@ -210,10 +210,14 @@ function normalizeCompactionMetadata(
 /**
  * Normalize the official Grok Build hook payload.
  */
-function normalizeGrok(payload: Record<string, unknown>, event: HookEvent): Partial<NormalizedHookInput> {
+function normalizeGrok(
+  payload: Record<string, unknown>,
+  event: HookEvent,
+  env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
+): Partial<NormalizedHookInput> {
   const result: Partial<NormalizedHookInput> = {
-    sessionId: firstString(payload.sessionId, payload.session_id, process.env.GROK_SESSION_ID) ?? '',
-    cwd: firstString(payload.cwd, payload.workspaceRoot, payload.workspace_root, process.env.GROK_WORKSPACE_ROOT) ?? '',
+    sessionId: firstString(payload.sessionId, payload.session_id, env.GROK_SESSION_ID) ?? '',
+    cwd: firstString(payload.cwd, payload.workspaceRoot, payload.workspace_root, env.GROK_WORKSPACE_ROOT) ?? '',
     transcriptPath: firstString(payload.transcriptPath, payload.transcript_path),
   };
   const toolName = firstString(payload.toolName, payload.tool_name);
@@ -250,7 +254,10 @@ function normalizeGrok(payload: Record<string, unknown>, event: HookEvent): Part
   return result;
 }
 
-function detectAgent(payload: Record<string, unknown>): AgentName {
+function detectAgent(
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
+): AgentName {
   // Highest priority: explicit agent identity injected by memorix hook --agent flag
   // This is set by generated hook configs when host payloads are ambiguous.
   if (typeof payload._memorix_agent === 'string') {
@@ -276,7 +283,7 @@ function detectAgent(payload: Record<string, unknown>): AgentName {
   if (payload.agent === 'grok') return 'grok';
 
   // Grok Build uses camelCase hookEventName + sessionId
-  if ('hookEventName' in payload && ('sessionId' in payload || 'GROK_SESSION_ID' in process.env)) {
+  if ('hookEventName' in payload && ('sessionId' in payload || Boolean(env.GROK_SESSION_ID))) {
     return 'grok';
   }
 
@@ -746,12 +753,15 @@ function normalizeBridgePayload(payload: Record<string, unknown>, event: HookEve
 /**
  * Main normalizer: convert any agent's stdin payload → NormalizedHookInput.
  */
-export function normalizeHookInput(payload: Record<string, unknown>): NormalizedHookInput {
+export function normalizeHookInput(
+  payload: Record<string, unknown>,
+  env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
+): NormalizedHookInput {
   // Support direct/standard payloads: { event: 'session_start', cwd: '...' }
   // This is used by MCP server internals, CLI, and testing scenarios.
   const directEvent = typeof payload.event === 'string' ? EVENT_MAP[payload.event] : undefined;
 
-  const agent = detectAgent(payload);
+  const agent = detectAgent(payload, env);
   const rawEventName = extractEventName(payload, agent);
   const event: HookEvent = directEvent ?? EVENT_MAP[rawEventName] ?? 'post_tool';
   const timestamp = (payload.timestamp as string) ?? new Date().toISOString();
@@ -796,7 +806,7 @@ export function normalizeHookInput(payload: Record<string, unknown>): Normalized
       agentSpecific = normalizeClaude(payload, event);
       break;
     case 'grok':
-      agentSpecific = normalizeGrok(payload, event);
+      agentSpecific = normalizeGrok(payload, event, env);
       break;
     default:
       agentSpecific = { sessionId: '', cwd: '' };

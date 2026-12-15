@@ -225,10 +225,18 @@ async function runAutomaticConsolidation(
     }
   }
   if (toResolve.length > 0) {
+    const uniqueToResolve = [...new Set(toResolve)];
     await store.atomic(async (tx) => {
-      await Promise.all(
-        [...new Set(toResolve)].map((id) => tx.setStatus(id, 'resolved', 'active')),
+      const updates = await Promise.all(
+        uniqueToResolve.map((id) => tx.setStatus(id, 'resolved', 'active')),
       );
+      const changedIds = uniqueToResolve.filter((_, index) => updates[index]);
+      await Promise.all(changedIds.map((id) => tx.enqueueMaintenanceJob?.({
+        projectId,
+        kind: 'observation-project',
+        dedupeKey: `observation-project:${id}`,
+        payload: { observationId: id },
+      })));
     });
   }
   return nextCursor === undefined ? {} : { nextCursor };
@@ -248,7 +256,8 @@ export function createProjectMaintenanceHandler(
     if (
       (job.kind === 'retention-archive'
         || job.kind === 'consolidation'
-        || job.kind === 'long-term-maintenance')
+        || job.kind === 'long-term-maintenance'
+        || job.kind === 'sleep-reflection')
       && !(await automaticCleanupEnabled(projectRoot))
     ) {
       return { action: 'complete' };
@@ -291,6 +300,43 @@ export function createProjectMaintenanceHandler(
       return { action: 'reschedule', delayMs: 24 * 60 * 60 * 1000, resetAttempts: true };
     }
 
+    if (job.kind === 'sleep-reflection') {
+      const { runSleepReflection } = await import('../memory/sleep-reflection.js');
+      const limit = consolidationBatchSize(job.payload);
+      const result = await runSleepReflection({
+        dataDir: projectDir,
+        projectId,
+        afterId: consolidationCursor(job.payload),
+        limit,
+        useLLM: job.payload.useLLM !== false,
+      });
+      const progress = {
+        attempted: result.scanned,
+        succeeded: result.scanned,
+        failed: 0,
+        remaining: result.nextCursor !== undefined ? 1 : 0,
+      };
+      if (result.nextCursor !== undefined) {
+        return {
+          action: 'reschedule',
+          delayMs: 0,
+          resetAttempts: true,
+          payload: { ...job.payload, cursor: result.nextCursor, limit },
+          progress,
+        };
+      }
+      if (job.payload.periodic === true) {
+        return {
+          action: 'reschedule',
+          delayMs: 12 * 60 * 60 * 1000,
+          resetAttempts: true,
+          payload: { source: 'heartbeat', periodic: true, limit },
+          progress: { ...progress, remaining: 0 },
+        };
+      }
+      return { action: 'complete', progress: { ...progress, remaining: 0 } };
+    }
+
     if (job.kind === 'consolidation') {
       const limit = consolidationBatchSize(job.payload);
       const result = await runAutomaticConsolidation(projectId, projectDir, {
@@ -314,27 +360,33 @@ export function createProjectMaintenanceHandler(
       }
       const [
         { CodeGraphStore },
-        { refreshProjectLite },
+        { createCodeGraphDerivedView },
         { backfillMissingObservationCodeRefs },
         { getObservationStore },
         { getResolvedConfig },
       ] = await Promise.all([
         import('../codegraph/store.js'),
-        import('../codegraph/lite-provider.js'),
+        import('../codegraph/derived-view.js'),
         import('../codegraph/binder.js'),
         import('../store/obs-store.js'),
         import('../config/resolved-config.js'),
       ]);
+      const codegraphConfig = getResolvedConfig({ projectRoot }).codegraph;
+      const codeGraphView = createCodeGraphDerivedView(projectDir);
+      try {
+        await codeGraphView.refresh({
+          projectId,
+          projectRoot,
+          exclude: codegraphConfig.excludePatterns,
+          maxFiles: codeGraphMaxFiles(job.payload),
+          maxFileBytes: codegraphConfig.maxFileBytes,
+        });
+        await codeGraphView.compact();
+      } finally {
+        await codeGraphView.close();
+      }
       const store = new CodeGraphStore();
       await store.init(projectDir);
-      const codegraphConfig = getResolvedConfig({ projectRoot }).codegraph;
-      await refreshProjectLite(store, {
-        projectId,
-        projectRoot,
-        exclude: codegraphConfig.excludePatterns,
-        maxFiles: codeGraphMaxFiles(job.payload),
-        maxFileBytes: codegraphConfig.maxFileBytes,
-      });
       const activeObservations = await getObservationStore().loadByProject(projectId, { status: 'active' });
       await backfillMissingObservationCodeRefs(store, activeObservations);
       const snapshot = store.latestSnapshot(projectId);
@@ -355,9 +407,6 @@ export function createProjectMaintenanceHandler(
     }
 
     if (job.kind === 'observation-project') {
-      if (!projectRoot) {
-        throw new Error(`Observation projection requires a project root for ${projectId}`);
-      }
       const id = observationId(job.payload);
       if (!id) return { action: 'complete' };
       const [
@@ -372,12 +421,29 @@ export function createProjectMaintenanceHandler(
         import('../store/obs-store.js'),
       ]);
       const observation = await getObservationStore().getById(id);
-      if (!observation || observation.projectId !== projectId) return { action: 'complete' };
       const codeStore = new CodeGraphStore();
       await codeStore.init(projectDir);
-      await bindObservationToCode(codeStore, observation);
       const evidence = new EvidenceCardStore();
       await evidence.init(projectDir);
+      if (!observation || observation.projectId !== projectId) {
+        // Canonical record was deleted or moved out of this project: prune stale downstream views.
+        evidence.deleteByCandidate(projectId, 'observation', String(id));
+        codeStore.replaceObservationRefs(projectId, id, []);
+        try {
+          const [{ getActiveSemanticIndexProfile }, { deleteSemanticVector }] = await Promise.all([
+            import('../store/orama-store.js'),
+            import('../search/semantic-index.js'),
+          ]);
+          const profile = getActiveSemanticIndexProfile();
+          if (profile) {
+            await deleteSemanticVector(projectDir, profile, id, projectId);
+          }
+        } catch {
+          // Semantic vector pruning is best-effort; SQLite evidence & code refs are already clean.
+        }
+        return { action: 'complete' };
+      }
+      await bindObservationToCode(codeStore, observation);
       evidence.upsertObservation(observation);
       return { action: 'complete' };
     }

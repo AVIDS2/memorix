@@ -629,6 +629,11 @@ export async function storeObservation(input: {
   visibility?: ObservationVisibility;
   sharedWithAgentIds?: string[];
   createdByAgentId?: string;
+  validFrom?: string;
+  validUntil?: string;
+  supersededBy?: number;
+  spatialContext?: import('../types.js').SpatialContext;
+  executionOutcome?: import('../types.js').ExecutionOutcome;
   /** Optional caller-bound write scope for topic-key upserts. */
   visibilityReader?: ObservationReader;
   /**
@@ -753,6 +758,9 @@ export async function storeObservation(input: {
           revisionCount: 1,
           sessionId: input.sessionId,
           status: 'active',
+          validFrom: input.validFrom ?? now,
+          ...(input.validUntil ? { validUntil: input.validUntil } : {}),
+          ...(input.supersededBy !== undefined ? { supersededBy: input.supersededBy } : {}),
           progress: input.progress,
           source: input.source,
           commitHash: input.commitHash,
@@ -766,6 +774,8 @@ export async function storeObservation(input: {
           visibility: input.visibility ?? 'project',
           sharedWithAgentIds: input.sharedWithAgentIds,
           createdByAgentId: input.createdByAgentId,
+          ...(input.spatialContext ? { spatialContext: input.spatialContext } : {}),
+          ...(input.executionOutcome ? { executionOutcome: input.executionOutcome } : {}),
           // Predict the generation that atomic() will commit after this callback.
           // bumpGeneration() runs after fn(tx) returns, incrementing by 1.
           writeGeneration: transactionGeneration + 1,
@@ -836,6 +846,9 @@ export async function storeObservation(input: {
         revisionCount: 1,
         sessionId: input.sessionId,
         status: 'active',
+        validFrom: input.validFrom ?? now,
+        ...(input.validUntil ? { validUntil: input.validUntil } : {}),
+        ...(input.supersededBy !== undefined ? { supersededBy: input.supersededBy } : {}),
         progress: input.progress,
         source: input.source,
         commitHash: input.commitHash,
@@ -849,6 +862,8 @@ export async function storeObservation(input: {
         visibility: input.visibility ?? 'project',
         sharedWithAgentIds: input.sharedWithAgentIds,
         createdByAgentId: input.createdByAgentId,
+        ...(input.spatialContext ? { spatialContext: input.spatialContext } : {}),
+        ...(input.executionOutcome ? { executionOutcome: input.executionOutcome } : {}),
         writeGeneration: 0,
       };
       observations.push(observation);
@@ -882,6 +897,9 @@ export async function storeObservation(input: {
       visibility: input.visibility ?? 'project',
       createdByAgentId: input.createdByAgentId ?? '',
       sharedWithAgentIds: JSON.stringify(input.sharedWithAgentIds ?? []),
+      validFrom: observation.validFrom ?? now,
+      validUntil: observation.validUntil ?? '',
+      supersededBy: observation.supersededBy ?? 0,
     };
 
     // Hook / write-only processes persist SQLite only. The control plane
@@ -949,6 +967,10 @@ async function upsertObservation(
     admissionReason?: string;
     visibility?: ObservationVisibility;
     sharedWithAgentIds?: string[];
+    validFrom?: string;
+    validUntil?: string;
+    spatialContext?: import('../types.js').SpatialContext;
+    executionOutcome?: import('../types.js').ExecutionOutcome;
     onPersisted?: (observation: Observation) => void | Promise<void>;
   },
   now: string,
@@ -983,6 +1005,9 @@ async function upsertObservation(
     hasCausalLanguage: extracted.hasCausalLanguage,
     revisionCount: (current.revisionCount ?? 1) + 1,
     status: 'active',
+    validFrom: input.validFrom ?? current.validFrom ?? current.createdAt,
+    validUntil: input.validUntil,
+    supersededBy: undefined,
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.progress ? { progress: input.progress } : {}),
     ...(input.sourceDetail !== undefined ? { sourceDetail: input.sourceDetail } : {}),
@@ -991,6 +1016,8 @@ async function upsertObservation(
     ...(input.admissionReason !== undefined ? { admissionReason: sanitizeCredentials(input.admissionReason) } : {}),
     ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
     ...(input.sharedWithAgentIds !== undefined ? { sharedWithAgentIds: input.sharedWithAgentIds } : {}),
+    ...(input.spatialContext !== undefined ? { spatialContext: input.spatialContext } : {}),
+    ...(input.executionOutcome !== undefined ? { executionOutcome: input.executionOutcome } : {}),
   });
 
   let updated = applyUpdate(existing);
@@ -1043,6 +1070,9 @@ async function upsertObservation(
     visibility: updated.visibility ?? 'project',
     createdByAgentId: updated.createdByAgentId ?? '',
     sharedWithAgentIds: JSON.stringify(updated.sharedWithAgentIds ?? []),
+    validFrom: updated.validFrom ?? updated.createdAt,
+    validUntil: updated.validUntil ?? '',
+    supersededBy: updated.supersededBy ?? 0,
   };
 
   if (corpusLoaded) {
@@ -1178,6 +1208,7 @@ export async function updateObservationAdmission(input: {
 export async function resolveObservations(
   ids: number[],
   status: ObservationStatus = 'resolved',
+  options?: { supersededBy?: number; validUntil?: string },
 ): Promise<{ resolved: number[]; notFound: number[] }> {
   const resolved: number[] = [];
   const notFound: number[] = [];
@@ -1188,6 +1219,13 @@ export async function resolveObservations(
     ...obs,
     status,
     updatedAt: now,
+    validFrom: obs.validFrom ?? obs.createdAt,
+    validUntil: status === 'active'
+      ? undefined
+      : (options?.validUntil ?? obs.validUntil ?? now),
+    supersededBy: status === 'active'
+      ? undefined
+      : (options?.supersededBy ?? obs.supersededBy),
     ...(obs.progress
       ? {
           progress: {
@@ -1271,6 +1309,9 @@ export async function resolveObservations(
         visibility: obs.visibility ?? 'project',
         createdByAgentId: obs.createdByAgentId ?? '',
         sharedWithAgentIds: JSON.stringify(obs.sharedWithAgentIds ?? []),
+        validFrom: obs.validFrom ?? obs.createdAt ?? '',
+        validUntil: obs.validUntil ?? '',
+        supersededBy: obs.supersededBy ?? 0,
       };
       await insertObservation(doc);
       // Async embedding update (fire-and-forget)
@@ -1497,6 +1538,9 @@ export async function reindexObservations(): Promise<number> {
         visibility: obs.visibility ?? 'project',
         createdByAgentId: obs.createdByAgentId ?? '',
         sharedWithAgentIds: JSON.stringify(obs.sharedWithAgentIds ?? []),
+        validFrom: obs.validFrom ?? obs.createdAt,
+        validUntil: obs.validUntil ?? '',
+        supersededBy: obs.supersededBy ?? 0,
         ...(compatibleEmbedding ? { embedding: compatibleEmbedding } : {}),
       };
       await insertObservation(doc);
@@ -1849,6 +1893,9 @@ export async function backfillVectorEmbeddings(options: {
             visibility: obs.visibility ?? 'project',
             createdByAgentId: obs.createdByAgentId ?? '',
             sharedWithAgentIds: JSON.stringify(obs.sharedWithAgentIds ?? []),
+            validFrom: obs.validFrom ?? obs.createdAt,
+            validUntil: obs.validUntil ?? '',
+            supersededBy: obs.supersededBy ?? 0,
             embedding,
           };
           await insertObservation(doc);

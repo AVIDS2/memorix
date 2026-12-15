@@ -21,6 +21,7 @@ export const CONTROL_PLANE_MAINTENANCE_KINDS: readonly MaintenanceJobKind[] = [
   'knowledge-lint',
   'workflow-index',
   'long-term-maintenance',
+  'sleep-reflection',
 ];
 
 const TARGET_WAIT_RETRY_MS = 30_000;

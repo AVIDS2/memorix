@@ -1,0 +1,464 @@
+/**
+ * Cross-Language Local Memory IPC Server (NDJSON over Named Pipe / Unix Socket)
+ *
+ * Exposes Memorix's local-first Bi-Temporal Memory Kernel directly to non-Node
+ * runtimes (Python, ROS2, C++, Rust, edge/embodied hardware controllers) with
+ * sub-millisecond local round-trips and zero cloud dependencies.
+ */
+
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import type {
+  ExecutionOutcome,
+  ObservationStatus,
+  ObservationType,
+  RetrievalQuality,
+  SpatialContext,
+} from '../types.js';
+import { createDeviceMemoryAnchor } from '../core/memory-anchor.js';
+import {
+  getObservation,
+  initObservations,
+  prepareSearchIndex,
+  resolveObservations,
+  storeObservation,
+} from '../memory/observations.js';
+import { runSleepReflection } from '../memory/sleep-reflection.js';
+import { retrievalFacade } from '../search/retrieval-facade.js';
+import { initObservationStore } from '../store/obs-store.js';
+
+export const MEMORY_IPC_PROTOCOL_VERSION = 1;
+export const MAX_MEMORY_IPC_BYTES = 2 * 1024 * 1024; // 2 MiB
+const MAX_POSIX_SOCKET_PATH_BYTES = 96;
+
+export type MemoryIpcOperation = 'ping' | 'store' | 'search' | 'get' | 'invalidate' | 'reflect';
+
+export interface MemoryIpcRequest {
+  v: number;
+  id?: string | number;
+  op: MemoryIpcOperation;
+  /** Optional scope anchor: either projectId or deviceId (+ optional environmentId) */
+  projectId?: string;
+  deviceId?: string;
+  environmentId?: string;
+  params?: Record<string, unknown>;
+}
+
+export interface MemoryIpcResponse {
+  v: number;
+  id?: string | number;
+  ok: boolean;
+  data?: unknown;
+  error?: string;
+  latencyMs?: number;
+}
+
+export interface MemoryIpcServerHandle {
+  endpoint: string;
+  started: boolean;
+  stats: () => { handled: number; errors: number; rejected: number };
+  close: () => Promise<void>;
+}
+
+export interface StartMemoryIpcServerOptions {
+  dataDir: string;
+  endpoint?: string;
+  env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
+  /** Optional serializer (e.g. control-plane business queue) */
+  runSerialized?: <T>(fn: () => Promise<T>) => Promise<T>;
+}
+
+type EnvMap = NodeJS.ProcessEnv | Record<string, string | undefined>;
+
+export function isMemoryIpcEnabled(env: EnvMap = process.env): boolean {
+  const raw = env.MEMORIX_MEMORY_IPC?.trim().toLowerCase();
+  if (!raw) return true;
+  return raw !== '0' && raw !== 'false' && raw !== 'off' && raw !== 'no';
+}
+
+export function resolveMemoryIpcEndpoint(
+  env: EnvMap = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const explicit = env.MEMORIX_MEMORY_IPC_ENDPOINT?.trim();
+  if (explicit) return explicit;
+
+  const home = env.HOME || env.USERPROFILE || os.homedir();
+  const rawDataDir = env.MEMORIX_DATA_DIR?.trim() || path.join(home, '.memorix', 'data');
+  const normalizedDataDir = path.resolve(rawDataDir);
+  const hashInput = platform === 'win32' ? normalizedDataDir.toLowerCase() : normalizedDataDir;
+  const hash = createHash('sha256').update(hashInput, 'utf8').digest('hex').slice(0, 16);
+
+  if (platform === 'win32') {
+    return `\\\\.\\pipe\\memorix-memory-${hash}`;
+  }
+
+  const preferred = env.MEMORIX_DATA_DIR?.trim()
+    ? path.join(normalizedDataDir, 'memorix-memory.sock')
+    : path.join(home, '.memorix', 'memorix-memory.sock');
+
+  if (Buffer.byteLength(preferred, 'utf8') <= MAX_POSIX_SOCKET_PATH_BYTES) {
+    return preferred;
+  }
+  return path.join(os.tmpdir(), `memorix-memory-${hash}.sock`);
+}
+
+function isWindowsNamedPipe(endpoint: string): boolean {
+  return /^\\\\\.\\pipe\\/i.test(endpoint);
+}
+
+function probeLiveSocket(endpoint: string, timeoutMs = 120): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = net.createConnection(endpoint);
+    const finish = (alive: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.removeAllListeners();
+      try { socket.destroy(); } catch { /* ignore */ }
+      resolve(alive);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    timer.unref?.();
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
+function resolveScopeProjectId(req: MemoryIpcRequest): string {
+  if (typeof req.deviceId === 'string' && req.deviceId.trim()) {
+    return createDeviceMemoryAnchor({
+      deviceId: req.deviceId,
+      environmentId: typeof req.environmentId === 'string' ? req.environmentId : undefined,
+    }).id;
+  }
+  if (typeof req.projectId === 'string' && req.projectId.trim()) {
+    return req.projectId.trim();
+  }
+  throw new Error('Either `deviceId` or `projectId` is required.');
+}
+
+async function ensureMemoryStoreReady(dataDir: string): Promise<void> {
+  await initObservationStore(dataDir);
+  await initObservations(dataDir, { embeddingWriteMode: 'background' });
+  await prepareSearchIndex({ skipCachedVectors: true });
+}
+
+export async function dispatchMemoryIpcOperation(
+  dataDir: string,
+  req: MemoryIpcRequest,
+): Promise<unknown> {
+  const params = req.params ?? {};
+
+  switch (req.op) {
+    case 'ping':
+      return {
+        protocolVersion: MEMORY_IPC_PROTOCOL_VERSION,
+        service: 'memorix-memory-ipc',
+        platform: process.platform,
+      };
+
+    case 'store': {
+      const projectId = resolveScopeProjectId(req);
+      const entityName = String(params.entityName ?? '').trim();
+      const title = String(params.title ?? '').trim();
+      const narrative = String(params.narrative ?? '').trim();
+      if (!entityName || !title || !narrative) {
+        throw new Error('store requires non-empty `entityName`, `title`, and `narrative`.');
+      }
+      await ensureMemoryStoreReady(dataDir);
+      const result = await storeObservation({
+        projectId,
+        entityName,
+        type: (typeof params.type === 'string' ? params.type : 'discovery') as ObservationType,
+        title,
+        narrative,
+        facts: Array.isArray(params.facts) ? params.facts.map(String) : undefined,
+        concepts: Array.isArray(params.concepts) ? params.concepts.map(String) : undefined,
+        filesModified: Array.isArray(params.filesModified) ? params.filesModified.map(String) : undefined,
+        topicKey: typeof params.topicKey === 'string' ? params.topicKey : undefined,
+        sessionId: typeof params.sessionId === 'string' ? params.sessionId : undefined,
+        validFrom: typeof params.validFrom === 'string' ? params.validFrom : undefined,
+        validUntil: typeof params.validUntil === 'string' ? params.validUntil : undefined,
+        spatialContext: (params.spatialContext && typeof params.spatialContext === 'object')
+          ? (params.spatialContext as SpatialContext)
+          : undefined,
+        executionOutcome: (params.executionOutcome && typeof params.executionOutcome === 'object')
+          ? (params.executionOutcome as ExecutionOutcome)
+          : undefined,
+        source: 'agent',
+        sourceDetail: 'explicit',
+      });
+      return {
+        id: result.observation.id,
+        projectId: result.observation.projectId,
+        upserted: result.upserted,
+        observation: result.observation,
+      };
+    }
+
+    case 'search': {
+      const projectId = resolveScopeProjectId(req);
+      const query = String(params.query ?? '').trim();
+      if (!query) throw new Error('search requires non-empty `query`.');
+      await ensureMemoryStoreReady(dataDir);
+
+      const zoneFilter = typeof params.zone === 'string' && params.zone.trim()
+        ? params.zone.trim().toLowerCase()
+        : undefined;
+      const limit = typeof params.limit === 'number' && Number.isFinite(params.limit)
+        ? Math.max(1, Math.min(100, Math.floor(params.limit)))
+        : 20;
+
+      const searchResult = await retrievalFacade.search({
+        query,
+        projectId,
+        limit: zoneFilter ? Math.min(100, limit * 3) : limit,
+        status: (typeof params.status === 'string' ? params.status : 'active') as ObservationStatus | 'all',
+        quality: (typeof params.quality === 'string' ? params.quality : 'fast') as RetrievalQuality,
+        asOf: typeof params.asOf === 'string' ? params.asOf : undefined,
+        includeExpired: params.includeExpired === true,
+        reader: { projectId },
+      });
+
+      let entries = searchResult.entries;
+      if (zoneFilter) {
+        entries = entries.filter((entry) => {
+          const full = getObservation(entry.id, projectId);
+          return full?.spatialContext?.zone?.trim().toLowerCase() === zoneFilter;
+        }).slice(0, limit);
+      }
+
+      return {
+        projectId,
+        total: entries.length,
+        entries: entries.map((entry) => {
+          const full = getObservation(entry.id, projectId);
+          return {
+            ...entry,
+            ...(full?.spatialContext ? { spatialContext: full.spatialContext } : {}),
+            ...(full?.executionOutcome ? { executionOutcome: full.executionOutcome } : {}),
+          };
+        }),
+      };
+    }
+
+    case 'get': {
+      const projectId = resolveScopeProjectId(req);
+      const id = Number(params.id);
+      if (!Number.isSafeInteger(id) || id <= 0) throw new Error('get requires a positive integer `id`.');
+      await ensureMemoryStoreReady(dataDir);
+      const observation = getObservation(id, projectId);
+      return { observation: observation ?? null };
+    }
+
+    case 'invalidate': {
+      const ids = Array.isArray(params.ids)
+        ? params.ids.map((n) => Number(n)).filter((n) => Number.isSafeInteger(n) && n > 0)
+        : [];
+      if (ids.length === 0) throw new Error('invalidate requires a non-empty array of numeric `ids`.');
+      await ensureMemoryStoreReady(dataDir);
+      const status = (typeof params.status === 'string' ? params.status : 'resolved') as ObservationStatus;
+      const supersededBy = typeof params.supersededBy === 'number' && Number.isSafeInteger(params.supersededBy)
+        ? params.supersededBy
+        : undefined;
+      const validUntil = typeof params.validUntil === 'string' ? params.validUntil : undefined;
+      return resolveObservations(ids, status, { supersededBy, validUntil });
+    }
+
+    case 'reflect': {
+      const projectId = resolveScopeProjectId(req);
+      await ensureMemoryStoreReady(dataDir);
+      return runSleepReflection({
+        dataDir,
+        projectId,
+        useLLM: false,
+      });
+    }
+
+    default:
+      throw new Error(`Unsupported Memory IPC operation: ${String((req as { op?: unknown }).op)}`);
+  }
+}
+
+export async function startMemoryIpcServer(
+  options: StartMemoryIpcServerOptions,
+): Promise<MemoryIpcServerHandle> {
+  const env = options.env ?? process.env;
+  const endpoint = options.endpoint ?? resolveMemoryIpcEndpoint(env);
+  const counters = { handled: 0, errors: 0, rejected: 0 };
+
+  const noopHandle: MemoryIpcServerHandle = {
+    endpoint,
+    started: false,
+    stats: () => ({ ...counters }),
+    close: async () => {},
+  };
+
+  if (!options.endpoint && !isMemoryIpcEnabled(env)) {
+    return noopHandle;
+  }
+
+  const isPipe = isWindowsNamedPipe(endpoint);
+  if (!isPipe) {
+    mkdirSync(path.dirname(endpoint), { recursive: true });
+    if (existsSync(endpoint)) {
+      if (await probeLiveSocket(endpoint)) {
+        return noopHandle;
+      }
+      try { unlinkSync(endpoint); } catch { /* ignore */ }
+    }
+  }
+
+  const runSerialized = options.runSerialized ?? (<T>(fn: () => Promise<T>) => fn());
+  const activeSockets = new Set<net.Socket>();
+
+  const server = net.createServer((socket) => {
+    activeSockets.add(socket);
+    socket.once('close', () => activeSockets.delete(socket));
+
+    let buffer = '';
+    let chain: Promise<void> = Promise.resolve();
+
+    const writeResponse = (res: MemoryIpcResponse) => {
+      if (socket.destroyed || !socket.writable) return;
+      try {
+        socket.write(`${JSON.stringify(res)}\n`, 'utf8');
+      } catch {
+        try { socket.destroy(); } catch { /* ignore */ }
+      }
+    };
+
+    const handleLine = async (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line) return;
+      const startedAt = Date.now();
+      let parsed: Partial<MemoryIpcRequest>;
+      try {
+        parsed = JSON.parse(line) as Partial<MemoryIpcRequest>;
+      } catch {
+        counters.rejected++;
+        writeResponse({
+          v: MEMORY_IPC_PROTOCOL_VERSION,
+          ok: false,
+          error: 'invalid_json',
+        });
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object' || parsed.v !== MEMORY_IPC_PROTOCOL_VERSION || typeof parsed.op !== 'string') {
+        counters.rejected++;
+        writeResponse({
+          v: MEMORY_IPC_PROTOCOL_VERSION,
+          ...(parsed?.id !== undefined ? { id: parsed.id } : {}),
+          ok: false,
+          error: 'invalid_request',
+        });
+        return;
+      }
+
+      try {
+        const data = await runSerialized(() =>
+          dispatchMemoryIpcOperation(options.dataDir, parsed as MemoryIpcRequest),
+        );
+        counters.handled++;
+        writeResponse({
+          v: MEMORY_IPC_PROTOCOL_VERSION,
+          ...(parsed.id !== undefined ? { id: parsed.id } : {}),
+          ok: true,
+          data,
+          latencyMs: Date.now() - startedAt,
+        });
+      } catch (err) {
+        counters.errors++;
+        writeResponse({
+          v: MEMORY_IPC_PROTOCOL_VERSION,
+          ...(parsed.id !== undefined ? { id: parsed.id } : {}),
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+          latencyMs: Date.now() - startedAt,
+        });
+      }
+    };
+
+    socket.on('data', (chunk: Buffer | string) => {
+      buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      if (Buffer.byteLength(buffer, 'utf8') > MAX_MEMORY_IPC_BYTES) {
+        counters.rejected++;
+        buffer = '';
+        writeResponse({
+          v: MEMORY_IPC_PROTOCOL_VERSION,
+          ok: false,
+          error: 'payload_too_large',
+        });
+        socket.destroy();
+        return;
+      }
+      let idx = buffer.indexOf('\n');
+      while (idx >= 0) {
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 1);
+        chain = chain.then(() => handleLine(line));
+        idx = buffer.indexOf('\n');
+      }
+    });
+
+    socket.once('end', () => {
+      if (buffer.trim()) {
+        const trailing = buffer;
+        buffer = '';
+        chain = chain.then(() => handleLine(trailing));
+      }
+    });
+
+    socket.once('error', () => {
+      try { socket.destroy(); } catch { /* ignore */ }
+    });
+  });
+
+  const bound = await new Promise<boolean>((resolve) => {
+    const onError = () => {
+      server.removeListener('listening', onListening);
+      resolve(false);
+    };
+    const onListening = () => {
+      server.removeListener('error', onError);
+      resolve(true);
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(endpoint);
+  });
+
+  if (!bound) {
+    try { server.close(); } catch { /* ignore */ }
+    return noopHandle;
+  }
+
+  if (!isPipe) {
+    try { chmodSync(endpoint, 0o600); } catch { /* best-effort */ }
+  }
+  server.unref();
+
+  let closed = false;
+  return {
+    endpoint,
+    started: true,
+    stats: () => ({ ...counters }),
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      for (const s of activeSockets) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      activeSockets.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (!isPipe) {
+        try { unlinkSync(endpoint); } catch { /* ignore */ }
+      }
+    },
+  };
+}

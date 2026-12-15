@@ -1,9 +1,15 @@
+import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { ensureMemorixPackageRoot, importBundledMemcode } from '../../src/cli/memcode-bootstrap.js';
+import {
+  buildOfficialPiArgs,
+  ensureMemorixPackageRoot,
+  importBundledMemcode,
+  resolveMemcodeEngineMode,
+} from '../../src/cli/memcode-bootstrap.js';
 
 describe('memcode bootstrap helpers', () => {
   let tempRoot: string | undefined;
@@ -77,5 +83,73 @@ describe('memcode bootstrap helpers', () => {
 
     expect(found).toBe('E:\\custom\\memorix');
     expect(process.env.MEMORIX_PACKAGE_ROOT).toBe('E:\\custom\\memorix');
+  });
+
+  it('parses MEMORIX_MEMCODE_ENGINE modes cleanly with bundled default', () => {
+    expect(resolveMemcodeEngineMode({})).toBe('bundled');
+    expect(resolveMemcodeEngineMode({ MEMORIX_MEMCODE_ENGINE: 'pi' })).toBe('pi');
+    expect(resolveMemcodeEngineMode({ MEMORIX_MEMCODE_ENGINE: 'official' })).toBe('pi');
+    expect(resolveMemcodeEngineMode({ MEMORIX_MEMCODE_ENGINE: 'auto' })).toBe('auto');
+    expect(resolveMemcodeEngineMode({ MEMORIX_MEMCODE_ENGINE: 'unknown' })).toBe('bundled');
+  });
+
+  it('injects the Memorix Pi extension once unless disabled or already passed', () => {
+    const ext = join('/opt/memorix', 'plugins', 'pi', 'memorix', 'extensions', 'memorix.js');
+    expect(buildOfficialPiArgs(['-p', 'hello'], ext)).toEqual(['-e', ext, '-p', 'hello']);
+    expect(buildOfficialPiArgs(['-e', ext, '-p', 'hello'], ext)).toEqual(['-e', ext, '-p', 'hello']);
+    expect(buildOfficialPiArgs(['--no-extensions', '-p', 'hello'], ext)).toEqual(['--no-extensions', '-p', 'hello']);
+  });
+
+  it('launches official Pi thin wrapper when MEMORIX_MEMCODE_ENGINE=pi and injects Memorix extension', async () => {
+    tempRoot = mkdtempSync(join(tmpdir(), 'memorix-cli-pi-'));
+    mkdirSync(join(tempRoot, 'dist', 'cli'), { recursive: true });
+    mkdirSync(join(tempRoot, 'plugins', 'pi', 'memorix', 'extensions'), { recursive: true });
+    writeFileSync(join(tempRoot, 'package.json'), JSON.stringify({ name: 'memorix' }));
+    const extPath = join(tempRoot, 'plugins', 'pi', 'memorix', 'extensions', 'memorix.js');
+    writeFileSync(extPath, 'export default function() {}\n');
+
+    let capturedCmd = '';
+    let capturedArgs: string[] = [];
+    const fakeSpawn = ((cmd: string, args: string[]) => {
+      capturedCmd = cmd;
+      capturedArgs = args;
+      const child = new EventEmitter();
+      queueMicrotask(() => child.emit('exit', 0, null));
+      return child as any;
+    }) as any;
+
+    const mod = await importBundledMemcode(join(tempRoot, 'dist', 'cli'), {
+      env: { MEMORIX_MEMCODE_ENGINE: 'pi', MEMORIX_PI_BIN: '/usr/local/bin/pi' },
+      spawnProcess: fakeSpawn,
+    });
+
+    expect(mod.engine).toBe('pi');
+    await mod.runCli(['-p', 'summarize repo']);
+    expect(capturedCmd).toBe('/usr/local/bin/pi');
+    expect(capturedArgs).toEqual(['-e', extPath, '-p', 'summarize repo']);
+  });
+
+  it('falls back to bundled memcode in auto mode when official Pi is not installed, and errors clearly in pi mode', async () => {
+    tempRoot = mkdtempSync(join(tmpdir(), 'memorix-cli-auto-'));
+    mkdirSync(join(tempRoot, 'dist', 'cli'), { recursive: true });
+    mkdirSync(join(tempRoot, 'dist', 'memcode'), { recursive: true });
+    writeFileSync(join(tempRoot, 'package.json'), JSON.stringify({ name: 'memorix' }));
+    writeFileSync(
+      join(tempRoot, 'dist', 'memcode', 'index.js'),
+      "export const marker = 'bundled-fallback';\nexport function runCli() {}\n",
+    );
+
+    const autoMod = await importBundledMemcode(join(tempRoot, 'dist', 'cli'), {
+      env: { MEMORIX_MEMCODE_ENGINE: 'auto' },
+      probePiBin: () => undefined,
+    });
+    expect((autoMod as { marker?: string }).marker).toBe('bundled-fallback');
+
+    await expect(
+      importBundledMemcode(join(tempRoot, 'dist', 'cli'), {
+        env: { MEMORIX_MEMCODE_ENGINE: 'pi' },
+        probePiBin: () => undefined,
+      }),
+    ).rejects.toThrow('@earendil-works/pi-coding-agent');
   });
 });

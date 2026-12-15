@@ -103,6 +103,33 @@ export function enqueueLongTermMaintenance(input: {
 }
 
 /**
+ * Enqueue an asynchronous, non-destructive sleep-time reflection pass that
+ * clusters recurring observations into provenance-backed long-term candidates
+ * and marks stale/superseded evidence cards without mutating canonical rows.
+ */
+export function enqueueSleepReflection(input: {
+  dataDir: string;
+  projectId: string;
+  source: string;
+  periodic?: boolean;
+  limit?: number;
+  runAfter?: number;
+  queue?: MaintenanceQueue;
+}): void {
+  queueFor(input).enqueue({
+    projectId: input.projectId,
+    kind: 'sleep-reflection',
+    dedupeKey: 'sleep-reflection',
+    ...(input.runAfter !== undefined ? { runAfter: input.runAfter } : {}),
+    payload: {
+      source: input.source,
+      ...(input.periodic ? { periodic: true } : {}),
+      ...(input.limit !== undefined ? { limit: input.limit } : {}),
+    },
+  });
+}
+
+/**
  * The follow-up jobs operate on the same workspace the Workset reads: a
  * versioned workspace when present, otherwise the local workspace.
  */

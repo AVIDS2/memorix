@@ -60,7 +60,7 @@ export async function executeMaintenanceRequest(
   loadDotenv(request.projectRoot);
   await initObservationStore(request.dataDir);
   await initObservations(request.dataDir);
-  if (request.job.kind === 'consolidation') initLLM();
+  if (request.job.kind === 'consolidation' || request.job.kind === 'sleep-reflection') initLLM();
 
   const handler = createProjectMaintenanceHandler(
     request.job.projectId,

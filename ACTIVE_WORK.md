@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-11
+**Last updated:** 2026-12-13
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -12,6 +12,96 @@
 tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
+
+## v1.13.0 Release: Embodied Memory Core, Cross-Language IPC & Zero-Coupling Slimming (2026-12-13)
+
+- **Public release verified across all 3 channels (`8f7cab1` / tag `v1.13.0`)**:
+  - **GitHub Actions CI (Run `48995723600`)**: 7/7 cross-platform checks green (Linux, macOS, Windows, Docker, native-sqlite-node26, typecheck, mcp-registry-metadata).
+  - **GitHub Release**: `v1.13.0` (`https://github.com/AVIDS2/memorix/releases/tag/v1.13.0`).
+  - **npm**: `memorix@1.13.0` (`latest`, `dist.shasum = 29e964a157012d33a09f8ad59adb886d778a0891`, tarball `10.8 MB` / unpacked `40.2 MB`, Sigstore provenance `logIndex = 4371518709`).
+  - **Official MCP Registry**: `io.github.AVIDS2/memorix@1.13.0` (`status: active`, `isLatest: true`, `publishedAt: 2026-12-13T14:11:58Z`, publish Run `48995869465` attempt #2 green).
+- **Local verification**: full `build` (`build:runtime` ESM `285ms`), `lint`, `check:mcp-registry`, `check:plugin-release`, `gate:memory-quality`, `gate:context-matrix`, `test:hook-stdin-file-smoke`, `http-session-lifecycle-smoke.mjs`, and full Vitest suite (`376` passed, `2` skipped; `3,469` tests passed, `2` skipped).
+- **Included milestones**:
+  - **Reproducible Benchmark Suite (`11bec51`)**: added `scripts/benchmark-suite.mjs` (`npm run benchmark:suite`), `docs/BENCHMARKS.md`, light/dark benchmark SVGs in README, and exposed Bi-Temporal options (`validFrom`, `validUntil`, `supersededBy`, `asOf`, `includeExpired`) directly in `memorix/sdk`. Verified offline on Node 24/win32: 3.83 ms P50 lookup (1K docs), 0.0% Bi-Temporal stale leakage (100% `asOf` accuracy), 0.67 ms resident IPC round-trip (7.69× CLI hook speedup), 98.4% Autopilot token reduction, 0-write idempotent Markdown repeat projection.
+  - **Route A Pi Decoupling (`cc5c790`, `8c6a192`)**: added official Pi thin-wrapper engine mode (`MEMORIX_MEMCODE_ENGINE=pi|auto|bundled`) in `src/cli/memcode-bootstrap.ts` targeting `@earendil-works/pi-coding-agent@1.10+` with automatic Memorix extension injection; decoupled `src/media/minimax.ts` and `src/cli/commands/media.ts` from `@memorix/ai` and locked zero `src/` → `packages/*` coupling via `tests/core/no-packages-coupling.test.ts` (shrinking core bundles by 66%–85%).
+  - **Embodied AI & Edge Hardware Core (`0721a51`, `84c039f`)**:
+    - Added domain-agnostic `MemoryAnchor` (`src/core/memory-anchor.ts`) enabling Git-free `createMemoryClient({ deviceId, environmentId, dataDir })` for robotics and edge devices.
+    - Added SQLite migration `1.13-embodiment-metadata` persisting `SpatialContext` (`frameId`, `zone`, `location`, `pose`, `anchorEntity`) and `ExecutionOutcome` (`status`, `rewardSignal`, `taskId`, `note`) across SQLite, SDK, Sleep-Time reflection (auto-promoting failure/human-corrected trajectories to `procedural` skills), and Markdown projection.
+    - Added cross-language local Memory IPC server (`src/runtime/memory-ipc.ts`, hosted in `serve-http.ts`) and zero-dependency Python/ROS2 client (`clients/python/memorix_ipc.py`, bundled in npm `clients/`) verified end-to-end across Node.js and Python 3.12 over Named Pipe / Unix Domain Socket.
+- **Next milestone (awaiting operator go-ahead)**: `v2.0.0` Stage 2.3 — extract `packages/*` into standalone companion `@memorix/memcode` repository/package.
+
+## v1.12.0 Release & Modernized Bilingual README (2026-12-12)
+
+- **Bilingual README modernization (`77fcfe0`)**: refreshed `README.md`, `README.zh-CN.md`, and `llms.txt` to align with `v1.12.0` capabilities; added light/dark Hero banners (`assets/readme-hero.svg` + `assets/readme-hero-dark.svg`), light/dark architecture diagrams (`assets/readme-architecture.svg` + `assets/readme-architecture-dark.svg`), and highlighted the Terminal Workbench TUI (`assets/readme-tui-workbench.png`) alongside the `memorix memory project-md` tree.
+- **Public release verified across all 3 channels (`ba7dbe1` / tag `v1.12.0`)**:
+  - **GitHub Actions CI (Run `48975005521`)**: 7/7 cross-platform checks green (Linux, macOS, Windows, Docker, native-sqlite-node26, typecheck, mcp-registry-metadata).
+  - **GitHub Release**: `v1.12.0` (`https://github.com/AVIDS2/memorix/releases/tag/v1.12.0`).
+  - **npm**: `memorix@1.12.0` (`latest`, `dist.shasum = 392d739da7ffaa461018c25e398daf55c7c1119a`, Sigstore provenance `logIndex = 4370250863`).
+  - **Official MCP Registry**: `io.github.AVIDS2/memorix@1.12.0` (`status: active`, `isLatest: true`, `publishedAt: 2026-12-12T14:42:00Z`).
+- **Local verification**: full `build`, `lint`, `check:mcp-registry`, `check:plugin-release`, `gate:memory-quality`, `gate:context-matrix`, `test:hook-stdin-file-smoke`, `http-session-lifecycle-smoke.mjs`, and full Vitest suite (`373` passed, `2` skipped; `3,459` tests passed, `2` skipped).
+
+## Post-1.11.1 Campaign 3 Completed: Bi-Temporal Invalidation, Markdown Projection & Resident Hook IPC (2026-12-12)
+
+- **Bi-Temporal Invalidation & `RetrievalPolicy` consolidation**:
+  - Added SQLite schema migration `1.12-observation-bitemporal` (`validFrom`, `validUntil`, `supersededBy` + `idx_observations_project_validity`) in `src/store/sqlite-db.ts` and persisted full bi-temporal lifecycle through `SqliteBackend`, `observations.ts` (`storeObservation`, `upsertObservation`, `resolveObservations`), and `orama-store.ts`.
+  - Consolidated `computeRecencyBoost`, `isValidAtTimestamp`, `applyBiTemporalValidity`, `applyAdmissionPreference`, `applySurfacedDemotion`, `applyTemporalRangeFilter`, and `applyTokenBudget` into `src/core/retrieval-policy.ts` + `RetrievalFacade` (`asOf` time-travel & `includeExpired` opt-in).
+  - Updated `src/memory/sleep-reflection.ts` to detect `validUntil <= now` expiration and exclude superseded/expired observations from Stage 1 clustering.
+- **Transparent Auditable Markdown Projection (`memorix memory project-md` / `export-md`)**:
+  - Added `src/memory/markdown-projection.ts` (`planMarkdownProjection` + `projectMemoryToMarkdown`) and wired CLI actions into `src/cli/commands/memory.ts` (`--out`, `--include-inactive`, `--dry-run`, `--json`).
+  - Generates deterministic Obsidian/Git-friendly Markdown files (`INDEX.md`, `entities/`, `observations/`, `long-term/<kind>/`) with YAML frontmatter, Bi-Temporal metadata, Evidence provenance, bidirectional `[[wikilinks]]`, privacy filtering, and `.projection-manifest.json` idempotent incremental writes that preserve user-authored notes.
+- **Local Resident IPC Hook Channel (Windows Named Pipe / POSIX UDS)**:
+  - Added `src/hooks/ipc-protocol.ts`, `src/hooks/ipc-client.ts`, and `src/hooks/ipc-server.ts`; decoupled `executeHookRequest` in `src/hooks/handler.ts` (with `cwd`-scoped bounded cooldowns and daemon-safe `embeddingWriteMode: 'background'`) and optional `env` in `src/hooks/normalizer.ts`.
+  - Wired fast IPC probing into `src/cli/hook-entry.ts` (10.76 KB bundle skips loading 7.76 MB `hook-runtime.js` when daemon is live) and `src/cli/commands/hook.ts`, with connect-before-stdin zero-loss fallback and `MEMORIX_HOOK_IPC=0` escape hatch.
+  - Hosted `startHookIpcServer` inside `src/cli/commands/serve-http.ts` under `withBusinessRuntimeQueue()` with clean shutdown and POSIX `0o600` + stale-socket reclamation.
+- **Status**: All planned campaigns (`plan/00`–`plan/05`) are 100% complete on `main` (release-ready for `v1.12.0` on operator approval).
+
+## Post-1.11.1 Campaign 3: Memory Kernel Hardening, DerivedView Lifecycle & Sleep-Time Reflection (2026-12-12)
+
+- **Community PR #432 (`octo-patch`)**: integrated MiniMax M4 direct Messages
+  catalog & adaptive effort support (`708d925`), verified across `packages/ai`
+  (50/50) and `packages/memcode` (74/74) suites.
+- **Campaign 3A — `DerivedViewLifecycle` & SQLite disconnect safety**: removed
+  destructive `closeDatabase(dataDir)` calls from `src/search/fts-view.ts` and
+  `src/codegraph/derived-view.ts` so closing a derived view can never sever the
+  shared authoritative SQLite handle; added `DerivedViewLifecycle` in
+  `src/core/derived-view.ts`, wired it into `src/server/server-runtime.ts`
+  (isolating `orama` reset in control-plane mode) and `codegraph-refresh`.
+- **Campaign 3B — SQLite busy retry & canonical write outbox closure**: added
+  `retrySqliteBusySync` in `src/store/sqlite-reliability.ts` and protected
+  `SqliteBackend`, `CodeGraphStore`, `GraphSqliteStore`, `EvidenceCardStore`,
+  and `LongTermMemoryStore` init/write transactions against transient
+  `SQLITE_BUSY` contention. Fixed `tx.enqueueMaintenanceJob` pending payload
+  updates & `vector-backfill` failed-job revival, extended `observation-project`
+  to prune deleted `evidence_cards`, `observation_code_refs`, and LanceDB
+  vectors, and wired canonical outbox jobs into deduplication, consolidation,
+  retention, cleanup, JSON import, and Dashboard deletion.
+- **Campaign 3C — `RuntimeContext` convergence & Sleep-Time Reflection**:
+  converged hot-path `memorix_store` formation settings, `memorix_project_context`
+  (`buildAutoProjectContext`), and `deferredInit` onto immutable
+  `RuntimeContext`. Added `src/memory/sleep-reflection.ts` wired into the
+  durable `MaintenanceJobWorker` (`kind: 'sleep-reflection'`) to cluster
+  recurring project observations into provenance-backed `LongTermMemory`
+  candidates (`procedural`/`semantic`) and idempotently mark superseded/stale
+  `EvidenceCard` records without mutating canonical observations.
+
+## Post-1.11.1 Campaign 2: MCP Server Decomposition & Native MCP v2 (2026-12-12)
+
+- **Decomposed `src/server.ts` (5,896 lines → 90 lines)**: extracted shared
+  contracts (`src/server/server-context.ts`), canonical project lifecycle
+  runtime (`src/server/server-runtime.ts`, deduplicating alias migrations and
+  initializing `teamStore` eagerly before tool registration), parameter
+  coercion helpers (`src/server/tools/coercion.ts`), and 10 domain tool modules
+  under `src/server/tools/` covering all 48 tools. Removed the previous
+  `server.registerTool` monkey-patch in favor of a typed `ToolRegistrar`.
+- **Native MCP v2 direct binding (removed v1↔v2 loopback bridge)**: refactored
+  `src/server/modern-mcp-bridge.ts` to bind pre-compiled `zod/v4` JSON Schemas
+  and `MemorixRuntime` directly onto `@modelcontextprotocol/server` v2
+  `McpServer`, removing the in-process v1 `Client` + `InMemoryTransport`
+  loopback entirely while keeping legacy HTTP sessions intact.
+- **Trimmed `micro` tool profile (9 → 8 tools)**: moved the large multimodal
+  `memorix_media` schema to `lite`+ (still installed by default via `memorix
+  setup --mode lite`) to cut `tools/list` schema token overhead for compact
+  coding-agent stdio sessions.
 
 ## 1.11.1 Stabilization & Repository Cleanup (2026-12-11)
 
@@ -55,12 +145,20 @@ artifacts for the VPS/hosted build path only.
   from CodeBuddy), fixed `claude-code.ts` path in `src/integrations/registry.ts`,
   and added missing `atlascloud`/`litellm` coverage in `image-loader.ts`,
   `dashboard/server.ts`, and `yaml-loader.ts`.
-- **Community integration (live state 2026-12-11)**:
+- **Community integration & `v1.11.1` release (verified 2026-12-12)**:
   - Integrated PR #434 (`agerescue`, non-Latin `suggestTopicKey` collision fix)
     and PR #435 (`HeyImBG`, root-commit and non-ASCII git path extraction) on
-    local `main` preserving original contributor commits/authors.
-  - PR #432 (MiniMax M4) remains open for independent API/pricing review; Issue
-    #431 is fixed on local `main` ready for reply and `v1.11.1` release.
+    `main` preserving original contributor commits/authors; thanked and closed
+    both PRs.
+  - Replied to and closed Issue #431 after `v1.11.1` shipped across all public
+    channels. PR #432 (MiniMax M4) remains open for independent review.
+  - Cleaned 94 stale remote `codex/*` and `worktree-*` branches on GitHub.
+  - Verified `v1.11.1` across all public surfaces: GitHub CI 7/7 green on
+    `e60ccd7` (Linux, macOS, Windows, Docker, native-sqlite, typecheck,
+    mcp-registry-metadata), GitHub Release `v1.11.1`, npm `memorix@1.11.1`
+    (`dist.shasum = a22bbe5b5d9cffb2e3ddd75621bb679fddcb7c41`, Sigstore
+    provenance logIndex `4348609667`), and official MCP Registry
+    `io.github.AVIDS2/memorix@1.11.1` (`status: active`, `isLatest: true`).
 - **Local verification**: full `npm run build`, `npm run lint`,
   `check:mcp-registry`, `check:plugin-release`, full test suite (`365` passed,
   `2` skipped; `3,432` tests passed, `2` skipped in ~231s on Windows/Node 24),

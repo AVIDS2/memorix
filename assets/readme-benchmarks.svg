@@ -1,0 +1,74 @@
+<svg width="1200" height="320" viewBox="0 0 1200 320" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="benchTitle benchDesc">
+  <title id="benchTitle">Memorix v1.12 Verified Benchmark Suite</title>
+  <desc id="benchDesc">Reproducible offline benchmark results on Node 24 / Windows x64: 3.83ms P50 lookup, 0% Bi-Temporal stale leakage, 0.67ms resident IPC hook round-trip (7.69x end-to-end speedup), and 98.4% Autopilot token reduction.</desc>
+  <defs>
+    <linearGradient id="bBg" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FAF9FC"/>
+      <stop offset="1" stop-color="#F0ECF8"/>
+    </linearGradient>
+    <linearGradient id="bAccent" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#7C63BA"/>
+      <stop offset="1" stop-color="#0284C7"/>
+    </linearGradient>
+    <filter id="bShadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#5B4694" flood-opacity="0.09"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="320" rx="16" fill="url(#bBg)" stroke="#DFD7EE" stroke-width="1.5"/>
+  <rect x="30" y="22" width="6" height="24" rx="3" fill="url(#bAccent)"/>
+  <text x="46" y="40" fill="#2A2040" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="17" font-weight="700">Verified Offline Benchmarks · Memorix v1.12</text>
+  <text x="1168" y="39" text-anchor="end" fill="#6F6387" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12" font-weight="600">Reproduce: node scripts/benchmark-suite.mjs (Node 24 · win32 x64)</text>
+
+  <!-- Card 1: Retrieval -->
+  <g filter="url(#bShadow)">
+    <rect x="30" y="66" width="268" height="222" rx="14" fill="#FFFFFF" stroke="#E2DAEE"/>
+  </g>
+  <text x="50" y="94" fill="#6D4EC2" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing="1">HOT RETRIEVAL (1K DOCS)</text>
+  <text x="50" y="142" fill="#24193B" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="38" font-weight="800">3.83 ms</text>
+  <text x="50" y="166" fill="#5D5175" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13" font-weight="600">Specific lookup P50 (P95: 12.49 ms)</text>
+  <rect x="50" y="188" width="228" height="8" rx="4" fill="#EFEBF8"/>
+  <rect x="50" y="188" width="52" height="8" rx="4" fill="#7C63BA"/>
+  <text x="50" y="220" fill="#6F6387" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">Broad query P50: 15.03 ms</text>
+  <text x="50" y="240" fill="#6F6387" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">1,000-record seed + index: 1.80 s</text>
+  <text x="50" y="266" fill="#0284C7" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="700">SQLite canonical · zero cloud API</text>
+
+  <!-- Card 2: Bi-Temporal -->
+  <g filter="url(#bShadow)">
+    <rect x="320" y="66" width="268" height="222" rx="14" fill="#FFFFFF" stroke="#D7CCF0"/>
+  </g>
+  <text x="340" y="94" fill="#6D4EC2" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing="1">BI-TEMPORAL ACCURACY</text>
+  <text x="340" y="142" fill="#0F766E" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="38" font-weight="800">0.0%</text>
+  <text x="340" y="166" fill="#5D5175" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13" font-weight="600">Stale leakage (vs 33.3% status-only)</text>
+  <rect x="340" y="188" width="228" height="8" rx="4" fill="#E6F4F1"/>
+  <rect x="340" y="188" width="228" height="8" rx="4" fill="#0D9488"/>
+  <text x="340" y="220" fill="#6F6387" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">Current fact recall: 100.0% (30/30)</text>
+  <text x="340" y="240" fill="#6F6387" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">asOf time-travel accuracy: 100.0%</text>
+  <text x="340" y="266" fill="#0F766E" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="700">Eliminates expired zombie context</text>
+
+  <!-- Card 3: Hook IPC -->
+  <g filter="url(#bShadow)">
+    <rect x="610" y="66" width="268" height="222" rx="14" fill="#FFFFFF" stroke="#BAE6FD"/>
+  </g>
+  <text x="630" y="94" fill="#0284C7" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing="1">RESIDENT HOOK IPC</text>
+  <text x="630" y="142" fill="#0369A1" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="38" font-weight="800">7.69×</text>
+  <text x="630" y="166" fill="#5D5175" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13" font-weight="600">Faster CLI hook (74.6 vs 573.5 ms)</text>
+  <rect x="630" y="188" width="228" height="8" rx="4" fill="#E0F2FE"/>
+  <rect x="630" y="188" width="30" height="8" rx="4" fill="#0284C7"/>
+  <text x="630" y="220" fill="#6F6387" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">IPC wire round-trip P50: 0.67 ms</text>
+  <text x="630" y="240" fill="#6F6387" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">IPC wire round-trip P95: 1.10 ms</text>
+  <text x="630" y="266" fill="#0284C7" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="700">10.7 KB stub skips 7.7 MB runtime</text>
+
+  <!-- Card 4: Token Compression -->
+  <g filter="url(#bShadow)">
+    <rect x="900" y="66" width="270" height="222" rx="14" fill="#FFFFFF" stroke="#E2DAEE"/>
+  </g>
+  <text x="920" y="94" fill="#6D4EC2" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing="1">AUTOPILOT WORKSET</text>
+  <text x="920" y="142" fill="#5B3FA8" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="38" font-weight="800">98.4%</text>
+  <text x="920" y="166" fill="#5D5175" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13" font-weight="600">Token reduction vs full dump</text>
+  <rect x="920" y="188" width="230" height="8" rx="4" fill="#EFEBF8"/>
+  <rect x="920" y="188" width="226" height="8" rx="4" fill="#7C63BA"/>
+  <text x="920" y="220" fill="#6F6387" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">150 notes: 10,267 → 165 tokens</text>
+  <text x="920" y="240" fill="#6F6387" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">Markdown repeat projection: 0 writes</text>
+  <text x="920" y="266" fill="#6D4EC2" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="700">Prevents Context Rot by design</text>
+</svg>

@@ -26,6 +26,7 @@ import {
   readHookStdin,
   resolveHookStdinTimeoutMs,
 } from './lifecycle.js';
+import { consumePreReadHookStdin } from './ipc-protocol.js';
 
 type HookInjectionMode = 'full' | 'minimal' | 'silent';
 type HookContextTarget = 'hook-session-start' | 'hook-user-prompt';
@@ -144,18 +145,31 @@ function isInCooldown(eventKey: string): boolean {
   return Date.now() - last < COOLDOWN_MS;
 }
 
+const COOLDOWN_MAX_ENTRIES = 512;
+
 /**
  * Mark an event as triggered (start cooldown).
  */
 function markTriggered(eventKey: string): void {
-  cooldowns.set(eventKey, Date.now());
+  const now = Date.now();
+  if (cooldowns.size >= COOLDOWN_MAX_ENTRIES) {
+    for (const [key, ts] of cooldowns) {
+      if (now - ts >= COOLDOWN_MS) cooldowns.delete(key);
+    }
+    if (cooldowns.size >= COOLDOWN_MAX_ENTRIES) {
+      const oldest = cooldowns.keys().next().value;
+      if (oldest !== undefined) cooldowns.delete(oldest);
+    }
+  }
+  cooldowns.set(eventKey, now);
 }
 
 function buildCooldownKey(input: NormalizedHookInput, content: string): string {
+  const scope = input.cwd || '';
   if (input.event === 'user_prompt' || input.event === 'post_response') {
-    return `${input.event}:${input.sessionId}:${content.slice(0, 160)}`;
+    return `${scope}:${input.event}:${input.sessionId}:${content.slice(0, 160)}`;
   }
-  return `${input.event}:${input.filePath ?? input.command ?? input.toolName ?? 'general'}`;
+  return `${scope}:${input.event}:${input.filePath ?? input.command ?? input.toolName ?? 'general'}`;
 }
 
 /**
@@ -767,38 +781,49 @@ export function formatHookOutput(
 
 // ─── Entry Point ───
 
-/**
- * Main entry point: read stdin, process, write stdout.
- * Called by the CLI: `memorix hook`
- */
-export async function runHook(agentOverride?: string, eventOverride?: string): Promise<void> {
-  // Some hosts (e.g. Gemini CLI) may not close stdin promptly. Bound the
-  // read and release the stream so an open pipe cannot keep Node alive.
-  const rawInput = await readHookStdin(process.stdin, resolveHookStdinTimeoutMs());
+export interface ExecuteHookRequestOptions {
+  agentOverride?: string;
+  eventOverride?: string;
+  rawInput: string;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
+  /**
+   * 'cli' = short-lived hook process (deferred embedding writes);
+   * 'daemon' = resident control-plane process (preserves background embedding mode).
+   */
+  runtimeMode?: 'cli' | 'daemon';
+}
 
+/**
+ * Execute one hook request without touching global stdin/stdout streams.
+ * Shared by both the CLI `runHook()` entry point and the resident IPC daemon.
+ */
+export async function executeHookRequest(options: ExecuteHookRequestOptions): Promise<string> {
+  const rawInput = options.rawInput.trim();
   if (!rawInput) {
-    process.stdout.write(JSON.stringify({ continue: true }));
-    return;
+    return JSON.stringify({ continue: true });
   }
 
   let payload: Record<string, unknown>;
   try {
     payload = JSON.parse(rawInput);
   } catch {
-    process.stdout.write(JSON.stringify({ continue: true }));
-    return;
+    return JSON.stringify({ continue: true });
   }
 
-  // Inject agent identity from CLI --agent flag into the payload
-  // so the normalizer can reliably identify the source agent.
-  if (agentOverride) {
-    payload._memorix_agent = agentOverride;
+  if (options.agentOverride) {
+    payload._memorix_agent = options.agentOverride;
   }
-  if (eventOverride) {
-    payload._memorix_event = eventOverride;
+  if (options.eventOverride) {
+    payload._memorix_event = options.eventOverride;
   }
 
-  const input = normalizeHookInput(payload);
+  const effectiveEnv = options.env ? { ...process.env, ...options.env } : process.env;
+  const input = normalizeHookInput(payload, effectiveEnv);
+  if (!input.cwd && options.cwd) {
+    input.cwd = options.cwd;
+  }
+
   try {
     const { captureCompactionCheckpoint } = await import('../memory/compaction.js');
     await captureCompactionCheckpoint(input);
@@ -820,10 +845,10 @@ export async function runHook(agentOverride?: string, eventOverride?: string): P
       const { initAliasRegistry, registerAlias } = await import('../project/aliases.js');
       const { MaintenanceTargetStore } = await import('../runtime/maintenance-targets.js');
 
-      const rawProject = detectProject(input.cwd || process.cwd());
+      const rawProject = detectProject(input.cwd || options.cwd || process.cwd());
       if (!rawProject) throw new Error('No .git found');
       const dataDir = await getProjectDataDir(rawProject.id);
-      
+
       // Resolve to canonical project ID (same as server.ts does)
       initAliasRegistry(dataDir);
       const canonicalId = await registerAlias(rawProject);
@@ -833,15 +858,15 @@ export async function runHook(agentOverride?: string, eventOverride?: string): P
         projectRoot: rawProject.rootPath,
         dataDir,
       });
-      
+
       await initObservationStore(dataDir);
       await initMSStore(dataDir);
       await initSessStore(dataDir);
-      await initObservations(dataDir, hookObservationRuntimeOptions(rawProject.rootPath));
+      const runtimeOpts = options.runtimeMode === 'daemon'
+        ? { skipCorpusLoad: true, embeddingWriteMode: 'background' as const, projectRoot: rawProject.rootPath }
+        : hookObservationRuntimeOptions(rawProject.rootPath);
+      await initObservations(dataDir, runtimeOpts);
       await storeObservation({ ...observation, projectId, sourceDetail: 'hook' });
-      // Automatic capture is deliberately quiet. Candidate state and later
-      // qualification are visible through Memorix inspection, not injected as
-      // a stream of status messages into the host agent's context.
     } catch (storeErr) {
       // Diagnostic log — hooks must never break the agent, but silent
       // swallow makes end-to-end debugging impossible.
@@ -863,11 +888,31 @@ export async function runHook(agentOverride?: string, eventOverride?: string): P
     ?? (payload.hookEventName as string)
     ?? '';
   if (input.agent === 'antigravity') {
-    process.stdout.write(JSON.stringify(toAntigravityHookOutput(rawEventName, output)));
-    return;
+    return JSON.stringify(toAntigravityHookOutput(rawEventName, output));
   }
   const finalOutput = formatHookOutput(input.agent, rawEventName, output);
-  process.stdout.write(JSON.stringify(finalOutput));
+  return JSON.stringify(finalOutput);
+}
+
+/**
+ * Main entry point: read stdin, process, write stdout.
+ * Called by the CLI: `memorix hook`
+ */
+export async function runHook(agentOverride?: string, eventOverride?: string): Promise<void> {
+  // Reuse stdin if an IPC fallback already drained it, otherwise read with idle bound.
+  const preRead = consumePreReadHookStdin();
+  const rawInput = preRead !== undefined
+    ? preRead
+    : await readHookStdin(process.stdin, resolveHookStdinTimeoutMs());
+
+  const stdout = await executeHookRequest({
+    agentOverride,
+    eventOverride,
+    rawInput,
+    cwd: process.cwd(),
+    runtimeMode: 'cli',
+  });
+  process.stdout.write(stdout);
 }
 
 function toAntigravityHookOutput(rawEventName: string, output: HookOutput): Record<string, unknown> {

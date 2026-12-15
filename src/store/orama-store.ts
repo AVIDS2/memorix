@@ -34,6 +34,14 @@ import { labelMatchReasons, promoteOverlappingNeighbors, queryOverlapTokens } fr
 import { createSemanticDerivedView } from '../search/semantic-view.js';
 import { createRetrievalPlan, type RetrievalReceipt } from '../core/retrieval-contracts.js';
 import {
+  applyAdmissionPreference,
+  applySurfacedDemotion,
+  applyTemporalRangeFilter,
+  applyTokenBudget,
+  computeRecencyBoost,
+  isValidAtTimestamp,
+} from '../core/retrieval-policy.js';
+import {
   createSemanticIndexProfile,
   searchSemanticVectors,
   listSemanticVectorKeys,
@@ -294,6 +302,9 @@ function observationToSearchDocument(observation: Observation): MemorixDocument 
     sharedWithAgentIds: JSON.stringify(observation.sharedWithAgentIds ?? []),
     documentType: 'observation',
     knowledgeLayer: resolveKnowledgeLayer('observation', observation.sourceDetail, observation.source),
+    validFrom: observation.validFrom ?? observation.createdAt ?? '',
+    validUntil: observation.validUntil ?? '',
+    supersededBy: observation.supersededBy ?? 0,
   };
 }
 
@@ -613,6 +624,9 @@ async function initializeDb(
     sharedWithAgentIds: 'string' as const,
     documentType: 'string' as const,
     knowledgeLayer: 'string' as const,
+    validFrom: 'string' as const,
+    validUntil: 'string' as const,
+    supersededBy: 'number' as const,
   };
 
   // Dynamic vector dimensions based on provider (384 for local, 1024+ for API)
@@ -914,6 +928,9 @@ export async function hydrateIndex(
           sharedWithAgentIds: JSON.stringify(obs.sharedWithAgentIds ?? []),
           documentType: 'observation',
           knowledgeLayer: resolveKnowledgeLayer('observation', obs.sourceDetail, obs.source),
+          validFrom: obs.validFrom ?? obs.createdAt ?? '',
+          validUntil: obs.validUntil ?? '',
+          supersededBy: obs.supersededBy ?? 0,
           ...(compatibleVector ? { embedding: compatibleVector } : {}),
         });
       } catch { /* skip malformed entries */ }
@@ -1001,7 +1018,7 @@ export async function insertObservation(doc: MemorixDocument): Promise<void> {
 export async function updateObservationMetadata(
   projectId: string,
   observationId: number,
-  patch: Partial<Pick<MemorixDocument, 'admissionState' | 'admissionReason' | 'visibility' | 'createdByAgentId' | 'sharedWithAgentIds'>>,
+  patch: Partial<Pick<MemorixDocument, 'admissionState' | 'admissionReason' | 'visibility' | 'createdByAgentId' | 'sharedWithAgentIds' | 'validFrom' | 'validUntil' | 'supersededBy'>>,
 ): Promise<boolean> {
   const database = await getDb();
   const id = makeOramaObservationId(projectId, observationId);
@@ -1303,6 +1320,12 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   // Status filter: default to 'active' only
   const statusFilter = options.status ?? 'active';
 
+  const explicitAsOfMs = options.asOf ? Date.parse(options.asOf) : Number.NaN;
+  const hasExplicitAsOf = Number.isFinite(explicitAsOfMs);
+  const enforceBiTemporal = hasExplicitAsOf || (statusFilter !== 'all' && options.includeExpired !== true);
+  const effectiveAsOfMs = hasExplicitAsOf ? explicitAsOfMs : Date.now();
+  let omittedByValidity = 0;
+
   // Build intermediate results with rawTime for temporal filtering
   let intermediate = results.hits
     // Always post-filter by projectIds. Vector/hybrid search can leak hits even when
@@ -1321,6 +1344,14 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       const doc = hit.document as unknown as MemorixDocument;
       return (doc.status || 'active') === statusFilter;
     })
+    // Post-filter by bi-temporal validity window [validFrom, validUntil)
+    .filter((hit) => {
+      if (!enforceBiTemporal) return true;
+      const doc = hit.document as unknown as MemorixDocument;
+      const valid = isValidAtTimestamp(doc, effectiveAsOfMs);
+      if (!valid) omittedByValidity++;
+      return valid;
+    })
     // Post-filter: exclude probe observations from default search.
     // Probe is operational memory (heartbeats, connectivity checks) — not durable knowledge.
     // Only included when the caller explicitly requests type: 'probe'.
@@ -1332,14 +1363,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     .map((hit) => {
       const doc = hit.document as unknown as MemorixDocument;
       const obsType = doc.type as ObservationType;
-      // Time decay: newer memories get higher boost
-      const ageMs = Date.now() - new Date(doc.createdAt).getTime();
-      const DAY = 86_400_000;
-      let recencyBoost: number;
-      if (ageMs < 1 * DAY) recencyBoost = 1.0;
-      else if (ageMs < 7 * DAY) recencyBoost = 0.85;
-      else if (ageMs < 30 * DAY) recencyBoost = 0.6;
-      else recencyBoost = 0.35;
+      const recencyBoost = computeRecencyBoost(doc.createdAt);
 
       return {
         id: doc.observationId,
@@ -1359,6 +1383,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
         entityName: doc.entityName || undefined,
         documentType: (doc.documentType || 'observation') as 'observation' | 'mini-skill',
         knowledgeLayer: (doc.knowledgeLayer || 'project-truth') as KnowledgeLayer,
+        ...(doc.validFrom ? { validFrom: doc.validFrom } : {}),
+        ...(doc.validUntil ? { validUntil: doc.validUntil } : {}),
+        ...(doc.supersededBy ? { supersededBy: doc.supersededBy } : {}),
         _isCommandLog: isCommandLogEntry(doc.title),
       };
     });
@@ -1430,10 +1457,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   // should not crowd out durable project knowledge in ordinary retrieval.
   // Keep it available as a fallback when it is all the project has.
   if (hasQuery) {
-    const qualifiedEntries = intermediate.filter(
-      (entry) => entry.admissionState !== 'candidate' && entry.admissionState !== 'ephemeral',
-    );
-    if (qualifiedEntries.length > 0) intermediate = qualifiedEntries;
+    intermediate = applyAdmissionPreference(intermediate);
   }
 
   // Re-sort: chronological for WHEN queries, relevance for others
@@ -1494,28 +1518,10 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   }
 
   // ── Session dedup (demote, never remove) ────────────────────────
-  // Entries already surfaced earlier in the same session are demoted so
-  // unseen evidence can rise into the final limit. A demoted entry is never
-  // removed: when it is the strong match for a new question, it still wins
-  // on score and answers that turn.
-  if (options.surfacedIds && options.surfacedIds.length > 0) {
-    const SURFACED_PENALTY = 0.5;
-    const surfaced = new Set(options.surfacedIds);
-    intermediate = intermediate.map(entry =>
-      surfaced.has(entry.id) ? { ...entry, score: (entry.score ?? 0) * SURFACED_PENALTY } : entry,
-    );
-    intermediate.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-  }
+  intermediate = applySurfacedDemotion(intermediate, options.surfacedIds);
 
   // Temporal filtering: since/until date range
-  if (options.since) {
-    const sinceDate = new Date(options.since).getTime();
-    intermediate = intermediate.filter(e => new Date(e.rawTime).getTime() >= sinceDate);
-  }
-  if (options.until) {
-    const untilDate = new Date(options.until).getTime();
-    intermediate = intermediate.filter(e => new Date(e.rawTime).getTime() <= untilDate);
-  }
+  intermediate = applyTemporalRangeFilter(intermediate, options.since, options.until);
 
   // 近邻只补向量序。词法和 hybrid 自己的候选已经在窗口里，再搜一次会把
   // probe、个人可见性和会话去重的基线改掉。补进来的词法行仍走同一套可见性过滤。
@@ -1527,6 +1533,10 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       if (!projectIds.includes(doc.projectId)) continue;
       if (!canReadObservation(doc, options.reader, projectIds)) continue;
       if (statusFilter !== 'all' && (doc.status || 'active') !== statusFilter) continue;
+      if (enforceBiTemporal && !isValidAtTimestamp(doc, effectiveAsOfMs)) {
+        omittedByValidity++;
+        continue;
+      }
       if (options.type === 'probe' ? doc.type !== 'probe' : doc.type === 'probe') continue;
       if (options.type && options.type !== 'probe' && doc.type !== options.type) continue;
       if (options.source && doc.source !== options.source) continue;
@@ -1794,6 +1804,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     selectedCount: entries.length,
     omittedCount: Math.max(0, candidateCount - entries.length),
     omittedByTokenBudget: Math.max(0, beforeTokenBudget - entries.length),
+    ...(omittedByValidity > 0 ? { omittedByValidity } : {}),
     fallbackUsed,
     ...(fallbackReason ? { fallbackReason } : {}),
     elapsedMs: Math.max(0, Date.now() - searchStartedAt),
@@ -1943,25 +1954,6 @@ async function recordAccessBatch(hitDocs: { id: string; doc: MemorixDocument }[]
       // Best-effort — don't break search if access tracking fails
     }
   }
-}
-
-/**
- * Trim search results to fit within a token budget.
- * Inspired by MemCP's _apply_token_budget() pattern.
- */
-function applyTokenBudget(entries: IndexEntry[], maxTokens: number): IndexEntry[] {
-  const budgeted: IndexEntry[] = [];
-  let tokensUsed = 0;
-
-  for (const entry of entries) {
-    if (tokensUsed + entry.tokens > maxTokens && budgeted.length > 0) {
-      break;
-    }
-    budgeted.push(entry);
-    tokensUsed += entry.tokens;
-  }
-
-  return budgeted;
 }
 
 /**

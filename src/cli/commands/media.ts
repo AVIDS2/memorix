@@ -1,5 +1,4 @@
 import { defineCommand } from 'citty';
-import { isMiniMaxH3ImageModel } from '@memorix/ai';
 
 import { loadDotenv } from '../../config/dotenv-loader.js';
 import { attachMediaAssetToObservation } from '../../media/attachment.js';
@@ -13,6 +12,7 @@ import { MediaStore } from '../../media/media-store.js';
 import { derivePdfText } from '../../media/pdf.js';
 import {
   generateMiniMaxImages,
+  isMiniMaxH3ImageModel,
   resolveImageModel,
   type MiniMaxImageGenerationInput,
   type MiniMaxVideoGenerationRequest,

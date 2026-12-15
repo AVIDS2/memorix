@@ -152,7 +152,15 @@ export async function deleteDashboardObservation(input: {
     };
   }
 
-  await store.remove(obsId);
+  await store.atomic(async (tx) => {
+    await tx.remove(obsId);
+    await tx.enqueueMaintenanceJob?.({
+      projectId,
+      kind: 'observation-project',
+      dedupeKey: `observation-project:${obsId}`,
+      payload: { observationId: obsId, deleted: true },
+    });
+  });
 
   // Clean up graph entity references for the deleted observation (best-effort).
   try {

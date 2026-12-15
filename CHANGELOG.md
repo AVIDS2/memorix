@@ -9,6 +9,117 @@ All notable changes to this project will be documented in this file.
   Atlara's OpenAI-compatible endpoint, using an isolated `ATLARA_API_KEY` and
   CLI/TUI setup.
 
+## [1.13.0] - 2026-12-12
+
+### Added
+- **Embodied AI & Edge Hardware Memory Core (`MemoryAnchor`, `SpatialContext`, `ExecutionOutcome`)** --
+  added domain-agnostic `MemoryAnchor` (`src/core/memory-anchor.ts`) so
+  `createMemoryClient({ deviceId, environmentId, dataDir })` / `{ anchor }`
+  runs completely Git-free on edge computers, Jetson/Raspberry Pi nodes, and
+  robots. Added SQLite migration `1.13-embodiment-metadata` persisting
+  `SpatialContext` (`frameId`, `zone`, `location`, `pose`, `anchorEntity`) and
+  `ExecutionOutcome` (`status`: `success`/`failure`/`partial`/`human_corrected`,
+  `rewardSignal`, `taskId`, `note`) across SQLite, SDK, Sleep-Time reflection
+  (auto-promoting failure and human-corrected trajectories into `procedural`
+  skill candidates), and Markdown projection (`## Embodiment Context`).
+- **Cross-language local Memory IPC server & zero-dependency Python/ROS2 client** --
+  added `src/runtime/memory-ipc.ts` (hosted automatically inside
+  `memorix serve` over Windows Named Pipe / POSIX Unix Domain Socket, with
+  `MEMORIX_MEMORY_IPC=0` and `MEMORIX_MEMORY_IPC_ENDPOINT` overrides) supporting
+  `ping`, `store`, `search` (with `zone` spatial filtering and `asOf`
+  bi-temporal time-travel), `get`, `invalidate`, and `reflect`. Added a
+  zero-dependency stdlib Python client (`clients/python/memorix_ipc.py` +
+  `clients/python/README.md`) verified end-to-end across Node.js and Python 3.12.
+- **Official Pi thin-wrapper engine mode (`MEMORIX_MEMCODE_ENGINE=pi|auto|bundled`)** --
+  updated `src/cli/memcode-bootstrap.ts` to auto-detect upstream
+  `@earendil-works/pi-coding-agent` (`pi` / `MEMORIX_PI_BIN`) and launch it
+  with Memorix's native Pi extension (`plugins/pi/memorix/extensions/memorix.js`)
+  while keeping the bundled engine as the non-breaking 1.x default.
+- **Reproducible offline Benchmark Suite & SDK Bi-Temporal API** --
+  added `scripts/benchmark-suite.mjs` (`npm run benchmark:suite`),
+  `docs/BENCHMARKS.md`, and light/dark benchmark SVGs in bilingual READMEs;
+  exposed Bi-Temporal fields (`validFrom`, `validUntil`, `supersededBy`,
+  `asOf`, `includeExpired`) directly on `MemoryClient` in `src/sdk.ts`.
+
+### Changed
+- **Zero `src/` → `packages/*` runtime coupling (66%–85% core bundle shrink, 5.4× faster runtime build)** --
+  decoupled `src/media/minimax.ts` and `src/cli/commands/media.ts` from
+  `@memorix/ai` using native Node `https`/`fetch`, and locked the boundary with
+  CI architecture guard `tests/core/no-packages-coupling.test.ts`. Core
+  artifacts shrank dramatically (`dist/index.js` 6.45 → 1.83 MB, `dist/sdk.js`
+  6.40 → 1.79 MB, `dist/cli/hook-runtime.js` 7.76 → 2.61 MB,
+  `dist/maintenance-runner.js` 5.45 MB → 848 KB) and `build:runtime` dropped
+  from ~2.1s to ~0.39s.
+
+## [1.12.0] - 2026-12-12
+
+### Added
+- **Bi-Temporal invalidation & `RetrievalPolicy` consolidation** -- added SQLite
+  migration `1.12-observation-bitemporal` (`validFrom`, `validUntil`,
+  `supersededBy` + `idx_observations_project_validity`) across `SqliteBackend`,
+  `observations.ts`, and `orama-store.ts`. Consolidated recency decay,
+  bi-temporal validity filtering (`asOf` time-travel and `includeExpired`),
+  admission preference, surfaced demotion, temporal range filtering, and token
+  budgeting into `src/core/retrieval-policy.ts` and `RetrievalFacade`.
+- **Sleep-Time Reflection engine (`src/memory/sleep-reflection.ts`)** --
+  non-destructive, 100% idempotent background consolidation wired into the
+  durable `MaintenanceJobWorker` (`kind: 'sleep-reflection'`). Clusters
+  recurring active observations into provenance-backed `LongTermMemory`
+  candidates (`procedural` / `semantic`) and marks expired or superseded
+  `EvidenceCard` records without mutating canonical observations.
+- **Transparent auditable Markdown projection (`memorix memory project-md` / `export-md`)** --
+  added `src/memory/markdown-projection.ts` and CLI options (`--out`,
+  `--include-inactive`, `--dry-run`, `--json`) generating a deterministic
+  Obsidian/Git-friendly Markdown tree (`INDEX.md`, `entities/`, `observations/`,
+  `long-term/<kind>/`) with YAML frontmatter, Bi-Temporal metadata, Evidence
+  provenance, bidirectional `[[wikilinks]]`, strict privacy filtering, and
+  `.projection-manifest.json` idempotent incremental writes that preserve
+  user-authored notes.
+- **Local resident IPC Hook channel (Windows Named Pipe / POSIX UDS)** -- added
+  `src/hooks/ipc-protocol.ts`, `src/hooks/ipc-client.ts`, and
+  `src/hooks/ipc-server.ts`, hosted inside `serve-http.ts` and probed directly
+  from the 10.76 KB `dist/cli/hook.js` launcher before loading the 7.76 MB
+  `hook-runtime.js` bundle. Connects before touching `stdin` for zero-loss
+  in-process fallback when no daemon is active, supports `MEMORIX_HOOK_IPC=0`,
+  and reclaims stale POSIX sockets safely with `0o600` permissions.
+- **MiniMax M4 direct Messages & adaptive effort support (#432)** -- added
+  MiniMax M4 catalog entries and adaptive effort handling in `packages/ai` and
+  `packages/memcode` (thanks @octo-patch).
+- **Modernized bilingual README with light/dark diagrams** -- added light/dark
+  Hero banners and v1.12 architecture SVGs, highlighted the Terminal Workbench
+  TUI and Markdown projection tree, and aligned English and Chinese docs.
+
+### Changed
+- **Native MCP v2 direct runtime (removed v1↔v2 loopback bridge)** --
+  refactored `src/server/modern-mcp-bridge.ts` to bind pre-compiled `zod/v4`
+  JSON Schemas and `MemorixRuntime` directly onto `@modelcontextprotocol/server`
+  v2 `McpServer`, removing the in-process `LegacyClient` + `InMemoryTransport`
+  loopback while preserving legacy HTTP sessions and MCP 2026 Core conformance.
+- **Decomposed `src/server.ts` (5,896 → 90 lines)** -- split the monolith into
+  `src/server/server-context.ts`, `src/server/server-runtime.ts`,
+  `src/server/tools/coercion.ts`, and 10 domain tool modules covering all 48
+  tools, eliminating the `server.registerTool` monkey-patch.
+- **Trimmed `micro` MCP tool profile (9 → 8 tools)** -- moved the large
+  multimodal `memorix_media` schema to `lite`+ (still installed by default via
+  `memorix setup`) to minimize schema token overhead in compact stdio sessions.
+- **Hardened storage, Outbox, and `DerivedViewLifecycle`** -- prevented
+  `fts-view.ts` and `codegraph/derived-view.ts` `close()` from severing the
+  shared authoritative SQLite handle; added `DerivedViewLifecycle` and
+  `retrySqliteBusySync` across all SQLite stores; extended canonical write
+  outbox coverage to deduplication, consolidation, retention, cleanup, JSON
+  import, and Dashboard deletion; converged hot-path config reads onto
+  immutable `RuntimeContext`.
+
+### Fixed
+- **macOS SSE reconnect transient 409 race** -- added bounded transient 409
+  retry in `scripts/http-session-lifecycle-smoke.mjs` when reconnecting
+  immediately after an aborted stream before TCP FIN propagation completes.
+- **Maintenance job queue payload staleness & vector backfill revival** --
+  updated `tx.enqueueMaintenanceJob` to refresh pending payloads (e.g. update →
+  delete transitions), revive failed `vector-backfill` jobs, and prune deleted
+  `evidence_cards`, `observation_code_refs`, and LanceDB vectors in
+  `observation-project`.
+
 ## [1.11.1] - 2026-12-11
 
 ### Fixed

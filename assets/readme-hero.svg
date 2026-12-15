@@ -69,15 +69,18 @@
     <rect x="5" y="250" width="520" height="5" rx="2.5" fill="url(#thread)"/>
 
     <g transform="translate(6 300)">
-      <rect x="0" y="0" width="154" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.58" stroke="#FFFFFF"/>
-      <circle cx="24" cy="20" r="8" fill="#B19CD9"/>
-      <text x="42" y="25" fill="#655A78" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="18" font-weight="600">local-first</text>
-      <rect x="176" y="0" width="180" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.5" stroke="#FFFFFF"/>
-      <circle cx="200" cy="20" r="8" fill="#D3D3D3"/>
-      <text x="218" y="25" fill="#655A78" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="18" font-weight="600">MCP + CLI</text>
-      <rect x="378" y="0" width="190" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.5" stroke="#FFFFFF"/>
-      <circle cx="402" cy="20" r="8" fill="#B19CD9"/>
-      <text x="420" y="25" fill="#655A78" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="18" font-weight="600">agent-neutral</text>
+      <rect x="0" y="0" width="140" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.58" stroke="#FFFFFF"/>
+      <circle cx="22" cy="20" r="7" fill="#B19CD9"/>
+      <text x="38" y="25" fill="#655A78" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="600">local-first</text>
+      <rect x="154" y="0" width="122" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.54" stroke="#FFFFFF"/>
+      <circle cx="176" cy="20" r="7" fill="#7CA8D9"/>
+      <text x="192" y="25" fill="#655A78" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="600">MCP v2</text>
+      <rect x="290" y="0" width="146" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.54" stroke="#FFFFFF"/>
+      <circle cx="312" cy="20" r="7" fill="#B19CD9"/>
+      <text x="328" y="25" fill="#655A78" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="600">bi-temporal</text>
+      <rect x="450" y="0" width="166" height="40" rx="20" fill="#FFFFFF" fill-opacity="0.52" stroke="#FFFFFF"/>
+      <circle cx="472" cy="20" r="7" fill="#9A88C4"/>
+      <text x="488" y="25" fill="#655A78" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="16" font-weight="600">agent-neutral</text>
     </g>
   </g>
 

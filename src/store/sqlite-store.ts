@@ -52,6 +52,9 @@ function obsToRow(obs: Observation): Record<string, unknown> {
     revisionCount: obs.revisionCount ?? 1,
     sessionId: obs.sessionId ?? null,
     status: obs.status ?? 'active',
+    supersededBy: obs.supersededBy ?? null,
+    validFrom: obs.validFrom ?? null,
+    validUntil: obs.validUntil ?? null,
     progress: obs.progress ? JSON.stringify(obs.progress) : null,
     source: obs.source ?? 'agent',
     commitHash: obs.commitHash ?? null,
@@ -66,6 +69,8 @@ function obsToRow(obs: Observation): Record<string, unknown> {
     sharedWithAgentIds: obs.sharedWithAgentIds ? JSON.stringify(obs.sharedWithAgentIds) : null,
     createdByAgentId: obs.createdByAgentId ?? null,
     writeGeneration: obs.writeGeneration ?? 0,
+    spatialContext: obs.spatialContext ? JSON.stringify(obs.spatialContext) : null,
+    executionOutcome: obs.executionOutcome ? JSON.stringify(obs.executionOutcome) : null,
   };
 }
 
@@ -88,6 +93,9 @@ function rowToObs(row: any): Observation {
     revisionCount: row.revisionCount ?? 1,
     ...(row.sessionId ? { sessionId: row.sessionId } : {}),
     status: row.status ?? 'active',
+    ...(row.supersededBy != null ? { supersededBy: Number(row.supersededBy) } : {}),
+    ...(row.validFrom ? { validFrom: row.validFrom } : {}),
+    ...(row.validUntil ? { validUntil: row.validUntil } : {}),
     ...(row.progress ? { progress: safeJsonParse(row.progress, undefined) } : {}),
     ...(row.source ? { source: row.source } : {}),
     ...(row.commitHash ? { commitHash: row.commitHash } : {}),
@@ -102,6 +110,8 @@ function rowToObs(row: any): Observation {
     ...(row.sharedWithAgentIds ? { sharedWithAgentIds: safeJsonParse(row.sharedWithAgentIds, []) } : {}),
     ...(row.createdByAgentId ? { createdByAgentId: row.createdByAgentId } : {}),
     ...(row.writeGeneration ? { writeGeneration: row.writeGeneration } : {}),
+    ...(row.spatialContext ? { spatialContext: safeJsonParse(row.spatialContext, undefined) } : {}),
+    ...(row.executionOutcome ? { executionOutcome: safeJsonParse(row.executionOutcome, undefined) } : {}),
   } as Observation;
 }
 
@@ -156,15 +166,15 @@ export class SqliteBackend implements ObservationStore {
       INSERT INTO observations
         (id, entityName, type, title, narrative, facts, filesModified, concepts, tokens,
          createdAt, updatedAt, projectId, hasCausalLanguage, topicKey, revisionCount,
-         sessionId, status, progress, source, commitHash, relatedCommits, relatedEntities,
+         sessionId, status, supersededBy, validFrom, validUntil, progress, source, commitHash, relatedCommits, relatedEntities,
          attachments, sourceDetail, valueCategory, admissionState, admissionReason, visibility, sharedWithAgentIds,
-         createdByAgentId, writeGeneration)
+         createdByAgentId, writeGeneration, spatialContext, executionOutcome)
       VALUES
         (@id, @entityName, @type, @title, @narrative, @facts, @filesModified, @concepts, @tokens,
          @createdAt, @updatedAt, @projectId, @hasCausalLanguage, @topicKey, @revisionCount,
-         @sessionId, @status, @progress, @source, @commitHash, @relatedCommits, @relatedEntities,
+         @sessionId, @status, @supersededBy, @validFrom, @validUntil, @progress, @source, @commitHash, @relatedCommits, @relatedEntities,
          @attachments, @sourceDetail, @valueCategory, @admissionState, @admissionReason, @visibility, @sharedWithAgentIds,
-         @createdByAgentId, @writeGeneration)
+         @createdByAgentId, @writeGeneration, @spatialContext, @executionOutcome)
       ON CONFLICT(id) DO UPDATE SET
         entityName = excluded.entityName,
         type = excluded.type,
@@ -182,6 +192,9 @@ export class SqliteBackend implements ObservationStore {
         revisionCount = excluded.revisionCount,
         sessionId = excluded.sessionId,
         status = excluded.status,
+        supersededBy = excluded.supersededBy,
+        validFrom = excluded.validFrom,
+        validUntil = excluded.validUntil,
         progress = excluded.progress,
         source = excluded.source,
         commitHash = excluded.commitHash,
@@ -195,13 +208,25 @@ export class SqliteBackend implements ObservationStore {
         visibility = excluded.visibility,
         sharedWithAgentIds = excluded.sharedWithAgentIds,
         createdByAgentId = excluded.createdByAgentId,
-        writeGeneration = excluded.writeGeneration
+        writeGeneration = excluded.writeGeneration,
+        spatialContext = excluded.spatialContext,
+        executionOutcome = excluded.executionOutcome
     `);
     this.stmtUpdate = this.stmtInsert;
-    this.stmtSetStatus = this.db.prepare(`UPDATE observations SET status = ? WHERE id = ?`);
-    this.stmtSetStatusIfCurrent = this.db.prepare(
-      `UPDATE observations SET status = ? WHERE id = ? AND status = ?`,
-    );
+    this.stmtSetStatus = this.db.prepare(`
+      UPDATE observations
+      SET status = ?,
+          validUntil = CASE WHEN ? IN ('resolved', 'archived') THEN COALESCE(validUntil, ?) ELSE NULL END,
+          supersededBy = CASE WHEN ? = 'active' THEN NULL ELSE supersededBy END
+      WHERE id = ?
+    `);
+    this.stmtSetStatusIfCurrent = this.db.prepare(`
+      UPDATE observations
+      SET status = ?,
+          validUntil = CASE WHEN ? IN ('resolved', 'archived') THEN COALESCE(validUntil, ?) ELSE NULL END,
+          supersededBy = CASE WHEN ? = 'active' THEN NULL ELSE supersededBy END
+      WHERE id = ? AND status = ?
+    `);
     this.stmtDelete = this.db.prepare(`DELETE FROM observations WHERE id = ?`);
     this.stmtSelectAll = this.db.prepare(`SELECT * FROM observations`);
     this.stmtSelectById = this.db.prepare(`SELECT * FROM observations WHERE id = ?`);
@@ -435,45 +460,63 @@ export class SqliteBackend implements ObservationStore {
   // ── Public write (each bumps generation) ─────────────────────────
 
   async insert(obs: Observation): Promise<void> {
-    this.stmtInsert.run(obsToRow(obs));
-    this.bumpGeneration();
+    await retrySqliteBusy(async () => {
+      this.db.transaction(() => {
+        this.stmtInsert.run(obsToRow(obs));
+        this.bumpGeneration();
+      })();
+    }, 'Observation insert');
   }
 
   async update(obs: Observation): Promise<void> {
-    this.stmtUpdate.run(obsToRow(obs));
-    this.bumpGeneration();
+    await retrySqliteBusy(async () => {
+      this.db.transaction(() => {
+        this.stmtUpdate.run(obsToRow(obs));
+        this.bumpGeneration();
+      })();
+    }, 'Observation update');
   }
 
   async remove(id: number): Promise<void> {
-    this.stmtDelete.run(id);
-    this.bumpGeneration();
+    await retrySqliteBusy(async () => {
+      this.db.transaction(() => {
+        this.stmtDelete.run(id);
+        this.bumpGeneration();
+      })();
+    }, 'Observation remove');
   }
 
   async bulkReplace(obs: Observation[]): Promise<void> {
-    const run = this.db.transaction((obsList: Observation[]) => {
-      this.db.prepare(`DELETE FROM observations`).run();
-      for (const o of obsList) {
-        this.stmtInsert.run(obsToRow(o));
-      }
-    });
-    run(obs);
-    this.bumpGeneration();
+    await retrySqliteBusy(async () => {
+      const run = this.db.transaction((obsList: Observation[]) => {
+        this.db.prepare(`DELETE FROM observations`).run();
+        for (const o of obsList) {
+          this.stmtInsert.run(obsToRow(o));
+        }
+        this.bumpGeneration();
+      });
+      run(obs);
+    }, 'Observation bulkReplace');
   }
 
   async bulkRemoveByIds(ids: number[]): Promise<void> {
     if (ids.length === 0) return;
-    const run = this.db.transaction((idList: number[]) => {
-      const stmt = this.db.prepare(`DELETE FROM observations WHERE id = ?`);
-      for (const id of idList) {
-        stmt.run(id);
-      }
-    });
-    run(ids);
-    this.bumpGeneration();
+    await retrySqliteBusy(async () => {
+      const run = this.db.transaction((idList: number[]) => {
+        const stmt = this.db.prepare(`DELETE FROM observations WHERE id = ?`);
+        for (const id of idList) {
+          stmt.run(id);
+        }
+        this.bumpGeneration();
+      });
+      run(ids);
+    }, 'Observation bulkRemoveByIds');
   }
 
   async saveIdCounter(nextId: number): Promise<void> {
-    this.rawSaveIdCounter(nextId);
+    await retrySqliteBusy(async () => {
+      this.rawSaveIdCounter(nextId);
+    }, 'Observation saveIdCounter');
   }
 
   // ── Compound atomic operation ────────────────────────────────────
@@ -491,6 +534,7 @@ export class SqliteBackend implements ObservationStore {
           const tx: StoreTransaction = {
             enqueueMaintenanceJob: async (input) => {
               const payloadJson = JSON.stringify(input.payload ?? {});
+              const now = Date.now();
               const existing = this.db.prepare(`
                 SELECT id, status FROM maintenance_jobs
                 WHERE project_id = ? AND kind = ? AND dedupe_key = ?
@@ -503,11 +547,41 @@ export class SqliteBackend implements ObservationStore {
                     UPDATE maintenance_jobs
                     SET rerun_requested = 1, payload_json = ?, updated_at = ?
                     WHERE id = ?
-                  `).run(payloadJson, Date.now(), existing.id);
+                  `).run(payloadJson, now, existing.id);
+                } else if (existing.status === 'pending') {
+                  // Keep latest payload (e.g. update -> delete transition) without losing dedupe.
+                  this.db.prepare(`
+                    UPDATE maintenance_jobs
+                    SET payload_json = ?, updated_at = ?
+                    WHERE id = ?
+                  `).run(payloadJson, now, existing.id);
+                } else if (existing.status === 'retry' && input.kind !== 'vector-backfill') {
+                  // Preserve retry cooldown for vector-backfill, but refresh non-vector payloads.
+                  this.db.prepare(`
+                    UPDATE maintenance_jobs
+                    SET payload_json = ?, updated_at = ?
+                    WHERE id = ?
+                  `).run(payloadJson, now, existing.id);
                 }
                 return;
               }
-              const now = Date.now();
+              if (input.kind === 'vector-backfill') {
+                const failed = this.db.prepare(`
+                  SELECT id FROM maintenance_jobs
+                  WHERE project_id = ? AND kind = ? AND dedupe_key = ? AND status = 'failed'
+                  ORDER BY updated_at DESC LIMIT 1
+                `).get(input.projectId, input.kind, input.dedupeKey);
+                if (failed) {
+                  this.db.prepare(`
+                    UPDATE maintenance_jobs
+                    SET status = 'pending', attempts = 0, payload_json = ?, run_after = ?,
+                        lease_owner = NULL, lease_expires_at = NULL, last_error = NULL,
+                        rerun_requested = 0, updated_at = ?
+                    WHERE id = ?
+                  `).run(payloadJson, now, now, failed.id);
+                  return;
+                }
+              }
               this.db.prepare(`
                 INSERT INTO maintenance_jobs (
                   id, project_id, kind, dedupe_key, payload_json, status, attempts,
@@ -522,9 +596,10 @@ export class SqliteBackend implements ObservationStore {
             insert: async (obs) => { this.stmtInsert.run(obsToRow(obs)); },
             update: async (obs) => { this.stmtUpdate.run(obsToRow(obs)); },
             setStatus: async (id, status, expectedStatus) => {
+              const nowIso = new Date().toISOString();
               const result = expectedStatus === undefined
-                ? this.stmtSetStatus.run(status, id)
-                : this.stmtSetStatusIfCurrent.run(status, id, expectedStatus);
+                ? this.stmtSetStatus.run(status, status, nowIso, status, id)
+                : this.stmtSetStatusIfCurrent.run(status, status, nowIso, status, id, expectedStatus);
               return Number(result.changes) > 0;
             },
             remove: async (id) => { this.stmtDelete.run(id); },

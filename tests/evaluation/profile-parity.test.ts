@@ -26,7 +26,6 @@ const MICRO_TOOLS = [
   'memorix_codegraph_status',
   'memorix_resolve',
   'memorix_session_start',
-  'memorix_media',
 ];
 
 describe('profile parity exam', () => {
@@ -43,15 +42,17 @@ describe('profile parity exam', () => {
     expect(stdio.command).toBe('memorix');
   });
 
-  it('micro stays the documented 9-tool default surface', () => {
-    expect(countToolsInProfile('micro')).toBe(9);
+  it('micro stays the documented 8-tool default surface', () => {
+    expect(countToolsInProfile('micro')).toBe(8);
     for (const name of MICRO_TOOLS) {
       expect(isToolInProfile(name, 'micro'), name).toBe(true);
     }
+    expect(isToolInProfile('memorix_media', 'micro')).toBe(false);
+    expect(isToolInProfile('memorix_media', 'lite')).toBe(true);
   });
 
   it('keeps profile descriptions tied to the actual profile map', () => {
-    expect(describeProfile('micro')).toContain('9 tools');
+    expect(describeProfile('micro')).toContain('8 tools');
     expect(describeProfile('lite')).toContain('21 tools');
     expect(describeProfile('team')).toContain('29 tools');
     expect(describeProfile('full')).toContain('48 tools');

@@ -135,8 +135,26 @@ export async function applyCleanupMutations(
   }
 
   await store.atomic(async (tx) => {
-    await Promise.all(archiveIds.map((id) => tx.setStatus(id, 'archived', 'active')));
+    const archiveUpdates = await Promise.all(archiveIds.map((id) => tx.setStatus(id, 'archived', 'active')));
+    await Promise.all(
+      toArchive
+        .filter((_, index) => archiveUpdates[index])
+        .map((obs) => tx.enqueueMaintenanceJob?.({
+          projectId: obs.projectId,
+          kind: 'observation-project',
+          dedupeKey: `observation-project:${obs.id}`,
+          payload: { observationId: obs.id },
+        })),
+    );
     await Promise.all(removeIds.map((id) => tx.remove(id)));
+    await Promise.all(
+      toRemove.map((obs) => tx.enqueueMaintenanceJob?.({
+        projectId: obs.projectId,
+        kind: 'observation-project',
+        dedupeKey: `observation-project:${obs.id}`,
+        payload: { observationId: obs.id, deleted: true },
+      })),
+    );
   });
 
   return { archived: archiveIds.length, removed: removeIds.length };

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { PassThrough } from 'node:stream';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createMcpHandler, McpServer as ModernMcpServer } from '@modelcontextprotocol/server';
@@ -242,5 +242,52 @@ describe('official MCP v2 modern bridge', () => {
 
     await handle.close();
     input.end();
+  });
+
+  it('registers tools natively onto MCP v2 without a legacy v1 loopback transport', async () => {
+    const bridgeSource = await readFile(path.resolve('src/server/modern-mcp-bridge.ts'), 'utf8');
+    expect(bridgeSource).not.toContain('@modelcontextprotocol/sdk/inMemory');
+    expect(bridgeSource).not.toContain('@modelcontextprotocol/sdk/client/');
+
+    project = await makeProject();
+    process.env.MEMORIX_DATA_DIR = project.dataDir;
+    const handler = createMcpHandler(
+      () => createModernMcpBridge({
+        projectRoot: project!.root,
+        allowUntrackedFallback: false,
+        deferProjectInitUntilBound: true,
+        deferProjectRuntimeInit: true,
+        toolProfile: 'micro',
+        bindingTransport: 'stateless-http',
+      }),
+      { legacy: 'reject' },
+    );
+
+    const storeRes = await handler.fetch(modernRequest('tools/call', 'store-1', {
+      name: 'memorix_store',
+      arguments: {
+        entityName: 'mcp-v2-bridge',
+        type: 'decision',
+        title: 'Native MCP v2 direct handler',
+        narrative: 'Removed the legacy v1 InMemoryTransport loopback from modern-mcp-bridge.',
+        facts: ['Removed v1 InMemoryTransport loopback'],
+        concepts: ['mcp-v2', 'architecture'],
+      },
+    }));
+    const stored = await storeRes.json() as any;
+    expect(storeRes.status).toBe(200);
+    expect(stored.result.isError, JSON.stringify(stored.result)).not.toBe(true);
+    expect(stored.result.content[0].text).toContain('#1');
+
+    const searchRes = await handler.fetch(modernRequest('tools/call', 'search-1', {
+      name: 'memorix_search',
+      arguments: { query: 'InMemoryTransport loopback' },
+    }));
+    const searched = await searchRes.json() as any;
+    expect(searchRes.status).toBe(200);
+    expect(searched.result.isError, JSON.stringify(searched.result)).not.toBe(true);
+    expect(searched.result.content[0].text).toContain('Native MCP v2 direct handler');
+
+    await handler.close();
   });
 });

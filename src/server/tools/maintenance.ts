@@ -124,7 +124,7 @@ export function registerMaintenanceTools(registrar: ToolRegistrar, ctx: ServerCo
     async (args: { action?: string }) => {
       const action = args.action ?? 'report';
       const { getRetentionSummary, getArchiveCandidates, rankByRelevance, getRetentionZone, explainRetention } = await import('../../memory/retention.js');
-      const { getDb } = await import('../../store/orama-store.js');
+      const { getDb, getObservationAccessStats } = await import('../../store/orama-store.js');
       const { search } = await import('@orama/orama');
 
       // Shared: build MemorixDocument[] from in-memory observations
@@ -155,6 +155,19 @@ export function registerMaintenanceTools(registrar: ToolRegistrar, ctx: ServerCo
       } catch {
         // Best-effort: retention still works without access metadata, just with
         // less precise immunity/reporting.
+      }
+      for (const [observationId, tracked] of getObservationAccessStats()) {
+        const existing = accessMap.get(observationId);
+        if (!existing) {
+          accessMap.set(observationId, { ...tracked });
+          continue;
+        }
+        accessMap.set(observationId, {
+          accessCount: Math.max(existing.accessCount, tracked.accessCount),
+          lastAccessedAt: tracked.lastAccessedAt > existing.lastAccessedAt
+            ? tracked.lastAccessedAt
+            : existing.lastAccessedAt,
+        });
       }
 
       const docs: import('../../types.js').MemorixDocument[] = allObs.map(obs => ({

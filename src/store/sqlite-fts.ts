@@ -9,6 +9,13 @@ export interface SqliteLexicalHit {
 
 const ftsAvailability = new WeakMap<object, boolean>();
 const FTS_TABLE = 'observations_fts';
+const CJK_FTS_TABLE = 'observations_fts_cjk';
+const CJK_DIRTY_TABLE = 'observations_fts_cjk_dirty';
+const CJK_BOUNDARY_TOKEN = '\uE000';
+const CJK_SYNC_BATCH_SIZE = 2000;
+const CJK_BROAD_QUERY_LIMIT = 96;
+const CJK_QUERY_TERM_LIMIT = 64;
+const cjkFtsAvailability = new WeakMap<object, boolean>();
 
 const CREATE_OBSERVATION_FTS = `
 CREATE VIRTUAL TABLE IF NOT EXISTS observations_fts USING fts5(
@@ -41,6 +48,385 @@ CREATE TRIGGER IF NOT EXISTS observations_fts_au AFTER UPDATE ON observations BE
   VALUES (new.id, new.entityName, new.title, new.narrative, new.facts, new.filesModified, new.concepts, new.attachments);
 END;
 `;
+
+const CREATE_OBSERVATION_FTS_CJK = `
+CREATE VIRTUAL TABLE IF NOT EXISTS ${CJK_FTS_TABLE} USING fts5(
+  entityName,
+  title,
+  narrative,
+  facts,
+  filesModified,
+  concepts,
+  attachments,
+  content='',
+  contentless_delete=1,
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TABLE IF NOT EXISTS ${CJK_DIRTY_TABLE} (id INTEGER);
+
+CREATE INDEX IF NOT EXISTS ${CJK_DIRTY_TABLE}_id ON ${CJK_DIRTY_TABLE}(id);
+
+CREATE TRIGGER IF NOT EXISTS observations_fts_cjk_ai AFTER INSERT ON observations BEGIN
+  INSERT INTO ${CJK_DIRTY_TABLE}(id)
+  SELECT new.id
+  WHERE NOT EXISTS (SELECT 1 FROM ${CJK_DIRTY_TABLE} WHERE id = new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS observations_fts_cjk_ad AFTER DELETE ON observations BEGIN
+  INSERT INTO ${CJK_DIRTY_TABLE}(id)
+  SELECT old.id
+  WHERE NOT EXISTS (SELECT 1 FROM ${CJK_DIRTY_TABLE} WHERE id = old.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS observations_fts_cjk_au AFTER UPDATE ON observations BEGIN
+  INSERT INTO ${CJK_DIRTY_TABLE}(id)
+  SELECT old.id
+  WHERE NOT EXISTS (SELECT 1 FROM ${CJK_DIRTY_TABLE} WHERE id = old.id);
+  INSERT INTO ${CJK_DIRTY_TABLE}(id)
+  SELECT new.id
+  WHERE NOT EXISTS (SELECT 1 FROM ${CJK_DIRTY_TABLE} WHERE id = new.id);
+END;
+`;
+
+const CJK_CODEPOINT_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x3040, 0x30ff],
+  [0x3400, 0x4dbf],
+  [0x4e00, 0x9fff],
+  [0xf900, 0xfaff],
+  [0xac00, 0xd7af],
+  [0x20000, 0x2ffff],
+];
+
+function isCjkCodePoint(codePoint: number): boolean {
+  return CJK_CODEPOINT_RANGES.some(([start, end]) => codePoint >= start && codePoint <= end);
+}
+
+function isCjkChar(char: string): boolean {
+  const codePoint = char.codePointAt(0);
+  return codePoint !== undefined && isCjkCodePoint(codePoint);
+}
+
+function isPuaChar(char: string): boolean {
+  const codePoint = char.codePointAt(0);
+  return codePoint !== undefined && codePoint >= 0xe000 && codePoint <= 0xf8ff;
+}
+
+function isWordChar(char: string): boolean {
+  return /[\p{L}\p{N}\p{M}_]/u.test(char);
+}
+
+/** Whether a string contains any CJK ideograph, kana, or Hangul syllable. */
+export function containsCjk(text: string): boolean {
+  if (!text) return false;
+  for (const char of text) {
+    if (isCjkChar(char)) return true;
+  }
+  return false;
+}
+
+/**
+ * Split text into FTS tokens where each CJK character is its own token.
+ * Contiguous non-CJK word characters stay together, and a private-use
+ * boundary token is inserted at separators that touch a CJK character so a
+ * phrase query cannot match across punctuation or whitespace.
+ */
+function segmentTokensForCjkFts(text: string): string[] {
+  if (!text) return [];
+  const normalized = text.normalize('NFKC');
+  const tokens: Array<{ value: string; cjk: boolean }> = [];
+  let word = '';
+  let separatorPending = false;
+
+  const pushToken = (value: string, cjk: boolean) => {
+    if (separatorPending && tokens.length > 0) {
+      const previous = tokens[tokens.length - 1];
+      if (previous.cjk || cjk) {
+        tokens.push({ value: CJK_BOUNDARY_TOKEN, cjk: false });
+      }
+    }
+    separatorPending = false;
+    tokens.push({ value, cjk });
+  };
+
+  const flushWord = () => {
+    if (!word) return;
+    const value = word;
+    word = '';
+    pushToken(value, false);
+  };
+
+  for (const char of normalized) {
+    if (isPuaChar(char) || isCjkChar(char)) {
+      if (isCjkChar(char)) {
+        flushWord();
+        pushToken(char, true);
+      } else {
+        // Original private-use characters are treated as separators.
+        flushWord();
+        if (tokens.length > 0) separatorPending = true;
+      }
+      continue;
+    }
+    if (isWordChar(char)) {
+      word += char;
+      continue;
+    }
+    flushWord();
+    if (tokens.length > 0) separatorPending = true;
+  }
+  flushWord();
+
+  return tokens.map((token) => token.value);
+}
+
+export function segmentTextForCjkFts(text: string): string {
+  return segmentTokensForCjkFts(text).join(' ');
+}
+
+function quoteCjkPhrase(tokens: string[]): string {
+  return `"${tokens.join(' ')}"`;
+}
+
+function flattenJsonValues(value: unknown): string[] {
+  if (value == null) return [];
+  if (Array.isArray(value)) return value.flatMap(flattenJsonValues);
+  if (typeof value === 'string') return [value];
+  if (typeof value === 'object') return [JSON.stringify(value)];
+  return [String(value)];
+}
+
+function flattenJsonColumn(value: unknown): string {
+  if (value == null) return '';
+  if (Array.isArray(value)) return flattenJsonValues(value).join('\n');
+  if (typeof value !== 'string') return flattenJsonValues(value).join('\n');
+  if (value.trim() === '') return '';
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return flattenJsonValues(parsed).join('\n');
+  } catch {
+    return value;
+  }
+}
+
+function segmentJsonColumnForCjkFts(value: unknown): string {
+  return segmentTextForCjkFts(flattenJsonColumn(value));
+}
+
+interface ParsedCjkQueryTerm {
+  text: string;
+  tokens: string[];
+}
+
+function quoteCloserFor(open: string): string {
+  if (open === '“') return '”';
+  if (open === '「') return '」';
+  if (open === '『') return '』';
+  return '"';
+}
+
+function isQuoteOpen(char: string): boolean {
+  return char === '"' || char === '“' || char === '「' || char === '『';
+}
+
+function isQuoteClose(char: string, closer: string): boolean {
+  if (char === closer) return true;
+  return (closer === '"' || closer === '”') && (char === '"' || char === '”');
+}
+
+function parseCjkQueryTerms(query: string): string[] {
+  const normalized = query.normalize('NFKC');
+  const terms: string[] = [];
+  let current = '';
+  let closer: string | null = null;
+
+  const flush = () => {
+    const trimmed = current.trim();
+    if (trimmed) terms.push(trimmed);
+    current = '';
+  };
+
+  for (const char of normalized) {
+    if (closer !== null) {
+      if (isQuoteClose(char, closer)) {
+        closer = null;
+        flush();
+      } else {
+        current += char;
+      }
+      continue;
+    }
+    if (isQuoteOpen(char)) {
+      flush();
+      closer = quoteCloserFor(char);
+      continue;
+    }
+    if (/\s/u.test(char)) {
+      flush();
+      continue;
+    }
+    current += char;
+  }
+  flush();
+  return terms;
+}
+
+function collectCjkRuns(tokens: string[]): string[][] {
+  const runs: string[][] = [];
+  let run: string[] = [];
+  for (const token of tokens) {
+    if (token !== CJK_BOUNDARY_TOKEN && isCjkChar(token)) {
+      run.push(token);
+    } else if (run.length > 0) {
+      runs.push(run);
+      run = [];
+    }
+  }
+  if (run.length > 0) runs.push(run);
+  return runs;
+}
+
+export interface CjkFtsQuery {
+  exact: string;
+  broad: string;
+  single: boolean;
+}
+
+/**
+ * Build exact and broad FTS5 MATCH expressions for a CJK-capable query.
+ * Quoted phrases and unquoted terms become exact phrases joined by AND;
+ * the broad expression also adds CJK bigrams and ASCII prefixes, joined by OR.
+ */
+export function buildCjkFtsQuery(query: string): CjkFtsQuery | null {
+  if (!query) return null;
+  const parsedTerms: ParsedCjkQueryTerm[] = [];
+  for (const raw of parseCjkQueryTerms(query).slice(0, CJK_QUERY_TERM_LIMIT)) {
+    const tokens = segmentTokensForCjkFts(raw);
+    if (tokens.length > 0) parsedTerms.push({ text: raw, tokens });
+  }
+  if (parsedTerms.length === 0) return null;
+
+  const exactPhrases: string[] = [];
+  const broadItems = new Set<string>();
+  const addBroad = (item: string) => {
+    if (broadItems.size < CJK_BROAD_QUERY_LIMIT) broadItems.add(item);
+  };
+
+  for (const term of parsedTerms) {
+    const phrase = quoteCjkPhrase(term.tokens);
+    if (!exactPhrases.includes(phrase)) exactPhrases.push(phrase);
+    addBroad(phrase);
+  }
+
+  for (const term of parsedTerms) {
+    for (const run of collectCjkRuns(term.tokens)) {
+      if (run.length < 2) continue;
+      for (let index = 0; index < run.length - 1; index++) {
+        addBroad(quoteCjkPhrase([run[index], run[index + 1]]));
+      }
+    }
+  }
+
+  for (const term of parsedTerms) {
+    for (const token of term.tokens) {
+      if (token !== CJK_BOUNDARY_TOKEN && /^[A-Za-z0-9_]+$/.test(token) && token.length >= 3) {
+        addBroad(`"${token}"*`);
+      }
+    }
+  }
+
+  return {
+    exact: exactPhrases.join(' AND '),
+    broad: [...broadItems].join(' OR '),
+    single: broadItems.size <= 1,
+  };
+}
+
+function isCjkLexicalIndexEnabled(db: any): boolean {
+  return cjkFtsAvailability.get(db) === true;
+}
+
+function initializeCjkObservationLexicalIndex(db: any): boolean {
+  try {
+    const existed = Boolean(
+      db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?").get(CJK_FTS_TABLE),
+    );
+    db.exec(CREATE_OBSERVATION_FTS_CJK);
+    if (!existed) {
+      db.exec(`
+        INSERT INTO ${CJK_DIRTY_TABLE}(id)
+        SELECT id FROM observations
+        WHERE NOT EXISTS (SELECT 1 FROM ${CJK_DIRTY_TABLE} WHERE id = observations.id)
+      `);
+    }
+    cjkFtsAvailability.set(db, true);
+    return true;
+  } catch {
+    cjkFtsAvailability.set(db, false);
+    return false;
+  }
+}
+
+function runSyncTransaction(db: any, run: () => number): number {
+  if (typeof db.transaction === 'function') {
+    return db.transaction(run)();
+  }
+  db.exec('BEGIN');
+  try {
+    const processed = run();
+    db.exec('COMMIT');
+    return processed;
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // Preserve the original failure if rollback is not available.
+    }
+    throw error;
+  }
+}
+
+export function syncCjkLexicalIndex(db: any): number {
+  if (!isCjkLexicalIndexEnabled(db)) return 0;
+  return runSyncTransaction(db, () => {
+    const dirtyRows = db
+      .prepare(`SELECT DISTINCT id FROM ${CJK_DIRTY_TABLE} ORDER BY id LIMIT ?`)
+      .all(CJK_SYNC_BATCH_SIZE) as Array<{ id: number }>;
+    if (dirtyRows.length === 0) return 0;
+
+    const deleteShadow = db.prepare(`DELETE FROM ${CJK_FTS_TABLE} WHERE rowid = ?`);
+    const selectObservation = db.prepare(`
+      SELECT id, entityName, title, narrative, facts, filesModified, concepts, attachments
+      FROM observations
+      WHERE id = ?
+    `);
+    const insertShadow = db.prepare(`
+      INSERT INTO ${CJK_FTS_TABLE}(rowid, entityName, title, narrative, facts, filesModified, concepts, attachments)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const deleteDirty = db.prepare(`DELETE FROM ${CJK_DIRTY_TABLE} WHERE id = ?`);
+
+    for (const entry of dirtyRows) {
+      const id = Number(entry.id);
+      deleteShadow.run(id);
+      const row = selectObservation.get(id) as Record<string, unknown> | undefined;
+      if (row) {
+        insertShadow.run(
+          id,
+          segmentTextForCjkFts(String(row.entityName ?? '')),
+          segmentTextForCjkFts(String(row.title ?? '')),
+          segmentTextForCjkFts(String(row.narrative ?? '')),
+          segmentJsonColumnForCjkFts(row.facts),
+          segmentJsonColumnForCjkFts(row.filesModified),
+          segmentJsonColumnForCjkFts(row.concepts),
+          segmentJsonColumnForCjkFts(row.attachments),
+        );
+      }
+      deleteDirty.run(id);
+    }
+    return dirtyRows.length;
+  });
+}
 
 function normalizeFtsToken(token: string): string {
   return token.replace(/"/g, '""');
@@ -88,6 +474,7 @@ export function initializeObservationLexicalIndex(db: any): boolean {
         db.exec(`INSERT INTO ${FTS_TABLE}(${FTS_TABLE}) VALUES ('rebuild')`);
       }
       ftsAvailability.set(db, true);
+      initializeCjkObservationLexicalIndex(db);
       return true;
     } catch (error) {
       lastError = error;
@@ -113,10 +500,27 @@ export function rebuildObservationLexicalIndex(db: any): boolean {
   if (!isObservationLexicalIndexEnabled(db)) return false;
   try {
     db.exec(`INSERT INTO ${FTS_TABLE}(${FTS_TABLE}) VALUES ('rebuild')`);
-    return true;
   } catch {
     return false;
   }
+  if (isCjkLexicalIndexEnabled(db)) {
+    try {
+      db.exec(`INSERT INTO ${CJK_FTS_TABLE}(${CJK_FTS_TABLE}) VALUES ('delete-all')`);
+      db.exec(`
+        INSERT INTO ${CJK_DIRTY_TABLE}(id)
+        SELECT id FROM observations
+        WHERE NOT EXISTS (SELECT 1 FROM ${CJK_DIRTY_TABLE} WHERE id = observations.id)
+      `);
+      let processed = 0;
+      do {
+        processed = syncCjkLexicalIndex(db);
+      } while (processed >= CJK_SYNC_BATCH_SIZE);
+    } catch {
+      // The companion CJK index is derived and optional; a failure here must
+      // not make the primary observations_fts rebuild report failure.
+    }
+  }
+  return true;
 }
 
 export interface SqliteLexicalSearchOptions {
@@ -128,12 +532,86 @@ export interface SqliteLexicalSearchOptions {
   limit?: number;
 }
 
+function searchObservationLexicallyCjk(db: any, options: SqliteLexicalSearchOptions): SqliteLexicalHit[] {
+  const cjkQuery = buildCjkFtsQuery(options.query);
+  if (!cjkQuery) return [];
+
+  const projectIds = options.projectId == null
+    ? undefined
+    : (Array.isArray(options.projectId) ? options.projectId : [options.projectId]);
+  if (projectIds && projectIds.length === 0) return [];
+
+  const filters: string[] = [];
+  const filterParams: unknown[] = [];
+  if (projectIds) {
+    filters.push(`o.projectId IN (${projectIds.map(() => '?').join(', ')})`);
+    filterParams.push(...projectIds);
+  }
+  if (options.status && options.status !== 'all') {
+    filters.push('o.status = ?');
+    filterParams.push(options.status);
+  }
+  if (options.type) {
+    filters.push('o.type = ?');
+    filterParams.push(options.type);
+  }
+  if (options.source) {
+    filters.push('o.source = ?');
+    filterParams.push(options.source);
+  }
+
+  const requestedLimit = Number.isFinite(options.limit) ? Math.floor(options.limit!) : 20;
+  const limit = Math.max(1, Math.min(requestedLimit, 10_000));
+
+  while (syncCjkLexicalIndex(db) >= CJK_SYNC_BATCH_SIZE) {
+    // Drain all pending batches so large existing corpora are fully searchable on first CJK query.
+  }
+
+  const queryCjkRows = (match: string): Array<{ row: Record<string, unknown>; base: number }> => {
+    const where = [`${CJK_FTS_TABLE} MATCH ?`, ...filters];
+    const params: unknown[] = [match, ...filterParams, limit];
+    const rows = db.prepare(`
+      SELECT o.*, -bm25(${CJK_FTS_TABLE}, 2.0, 4.0, 1.0, 0.7, 0.5, 1.5, 0.5) AS lexical_score
+      FROM ${CJK_FTS_TABLE}
+      JOIN observations AS o ON o.id = ${CJK_FTS_TABLE}.rowid
+      WHERE ${where.join(' AND ')}
+      ORDER BY bm25(${CJK_FTS_TABLE}, 2.0, 4.0, 1.0, 0.7, 0.5, 1.5, 0.5) ASC, o.id DESC
+      LIMIT ?
+    `).all(...params) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      row,
+      base: Math.max(0, Number(row.lexical_score ?? 0)),
+    }));
+  };
+
+  const exactMatches = queryCjkRows(cjkQuery.exact);
+  const exactIds = new Set(exactMatches.map((match) => Number(match.row.id)));
+
+  if (exactMatches.length >= limit || cjkQuery.single) {
+    return exactMatches.map(({ row, base }) => ({ row, score: base }));
+  }
+
+  const broadMatches = queryCjkRows(cjkQuery.broad)
+    .filter((match) => !exactIds.has(Number(match.row.id)))
+    .slice(0, limit - exactMatches.length);
+  const broadMax = broadMatches.reduce((max, match) => Math.max(max, match.base), 0);
+  const exactOffset = broadMax + 1;
+
+  return [
+    ...exactMatches.map(({ row, base }) => ({ row, score: exactOffset + base })),
+    ...broadMatches.map(({ row, base }) => ({ row, score: base })),
+  ];
+}
+
 /**
  * Search only the bounded lexical candidate set. The full observation body is
  * fetched from SQLite for those candidates, never by loading the corpus.
  */
 export function searchObservationLexically(db: any, options: SqliteLexicalSearchOptions): SqliteLexicalHit[] {
   if (!isObservationLexicalIndexEnabled(db)) return [];
+  if (containsCjk(options.query) && isCjkLexicalIndexEnabled(db)) {
+    return searchObservationLexicallyCjk(db, options);
+  }
   const match = buildFtsQuery(options.query);
   if (!match) return [];
 

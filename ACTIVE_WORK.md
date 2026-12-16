@@ -13,17 +13,26 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
-## v2.0.0 Architecture Milestone: Legacy `packages/*` Pi Fork Removed (2026-12-16)
+## v2.0.0 Release: Pure Memory Kernel, Legacy Pi Fork Removed & Community PR Integration (2026-12-16)
 
-- **Removed legacy 200k-line bundled Pi fork (`packages/{ai,agent-core,tui,memcode}`)**:
-  - Deleted `packages/*`, `tsup.memcode.config.ts`, `scripts/copy-memcode-runtime.cjs`, `scripts/pi-upstream-audit.mjs`, `src/types/memcode.d.ts`, and `bun.lock`; removed `workspaces`, `build:workspaces`, `build:memcode`, `update-models`, and `audit:pi-upstream` from `package.json`.
+- **Public release verified across all 3 channels (`a8b8b57` / tag `v2.0.0`)**:
+  - **GitHub Actions CI (Run `49760393739`)**: 7/7 cross-platform checks green (Linux, macOS, Windows, Docker, native-sqlite-node26, typecheck, mcp-registry-metadata).
+  - **GitHub Release**: `v2.0.0` (`https://github.com/AVIDS2/memorix/releases/tag/v2.0.0`).
+  - **npm**: `memorix@2.0.0` (`latest`, `dist.shasum = 800dab1056fff56744ac62138dd0881047a79403`, unpacked `24.98 MB`, `600` files, Sigstore provenance `logIndex = 4433343186`).
+  - **Official MCP Registry**: `io.github.AVIDS2/memorix@2.0.0` (`status: active`, `isLatest: true`, `publishedAt: 2026-12-16T09:23:33Z`, publish Run `49760406340` attempt #2 green in 40s).
+- **Removed legacy 200k-line bundled Pi fork (`5b2454c`)**:
+  - Deleted `packages/{ai,agent-core,tui,memcode}`, `tsup.memcode.config.ts`, `scripts/copy-memcode-runtime.cjs`, `scripts/pi-upstream-audit.mjs`, `src/types/memcode.d.ts`, and `bun.lock` (`-231,006` lines, audited deps `557` → `393` packages).
   - Upgraded `src/cli/memcode-bootstrap.ts` (`resolveOfficialPiLauncher`) to a zero-coupling official `@earendil-works/pi-coding-agent` (`pi`) thin launcher with automatic Memorix extension injection; bare `memorix` in interactive TTY now opens the built-in Memorix Terminal Workbench by default (piped stdio continues to default to MCP server).
   - Hardened `tests/core/no-packages-coupling.test.ts` to zero allowlist and asserted `packages/` + `package.json#workspaces` removal; simplified `Dockerfile` and `.github/workflows/ci.yml`.
-- **Measured slimming & verification**:
-  - Audited dependencies dropped from `557` → `393` packages (`npm audit signatures` passes cleanly with zero private-workspace errors).
-  - npm tarball shrank further from `10.8 MB` (`40.2 MB` unpacked) → **`7.26 MB` (`24.8 MB` unpacked)**, with `dist/cli/memcode.js` at `6.56 KB`.
-  - Local verification green: `npm run build`, `npm run lint`, `npm audit signatures`, `check:mcp-registry`, `check:plugin-release`, `http-session-lifecycle-smoke.mjs`, `test:hook-stdin-file-smoke`, and full Vitest suite (`374` passed, `2` skipped; `3,461` tests passed, `2` skipped).
-- **Release status**: `main` is ready for `v2.0.0` tagging & public release on operator approval.
+- **Integrated 7 community PRs preserving original authorship (all thanked & closed; `#430` thanked & closed as already addressed in `v1.12.0`)**:
+  - `#429` (`a969677`, @Pybsama): normalized provider names for preset key isolation & defaults.
+  - `#433` (`9d7dae0`, @Pybsama): `importFromJson` payload validation, batch dedup, ID guards & in-process cache/index refresh.
+  - `#436` (`e297774`, @Pybsama): `RulesSyncer` wildcard directory segments, symlinks/junctions & per-adapter deduplication.
+  - `#437` (`2a6a2a9`, @sachinkrgarg): optional Atlara memory LLM preset (`ATLARA_API_KEY`).
+  - `#438` (`d5b2b40`, @lijiamao1-blip): eliminated per-hit Orama re-indexing in `recordAccessBatch`.
+  - `#439` (`0199ef2`, @lijiamao1-blip): persistent-mode SQLite `listRecent()` browse on empty queries.
+  - `#440` (`30403f7`, @lijiamao1-blip): companion SQLite FTS5 CJK substring lexical index (`observations_fts_cjk`) with lazy dirty-row sync.
+- **Local verification**: full `build`, `lint`, `npm audit signatures`, `check:mcp-registry`, `check:plugin-release`, `gate:memory-quality`, `gate:context-matrix`, `http-session-lifecycle-smoke.mjs`, `test:hook-stdin-file-smoke`, and full Vitest suite (`377` passed, `2` skipped; `3,505` tests passed, `2` skipped).
 
 ## v1.13.0 Release: Embodied Memory Core, Cross-Language IPC & Zero-Coupling Slimming (2026-12-13)
 

@@ -13,6 +13,7 @@
 import type { Observation, ObservationReader } from '../types.js';
 import type { Session } from '../types.js';
 import { filterReadableObservations } from './visibility.js';
+import { refreshObservationsFromStore } from './observations.js';
 import { getObservationStore } from '../store/obs-store.js';
 import { getSessionStore } from '../store/session-store.js';
 
@@ -158,6 +159,15 @@ export async function importFromJson(
   projectDir: string,
   data: MemorixExport,
 ): Promise<{ observationsImported: number; sessionsImported: number; skipped: number }> {
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    !Array.isArray(data.observations) ||
+    !Array.isArray(data.sessions)
+  ) {
+    throw new Error('Invalid export payload: expected an object with observations and sessions arrays.');
+  }
+
   let imported = 0;
   let sessionsImported = 0;
   let skipped = 0;
@@ -167,9 +177,11 @@ export async function importFromJson(
     const existingObs = await tx.loadAll();
     const sessionStore = getSessionStore();
     const existingSessions = await sessionStore.loadAll();
-    let nextId = await tx.loadIdCounter();
+    const loadedCounter = await tx.loadIdCounter();
+    const maxExistingId = existingObs.reduce((max, obs) => (obs.id > max ? obs.id : max), 0);
+    let nextId = Math.max(Number.isFinite(loadedCounter) ? loadedCounter : 1, maxExistingId + 1);
 
-    // Build set of existing topicKey+projectId for dedup
+    // Build set of existing topicKey+projectId for dedup (including within this batch)
     const existingTopicKeys = new Set(
       existingObs
         .filter(o => o.topicKey)
@@ -179,49 +191,61 @@ export async function importFromJson(
 
     // Import observations
     for (const obs of data.observations) {
+      const topicScopeKey = obs.topicKey ? `${obs.projectId}::${obs.topicKey}` : null;
       // Skip if topicKey already exists (dedup)
-      if (obs.topicKey && existingTopicKeys.has(`${obs.projectId}::${obs.topicKey}`)) {
+      if (topicScopeKey && existingTopicKeys.has(topicScopeKey)) {
         skipped++;
         continue;
       }
+      if (topicScopeKey) {
+        existingTopicKeys.add(topicScopeKey);
+      }
 
       const newObs = { ...obs, id: nextId++ };
-      existingObs.push(newObs);
       observationsToInsert.push(newObs);
       imported++;
     }
 
-    // Import sessions (skip duplicates by ID)
+    // Import sessions (skip duplicates by ID, including within this batch)
     const existingSessionIds = new Set(existingSessions.map(s => s.id));
+    const sessionsToInsert: Session[] = [];
     for (const session of data.sessions) {
       if (!existingSessionIds.has(session.id)) {
-        existingSessions.push(session);
+        existingSessionIds.add(session.id);
+        sessionsToInsert.push(session);
         sessionsImported++;
       }
     }
 
-    await Promise.all(observationsToInsert.map((observation) => tx.insert(observation)));
-    await Promise.all(observationsToInsert.map((observation) => tx.enqueueMaintenanceJob?.({
-      projectId: observation.projectId,
-      kind: 'observation-project',
-      dedupeKey: `observation-project:${observation.id}`,
-      payload: { observationId: observation.id },
-    })));
+    for (const observation of observationsToInsert) {
+      await tx.insert(observation);
+      await tx.enqueueMaintenanceJob?.({
+        projectId: observation.projectId,
+        kind: 'observation-project',
+        dedupeKey: `observation-project:${observation.id}`,
+        payload: { observationId: observation.id },
+      });
+    }
     const importedProjects = new Set(observationsToInsert.map((observation) => observation.projectId));
-    await Promise.all([...importedProjects].map((pid) => tx.enqueueMaintenanceJob?.({
-      projectId: pid,
-      kind: 'vector-backfill',
-      dedupeKey: 'vector-backfill',
-      payload: { limit: 12 },
-    })));
-    await tx.saveIdCounter(nextId);
-    // Persist imported sessions via store
-    for (const session of data.sessions) {
-      if (!existingSessionIds.has(session.id)) {
-        await sessionStore.insert(session);
-      }
+    for (const pid of importedProjects) {
+      await tx.enqueueMaintenanceJob?.({
+        projectId: pid,
+        kind: 'vector-backfill',
+        dedupeKey: 'vector-backfill',
+        payload: { limit: 12 },
+      });
+    }
+    if (observationsToInsert.length > 0) {
+      await tx.saveIdCounter(nextId);
+    }
+    for (const session of sessionsToInsert) {
+      await sessionStore.insert(session);
     }
   });
+
+  if (imported > 0) {
+    await refreshObservationsFromStore();
+  }
 
   return { observationsImported: imported, sessionsImported, skipped };
 }

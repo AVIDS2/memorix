@@ -92,7 +92,7 @@ Memorix 给你已经在用的 AI 编程 Agent 装上一套共享、可检索且*
 | 常见痛点 | Memorix 提供的解法 |
 | --- | --- |
 | 新开的对话忘了上一轮刚查出来的结论 | 有预算的 Memory Autopilot 任务简报、会话摘要、时间线与按需展开 |
-| 不同编程工具各记各的、形成信息孤岛 | 通过 MCP、常驻 Hooks、CLI、SDK 与内置 `memcode` 共享同一本地记忆池 |
+| 不同编程工具各记各的、形成信息孤岛 | 通过 MCP、常驻 Hooks、CLI、SDK 与 `memcode`（Pi 薄封装）共享同一本地记忆池 |
 | 旧方案早就被改掉了，Agent 还照旧思路写代码 | 双时态失效窗口（`validUntil` / `supersededBy`）与 CodeGraph 代码新鲜度核验 |
 | Git 记录了 diff，但 Agent 很难检索工程意图 | Git Memory 提取 commit 工程事实；Reasoning Memory 留存决策依据与权衡 |
 | 黑盒向量库看不见、改不了、不敢信 | `memorix workbench` 终端台、本地 Web Dashboard 与可审查 `project-md` Markdown 视图 |
@@ -113,7 +113,7 @@ Memorix 给你已经在用的 AI 编程 Agent 装上一套共享、可检索且*
 | **常驻 IPC Hooks 与 Skills** | 极速 Named Pipe / UDS 钩子捕获（自动无缝回退），以及从高价值经验提炼出的可复用项目技能 | `memorix hooks`、`memorix skills` |
 | **Workbench、Dashboard 与 HTTP** | 交互式终端控制台、本地 Web UI 与共享 HTTP MCP 控制面，支持预览确认式清理、合并与去重 | `memorix workbench`、`memorix dashboard`、`memorix background start` |
 | **多 Agent 编排与团队锁** | 任务规划、隔离 worktree、文件锁、收件箱消息、验证门禁与 review loop | `memorix orchestrate`、`memorix team`、`memorix lock` |
-| **memcode、CLI 与 SDK** | 内置终端 Coding Agent、可脚本化运维 CLI 与强类型 `createMemoryClient()` SDK | `memorix`、`memcode`、`memorix/sdk` |
+| **Workbench、CLI 与 SDK** | 内置终端 Workbench TUI、官方 Pi 薄封装（`memcode`）、可脚本化运维 CLI 与强类型 `createMemoryClient()` SDK | `memorix`、`memcode`、`memorix/sdk` |
 | **可选多设备同步** | 经过隐私过滤的记忆事件同步（绝不上传 SQLite/WAL 原库），支持 GitHub JSONL / 文件系统 / S3 / Postgres | `memorix sync store status\|push\|pull` |
 
 <h2 id="支持你的-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="支持你的 Agent" height="32" /></picture></h2>
@@ -429,17 +429,19 @@ npm uninstall -g memorix
 | 从检索中退役/清空记忆 | `memorix purge`（当前项目） / `memorix purge --all --yes` |
 | 查看原生上下文压缩检查点 | `memorix checkpoint list\|show\|context\|archive` |
 | 打开交互式终端记忆控制台 | `memorix workbench` |
-| 打开内置终端 Coding Agent | `memorix` 或 `memcode` |
+| 打开终端记忆工作台（Workbench TUI） | `memorix` 或 `memorix workbench` |
+| 以官方 Pi 薄封装启动 `memcode` | `memorix memcode` 或 `memcode` |
 | 启动多 worker 编排任务 | `memorix orchestrate --goal "..."` |
 
 **MCP 工具档位（Profiles）：** `memorix serve` 默认 `--mode micro`（**8 个工具**），最大限度减少纯代码记忆场景的 schema token 消耗；`memorix setup` 默认写入 `--mode lite`（**21 个工具**）覆盖日常记忆、连续性、媒体与会话；团队协作使用 `--mode team`（**29 个工具**）；完整高级与兼容工具使用 `--mode full`（**48 个工具**）。
 
 <h2 id="memcode内置终端-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memcode.svg"><img src="assets/tags/section-memcode.svg" alt="memcode" height="32" /></picture></h2>
 
-`memcode` 是 Memorix 内置的终端 Coding Agent。它支持读文件、改代码、执行命令、恢复会话、多模型切换（包含 OpenAI、Anthropic、Gemini 与 MiniMax M4）以及 `/memory` 指令，并与你的 MCP Agent 实时共享同一套 Git 项目记忆池。
+`memcode` 是 Memorix 针对官方上游 [`@earendil-works/pi-coding-agent`](https://github.com/earendil-works/pi)（`pi`）的零耦合薄封装启动器。它会自动注入 Memorix 官方 Pi 扩展（`plugins/pi/memorix/extensions/memorix.js`），让你零延迟同步官方 Pi 的全部新模型、新工具与 TUI 特性，并与 MCP Agent 实时共享同一套项目记忆池。
 
 ```bash
-memorix   # 或：memcode
+npm install -g @earendil-works/pi-coding-agent
+memorix memcode   # 或：memcode
 ```
 
 详细用法见 [docs/MEMCODE.md](docs/MEMCODE.md)。
@@ -529,7 +531,7 @@ await client.close();
 | [API 参考](docs/API_REFERENCE.md) | MCP 工具与 CLI 命令参考 |
 | [Git Memory](docs/GIT_MEMORY.md) | commit 摄入与工程事实检索 |
 | [Docker](docs/DOCKER.md) | 容器化 HTTP 控制面部署 |
-| [memcode](docs/MEMCODE.md) | 使用内置终端 Coding Agent |
+| [memcode](docs/MEMCODE.md) | 官方 Pi 薄封装启动器与 Memorix 记忆集成 |
 | [Agent Playbook](docs/AGENT_OPERATOR_PLAYBOOK.md) | 面向 AI Agent 的安装、绑定、hooks 与排障手册 |
 | [开发指南](docs/DEVELOPMENT.md) | 贡献、测试与发布检查 |
 | [更新日志](CHANGELOG.md) | 各版本变更记录 |
@@ -557,7 +559,7 @@ npm test
 
 <h2 id="鸣谢"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-acknowledgements.svg"><img src="assets/tags/section-acknowledgements.svg" alt="鸣谢" height="32" /></picture></h2>
 
-Memorix 汲取了 MCP 生态及 `mcp-memory-service`、`MemCP`、`claude-mem`、`Mem0`、`Zep/Graphiti`、`Letta`、`OpenViking`、`Basic Memory` 等前沿记忆系统的设计灵感。`memcode` 基于 Pi coding-agent 架构并深度适配 Memorix 记忆层。
+Memorix 汲取了 MCP 生态及 `mcp-memory-service`、`MemCP`、`claude-mem`、`Mem0`、`Zep/Graphiti`、`Letta`、`OpenViking`、`Basic Memory` 等前沿记忆系统的设计灵感。`memcode` 通过零耦合薄封装无缝对接官方 Pi coding agent（`@earendil-works/pi-coding-agent`）。
 
 <h2 id="license"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-license.svg"><img src="assets/tags/section-license.svg" alt="License" height="32" /></picture></h2>
 

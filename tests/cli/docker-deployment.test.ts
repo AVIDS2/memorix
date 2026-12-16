@@ -18,22 +18,19 @@ describe('official Docker deployment artifacts', () => {
     expect(dockerfile).toMatch(/^USER\s+node\s*$/m);
   });
 
-  it('installs every workspace dependency set before each npm install', () => {
+  it('installs root package dependencies cleanly without legacy packages/* workspace manifests', () => {
     const dockerfile = readFileSync(dockerfilePath, 'utf8');
-    const workspaces = ['ai', 'agent-core', 'tui', 'memcode'];
     const dependencyStages = dockerfile.split(/^FROM node:22-bookworm-slim AS /m).slice(1, 3);
 
     expect(dependencyStages).toHaveLength(2);
+    expect(dockerfile).not.toContain('COPY packages/');
 
     for (const stage of dependencyStages) {
+      const copyIndex = stage.indexOf('COPY package*.json ./');
       const installIndex = stage.indexOf('RUN npm ci');
 
-      expect(installIndex).toBeGreaterThan(-1);
-      for (const workspace of workspaces) {
-        const manifest = `COPY packages/${workspace}/package.json ./packages/${workspace}/package.json`;
-        expect(stage.indexOf(manifest)).toBeGreaterThan(-1);
-        expect(stage.indexOf(manifest)).toBeLessThan(installIndex);
-      }
+      expect(copyIndex).toBeGreaterThan(-1);
+      expect(installIndex).toBeGreaterThan(copyIndex);
     }
   });
 

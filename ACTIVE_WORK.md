@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-13
+**Last updated:** 2026-12-16
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -12,6 +12,18 @@
 tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
+
+## v2.0.0 Architecture Milestone: Legacy `packages/*` Pi Fork Removed (2026-12-16)
+
+- **Removed legacy 200k-line bundled Pi fork (`packages/{ai,agent-core,tui,memcode}`)**:
+  - Deleted `packages/*`, `tsup.memcode.config.ts`, `scripts/copy-memcode-runtime.cjs`, `scripts/pi-upstream-audit.mjs`, `src/types/memcode.d.ts`, and `bun.lock`; removed `workspaces`, `build:workspaces`, `build:memcode`, `update-models`, and `audit:pi-upstream` from `package.json`.
+  - Upgraded `src/cli/memcode-bootstrap.ts` (`resolveOfficialPiLauncher`) to a zero-coupling official `@earendil-works/pi-coding-agent` (`pi`) thin launcher with automatic Memorix extension injection; bare `memorix` in interactive TTY now opens the built-in Memorix Terminal Workbench by default (piped stdio continues to default to MCP server).
+  - Hardened `tests/core/no-packages-coupling.test.ts` to zero allowlist and asserted `packages/` + `package.json#workspaces` removal; simplified `Dockerfile` and `.github/workflows/ci.yml`.
+- **Measured slimming & verification**:
+  - Audited dependencies dropped from `557` → `393` packages (`npm audit signatures` passes cleanly with zero private-workspace errors).
+  - npm tarball shrank further from `10.8 MB` (`40.2 MB` unpacked) → **`7.26 MB` (`24.8 MB` unpacked)**, with `dist/cli/memcode.js` at `6.56 KB`.
+  - Local verification green: `npm run build`, `npm run lint`, `npm audit signatures`, `check:mcp-registry`, `check:plugin-release`, `http-session-lifecycle-smoke.mjs`, `test:hook-stdin-file-smoke`, and full Vitest suite (`374` passed, `2` skipped; `3,461` tests passed, `2` skipped).
+- **Release status**: `main` is ready for `v2.0.0` tagging & public release on operator approval.
 
 ## v1.13.0 Release: Embodied Memory Core, Cross-Language IPC & Zero-Coupling Slimming (2026-12-13)
 

@@ -5,8 +5,8 @@
  * Built with: citty (1.1K stars, zero-deps) + @clack/prompts (7.4K stars)
  *
  * Commands:
- *   memorix         — Enter memcode TUI (native coding agent)
- *   memorix memcode — Enter memcode TUI (explicit)
+ *   memorix         — Open Memorix Terminal Workbench (or MCP stdio when piped)
+ *   memorix memcode — Launch official Pi coding agent with Memorix memory extension
  *   memorix ask "q" — Single-shot chat question (pipe: echo "q" | memorix ask)
  *   memorix serve   — Start MCP Server on stdio
  *   memorix status  — Show project info + rules sync status
@@ -16,7 +16,7 @@
 import { defineCommand, runMain } from 'citty';
 import * as p from '@clack/prompts';
 import { getCliVersion } from './version.js';
-import { importBundledMemcode } from './memcode-bootstrap.js';
+import { resolveOfficialPiLauncher } from './memcode-bootstrap.js';
 import { installCliPipeErrorGuard } from './pipe-errors.js';
 import { normalizeCliInvocation } from './invocation.js';
 import { printCliGuideForHelp, renderCliGuide } from './command-guide.js';
@@ -25,33 +25,6 @@ import { shouldDefaultToMcp } from './default-mode.js';
 installCliPipeErrorGuard();
 
 const NO_GIT_MSG = 'Memorix requires a git repo to establish project identity. Run `git init` in this workspace first.';
-
-/**
- * Set PI_PACKAGE_DIR so bundled memcode can find its theme files.
- * When tsup bundles memcode into the CLI, __dirname points to dist/cli/,
- * not packages/memcode/. This env var tells config.ts where to look.
- *
- * In dev: resolves to packages/memcode/
- * In global npm install: packages/memcode/ won't exist; theme files
- *   should be copied to dist/memcode/ by the build (see tsup onSuccess).
- */
-function ensureMemcodePackageDir(): void {
-  if (process.env.MEMCODE_PACKAGE_DIR) return;
-  // Walk up from __dirname (dist/cli/) to find packages/memcode/package.json
-  const path = require('node:path') as typeof import('node:path');
-  const fs = require('node:fs') as typeof import('node:fs');
-  let dir: string = __dirname;
-  for (let i = 0; i < 5; i++) {
-    const candidate = path.join(dir, 'packages', 'memcode');
-    if (fs.existsSync(path.join(candidate, 'package.json'))) {
-      process.env.MEMCODE_PACKAGE_DIR = candidate;
-      return;
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-}
 
 const DIM = '\x1b[2m';
 const RESET = '\x1b[0m';
@@ -306,10 +279,10 @@ const main = defineCommand({
       },
     })),
     memcode: () => Promise.resolve(defineCommand({
-      meta: { name: 'memcode', description: 'Enter memcode TUI — native coding agent with memory' },
+      meta: { name: 'memcode', description: 'Launch official Pi coding agent with Memorix memory extension' },
       async run() {
         try {
-          const { runCli } = await importBundledMemcode();
+          const { runCli } = await resolveOfficialPiLauncher();
           await runCli(process.argv.slice(3));
         } catch (err) {
           console.error('Failed to start memcode:', err instanceof Error ? err.message : err);
@@ -331,24 +304,30 @@ const main = defineCommand({
       'background', 'bg', 'bs', 'doctor', 'repair', 'dashboard', 'cleanup', 'purge', 'uninstall', 'orchestrate'];
     if (firstArg && knownSubs.includes(firstArg)) return;
 
-    // No subcommand provided — keep the interactive memcode default for a
-    // human terminal, but make piped package launches an MCP server. Generic
-    // MCP directories and clients commonly execute `npx memorix` without
-    // reading server.json's package arguments.
+    // No subcommand provided — piped launches default to MCP stdio server so
+    // generic MCP clients and registries work out of the box. Interactive human
+    // terminals open the built-in Memorix Terminal Workbench (or official Pi
+    // when MEMORIX_MEMCODE_ENGINE=pi is explicitly requested).
     if (!firstArg) {
       if (shouldDefaultToMcp()) {
         const serve = await import('./commands/serve.js');
         await serve.default.run?.({ args: {}, rawArgs: [], cmd: serve.default } as any);
         return;
       }
-      try {
-        const { runCli } = await importBundledMemcode();
-        await runCli(process.argv.slice(2));
-        return;
-      } catch (err) {
-        console.error('Failed to start memcode:', err instanceof Error ? err.message : err);
-        process.exit(1);
+      if (process.env.MEMORIX_MEMCODE_ENGINE?.trim().toLowerCase() === 'pi') {
+        try {
+          const { runCli } = await resolveOfficialPiLauncher();
+          await runCli(process.argv.slice(2));
+          return;
+        } catch (err) {
+          console.error('Failed to start memcode:', err instanceof Error ? err.message : err);
+          process.exit(1);
+        }
       }
+      import('./update-checker.js').then(m => m.checkForUpdates()).catch(() => {});
+      const { startWorkbench } = await import('./workbench.js');
+      await startWorkbench();
+      return;
     }
 
     // Fallback: show usage hint
@@ -364,7 +343,7 @@ const main = defineCommand({
       console.error('Commands:');
       console.error('  help       Show action-oriented help (`memorix memory --help`)');
       console.error('  workbench  Open interactive terminal memory control plane');
-      console.error('  memcode    Enter memcode TUI (native coding agent)');
+      console.error('  memcode    Launch official Pi coding agent with Memorix memory extension');
       console.error('  ask "q"    Ask Memorix a question (single-shot chat)');
       console.error('             Pipe: echo "q" | memorix ask');
       console.error('  background Start/stop/status background control plane');
@@ -407,7 +386,7 @@ const main = defineCommand({
       console.error('  purge      Retire all memories (project by default, --all for everything)');
       console.error('  sync       Rules/workspace sync plus interactive wizard');
       console.error('  ingest     Ingest commit, log, or image knowledge');
-      console.error('\nRun `memorix` in an interactive terminal for memcode TUI.');
+      console.error('\nRun `memorix` in an interactive terminal for the Memorix Workbench TUI, or `memorix memcode` to launch Pi with Memorix.');
     }
   },
 });

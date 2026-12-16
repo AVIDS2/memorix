@@ -5,12 +5,6 @@
   "description": "Local-first shared memory layer for AI coding agents across MCP clients, Git history, reasoning context, and project sessions.",
   "type": "module",
   "sideEffects": false,
-  "workspaces": [
-    "packages/ai",
-    "packages/agent-core",
-    "packages/tui",
-    "packages/memcode"
-  ],
   "bin": {
     "memorix": "dist/cli/index.js",
     "memorix-hook": "dist/cli/hook.js",
@@ -60,13 +54,10 @@
     "llms-full.txt"
   ],
   "scripts": {
-    "build:workspaces": "npm --workspaces --if-present run build",
     "build:runtime": "tsup --config tsup.runtime.config.ts",
     "build:cli": "tsup --config tsup.cli.config.ts",
-    "build:memcode": "tsup --config tsup.memcode.config.ts",
-    "build": "npm run build:workspaces && node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build:runtime && npm run build:cli && npm run build:memcode",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build:runtime && npm run build:cli",
     "dev": "tsup --watch",
-    "update-models": "npm --workspace @memorix/ai run update-models",
     "start": "node dist/index.js",
     "test": "vitest run --maxWorkers=2",
     "test:stress": "vitest run tests/stress/ --no-file-parallelism --maxWorkers=1",
@@ -91,7 +82,6 @@
     "check:mcp-registry": "node scripts/check-mcp-registry-manifest.mjs",
     "sync:plugin-release": "node scripts/sync-plugin-release-manifests.mjs",
     "check:plugin-release": "node scripts/sync-plugin-release-manifests.mjs --check",
-    "audit:pi-upstream": "node scripts/pi-upstream-audit.mjs",
     "lint": "tsc --noEmit",
     "prepublishOnly": "npm run check:mcp-registry && npm run check:plugin-release && npm audit signatures && npm run build && npm test"
   },

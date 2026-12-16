@@ -113,7 +113,7 @@ Use **Claude Code** in the morning, **Codex** at noon, and **Cursor** or **Antig
 | **Resident IPC Hooks & Skills** | Low-latency Named Pipe / UDS hook capture with automatic fallback, plus reusable skills promoted from durable lessons | `memorix hooks`, `memorix skills` |
 | **Workbench, Dashboard & HTTP** | Interactive terminal TUI, local Web Dashboard, and shared HTTP MCP control plane with preview-first maintenance | `memorix workbench`, `memorix dashboard`, `memorix background start` |
 | **Orchestration & Team Locks** | Multi-worker task planning, worktree isolation, file locks, inbox messaging, and verification gates | `memorix orchestrate`, `memorix team`, `memorix lock` |
-| **memcode, CLI & SDK** | Bundled terminal coding agent, scriptable operator CLI, and typed `createMemoryClient()` SDK | `memorix`, `memcode`, `memorix/sdk` |
+| **Workbench, CLI & SDK** | Built-in Terminal Workbench TUI, official Pi thin-wrapper (`memcode`), operator CLI, and typed `createMemoryClient()` SDK | `memorix`, `memcode`, `memorix/sdk` |
 | **Optional Multi-Device Sync** | Privacy-filtered event relay (GitHub JSONL, filesystem, S3, or Postgres) keeping local SQLite canonical | `memorix sync store status\|push\|pull` |
 
 <h2 id="works-with-your-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="Works with every agent" height="32" /></picture></h2>
@@ -429,17 +429,19 @@ npm uninstall -g memorix
 | Retire memories from retrieval | `memorix purge` (current project) / `memorix purge --all --yes` |
 | Inspect native compaction checkpoints | `memorix checkpoint list\|show\|context\|archive` |
 | Open interactive terminal control plane | `memorix workbench` |
-| Launch bundled terminal coding agent | `memorix` or `memcode` |
+| Open Terminal Workbench TUI | `memorix` or `memorix workbench` |
+| Launch official Pi with Memorix extension | `memorix memcode` or `memcode` |
 | Run multi-worker orchestrated tasks | `memorix orchestrate --goal "..."` |
 
 **MCP Tool Profiles:** `memorix serve` defaults to `--mode micro` (**8 tools**) to keep agent tool schemas tiny. `memorix setup` installs `--mode lite` (**21 tools**) for everyday memory, continuity, media, and session workflows. Use `--mode team` (**29 tools**) for multi-agent coordination, or `--mode full` (**48 tools**) for all advanced and compatibility tools.
 
 <h2 id="memcode-bundled-terminal-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memcode.svg"><img src="assets/tags/section-memcode.svg" alt="memcode" height="32" /></picture></h2>
 
-`memcode` is the terminal coding agent bundled with Memorix. It reads, edits, runs commands, resumes sessions, switches models (including OpenAI, Anthropic, Gemini, and MiniMax M4), and provides `/memory` commands — backed by the exact same Git-project memory pool as your MCP-connected agents.
+`memcode` is Memorix's zero-coupling thin launcher around the official upstream [`@earendil-works/pi-coding-agent`](https://github.com/earendil-works/pi) (`pi`). It automatically injects Memorix's native Pi extension (`plugins/pi/memorix/extensions/memorix.js`) so you get every upstream Pi model, provider, and TUI feature immediately — backed by the exact same project memory pool as your MCP-connected agents.
 
 ```bash
-memorix   # or: memcode
+npm install -g @earendil-works/pi-coding-agent
+memorix memcode   # or: memcode
 ```
 
 See [docs/MEMCODE.md](docs/MEMCODE.md) for the full memcode guide.
@@ -529,7 +531,7 @@ await client.close();
 | [API Reference](docs/API_REFERENCE.md) | MCP tools and CLI command reference |
 | [Git Memory](docs/GIT_MEMORY.md) | Commit ingestion and searchable engineering truth |
 | [Docker](docs/DOCKER.md) | Containerized HTTP control-plane deployment |
-| [memcode](docs/MEMCODE.md) | Using the bundled terminal coding agent |
+| [memcode](docs/MEMCODE.md) | Official Pi thin-wrapper launcher with Memorix memory |
 | [Agent Playbook](docs/AGENT_OPERATOR_PLAYBOOK.md) | AI-facing operational guide for install, binding, hooks, and troubleshooting |
 | [Development](docs/DEVELOPMENT.md) | Contributing, testing, and release checks |
 | [Changelog](CHANGELOG.md) | Release history and migration notes |
@@ -557,7 +559,7 @@ Built something on top of Memorix? Open a PR to list it here.
 
 <h2 id="acknowledgements"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-acknowledgements.svg"><img src="assets/tags/section-acknowledgements.svg" alt="Acknowledgements" height="32" /></picture></h2>
 
-Memorix draws inspiration from the MCP ecosystem and pioneering memory systems including `mcp-memory-service`, `MemCP`, `claude-mem`, `Mem0`, `Zep/Graphiti`, `Letta`, `OpenViking`, and `Basic Memory`. `memcode` builds on the Pi coding-agent architecture adapted for the Memorix memory layer.
+Memorix draws inspiration from the MCP ecosystem and pioneering memory systems including `mcp-memory-service`, `MemCP`, `claude-mem`, `Mem0`, `Zep/Graphiti`, `Letta`, `OpenViking`, and `Basic Memory`. `memcode` wraps the official Pi coding agent (`@earendil-works/pi-coding-agent`) with Memorix's native memory extension.
 
 <h2 id="license"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-license.svg"><img src="assets/tags/section-license.svg" alt="License" height="32" /></picture></h2>
 

@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useCallback, useImperativeHandle, forwardRef } from 'react';
+import React, { useRef, useEffect, useState, useCallback, useImperativeHandle, forwardRef } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
 import Spinner from 'ink-spinner';
@@ -130,15 +130,15 @@ export interface ChatViewRef {
 }
 
 export const ChatView = forwardRef<ChatViewRef, ChatViewProps>(function ChatView(
-  { project, messages, loading, contentWidth: _contentWidth, viewportHeight, threadId, keyboardScrollEnabled = true },
+  { project, messages, loading, contentWidth: propContentWidth, viewportHeight, threadId, keyboardScrollEnabled = true },
   ref,
 ): React.ReactElement {
   const scrollRef = useRef<ScrollViewRef>(null);
   const { stdout } = useStdout();
+  const [termWidth, setTermWidth] = useState(() => stdout?.columns || 80);
 
-  // Compute responsive content width from terminal size (shared with App.tsx)
-  const termWidth = stdout?.columns || 80;
-  const { contentWidth } = computeLayoutWidths(termWidth);
+  // Use parent-provided responsive width when available, falling back to live stdout columns.
+  const contentWidth = propContentWidth ?? computeLayoutWidths(termWidth).contentWidth;
 
   // Expose scrollBy to parent for centralized mouse handling
   useImperativeHandle(ref, () => ({
@@ -163,7 +163,10 @@ export const ChatView = forwardRef<ChatViewRef, ChatViewProps>(function ChatView
 
   // Handle terminal resize
   useEffect(() => {
-    const handleResize = () => scrollRef.current?.remeasure();
+    const handleResize = () => {
+      setTermWidth(stdout?.columns || 80);
+      scrollRef.current?.remeasure();
+    };
     stdout?.on('resize', handleResize);
     return () => { stdout?.off('resize', handleResize); };
   }, [stdout]);
@@ -213,7 +216,7 @@ export const ChatView = forwardRef<ChatViewRef, ChatViewProps>(function ChatView
     <Box flexDirection="column" paddingX={1}>
       <Text color={COLORS.brand} bold>Conversation{threadLabel}</Text>
       <Text color={COLORS.border}>{separator(contentWidth - 4)}</Text>
-      <Box height={scrollHeight} flexDirection="column">
+      <Box height={scrollHeight} flexDirection="column" overflow="hidden">
         <ScrollView ref={scrollRef}>
           {messages.map((message, index) => (
             <MessageBlock

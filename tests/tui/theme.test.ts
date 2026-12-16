@@ -19,6 +19,13 @@ describe('tui layout helpers', () => {
     expect(computeLayoutWidths(4).contentWidth).toBe(0);
   });
 
+  it('keeps contentWidth + sidebarWidth within terminal width on narrow 60-79 col screens', () => {
+    for (const cols of [60, 72, 79, 80, 120]) {
+      const { sidebarWidth, contentWidth } = computeLayoutWidths(cols);
+      expect(sidebarWidth + contentWidth).toBeLessThanOrEqual(cols);
+    }
+  });
+
   it('includes the Memory Overview slash command', () => {
     const wiki = SLASH_COMMANDS.find(command => command.name === '/wiki');
     expect(wiki).toBeDefined();

@@ -173,6 +173,6 @@ export function computeLayoutWidths(termWidth: number): { sidebarWidth: number; 
   const narrow = termWidth < 80;
   const veryNarrow = termWidth < 60;
   const sidebarWidth = narrow ? (veryNarrow ? 0 : 24) : Math.min(40, Math.max(26, Math.floor(termWidth * 0.28)));
-  const contentWidth = Math.max(0, narrow ? termWidth - 4 : termWidth - sidebarWidth - 4);
+  const contentWidth = Math.max(0, veryNarrow ? termWidth - 4 : termWidth - sidebarWidth - 4);
   return { sidebarWidth, contentWidth, narrow, veryNarrow };
 }

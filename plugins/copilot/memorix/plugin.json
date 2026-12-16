@@ -1,6 +1,6 @@
 {
   "name": "memorix",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Shared local workspace memory for GitHub Copilot CLI and other AI coding agents.",
   "author": {
     "name": "AVIDS2",

@@ -56,7 +56,7 @@ Use **Claude Code** in the morning, **Codex** at noon, and **Cursor** or **Antig
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme-architecture-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/readme-architecture.svg">
-    <img src="assets/readme-architecture.svg" alt="Memorix v1.12 Architecture" width="100%">
+    <img src="assets/readme-architecture.svg" alt="Memorix v2.0 Architecture" width="100%">
   </picture>
 </p>
 
@@ -67,7 +67,7 @@ Use **Claude Code** in the morning, **Codex** at noon, and **Cursor** or **Antig
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/readme-benchmarks-dark.svg">
       <source media="(prefers-color-scheme: light)" srcset="assets/readme-benchmarks.svg">
-      <img src="assets/readme-benchmarks.svg" alt="Memorix v1.12 Verified Benchmarks" width="100%">
+      <img src="assets/readme-benchmarks.svg" alt="Memorix v2.0 Verified Benchmarks" width="100%">
     </picture>
   </a>
 </p>
@@ -76,7 +76,7 @@ Use **Claude Code** in the morning, **Codex** at noon, and **Cursor** or **Antig
   <sub>100% offline and reproducible with <code>npm run benchmark:suite</code>. Full methodology and percentile breakdown in <a href="docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>.</sub>
 </p>
 
-### What Sets Memorix v1.12 Apart
+### What Sets Memorix v2.0 Apart
 
 | Pillar | Why it matters | How Memorix implements it |
 | --- | --- | --- |
@@ -345,7 +345,11 @@ memorix workbench
 <tr>
 <td width="58%" valign="top">
 <strong>Interactive Terminal Workbench (<code>memorix workbench</code>)</strong><br><br>
-<img src="assets/readme-tui-workbench.png" alt="Memorix Terminal Workbench TUI" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme-workbench-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme-workbench.svg">
+  <img src="assets/readme-workbench.svg" alt="Memorix v2.0 Terminal Workbench TUI" width="100%">
+</picture>
 </td>
 <td width="42%" valign="top">
 <strong>Auditable Markdown View (<code>memorix memory project-md</code>)</strong><br><br>

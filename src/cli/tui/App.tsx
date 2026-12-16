@@ -96,6 +96,35 @@ export function WorkbenchApp({ version, onExitForInteractive }: AppProps): React
   const { exit } = useApp();
   const { stdout } = useStdout();
   const MAX_CHAT_MESSAGES = 100;
+  const [termSize, setTermSize] = useState(() => ({
+    width: stdout?.columns || 80,
+    height: stdout?.rows || 24,
+  }));
+
+  // Keep layout synced with terminal resizes and clear stale alternate-screen
+  // cells so dragging/resizing never leaves deformed borders or ghost lines.
+  useEffect(() => {
+    if (!stdout) return;
+    const syncSize = () => {
+      const nextWidth = stdout.columns || 80;
+      const nextHeight = stdout.rows || 24;
+      setTermSize((prev) => {
+        if (prev.width === nextWidth && prev.height === nextHeight) return prev;
+        if (stdout.isTTY) {
+          try {
+            stdout.write('\x1b[2J\x1b[H');
+          } catch {
+            // Ignore write errors on closing streams.
+          }
+        }
+        return { width: nextWidth, height: nextHeight };
+      });
+    };
+    stdout.on('resize', syncSize);
+    return () => {
+      stdout.off('resize', syncSize);
+    };
+  }, [stdout]);
 
   // ── Core state ───────────────────────────────────────────────
   const [activeTab, setActiveTab] = useState<TabType>('home');
@@ -989,8 +1018,8 @@ export function WorkbenchApp({ version, onExitForInteractive }: AppProps): React
   };
 
   // ── Layout ─────────────────────────────────────────────────────
-  const termWidth = stdout?.columns || 80;
-  const termHeight = stdout?.rows || 24;
+  const termWidth = termSize.width;
+  const termHeight = termSize.height;
   const { sidebarWidth, contentWidth, narrow, veryNarrow } = computeLayoutWidths(termWidth);
   const statusRows = statusMsg ? getStatusMessageRows(statusMsg.text) : 0;
   const reservedRows = 3 + statusRows + (COMMAND_BAR_ROWS + 1); // +1 for TabBar
@@ -1000,23 +1029,23 @@ export function WorkbenchApp({ version, onExitForInteractive }: AppProps): React
   const paletteSeparatorWidth = Math.max(8, Math.min(30, contentWidth - 10));
 
   return (
-    <Box flexDirection="column" height={termHeight}>
+    <Box flexDirection="column" width={termWidth} height={termHeight} overflow="hidden">
       <HeaderBar version={version} project={project} health={health} mode={mode} />
 
       {/* Tab bar */}
-      <Box flexShrink={0} paddingX={1}>
+      <Box flexShrink={0} paddingX={1} overflow="hidden">
         <TabBar activeTab={activeTab} contentWidth={contentWidth} />
       </Box>
 
       {/* Main area */}
-      <Box flexDirection={narrow ? 'column' : 'row'} height={mainAreaHeight} flexGrow={0} flexShrink={1}>
-        <Box flexGrow={1} flexShrink={1} flexDirection="column" paddingRight={narrow ? 0 : 1}>
+      <Box flexDirection={veryNarrow ? 'column' : 'row'} width={termWidth} height={mainAreaHeight} flexGrow={0} flexShrink={1} overflow="hidden">
+        <Box flexGrow={1} flexShrink={1} flexDirection="column" paddingRight={veryNarrow ? 0 : 1} overflow="hidden">
           {overlayView ? renderOverlayContent() : renderTabContent()}
 
           {/* Command palette overlay */}
           {paletteVisible && paletteItems.length > 0 && (() => {
-            const contentColW = termWidth - (narrow ? 0 : sidebarWidth) - (narrow ? 0 : 1);
-            const palBoxW = Math.max(40, contentColW);
+            const contentColW = termWidth - (veryNarrow ? 0 : sidebarWidth) - (veryNarrow ? 0 : 1);
+            const palBoxW = Math.max(24, Math.min(Math.max(40, contentColW), termWidth - 2));
             const palInner = palBoxW - 4;
             const padText = (s: string) => s.length >= palInner ? s.slice(0, palInner) : s + ' '.repeat(palInner - s.length);
             const row = (content: string, fg: string, bold = false) => (

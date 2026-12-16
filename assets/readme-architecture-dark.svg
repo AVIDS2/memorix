@@ -1,5 +1,5 @@
 <svg width="1200" height="470" viewBox="0 0 1200 470" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="archTitleDark archDescDark">
-  <title id="archTitleDark">Memorix v1.12 Architecture</title>
+  <title id="archTitleDark">Memorix v2.0 Architecture</title>
   <desc id="archDescDark">Cross-agent local-first temporal memory kernel with Native MCP v2, Resident Hook IPC, Canonical SQLite, Bi-Temporal Invalidation, Sleep-Time Reflection, and Auditable Markdown Projection.</desc>
   <defs>
     <linearGradient id="canvasBgDark" x1="0" y1="0" x2="1200" y2="470" gradientUnits="userSpaceOnUse">
@@ -29,7 +29,7 @@
 
   <!-- Header -->
   <rect x="32" y="24" width="6" height="28" rx="3" fill="url(#accentBarDark)"/>
-  <text x="48" y="42" fill="#F3EFFB" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="18" font-weight="700">Memorix v1.12 · Cross-Agent Temporal Memory Architecture</text>
+  <text x="48" y="42" fill="#F3EFFB" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="18" font-weight="700">Memorix v2.0 · Cross-Agent &amp; Embodied Temporal Memory Architecture</text>
   <text x="1166" y="42" text-anchor="end" fill="#A99BC8" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="600">SQLite Canonical · Zero Lock-In · Local-First</text>
 
   <!-- Column 1: Agents -->
@@ -51,7 +51,7 @@
     <rect x="48" y="338" width="186" height="34" rx="8" fill="#231B3B" stroke="#3A2D5C"/>
     <text x="62" y="359">CodeBuddy · Hermes · DSH</text>
     <rect x="48" y="382" width="186" height="38" rx="8" fill="#13263B" stroke="#0284C7"/>
-    <text x="62" y="406" fill="#7DD3FC">memcode · Any MCP Client</text>
+    <text x="62" y="406" fill="#7DD3FC">Pi v1.10+ · Python/ROS2 IPC</text>
   </g>
 
   <!-- Column 2: Fast Transport Layer -->
@@ -65,9 +65,9 @@
   <text x="312" y="146" fill="#B5A8D4" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">stdio &amp; HTTP · 2026 Core</text>
   <text x="312" y="165" fill="#B5A8D4" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">micro (8) / lite (21) profiles</text>
 
-  <text x="312" y="228" fill="#38BDF8" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1">RESIDENT HOOK IPC</text>
+  <text x="312" y="228" fill="#38BDF8" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1">RESIDENT HOOK &amp; MEMORY IPC</text>
   <text x="312" y="252" fill="#F5F2FC" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13.5" font-weight="700">Named Pipe / Unix Socket</text>
-  <text x="312" y="274" fill="#A6C8E0" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">10.7 KB stub skips 7.7 MB cold boot</text>
+  <text x="312" y="274" fill="#A6C8E0" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">10.7 KB stub · Python/ROS2 client</text>
   <text x="312" y="293" fill="#A6C8E0" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">Zero-loss fallback when idle</text>
 
   <text x="312" y="356" fill="#C4B5FD" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1">OPERATOR SURFACES</text>
@@ -83,7 +83,7 @@
 
   <rect x="572" y="124" width="240" height="84" rx="11" fill="#120C24" fill-opacity="0.42" stroke="#DDD6FE" stroke-opacity="0.3"/>
   <text x="588" y="149" fill="#FFFFFF" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="14" font-weight="700">Canonical SQLite Store</text>
-  <text x="588" y="171" fill="#EAE2FC" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">Single source of truth per Git root</text>
+  <text x="588" y="171" fill="#EAE2FC" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">Git Repo or Device Anchor (Zero-Git)</text>
   <text x="588" y="190" fill="#CFC2F2" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5">ACID Outbox · SQLITE_BUSY retry</text>
 
   <rect x="572" y="224" width="240" height="90" rx="11" fill="#120C24" fill-opacity="0.42" stroke="#38BDF8" stroke-opacity="0.6"/>
@@ -105,7 +105,7 @@
   </g>
 
   <text x="894" y="99" fill="#C4B5FD" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing="1">REBUILDABLE HYBRID SEARCH</text>
-  <text x="894" y="121" fill="#F5F2FC" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13.5" font-weight="700">Orama · SQLite FTS5 · LanceDB</text>
+  <text x="894" y="121" fill="#F5F2FC" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13.5" font-weight="700">Orama · CJK FTS5 · LanceDB</text>
   <text x="894" y="141" fill="#B5A8D4" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5">Managed via DerivedViewLifecycle</text>
 
   <text x="894" y="193" fill="#C4B5FD" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing="1">EVIDENCE &amp; CODE PROVENANCE</text>

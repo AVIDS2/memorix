@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.1] - 2026-12-16
+
+### Fixed
+- **Workbench TUI resize deformation & scrollback overflow artifacts** --
+  subscribed `WorkbenchApp` and `ChatView` to live `stdout` `resize` events
+  with alternate-screen redraw hygiene, fixed narrow-screen (60–79 cols)
+  `computeLayoutWidths` content/sidebar sum overflow, clamped root/main/chat
+  containers with `overflow="hidden"`, and added fail-safe `exit`/`SIGTERM`
+  terminal restoration in `src/cli/tui/index.ts`.
+- **Prevented Pi TUI stderr pollution in `plugins/pi/memorix/extensions/memorix.js`** --
+  gated hook failure/parse `console.error` diagnostics behind
+  `MEMORIX_DEBUG=1` so transient background hook errors never write stray
+  lines over official Pi v1.10+ interactive TUI frames.
+
+### Changed
+- **Refreshed bilingual README visual assets to v2.0** -- removed the stale
+  `v1.0.8` `assets/readme-tui-workbench.png` screenshot, replaced it with
+  light/dark vector `assets/readme-workbench*.svg` diagrams, and updated
+  architecture and benchmark SVGs to reflect `Memorix v2.0` (CJK FTS5,
+  Embodied/Python IPC, and official Pi v1.10+ thin wrapper).
+
 ## [2.0.0] - 2026-12-16
 
 ### Breaking Changes

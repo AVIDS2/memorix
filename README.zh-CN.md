@@ -56,7 +56,7 @@ Memorix 给你已经在用的 AI 编程 Agent 装上一套共享、可检索且*
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme-architecture-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/readme-architecture.svg">
-    <img src="assets/readme-architecture.svg" alt="Memorix v1.12 架构全景图" width="100%">
+    <img src="assets/readme-architecture.svg" alt="Memorix v2.0 架构全景图" width="100%">
   </picture>
 </p>
 
@@ -67,7 +67,7 @@ Memorix 给你已经在用的 AI 编程 Agent 装上一套共享、可检索且*
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/readme-benchmarks-dark.svg">
       <source media="(prefers-color-scheme: light)" srcset="assets/readme-benchmarks.svg">
-      <img src="assets/readme-benchmarks.svg" alt="Memorix v1.12 实测基准数据" width="100%">
+      <img src="assets/readme-benchmarks.svg" alt="Memorix v2.0 实测基准数据" width="100%">
     </picture>
   </a>
 </p>
@@ -76,7 +76,7 @@ Memorix 给你已经在用的 AI 编程 Agent 装上一套共享、可检索且*
   <sub>使用 <code>npm run benchmark:suite</code> 即可在本地一键复现。完整指标与测试方法见 <a href="docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>。</sub>
 </p>
 
-### Memorix v1.12 核心代差能力
+### Memorix v2.0 核心代差能力
 
 | 核心支柱 | 解决什么痛点 | 实现机制 |
 | --- | --- | --- |
@@ -345,7 +345,11 @@ memorix workbench
 <tr>
 <td width="58%" valign="top">
 <strong>交互式终端控制台（<code>memorix workbench</code>）</strong><br><br>
-<img src="assets/readme-tui-workbench.png" alt="Memorix 终端工作台 TUI" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme-workbench-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme-workbench.svg">
+  <img src="assets/readme-workbench.svg" alt="Memorix v2.0 终端工作台 TUI" width="100%">
+</picture>
 </td>
 <td width="42%" valign="top">
 <strong>可审查 Markdown 投影（<code>memorix memory project-md</code>）</strong><br><br>

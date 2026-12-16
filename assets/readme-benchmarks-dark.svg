@@ -1,5 +1,5 @@
 <svg width="1200" height="320" viewBox="0 0 1200 320" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="benchTitleDark benchDescDark">
-  <title id="benchTitleDark">Memorix v1.12 Verified Benchmark Suite</title>
+  <title id="benchTitleDark">Memorix v2.0 Verified Benchmark Suite</title>
   <desc id="benchDescDark">Reproducible offline benchmark results on Node 24 / Windows x64: 3.83ms P50 lookup, 0% Bi-Temporal stale leakage, 0.67ms resident IPC hook round-trip (7.69x end-to-end speedup), and 98.4% Autopilot token reduction.</desc>
   <defs>
     <linearGradient id="bBgDark" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
@@ -17,7 +17,7 @@
 
   <rect width="1200" height="320" rx="16" fill="url(#bBgDark)" stroke="#31254E" stroke-width="1.5"/>
   <rect x="30" y="22" width="6" height="24" rx="3" fill="url(#bAccentDark)"/>
-  <text x="46" y="40" fill="#F3EFFB" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="17" font-weight="700">Verified Offline Benchmarks · Memorix v1.12</text>
+  <text x="46" y="40" fill="#F3EFFB" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="17" font-weight="700">Verified Offline Benchmarks · Memorix v2.0</text>
   <text x="1168" y="39" text-anchor="end" fill="#A99BC8" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12" font-weight="600">Reproduce: node scripts/benchmark-suite.mjs (Node 24 · win32 x64)</text>
 
   <!-- Card 1: Retrieval -->
@@ -57,7 +57,7 @@
   <rect x="630" y="188" width="30" height="8" rx="4" fill="#38BDF8"/>
   <text x="630" y="220" fill="#9FC4DB" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">IPC wire round-trip P50: 0.67 ms</text>
   <text x="630" y="240" fill="#9FC4DB" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">IPC wire round-trip P95: 1.10 ms</text>
-  <text x="630" y="266" fill="#38BDF8" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="700">10.7 KB stub skips 7.7 MB runtime</text>
+  <text x="630" y="266" fill="#38BDF8" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="700">10.7 KB stub skips cold runtime boot</text>
 
   <!-- Card 4: Token Compression -->
   <g filter="url(#bShadowDark)">

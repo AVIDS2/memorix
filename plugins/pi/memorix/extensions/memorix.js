@@ -139,15 +139,19 @@ async function runHookAsync(payload) {
   }
 
   if (result.error || result.status !== 0) {
-    const detail = result.error?.message || (result.stderr || result.stdout || '').slice(0, 240);
-    console.error('[memorix-pi] hook failed:', payload.hook_event_name, detail);
+    if (process.env.MEMORIX_DEBUG === '1') {
+      const detail = result.error?.message || (result.stderr || result.stdout || '').slice(0, 240);
+      console.error('[memorix-pi] hook failed:', payload.hook_event_name, detail);
+    }
     return undefined;
   }
 
   try {
     return result.stdout ? JSON.parse(result.stdout) : undefined;
   } catch (error) {
-    console.error('[memorix-pi] hook parse failed:', payload.hook_event_name, error?.message ?? error);
+    if (process.env.MEMORIX_DEBUG === '1') {
+      console.error('[memorix-pi] hook parse failed:', payload.hook_event_name, error?.message ?? error);
+    }
     return undefined;
   }
 }

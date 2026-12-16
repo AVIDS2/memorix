@@ -64,6 +64,7 @@ let embeddingEnabled = false;
 let embeddingDimensions: number | null = null;
 let indexEmbeddingProvider: EmbeddingProvider | null = null;
 let deferredCachedVectorHydration: Promise<void> | null = null;
+const observationAccessStats = new Map<number, { accessCount: number; lastAccessedAt: string }>();
 const NON_CJK_HYBRID_SIMILARITY = 0.45;
 const CJK_RUN = /[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+/gu;
 
@@ -686,8 +687,18 @@ export async function resetDb(): Promise<void> {
   embeddingDimensions = null;
   indexEmbeddingProvider = null;
   deferredCachedVectorHydration = null;
+  observationAccessStats.clear();
   lastSearchModeByProject.clear();
   lastSearchDiagnosticsByProject.clear();
+}
+
+/**
+ * Return the in-memory access counters maintained independently of the Orama
+ * document store. This survives lazy/persistent search modes where the hit
+ * document was not hydrated into Orama.
+ */
+export function getObservationAccessStats(): ReadonlyMap<number, { accessCount: number; lastAccessedAt: string }> {
+  return observationAccessStats;
 }
 
 /**
@@ -1939,17 +1950,31 @@ export async function getTimeline(
  * Inspired by mcp-memory-service's record_access() pattern.
  */
 async function recordAccessBatch(hitDocs: { id: string; doc: MemorixDocument }[]): Promise<void> {
-  const database = await getDb();
+  if (hitDocs.length === 0) return;
   const now = new Date().toISOString();
+  let database: AnyOrama | null = null;
+  try {
+    database = await getDb();
+  } catch {
+    // Access tracking remains available even when the derived index cannot initialize.
+  }
 
   for (const { id, doc } of hitDocs) {
     try {
-      // Use update() directly — no need to re-search since we already have the doc
-      await update(database, id, {
-        ...doc,
-        accessCount: (doc.accessCount ?? 0) + 1,
+      const previous = observationAccessStats.get(doc.observationId);
+      const nextCount = (previous?.accessCount ?? doc.accessCount ?? 0) + 1;
+      observationAccessStats.set(doc.observationId, {
+        accessCount: nextCount,
         lastAccessedAt: now,
       });
+      if (!database) continue;
+      // accessCount and lastAccessedAt are not full-text indexed. Mutating the
+      // stored document in place avoids Orama's delete-and-reinsert update(),
+      // which would rebuild every indexed field and retokenize CJK text.
+      const existing = getByID(database, id) as MemorixDocument | undefined;
+      if (!existing) continue;
+      existing.accessCount = nextCount;
+      existing.lastAccessedAt = now;
     } catch {
       // Best-effort — don't break search if access tracking fails
     }

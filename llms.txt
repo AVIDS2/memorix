@@ -13,8 +13,8 @@ Memorix gives coding agents persistent, project-aware memory across sessions, ID
 - `memorix memory project-md [--out <dir>] [--dry-run]` projects canonical SQLite memory into a deterministic, privacy-filtered Markdown + `[[wikilinks]]` tree with YAML frontmatter and `.projection-manifest.json` idempotency.
 - `memorix memory`, `codegraph`, `knowledge`, `reasoning`, `session`, `team`, `task`, `handoff`, `poll`, `receipt`, `sync`, `media`, `ingest`, and `orchestrate` expose the CLI command set.
 - `memorix integrate --agent <agent>` and `memorix hooks install --agent <agent>` are manual/fallback generation commands.
-- `memorix` opens the built-in Memorix Terminal Workbench TUI in interactive terminals (or MCP stdio when piped).
-- `memorix memcode` and `memcode` launch the official Pi coding agent (`@earendil-works/pi-coding-agent`) with the Memorix memory extension auto-injected.
+- `memorix` opens the built-in `memcode` terminal Coding Agent in interactive terminals (or MCP stdio when piped); `memorix workbench` opens the Terminal Workbench control plane.
+- `memorix memcode` and `memcode` launch the bundled `memcode` coding agent directly (or delegate to official `pi` when `MEMORIX_MEMCODE_ENGINE=pi` is set).
 - `memorix dashboard` opens the local read-mostly dashboard.
 - `memorix setup --agent grok --global` installs Grok's native lifecycle hooks and `AGENTS.md` guidance; Grok keeps MCP configuration under its own control.
 - `memorix sync store status|push|pull` is an opt-in project-scoped event relay; it never uploads the live SQLite database or WAL files.
@@ -38,7 +38,7 @@ The built-in CodeGraph Lite index is structural and intentionally not presented 
 
 ## memcode
 
-memcode is a zero-coupling thin launcher around the official Pi coding agent (`@earendil-works/pi-coding-agent`) that automatically injects Memorix's native Pi extension so Pi reads from and writes to the same project memory pool used by MCP-connected coding agents.
+memcode is Memorix's bundled Pi-derived terminal coding agent, upgraded with Pi v1.10.0 TUI scrollback and resize fixes, reading from and writing to the same project memory pool used by MCP-connected coding agents. Set `MEMORIX_MEMCODE_ENGINE=pi` to optionally delegate to a globally installed official `pi` CLI.
 
 Common commands:
 

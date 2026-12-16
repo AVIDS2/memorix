@@ -1,17 +1,21 @@
-import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const repoRoot = path.resolve(__dirname, '..');
+const internalWorkspaces = [
+  'packages/ai/package.json',
+  'packages/agent-core/package.json',
+  'packages/tui/package.json',
+  'packages/memcode/package.json',
+];
 
 describe('release contract', () => {
-  it('keeps the root repository workspace-free (no legacy packages/* fork)', async () => {
-    expect(existsSync(path.join(repoRoot, 'packages'))).toBe(false);
-    const packageJson = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf-8')) as {
-      workspaces?: unknown;
-    };
-    expect(packageJson.workspaces).toBeUndefined();
+  it('keeps implementation workspaces private', async () => {
+    for (const workspace of internalWorkspaces) {
+      const manifest = JSON.parse(await readFile(path.join(repoRoot, workspace), 'utf-8')) as { private?: boolean };
+      expect(manifest.private, workspace).toBe(true);
+    }
   });
 
   it('publishes only the supported root package', async () => {

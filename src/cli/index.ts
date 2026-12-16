@@ -5,8 +5,9 @@
  * Built with: citty (1.1K stars, zero-deps) + @clack/prompts (7.4K stars)
  *
  * Commands:
- *   memorix         — Open Memorix Terminal Workbench (or MCP stdio when piped)
- *   memorix memcode — Launch official Pi coding agent with Memorix memory extension
+ *   memorix         — Enter memcode TUI (built-in coding agent, or MCP stdio when piped)
+ *   memorix memcode — Enter memcode TUI (explicit)
+ *   memorix workbench — Open standalone Ink memory workbench
  *   memorix ask "q" — Single-shot chat question (pipe: echo "q" | memorix ask)
  *   memorix serve   — Start MCP Server on stdio
  *   memorix status  — Show project info + rules sync status
@@ -16,7 +17,7 @@
 import { defineCommand, runMain } from 'citty';
 import * as p from '@clack/prompts';
 import { getCliVersion } from './version.js';
-import { resolveOfficialPiLauncher } from './memcode-bootstrap.js';
+import { importBundledMemcode } from './memcode-bootstrap.js';
 import { installCliPipeErrorGuard } from './pipe-errors.js';
 import { normalizeCliInvocation } from './invocation.js';
 import { printCliGuideForHelp, renderCliGuide } from './command-guide.js';
@@ -279,10 +280,10 @@ const main = defineCommand({
       },
     })),
     memcode: () => Promise.resolve(defineCommand({
-      meta: { name: 'memcode', description: 'Launch official Pi coding agent with Memorix memory extension' },
+      meta: { name: 'memcode', description: 'Enter memcode TUI — built-in coding agent with shared memory' },
       async run() {
         try {
-          const { runCli } = await resolveOfficialPiLauncher();
+          const { runCli } = await importBundledMemcode();
           await runCli(process.argv.slice(3));
         } catch (err) {
           console.error('Failed to start memcode:', err instanceof Error ? err.message : err);
@@ -304,30 +305,22 @@ const main = defineCommand({
       'background', 'bg', 'bs', 'doctor', 'repair', 'dashboard', 'cleanup', 'purge', 'uninstall', 'orchestrate'];
     if (firstArg && knownSubs.includes(firstArg)) return;
 
-    // No subcommand provided — piped launches default to MCP stdio server so
-    // generic MCP clients and registries work out of the box. Interactive human
-    // terminals open the built-in Memorix Terminal Workbench (or official Pi
-    // when MEMORIX_MEMCODE_ENGINE=pi is explicitly requested).
+    // No subcommand provided — keep the interactive built-in memcode default
+    // for a human terminal, and make piped package launches an MCP server.
     if (!firstArg) {
       if (shouldDefaultToMcp()) {
         const serve = await import('./commands/serve.js');
         await serve.default.run?.({ args: {}, rawArgs: [], cmd: serve.default } as any);
         return;
       }
-      if (process.env.MEMORIX_MEMCODE_ENGINE?.trim().toLowerCase() === 'pi') {
-        try {
-          const { runCli } = await resolveOfficialPiLauncher();
-          await runCli(process.argv.slice(2));
-          return;
-        } catch (err) {
-          console.error('Failed to start memcode:', err instanceof Error ? err.message : err);
-          process.exit(1);
-        }
+      try {
+        const { runCli } = await importBundledMemcode();
+        await runCli(process.argv.slice(2));
+        return;
+      } catch (err) {
+        console.error('Failed to start memcode:', err instanceof Error ? err.message : err);
+        process.exit(1);
       }
-      import('./update-checker.js').then(m => m.checkForUpdates()).catch(() => {});
-      const { startWorkbench } = await import('./workbench.js');
-      await startWorkbench();
-      return;
     }
 
     // Fallback: show usage hint
@@ -343,7 +336,7 @@ const main = defineCommand({
       console.error('Commands:');
       console.error('  help       Show action-oriented help (`memorix memory --help`)');
       console.error('  workbench  Open interactive terminal memory control plane');
-      console.error('  memcode    Launch official Pi coding agent with Memorix memory extension');
+      console.error('  memcode    Enter memcode TUI (built-in coding agent with memory)');
       console.error('  ask "q"    Ask Memorix a question (single-shot chat)');
       console.error('             Pipe: echo "q" | memorix ask');
       console.error('  background Start/stop/status background control plane');
@@ -386,7 +379,7 @@ const main = defineCommand({
       console.error('  purge      Retire all memories (project by default, --all for everything)');
       console.error('  sync       Rules/workspace sync plus interactive wizard');
       console.error('  ingest     Ingest commit, log, or image knowledge');
-      console.error('\nRun `memorix` in an interactive terminal for the Memorix Workbench TUI, or `memorix memcode` to launch Pi with Memorix.');
+      console.error('\nRun `memorix` or `memcode` in an interactive terminal to open the built-in memcode TUI.');
     }
   },
 });

@@ -23,7 +23,7 @@ export default defineConfig([
     esbuildOptions(options) {
       options.jsx = 'automatic';
     },
-    onSuccess: 'node scripts/copy-static.cjs',
+    onSuccess: 'node scripts/copy-static.cjs && node scripts/copy-memcode-runtime.cjs',
   },
   {
     // Dedicated low-overhead hook entrypoints: no heap-respawn banner so

@@ -2,6 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.2] - 2026-12-16
+
+### Fixed
+- **Restored built-in `memcode` as the default interactive `memorix` / `memcode` experience** --
+  brought back the bundled Pi-derived `memcode` terminal Coding Agent
+  (`packages/{ai,agent-core,tui,memcode}`) so running `memorix` in an
+  interactive terminal or `memcode` works out of the box with zero external
+  dependencies while preserving zero coupling from `src/` memory core to
+  `packages/*` (enforced by `tests/core/no-packages-coupling.test.ts`).
+  Setting `MEMORIX_MEMCODE_ENGINE=pi` remains supported for users who want to
+  delegate to a globally installed official `pi` CLI.
+- **Ported upstream Pi v1.10.0 TUI scrollback & resize fixes into `@memorix/tui`** --
+  upgraded `packages/tui/src/tui.ts` and `packages/tui/src/utils.ts` with
+  `BoundedTerminalWriter` (1 MiB surrogate-safe chunked writes), full
+  scrollback-clearing redraws (`\x1b[2J\x1b[H\x1b[3J`) with complete transcript
+  replay so scrolling up no longer reveals stale torn frame fragments,
+  `undefined`-aware differential line checks to prevent off-by-one cursor
+  drift when appending empty lines, long-transcript row reuse, OSC 133 prefix
+  stripping, and Pi v1.10.0 `graphemesOf` / `singleUnitWidths` CJK/emoji width
+  measurement.
+- **Fixed Windows `pi.cmd` executable resolution in `memcode-bootstrap`** --
+  prioritized `.cmd`/`.exe`/`.bat`/`.com` over extensionless POSIX shims when
+  resolving external `pi` via `where.exe` and spawned `.cmd`/`.bat` shims via
+  `cmd.exe /d /c` instead of throwing `spawn ...\npm\pi ENOENT`.
+
+### Changed
+- **Removed legacy Workbench TUI diagrams from README** -- deleted
+  `assets/readme-workbench*.svg` instead of keeping outdated or redrawn legacy
+  Workbench visuals, updated `assets/readme-architecture*.svg` to reflect
+  `memcode · Python/ROS2 IPC`, and aligned `README.md`, `README.zh-CN.md`, and
+  `llms.txt` with the restored built-in `memcode` default.
+
 ## [2.0.1] - 2026-12-16
 
 ### Fixed

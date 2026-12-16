@@ -314,6 +314,18 @@ npm run build
 npm test
 ```
 
+Model catalog refresh is a separate maintenance step, not part of the release
+build. Run it only when intentionally updating generated provider snapshots:
+
+```bash
+npm run update-models
+git diff -- packages/ai/src/models.generated.ts packages/ai/src/image-models.generated.ts
+```
+
+The generators refuse unexpectedly shrunken live results by default. If a shrink
+is intentional after reviewing the diff, rerun with
+`MEMORIX_ALLOW_MODEL_CATALOG_SHRINK=1`.
+
 3. validate key live flows:
 
 - MCP store/search/detail
@@ -346,7 +358,7 @@ Notes:
   already published manually, run the workflow with `publish_npm=false` to
   publish only the Registry record. It does not require a Registry token or
   private key in repository secrets.
-- Since Memorix `v2.0.0`, the legacy internal `packages/*` workspaces (`@memorix/ai`, `@memorix/agent-core`, `@memorix/tui`, `@memorix/memcode`) have been removed from the root repository. `memorix memcode` / `memcode` is now a zero-dependency thin launcher around the official upstream `@earendil-works/pi-coding-agent` (`pi`) with Memorix's native Pi extension auto-injected.
+- `@memorix/ai`, `@memorix/agent-core`, `@memorix/tui`, and `@memorix/memcode` are internal workspaces. Their code is bundled into the root `memorix` distribution and they must stay `private` unless the project deliberately establishes an owned npm scope and a separate package-support contract.
 - npm publish is usually manual, especially when 2FA is enabled
 - GitHub release automation should not be treated as a substitute for manual runtime validation
 

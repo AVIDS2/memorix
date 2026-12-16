@@ -1,25 +1,26 @@
 # memcode
 
-> Official Pi thin-wrapper launcher powered by Memorix project memory.
+> The bundled terminal agent that uses Memorix project memory.
 
-Starting in **Memorix v2.0.0**, the legacy 200k-line bundled Pi fork (`packages/*`) was removed from the root repository so Memorix stays focused as a lightweight, zero-coupling cross-agent and embodied memory kernel.
+memcode is the terminal coding agent bundled with Memorix. It is for users who want a terminal coding session that already reads from and writes to the same project memory used by MCP-connected agents.
 
-`memorix memcode` (and the `memcode` CLI alias) now launches the official upstream [`@earendil-works/pi-coding-agent`](https://github.com/earendil-works/pi) (`pi`) directly and automatically injects Memorix's native Pi extension (`plugins/pi/memorix/extensions/memorix.js`) — giving you every upstream Pi feature, provider, and TUI upgrade immediately with zero fork lag.
+Use it when you want terminal coding sessions, resumable history, automatic capture, and `/memory` commands without wiring a separate MCP client.
 
-Install Memorix and the official Pi coding agent:
-
-```bash
-npm install -g memorix @earendil-works/pi-coding-agent
-memorix memcode    # or: memcode
-```
-
-For permanent Pi integration (native MCP + skills + extension):
+Install Memorix and open memcode:
 
 ```bash
-memorix setup --agent pi --global
+npm install -g memorix
+memorix
 ```
 
-Running `memorix` with no subcommand in an interactive terminal opens the built-in **Memorix Terminal Workbench** (`memorix workbench`). Set `MEMORIX_MEMCODE_ENGINE=pi` if you prefer `memorix` to launch Pi directly.
+Or install the standalone package:
+
+```bash
+npm install -g @memorix/memcode
+memcode
+```
+
+Both routes enter the same TUI.
 
 ---
 

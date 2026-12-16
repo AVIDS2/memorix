@@ -51,7 +51,7 @@
     <rect x="48" y="338" width="186" height="34" rx="8" fill="#F6F3FB" stroke="#E7DFF3"/>
     <text x="62" y="359">CodeBuddy · Hermes · DSH</text>
     <rect x="48" y="382" width="186" height="38" rx="8" fill="#EDF7FE" stroke="#BAE6FD"/>
-    <text x="62" y="406" fill="#0369A1">Pi v1.10+ · Python/ROS2 IPC</text>
+    <text x="62" y="406" fill="#0369A1">memcode · Python/ROS2 IPC</text>
   </g>
 
   <!-- Column 2: Fast Transport Layer -->

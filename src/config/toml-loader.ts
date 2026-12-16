@@ -42,6 +42,7 @@ export interface MemorixTomlConfig {
   hooks?: {
     native_memcode?: boolean;
     external_agents?: boolean;
+    host_timeout_seconds?: number;
   };
   git?: {
     auto_hook?: boolean;

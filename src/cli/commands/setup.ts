@@ -40,6 +40,7 @@ import {
   getSetupIntegrationRows as readSetupIntegrationRows,
 } from '../../integrations/registry.js';
 import { OFFICIAL_MEMORIX_SKILLS } from '../../hooks/official-skills.js';
+import { applyHostHookSettings } from '../../hooks/installers/host-settings.js';
 import { getCliVersion } from '../version.js';
 
 export type SetupAgent = AgentName | 'all';
@@ -1523,6 +1524,15 @@ function tryInstallOmpPackage(packagePath: string): { ok: boolean; message: stri
   };
 }
 
+async function applyHostHookSettingsToBundle(root: string): Promise<void> {
+  for (const filePath of [path.join(root, 'hooks', 'hooks.json'), path.join(root, 'hooks.json')]) {
+    if (!existsSync(filePath)) continue;
+    const manifest: unknown = JSON.parse(await readFile(filePath, 'utf-8'));
+    const next = applyHostHookSettings(manifest);
+    if (next !== manifest) await writeFile(filePath, JSON.stringify(next, null, 2) + '\n', 'utf-8');
+  }
+}
+
 export async function installAgentSetup(agent: AgentName, plan: SetupPlan, global: boolean): Promise<void> {
   const { installAgentGuidance, installHooks } = await import('../../hooks/installers/index.js');
   const targetRoot = global ? homedir() : process.cwd();
@@ -1542,6 +1552,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
     && !(agent === 'grok' && plan.mcp !== 'http');
   const rewrittenBundledMcpFiles: string[] = [];
   const registerBundledMcpRoot = async (root: string): Promise<void> => {
+    await applyHostHookSettingsToBundle(root);
     if (wantsMcpConfig && plan.mcp === 'http') {
       // Rewrite before host plugin CLIs snapshot or validate the copied bundle.
       const rewritten = await rewriteBundledMemorixMcpToHttp(root, { agent });

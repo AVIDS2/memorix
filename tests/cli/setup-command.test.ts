@@ -527,6 +527,48 @@ describe('plugin package installer', () => {
     }
   });
 
+  it('writes [hooks] host_timeout_seconds into bundled and generated hook entries', async () => {
+    const tmpDir = makeTmpDir();
+    const saved = Object.fromEntries(
+      ['HOME', 'USERPROFILE', 'GROK_HOME', 'MEMORIX_AUDIT_FILE'].map((key) => [key, process.env[key]]),
+    );
+    const originalCwd = process.cwd();
+    const timeouts = async (...segments: string[]) => {
+      const text = await fs.readFile(path.join(tmpDir, ...segments), 'utf-8');
+      return new Set([...text.matchAll(/"timeout(?:Sec)?": (\d+)/g)].map((match) => Number(match[1])));
+    };
+    try {
+      process.env.HOME = tmpDir;
+      process.env.USERPROFILE = tmpDir;
+      process.env.GROK_HOME = path.join(tmpDir, '.grok');
+      process.env.MEMORIX_AUDIT_FILE = path.join(tmpDir, 'audit.json');
+      await fs.mkdir(path.join(tmpDir, '.memorix'));
+      await fs.writeFile(path.join(tmpDir, '.memorix', 'config.toml'), '[hooks]\nhost_timeout_seconds = 45\n', 'utf-8');
+      await fs.mkdir(path.join(tmpDir, '.grok', 'hooks'), { recursive: true });
+      await fs.writeFile(path.join(tmpDir, '.grok', 'hooks', 'memorix.json'), JSON.stringify({
+        hooks: { Stop: [{ hooks: [{ type: 'command', command: 'other-tool', timeout: 7 }] }] },
+      }), 'utf-8');
+      process.chdir(tmpDir);
+
+      for (const agent of ['claude', 'copilot', 'antigravity', 'grok'] as const) {
+        await installAgentSetup(agent, buildSetupPlan({ agent, global: true }), true);
+      }
+
+      const claudePlugin = ['.claude', 'plugins', 'marketplaces', 'memorix-local', 'plugins', 'memorix'];
+      expect(await timeouts(...claudePlugin, 'hooks', 'hooks.json')).toEqual(new Set([45]));
+      expect(await timeouts('.copilot', 'plugins', 'local', 'memorix', 'hooks', 'hooks.json')).toEqual(new Set([45]));
+      expect(await timeouts('.gemini', 'config', 'plugins', 'memorix', 'hooks.json')).toEqual(new Set([45]));
+      expect(await timeouts('.grok', 'hooks', 'memorix.json')).toEqual(new Set([45, 7]));
+    } finally {
+      process.chdir(originalCwd);
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await cleanup(tmpDir);
+    }
+  });
+
   it('writes type "http" for Claude and CodeBuddy plugin .mcp.json while keeping other formats unchanged', async () => {
     const tmpDir = makeTmpDir();
     try {

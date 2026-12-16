@@ -15,6 +15,7 @@ describe('canonical provider registry', () => {
     expect(normalizeProviderId('ATLASCLOUD')).toBe('atlascloud');
     expect(isPresetKeyOnlyProvider('AtlasCloud')).toBe(true);
     expect(isPresetKeyOnlyProvider('MORSE')).toBe(true);
+    expect(isPresetKeyOnlyProvider('Atlara')).toBe(true);
     expect(isPresetKeyOnlyProvider('LiteLLM')).toBe(true);
     expect(isPresetKeyOnlyProvider('openai')).toBe(false);
     expect(getProviderSpec('__proto__')).toBeUndefined();

@@ -328,6 +328,34 @@ enable paid background memory processing. Embeddings and memcode's model
 registry are unchanged. The default model also accepts images, so image
 analysis works with the preset default.
 
+### Atlara memory preset
+
+[Atlara](https://atlara.ai) is a local-first, OpenAI-compatible AI API. The
+Atlara desktop app runs open models on your own computer, and the same API at
+`https://api.atlara.ai/v1` serves them in the cloud. It is available in
+`memorix init` and the configuration TUI as an optional memory LLM preset.
+
+```toml
+[memory.llm]
+provider = "atlara"
+model = "DeepSeek-V4.1-Flash"
+```
+
+The preset uses `https://api.atlara.ai/v1` and the existing OpenAI-compatible
+chat completion transport. Set `ATLARA_API_KEY` or `MEMORIX_LLM_API_KEY`, or
+store `api_key` in your private global config. Keep credentials out of project
+TOML. Explicit `model` and `base_url` overrides still apply; model IDs are
+case-sensitive and listed by `GET https://api.atlara.ai/v1/models` (the key is
+required), for example `GLM-5.3` or `qwen/qwen3.8-27b`. See
+https://cloud.atlara.ai/docs.
+
+`ATLARA_API_KEY` is used only when this memory preset is selected, and the
+preset does not borrow OpenAI, Anthropic, OpenRouter, Requesty, API Route,
+Cheaper Inference, Runcrate, Morse, or Atlas Cloud keys. Setting the key alone
+does not enable paid background memory processing. Embeddings and memcode's
+model registry are unchanged. The default model also accepts images, so image
+analysis works with the preset default.
+
 ### OrcaRouter custom endpoint
 
 OrcaRouter works through the generic OpenAI-compatible gateway path. Keep the

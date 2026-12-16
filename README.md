@@ -472,7 +472,7 @@ formation = "active"
 Keep API keys in `~/.memorix/config.toml` or user environment variables — never commit secrets to Git.
 
 <details>
-<summary><strong>Supported memory LLM &amp; embedding presets (OpenRouter, LiteLLM, Atlas Cloud, Requesty, API Route, Cheaper Inference, Runcrate, Morse, MiniMax)</strong></summary>
+<summary><strong>Supported memory LLM &amp; embedding presets (OpenRouter, LiteLLM, Atlas Cloud, Requesty, API Route, Cheaper Inference, Runcrate, Morse, Atlara, MiniMax)</strong></summary>
 
 | Preset | `[memory.llm] provider` | Endpoint | Env Key (or `MEMORIX_LLM_API_KEY`) |
 | --- | --- | --- | --- |
@@ -484,6 +484,7 @@ Keep API keys in `~/.memorix/config.toml` or user environment variables — neve
 | **[Cheaper Inference](https://cheaperinference.com)** | `cheaperinference` | `https://api.cheaperinference.com/v1` (`gpt-5.4-mini`) | `CHEAPER_INFERENCE_API_KEY` |
 | **[Runcrate](https://runcrate.ai)** | `runcrate` | `https://api.runcrate.ai/v1` (`deepseek-ai/DeepSeek-V4.1-Flash`) | `RUNCRATE_API_KEY` |
 | **[Morse](https://trymorse.ai/inference?src=gh-memorix)** | `morse` | `https://inference.trymorse.ai/v1` (`z-ai/glm-5.3-flash-uncensored`) | `MORSE_API_KEY` |
+| **[Atlara](https://atlara.ai)** | `atlara` | `https://api.atlara.ai/v1` (`DeepSeek-V4.1-Flash`) | `ATLARA_API_KEY` |
 | **MiniMax Media** | CLI / opt-in MCP | Global & China endpoints | `MINIMAX_API_KEY` / `MINIMAX_CN_API_KEY` |
 
 Full preset details and embedding options live in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).

@@ -2,6 +2,59 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.0] - 2026-12-16
+
+### Breaking Changes
+- **Removed legacy 200k-line bundled Pi fork (`packages/{ai,agent-core,tui,memcode}`)** --
+  removed the in-tree Pi workspace fork (`-231,006` lines, `-164` transitive
+  dependencies, shrinking the published npm tarball from `15.8 MB` in 1.12 to
+  `7.26 MB` / `24.8 MB` unpacked) and locked zero coupling via
+  `tests/core/no-packages-coupling.test.ts`.
+- **`memorix memcode` / `memcode` is now a pure official Pi thin launcher** --
+  launches the upstream [`@earendil-works/pi-coding-agent`](https://github.com/earendil-works/pi)
+  (`pi`) binary directly and auto-injects Memorix's native Pi extension
+  (`plugins/pi/memorix/extensions/memorix.js`), eliminating fork lag. Install
+  Pi separately via `npm install -g @earendil-works/pi-coding-agent`.
+- **Interactive `memorix` default opens Terminal Workbench** -- running bare
+  `memorix` in a human TTY now opens the built-in Memorix Terminal Workbench
+  TUI (set `MEMORIX_MEMCODE_ENGINE=pi` to launch official Pi directly). Piped
+  non-TTY invocations continue to start the MCP stdio server by default.
+
+### Added
+- **SQLite FTS5 CJK substring lexical search (#440)** -- added companion
+  `observations_fts_cjk` index with lazy batched dirty-row sync and PUA
+  boundary tokens so Chinese, Japanese, and Korean substring queries work
+  natively in SQLite FTS5 persistent mode with graceful fallback on older
+  SQLite builds (thanks @lijiamao1-blip).
+- **Persistent-mode SQLite browse for empty queries (#439)** -- added
+  `listRecent()` on `SqliteBackend` so empty/whitespace browse queries in
+  large-corpus/lazy mode read newest matching observations directly from
+  SQLite with full visibility, temporal range, and Bi-Temporal (`asOf` /
+  `includeExpired`) filtering (thanks @lijiamao1-blip).
+- **Atlara optional memory LLM preset (#437)** -- added `atlara` preset across
+  `PROVIDER_REGISTRY`, `memorix init`, `ConfigureView`, multimodal image
+  loader, and docs using isolated `ATLARA_API_KEY` (thanks @sachinkrgarg).
+
+### Performance
+- **Eliminated per-hit Orama re-indexing in `recordAccessBatch` (#438)** --
+  tracked access counters in a dedicated map and updated non-indexed fields in
+  place instead of calling Orama `update()`, avoiding full-document delete +
+  reinsert + CJK retokenization on every search hit (thanks @lijiamao1-blip).
+
+### Fixed
+- **Wildcard directory scanning & deduplication in `RulesSyncer` (#436)** --
+  added segment-level `*`/`?` matching (fixing `.agents/skills/*/SKILL.md`),
+  symlink/junction support, broken-symlink resilience, and per-adapter file
+  deduplication (thanks @Pybsama).
+- **Hardened `importFromJson` validation, batch dedup, ID safety & cache refresh (#433)** --
+  validates malformed payloads, deduplicates duplicate `topicKey` and session
+  IDs within the same batch, prevents ID collisions when `id_counter` lags,
+  refreshes in-process observation cache/Orama index immediately, and returns
+  structured MCP tool errors (thanks @Pybsama).
+- **Normalized mixed-case/whitespace provider names (#429)** -- applied
+  `normalizeProviderId()` across `src/config.ts` and `src/llm/provider.ts` so
+  preset key isolation and default lookups stay consistent (thanks @Pybsama).
+
 ## [1.13.0] - 2026-12-12
 
 ### Added

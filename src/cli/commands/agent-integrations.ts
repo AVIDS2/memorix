@@ -15,6 +15,7 @@ import {
   buildMemorixServer,
   getMcpAdapter,
   installPluginPackage,
+  configuredMcpTransport,
   installMcpConfig,
   migrateLegacyCodexIntegration,
   tryInstallCodexPlugin,
@@ -1241,7 +1242,7 @@ export async function repairAgentIntegrations(options: {
               agent: entry.agent,
               projectRoot,
               global: check.scope === 'global',
-              mcp: 'stdio',
+              mcp: configuredMcpTransport(),
             });
           }
         }

@@ -41,6 +41,7 @@ import {
 } from '../../integrations/registry.js';
 import { OFFICIAL_MEMORIX_SKILLS } from '../../hooks/official-skills.js';
 import { getCliVersion } from '../version.js';
+import { loadTomlConfig } from '../../config/toml-loader.js';
 
 export type SetupAgent = AgentName | 'all';
 export type SetupMcpTransport = 'stdio' | 'http' | 'none';
@@ -407,13 +408,23 @@ export function getMcpAdapter(agent: McpConfigAgent): MCPConfigAdapter {
 
 export const MEMORIX_HTTP_MCP_URL = 'http://localhost:3211/mcp';
 
+// Both read the user-level config only: a repository must not be able to
+// redirect the MCP routes that setup writes into agent configs.
+function configuredMcpUrl(): string {
+  return loadTomlConfig().server?.mcp_url?.trim() || MEMORIX_HTTP_MCP_URL;
+}
+
+export function configuredMcpTransport(): 'stdio' | 'http' {
+  return loadTomlConfig().server?.transport === 'http' ? 'http' : 'stdio';
+}
+
 export function buildMemorixServer(mcp: Exclude<SetupMcpTransport, 'none'>): MCPServerEntry {
   if (mcp === 'http') {
     return {
       name: 'memorix',
       command: '',
       args: [],
-      url: MEMORIX_HTTP_MCP_URL,
+      url: configuredMcpUrl(),
     };
   }
 
@@ -455,7 +466,7 @@ function toHttpMemorixServer(
   if (requireHttpType || typeof existing.type === 'string') {
     next.type = 'http';
   }
-  next.url = MEMORIX_HTTP_MCP_URL;
+  next.url = configuredMcpUrl();
   if (existing.alwaysLoad === true) next.alwaysLoad = true;
   return next;
 }
@@ -1787,9 +1798,8 @@ export default defineCommand({
     },
     mcp: {
       type: 'string',
-      description: 'MCP transport to document/configure: stdio, http, or none',
+      description: 'MCP transport to document/configure: stdio, http, or none (default: [server] transport in config.toml, else stdio)',
       required: false,
-      default: 'stdio',
     },
     global: {
       type: 'boolean',
@@ -1835,7 +1845,7 @@ export default defineCommand({
 
     let mcp: SetupMcpTransport;
     try {
-      mcp = parseMcp(args.mcp);
+      mcp = parseMcp(args.mcp ?? configuredMcpTransport());
     } catch (error) {
       p.log.error(error instanceof Error ? error.message : String(error));
       process.exitCode = 1;

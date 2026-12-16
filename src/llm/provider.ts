@@ -19,7 +19,7 @@ import {
   getLLMProvider,
 } from '../config.js';
 import { bearerHeaders, isLiteLLMProvider } from './litellm.js';
-import { getProviderDefaults, type LLMProviderId } from '../config/provider-registry.js';
+import { getProviderDefaults, normalizeProviderId, type LLMProviderId } from '../config/provider-registry.js';
 
 export interface LLMConfig {
   provider: LLMProviderId;
@@ -220,9 +220,11 @@ export function initLLM(options: InitLLMOptions = {}): LLMConfig | null {
   const apiKey = scope === 'agent'
     ? getAgentLLMApiKey(configOptions)
     : getLLMApiKey(configOptions);
-  const provider = (scope === 'agent'
-    ? getAgentLLMProvider(configOptions)
-    : getLLMProvider(configOptions)) as LLMConfig['provider'];
+  const provider = (normalizeProviderId(
+    scope === 'agent'
+      ? getAgentLLMProvider(configOptions)
+      : getLLMProvider(configOptions),
+  ) ?? 'openai') as LLMConfig['provider'];
   // A LiteLLM proxy without a master key needs no key
   if (!apiKey && !isLiteLLMProvider(provider)) {
     currentConfig = null;

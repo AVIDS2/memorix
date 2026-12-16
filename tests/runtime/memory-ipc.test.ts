@@ -11,6 +11,7 @@ import { resetObservationStore } from '../../src/store/obs-store.js';
 import { resetDb } from '../../src/store/orama-store.js';
 import { resetObservationRuntime } from '../../src/memory/observations.js';
 import {
+  MAX_MEMORY_IPC_BYTES,
   MEMORY_IPC_PROTOCOL_VERSION,
   resolveMemoryIpcEndpoint,
   startMemoryIpcServer,
@@ -214,5 +215,279 @@ describe('Cross-Language Local Memory IPC (Node & Python/ROS2 Bridge)', () => {
     expect(out.ping).toBe('memorix-memory-ipc');
     expect(out.cur).toEqual([out.s2]);
     expect(out.past).toEqual([out.s1]);
+  });
+
+  it('preserves multi-byte UTF-8 payloads split across socket chunks', async () => {
+    const endpoint = await makeEndpoint();
+    server = await startMemoryIpcServer({ dataDir, endpoint });
+    expect(server.started).toBe(true);
+
+    const title = '机械臂将陶瓷杯放回厨房水槽 🤖';
+    const narrative = '视觉定位确认陶瓷杯已稳妥放入厨房水槽区域。';
+    const raw = Buffer.from(
+      `${JSON.stringify({
+        v: MEMORY_IPC_PROTOCOL_VERSION,
+        id: 'utf8-split',
+        op: 'store',
+        deviceId: 'unitree-g1-01',
+        environmentId: 'kitchen',
+        params: {
+          entityName: 'ceramic-mug',
+          type: 'discovery',
+          title,
+          narrative,
+        },
+      })}\n`,
+      'utf8',
+    );
+    const cjkStart = raw.indexOf(Buffer.from('机械臂', 'utf8'));
+    expect(cjkStart).toBeGreaterThan(0);
+    // Split directly inside the 3-byte UTF-8 sequence for '机'.
+    const part1 = raw.subarray(0, cjkStart + 1);
+    const part2 = raw.subarray(cjkStart + 1);
+
+    const res = await new Promise<MemoryIpcResponse>((resolve, reject) => {
+      const socket = net.createConnection(endpoint);
+      const chunks: Buffer[] = [];
+      socket.once('error', reject);
+      socket.once('connect', () => {
+        socket.write(part1, () => {
+          setTimeout(() => socket.write(part2), 15);
+        });
+      });
+      socket.on('data', (chunk) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        const merged = Buffer.concat(chunks);
+        const nl = merged.indexOf(0x0a);
+        if (nl >= 0) {
+          socket.destroy();
+          resolve(JSON.parse(merged.subarray(0, nl).toString('utf8')) as MemoryIpcResponse);
+        }
+      });
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.id).toBe('utf8-split');
+    const stored = (res.data as { observation: { title: string; narrative: string } }).observation;
+    expect(stored.title).toBe(title);
+    expect(stored.narrative).toBe(narrative);
+    expect(stored.title).not.toContain('\uFFFD');
+  });
+
+  it('enforces MAX_MEMORY_IPC_BYTES per message and flushes payload_too_large responses', async () => {
+    const endpoint = await makeEndpoint();
+    server = await startMemoryIpcServer({ dataDir, endpoint });
+    expect(server.started).toBe(true);
+
+    // Two valid pipelined requests whose combined size exceeds MAX_MEMORY_IPC_BYTES
+    // but each individual line is under the limit must both succeed.
+    const pad = 'a'.repeat(Math.floor(MAX_MEMORY_IPC_BYTES * 0.6));
+    const req1 = `${JSON.stringify({
+      v: MEMORY_IPC_PROTOCOL_VERSION,
+      id: 10,
+      op: 'ping',
+      params: { pad },
+    })}\n`;
+    const req2 = `${JSON.stringify({
+      v: MEMORY_IPC_PROTOCOL_VERSION,
+      id: 11,
+      op: 'ping',
+      params: { pad },
+    })}\n`;
+    expect(Buffer.byteLength(req1, 'utf8')).toBeLessThan(MAX_MEMORY_IPC_BYTES);
+    expect(Buffer.byteLength(req1 + req2, 'utf8')).toBeGreaterThan(MAX_MEMORY_IPC_BYTES);
+
+    const pipelined = await new Promise<MemoryIpcResponse[]>((resolve, reject) => {
+      const socket = net.createConnection(endpoint);
+      const chunks: Buffer[] = [];
+      const replies: MemoryIpcResponse[] = [];
+      let settled = false;
+      const done = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        if (err) reject(err);
+        else resolve(replies);
+      };
+      socket.once('error', (err) => done(err));
+      socket.once('connect', () => {
+        socket.write(Buffer.from(req1 + req2, 'utf8'));
+      });
+      socket.on('data', (chunk) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        let merged = Buffer.concat(chunks);
+        chunks.length = 0;
+        let nl = merged.indexOf(0x0a);
+        while (nl >= 0) {
+          replies.push(JSON.parse(merged.subarray(0, nl).toString('utf8')) as MemoryIpcResponse);
+          merged = merged.subarray(nl + 1);
+          nl = merged.indexOf(0x0a);
+        }
+        if (merged.length > 0) chunks.push(merged);
+        if (replies.length === 2) {
+          done();
+        }
+      });
+      socket.once('close', () => {
+        if (replies.length < 2) {
+          done(new Error(`expected 2 pipelined replies, got ${replies.length}: ${JSON.stringify(replies)}`));
+        }
+      });
+    });
+
+    expect(pipelined.map((r) => ({ id: r.id, ok: r.ok }))).toEqual([
+      { id: 10, ok: true },
+      { id: 11, ok: true },
+    ]);
+
+    // A single oversized line must still be rejected with a flushed payload_too_large response.
+    const oversized = Buffer.alloc(MAX_MEMORY_IPC_BYTES + 128, 0x78);
+    oversized[oversized.length - 1] = 0x0a;
+    const rejected = await new Promise<MemoryIpcResponse>((resolve, reject) => {
+      const socket = net.createConnection(endpoint);
+      const chunks: Buffer[] = [];
+      socket.once('error', (err) => {
+        const merged = Buffer.concat(chunks);
+        const nl = merged.indexOf(0x0a);
+        if (nl >= 0) {
+          resolve(JSON.parse(merged.subarray(0, nl).toString('utf8')) as MemoryIpcResponse);
+        } else {
+          reject(err);
+        }
+      });
+      socket.once('connect', () => {
+        socket.write(oversized);
+      });
+      socket.on('data', (chunk) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        const merged = Buffer.concat(chunks);
+        const nl = merged.indexOf(0x0a);
+        if (nl >= 0) {
+          socket.destroy();
+          resolve(JSON.parse(merged.subarray(0, nl).toString('utf8')) as MemoryIpcResponse);
+        }
+      });
+      socket.once('end', () => {
+        const merged = Buffer.concat(chunks);
+        const nl = merged.indexOf(0x0a);
+        if (nl >= 0) {
+          resolve(JSON.parse(merged.subarray(0, nl).toString('utf8')) as MemoryIpcResponse);
+        } else {
+          reject(new Error('socket closed without payload_too_large response'));
+        }
+      });
+    });
+
+    expect(rejected.ok).toBe(false);
+    expect(rejected.error).toBe('payload_too_large');
+  });
+
+  it('validates non-object params and enforces explicit device scope on invalidate', async () => {
+    const endpoint = await makeEndpoint();
+    server = await startMemoryIpcServer({ dataDir, endpoint });
+    expect(server.started).toBe(true);
+
+    const badParams = await sendNdjson(endpoint, {
+      v: MEMORY_IPC_PROTOCOL_VERSION,
+      id: 20,
+      op: 'store',
+      deviceId: 'arm-a',
+      params: ['not', 'an', 'object'] as unknown as Record<string, unknown>,
+    });
+    expect(badParams.ok).toBe(false);
+    expect(badParams.error).toBe('invalid_request');
+    expect(badParams.id).toBe(20);
+
+    const armA = await sendNdjson(endpoint, {
+      v: MEMORY_IPC_PROTOCOL_VERSION,
+      id: 21,
+      op: 'store',
+      deviceId: 'arm-a',
+      params: {
+        entityName: 'gripper',
+        title: 'Arm A note',
+        narrative: 'Arm A calibrated.',
+        spatialContext: ['invalid-array'] as unknown,
+        executionOutcome: ['invalid-array'] as unknown,
+      },
+    });
+    expect(armA.ok).toBe(true);
+    const obsA = (armA.data as { id: number; observation: { spatialContext?: unknown; executionOutcome?: unknown } });
+    expect(obsA.observation.spatialContext).toBeUndefined();
+    expect(obsA.observation.executionOutcome).toBeUndefined();
+
+    const armB = await sendNdjson(endpoint, {
+      v: MEMORY_IPC_PROTOCOL_VERSION,
+      id: 22,
+      op: 'store',
+      deviceId: 'arm-b',
+      params: {
+        entityName: 'gripper',
+        title: 'Arm B note',
+        narrative: 'Arm B calibrated.',
+      },
+    });
+    expect(armB.ok).toBe(true);
+    const idB = (armB.data as { id: number }).id;
+
+    // Arm A attempting a scoped invalidate containing Arm B's ID must not resolve Arm B's observation.
+    const scopedInv = await sendNdjson(endpoint, {
+      v: MEMORY_IPC_PROTOCOL_VERSION,
+      id: 23,
+      op: 'invalidate',
+      deviceId: 'arm-a',
+      params: { ids: [obsA.id, idB] },
+    });
+    expect(scopedInv.ok).toBe(true);
+    expect(scopedInv.data).toEqual({ resolved: [obsA.id], notFound: [idB] });
+
+    const checkB = await sendNdjson(endpoint, {
+      v: MEMORY_IPC_PROTOCOL_VERSION,
+      id: 24,
+      op: 'get',
+      deviceId: 'arm-b',
+      params: { id: idB },
+    });
+    expect(checkB.ok).toBe(true);
+    expect((checkB.data as { observation: { status: string } }).observation.status).toBe('active');
+  });
+
+  it('raises MemorixIPCError in the Python client on empty EOF response', async () => {
+    const pyCmd = detectPythonCommand();
+    if (!pyCmd || process.platform === 'win32') return;
+
+    const endpoint = await makeEndpoint();
+    const closingServer = net.createServer((socket) => {
+      socket.once('data', () => socket.end());
+    });
+    await new Promise<void>((resolve) => closingServer.listen(endpoint, resolve));
+
+    try {
+      const clientDir = path.resolve(__dirname, '../../clients/python');
+      const script = [
+        'import json, sys',
+        `sys.path.insert(0, ${JSON.stringify(clientDir)})`,
+        'from memorix_ipc import MemorixIPCClient, MemorixIPCError',
+        `c = MemorixIPCClient(endpoint=${JSON.stringify(endpoint)}, device_id="arm-a")`,
+        'try:',
+        '    c.ping()',
+        '    print("UNEXPECTED_SUCCESS")',
+        'except MemorixIPCError as exc:',
+        '    print(json.dumps({"errorType": type(exc).__name__, "message": str(exc)}))',
+      ].join('\n');
+
+      const execFileAsync = promisify(execFile);
+      const { stdout, stderr } = await execFileAsync(pyCmd, ['-c', script], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 10_000,
+      });
+      expect(stderr).toBe('');
+      const out = JSON.parse(stdout.trim()) as { errorType: string; message: string };
+      expect(out.errorType).toBe('MemorixIPCError');
+      expect(out.message.toLowerCase()).toContain('empty');
+    } finally {
+      await new Promise<void>((resolve) => closingServer.close(() => resolve()));
+    }
   });
 });

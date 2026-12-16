@@ -99,16 +99,33 @@ class MemorixIPCClient:
 
         raw_line = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
         response_line = self._exchange(raw_line)
-        parsed = json.loads(response_line.decode("utf-8"))
+        if not response_line:
+            raise MemorixIPCError("Empty response from Memorix IPC server")
+        try:
+            parsed = json.loads(response_line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise MemorixIPCError(f"Invalid response from Memorix IPC server: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise MemorixIPCError("Invalid response payload from Memorix IPC server")
         if not parsed.get("ok"):
             raise MemorixIPCError(parsed.get("error") or "Unknown Memorix IPC error")
         return parsed.get("data")
+
+    @staticmethod
+    def _write_all_fd(fd: int, data: bytes) -> None:
+        view = memoryview(data)
+        total = 0
+        while total < len(view):
+            written = os.write(fd, view[total:])
+            if written <= 0:
+                raise MemorixIPCError("Short write to Memorix IPC pipe")
+            total += written
 
     def _exchange(self, raw_line: bytes) -> bytes:
         if sys.platform == "win32" and self.endpoint.lower().startswith("\\\\.\\pipe\\"):
             with open(self.endpoint, "r+b", buffering=0) as pipe:
                 fd = pipe.fileno()
-                os.write(fd, raw_line)
+                self._write_all_fd(fd, raw_line)
                 buf = bytearray()
                 while True:
                     chunk = os.read(fd, 4096)

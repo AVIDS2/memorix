@@ -34,9 +34,18 @@ import {
   getObservation,
   getObservationCount,
   ensureFreshObservations,
+  prepareSearchIndex,
+  refreshObservationsFromStore,
+  resetObservationRuntime,
   storeObservation,
 } from '../../src/memory/observations.js';
-import { resetDb, searchObservations, getTimeline } from '../../src/store/orama-store.js';
+import {
+  countIndexedDocuments,
+  getDb,
+  resetDb,
+  searchObservations,
+  getTimeline,
+} from '../../src/store/orama-store.js';
 import { closeAllDatabases, loadBetterSqlite3 } from '../../src/store/sqlite-db.js';
 import type { Observation } from '../../src/types.js';
 
@@ -215,5 +224,155 @@ describe('Cross-process freshness', () => {
     const titles = getAllObservations().map(o => o.title);
     expect(titles).toContain('Written by B');
     expect(titles).toContain('Written by A');
+  });
+});
+
+describe('Large-corpus lazy mode cross-process freshness (#443)', () => {
+  const originalThreshold = process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD;
+
+  function insertRawObservation(dbPath: string, id: number, title: string): void {
+    const DB = loadBetterSqlite3();
+    const raw = new DB(dbPath);
+    try {
+      raw
+        .prepare(
+          `INSERT OR REPLACE INTO observations (id, entityName, type, title, narrative, facts, filesModified, concepts, tokens, createdAt, projectId, status, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          `entity-${id}`,
+          'discovery',
+          title,
+          `Narrative for ${title}`,
+          '[]',
+          '[]',
+          '["freshness-test"]',
+          10,
+          new Date().toISOString(),
+          'test/freshness',
+          'active',
+          'agent',
+        );
+      raw
+        .prepare(`UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'storage_generation'`)
+        .run();
+      raw.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('next_id', ?)`).run(String(id + 1));
+    } finally {
+      raw.close();
+    }
+  }
+
+  beforeEach(() => {
+    process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = '3';
+  });
+
+  afterEach(async () => {
+    resetObservationRuntime();
+    await resetDb();
+    if (originalThreshold === undefined) delete process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD;
+    else process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = originalThreshold;
+  });
+
+  it('returns to lazy mode without rebuilding Orama on search after timeline + external write', async () => {
+    const store = await initObservationStore(tmpDir);
+    for (let id = 1; id <= 4; id++) {
+      await store.insert(makeObs(id, `Initial note ${id}`));
+    }
+    await store.saveIdCounter(5);
+
+    await initObservations(tmpDir);
+    await prepareSearchIndex();
+    expect(getAllObservations()).toHaveLength(0);
+    expect(await countIndexedDocuments(await getDb({ allowNetworkProbe: false }))).toBe(0);
+
+    // Timeline loads the corpus on demand, but must not hydrate Orama.
+    const timeline = await getTimeline(1, 'test/freshness');
+    expect(timeline.anchor?.id).toBe(1);
+    expect(getAllObservations()).toHaveLength(4);
+    expect(await countIndexedDocuments(await getDb({ allowNetworkProbe: false }))).toBe(0);
+
+    // Even a subsequent prepareSearchIndex() call must stay in lazy mode.
+    await prepareSearchIndex();
+    expect(await countIndexedDocuments(await getDb({ allowNetworkProbe: false }))).toBe(0);
+
+    // Another process writes observation #5.
+    insertRawObservation(path.join(tmpDir, 'memorix.db'), 5, 'External Process Note');
+
+    // Search path uses loadCorpus: false — must drop loaded notes and skip Orama rebuild.
+    const wasStale = await ensureFreshObservations({ loadCorpus: false });
+    expect(wasStale).toBe(true);
+    expect(getAllObservations()).toHaveLength(0);
+    expect(await countIndexedDocuments(await getDb({ allowNetworkProbe: false }))).toBe(0);
+
+    // SQLite FTS5 still finds the external write immediately.
+    const hits = await searchObservations({
+      query: 'External Process Note',
+      projectId: 'test/freshness',
+    });
+    expect(hits.some((h) => h.id === 5 && h.title === 'External Process Note')).toBe(true);
+  });
+
+  it('reloads corpus without rebuilding Orama when timeline runs after external write on large store', async () => {
+    const store = await initObservationStore(tmpDir);
+    for (let id = 1; id <= 4; id++) {
+      await store.insert(makeObs(id, `Initial note ${id}`));
+    }
+    await store.saveIdCounter(5);
+
+    await initObservations(tmpDir);
+    await getTimeline(1, 'test/freshness');
+    expect(getAllObservations()).toHaveLength(4);
+
+    insertRawObservation(path.join(tmpDir, 'memorix.db'), 5, 'External Timeline Anchor');
+
+    const updatedTimeline = await getTimeline(5, 'test/freshness');
+    expect(updatedTimeline.anchor?.title).toBe('External Timeline Anchor');
+    expect(getAllObservations()).toHaveLength(5);
+    expect(await countIndexedDocuments(await getDb({ allowNetworkProbe: false }))).toBe(0);
+  });
+
+  it('drops Orama and enters lazy mode when external writes push a small store over threshold', async () => {
+    const store = await initObservationStore(tmpDir);
+    await store.insert(makeObs(1, 'Small store note 1'));
+    await store.insert(makeObs(2, 'Small store note 2'));
+    await store.saveIdCounter(3);
+
+    await initObservations(tmpDir);
+    await prepareSearchIndex();
+    expect(getAllObservations()).toHaveLength(2);
+    expect(await countIndexedDocuments(await getDb({ allowNetworkProbe: false }))).toBe(2);
+
+    insertRawObservation(path.join(tmpDir, 'memorix.db'), 3, 'External Cross Threshold A');
+    insertRawObservation(path.join(tmpDir, 'memorix.db'), 4, 'External Cross Threshold B');
+
+    const wasStale = await ensureFreshObservations({ loadCorpus: false });
+    expect(wasStale).toBe(true);
+    expect(getAllObservations()).toHaveLength(0);
+    expect(await countIndexedDocuments(await getDb({ allowNetworkProbe: false }))).toBe(0);
+
+    const hits = await searchObservations({
+      query: 'External Cross Threshold B',
+      projectId: 'test/freshness',
+    });
+    expect(hits.some((h) => h.id === 4 && h.title === 'External Cross Threshold B')).toBe(true);
+  });
+
+  it('drops to lazy mode in refreshObservationsFromStore when store crosses threshold', async () => {
+    const store = await initObservationStore(tmpDir);
+    await store.insert(makeObs(1, 'Imported base 1'));
+    await store.insert(makeObs(2, 'Imported base 2'));
+    await store.saveIdCounter(3);
+
+    await initObservations(tmpDir);
+    await prepareSearchIndex();
+    expect(await countIndexedDocuments(await getDb({ allowNetworkProbe: false }))).toBe(2);
+
+    await store.insert(makeObs(3, 'Imported bulk 3'));
+    await store.insert(makeObs(4, 'Imported bulk 4'));
+    await store.saveIdCounter(5);
+
+    await refreshObservationsFromStore();
+    expect(getAllObservations()).toHaveLength(0);
+    expect(await countIndexedDocuments(await getDb({ allowNetworkProbe: false }))).toBe(0);
   });
 });

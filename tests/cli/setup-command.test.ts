@@ -569,6 +569,44 @@ describe('plugin package installer', () => {
     }
   });
 
+  it('uses [server] transport and mcp_url from the global config when --mcp is omitted', async () => {
+    const tmpDir = makeTmpDir();
+    const originalHome = process.env.HOME;
+    const originalUserProfile = process.env.USERPROFILE;
+    const originalCwd = process.cwd();
+    const mcpUrl = 'http://127.0.0.1:4321/mcp';
+    const runSetup = (args: Record<string, unknown>) =>
+      setupCommand.run?.({ args: { global: true, ...args }, rawArgs: [], cmd: setupCommand } as any);
+    const readServer = async (...segments: string[]) =>
+      JSON.parse(await fs.readFile(path.join(tmpDir, ...segments), 'utf-8')).mcpServers.memorix;
+    try {
+      process.env.HOME = tmpDir;
+      process.env.USERPROFILE = tmpDir;
+      await fs.mkdir(path.join(tmpDir, '.memorix'));
+      await fs.writeFile(
+        path.join(tmpDir, '.memorix', 'config.toml'),
+        `[server]\ntransport = "http"\nmcp_url = "${mcpUrl}"\n`,
+        'utf-8',
+      );
+      process.chdir(tmpDir);
+
+      await runSetup({ agent: 'cursor' });
+      await runSetup({ agent: 'antigravity' });
+      expect((await readServer('.cursor', 'mcp.json')).url).toBe(mcpUrl);
+      expect(await readServer('.gemini', 'config', 'plugins', 'memorix', 'mcp_config.json')).toEqual({ url: mcpUrl });
+
+      await runSetup({ agent: 'cursor', mcp: 'stdio' });
+      expect((await readServer('.cursor', 'mcp.json')).command).toBe('memorix');
+    } finally {
+      process.chdir(originalCwd);
+      if (originalHome === undefined) delete process.env.HOME;
+      else process.env.HOME = originalHome;
+      if (originalUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = originalUserProfile;
+      await cleanup(tmpDir);
+    }
+  });
+
   it('writes type "http" for Claude and CodeBuddy plugin .mcp.json while keeping other formats unchanged', async () => {
     const tmpDir = makeTmpDir();
     try {

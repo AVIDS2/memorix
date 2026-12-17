@@ -62,6 +62,7 @@ export interface MemorixTomlConfig {
   };
   server?: {
     transport?: 'stdio' | 'http';
+    mcp_url?: string;
     dashboard?: boolean;
     dashboard_port?: number;
     port?: number;

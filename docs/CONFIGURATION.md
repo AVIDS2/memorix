@@ -645,8 +645,11 @@ Server and dashboard behavior.
 
 Common keys:
 
-- `transport = "stdio"` — advisory. An explicit `memorix serve-http` still
-  runs on HTTP and prints a notice; this key documents the intended mode.
+- `transport = "stdio"` — MCP transport that `memorix setup` and
+  `memorix repair agents` write when `--mcp` is not given. An explicit
+  `memorix serve-http` still runs on HTTP and prints a notice.
+- `mcp_url = "http://localhost:3211/mcp"` — URL written for `--mcp http`. Setup
+  reads this key and `transport` from the global config only.
 - `port = 3211` — default listener port for `memorix serve-http` when
   `--port` is not given.
 - `dashboard = true`

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CodeGraphStore } from '../../src/codegraph/store.js';
-import { closeAllDatabases } from '../../src/store/sqlite-db.js';
+import { closeAllDatabases, getDatabase } from '../../src/store/sqlite-db.js';
 
 let dir: string | null = null;
 
@@ -19,6 +19,29 @@ afterEach(() => {
 });
 
 describe('CodeGraphStore', () => {
+  it('rewrites the database only when a large share of it is free', async () => {
+    const store = new CodeGraphStore();
+    const dataDir = tempDir();
+    await store.init(dataDir);
+    const db = getDatabase(dataDir);
+    const freePages = () => db.pragma('freelist_count', { simple: true });
+    db.exec('CREATE TABLE filler (id INTEGER PRIMARY KEY, body TEXT)');
+    const insert = db.prepare('INSERT INTO filler (body) VALUES (?)');
+    db.transaction(() => {
+      for (let i = 0; i < 2_000; i++) insert.run('x'.repeat(4_000));
+    })();
+
+    db.exec('DELETE FROM filler WHERE id <= 20');
+    const few = freePages();
+    expect(few).toBeGreaterThan(0);
+    store.compactStorage();
+    expect(freePages()).toBe(few);
+
+    db.exec('DELETE FROM filler WHERE id <= 1500');
+    store.compactStorage();
+    expect(freePages()).toBe(0);
+  });
+
   it('upserts files, symbols, edges, and refs', async () => {
     const store = new CodeGraphStore();
     await store.init(tempDir());

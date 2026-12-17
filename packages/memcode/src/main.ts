@@ -730,6 +730,7 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 
 	if (parsed.version) {
+		if (shouldTakeOverStdout) restoreStdout();
 		console.log(VERSION);
 		process.exit(0);
 	}

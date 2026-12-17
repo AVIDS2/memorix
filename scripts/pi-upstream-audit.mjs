@@ -58,6 +58,10 @@ export function parsePiUpstreamAuditArgs(args) {
 			index += 1;
 			continue;
 		}
+		if (arg === "--sdk") {
+			options.sdk = true;
+			continue;
+		}
 		if (arg === "--json") {
 			options.json = true;
 			continue;
@@ -265,8 +269,16 @@ async function fetchGitTree(repository, ref) {
 export async function runPiUpstreamAudit(options = {}) {
 	const manifest = await readManifest();
 	const repository = manifest.upstream.repository;
-	const base = options.base ?? manifest.upstream.baseline;
+	const base = options.base ?? (options.sdk ? `v${manifest.upstream.embeddedSdk}` : manifest.upstream.baseline);
 	const head = await resolveHeadRef(repository, options.head);
+	if (options.sdk) {
+		const tag = `v${manifest.upstream.embeddedSdk}`;
+		const pin = await fetchGitHubJson(`/repos/${repository}/commits/${encodeURIComponent(tag)}`);
+		if (pin.sha !== manifest.upstream.embeddedCommit) throw new Error(`Pi ${tag} commit does not match the audited pin.`);
+		if (base === head) {
+			return buildPiUpstreamAuditReport({ ahead_by: 0, total_commits: 0, files: [] }, manifest, { base, head });
+		}
+	}
 	let compare = await fetchGitHubJson(
 		`/repos/${repository}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
 	);
@@ -288,9 +300,10 @@ export async function runPiUpstreamAudit(options = {}) {
 }
 
 function printUsage() {
-	console.log(`Usage: npm run audit:pi-upstream -- [--base <ref>] [--head <ref>] [--json]
+	console.log(`Usage: npm run audit:pi-upstream -- [--base <ref>] [--head <ref>] [--sdk] [--json]
 
-Compare the pinned Pi baseline to an upstream release. With no --head, the
+Compare the native fork baseline to an upstream release. Use --sdk to verify
+the pinned SDK commit and compare the SDK against the requested release. With no --head, the
 official latest release is used. The command is read-only and does not merge or
 replace any source files.`);
 }
@@ -302,6 +315,10 @@ async function main() {
 		return;
 	}
 	const report = await runPiUpstreamAudit(options);
+	if (options.sdk && !options.base && report.upstream.base !== report.upstream.head) {
+		console.error("Pi SDK drift detected. Review the upstream release and native overlay before updating the pin.");
+		process.exitCode = 1;
+	}
 	console.log(options.json ? JSON.stringify(report, null, 2) : formatPiUpstreamAuditReport(report));
 }
 

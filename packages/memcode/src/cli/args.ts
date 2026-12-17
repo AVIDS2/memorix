@@ -237,6 +237,8 @@ ${chalk.bold("Commands:")}
   ${APP_NAME} <command> --help          Show help for install/remove/uninstall/update/list
 
 ${chalk.bold("Options:")}
+  --upstream                     Use the embedded Pi SDK with native memory (first option)
+  --agent-dir <dir>              Override the memcode agent directory for this run
   --provider <name>              Provider name (default: google)
   --model <pattern>              Model pattern or ID (supports "provider/id" and optional ":<thinking>")
   --api-key <key>                API key (defaults to env vars)

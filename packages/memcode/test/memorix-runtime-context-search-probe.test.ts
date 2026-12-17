@@ -53,6 +53,10 @@ vi.mock("../src/core/memorix-resolve.ts", () => ({
 				resolveAliases: async () => ["AVIDS2/memorix"],
 			};
 		}
+		if (specifier === "store/obs-store.js") {
+			return { getObservationStore: () => ({ countByProject: async () => 150000,
+				loadByProject: async (id: string) => modules.observations.filter(row => row.projectId === id) }) };
+		}
 		if (specifier === "memory/observations.js") {
 			return {
 				initObservations: async () => undefined,
@@ -99,7 +103,7 @@ vi.mock("../src/core/memorix-resolve.ts", () => ({
 	},
 }));
 
-const { getMemorixRuntimeContext, formatMemorixRuntimeStatus } = await import("../src/memory/memorix-runtime-context.ts");
+const { getMemorixRuntimeContext, formatMemorixRuntimeStatus, visibleProjectPages } = await import("../src/memory/memorix-runtime-context.ts");
 
 describe("Memorix runtime context search probe", () => {
 	beforeEach(() => {
@@ -156,10 +160,22 @@ describe("Memorix runtime context search probe", () => {
 		expect(formatted).toContain("Embedding: api-text-embedding-v4 · 0/1 vectors · 1536d · backfill running");
 	});
 
+	test("advances past an entirely hidden page before counting visible records", async () => {
+		const loadByProject = vi.fn(async (_id: string, { afterId, limit }: { afterId: number; limit: number }) =>
+			afterId === 0 ? Array.from({ length: limit }, (_, i) => ({ id: i + 1, visibility: "private" })) : [{ id: afterId + 1 }]);
+		const visible: number[] = [];
+		for await (const page of visibleProjectPages({ loadByProject }, "demo")) {
+			visible.push(...page.map(row => row.id));
+		}
+		expect(visible).toEqual([513]);
+		expect(loadByProject).toHaveBeenCalledTimes(2);
+	});
+
 	test("footer mode skips heavy index preparation, probing, and backfill", async () => {
 		modules.vectorStatus = { total: 1, missing: 1, missingIds: [1], backfillRunning: false };
 
 		const context = await getMemorixRuntimeContext("E:\\project\\memorix", { mode: "footer" });
+		expect(context.memory.activeCount).toBe(150000);
 
 		expect(modules.prepareSearchIndex).not.toHaveBeenCalled();
 		expect(modules.backfillVectorEmbeddings).not.toHaveBeenCalled();

@@ -121,9 +121,13 @@ export async function importFromMemorix(subpath: string): Promise<any> {
 	if (fullPath.endsWith(".ts")) {
 		if (!_jiti) {
 			const { createJiti } = await import("jiti/static");
-			_jiti = createJiti(import.meta.url);
+			_jiti = createJiti(join(moduleRoot.root, "index.ts"));
 		}
-		return _jiti.import(pathToFileURL(fullPath).href);
+		// Match the relative .js imports in the TypeScript graph. On Windows,
+		// importing the .ts URL directly creates another Jiti cache entry with
+		// forward slashes and splits the observation store singleton.
+		const specifier = existsSync(join(moduleRoot.root, subpath)) ? subpath.replace(/\.js$/, ".ts") : subpath;
+		return _jiti.import(`./${specifier}`);
 	}
 	// On Windows, ESM requires file:// URLs for absolute paths
 	const url = pathToFileURL(fullPath).href;

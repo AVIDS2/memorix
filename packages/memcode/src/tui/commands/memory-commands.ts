@@ -19,6 +19,7 @@ import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { getMemorixHookBridgeStatus } from "../../memory/memorix-hook-bridge.ts";
 import {
 	formatMemorixRuntimeStatus,
+	visibleProjectPages,
 	getMemorixRuntimeContext,
 	resolveMemorixProjectContext,
 } from "../../memory/memorix-runtime-context.ts";
@@ -63,14 +64,6 @@ async function getResolveObservations() {
 	return loadFn("memory/observations.js", "resolveObservations");
 }
 
-async function getGetAllObservations() {
-	return loadFn("memory/observations.js", "getAllObservations");
-}
-
-async function getGetObservationCount() {
-	return loadFn("memory/observations.js", "getObservationCount");
-}
-
 async function getGetVectorStatus() {
 	return loadFn("memory/observations.js", "getVectorStatus");
 }
@@ -90,7 +83,7 @@ async function prepareMemoryProject(cwd: string, options: { searchIndex?: boolea
 		if (project.dataDir) {
 			const observationsMod = await importFromMemorix("memory/observations.js");
 			await observationsMod.initObservations?.(project.dataDir);
-			await observationsMod.ensureFreshObservations?.();
+			await observationsMod.ensureFreshObservations?.({ loadCorpus: false });
 			if (options.searchIndex) {
 				await observationsMod.prepareSearchIndex?.();
 			}
@@ -111,6 +104,8 @@ export interface MemoryCommandContext {
 	cwd: string;
 	/** Agent runtime for accessing session state and the last assistant message. */
 	runtime?: AgentSessionRuntime;
+	/** Upstream commands access history through the public session manager. */
+	getMessages?: () => readonly unknown[];
 	/** Show a transient toast notification. */
 	toast: (msg: string, type?: "info" | "success" | "error") => void;
 	/** Append a system/informational message to the message list. */
@@ -149,19 +144,23 @@ export type MemoryCommandHandler = (
 async function handleStats(_args: string, ctx: MemoryCommandContext): Promise<MemoryCommandResult> {
 	try {
 		const { projectId } = await prepareMemoryProject(ctx.cwd);
-		const getObservationCount = await getGetObservationCount();
-		const getAllObservations = await getGetAllObservations();
+		const { getObservationStore } = await importFromMemorix("store/obs-store.js");
+		const store = getObservationStore();
 		const getVectorStatus = await getGetVectorStatus();
-
-		const totalCount = getObservationCount();
-
-		// Bucket distribution by type
-		const allObs = getAllObservations();
-		const projectObs = allObs.filter((o: any) => o.projectId === projectId);
+		const totalCount = await store.countAll();
+		let projectCount = 0;
+		let activeCount = 0;
+		let hitCount = 0;
 		const buckets: Record<string, number> = {};
-		for (const obs of projectObs) {
-			const type = (obs as any).type ?? "unknown";
-			buckets[type] = (buckets[type] || 0) + 1;
+		for await (const page of visibleProjectPages(store, projectId)) {
+			projectCount += page.length;
+			for (const obs of page) {
+				const type = obs.type ?? "unknown";
+				buckets[type] = (buckets[type] || 0) + 1;
+				if ((obs.status ?? "active") !== "active") continue;
+				activeCount++;
+				if ((obs.accessCount ?? 0) > 0) hitCount++;
+			}
 		}
 
 		// Vector embedding status
@@ -175,13 +174,11 @@ async function handleStats(_args: string, ctx: MemoryCommandContext): Promise<Me
 		}
 
 		// Hit rate: count of active observations with accessCount > 0
-		const activeObs = projectObs.filter((o: any) => (o.status ?? "active") === "active");
-		const hitObs = activeObs.filter((o: any) => (o.accessCount ?? 0) > 0);
-		const hitRate = activeObs.length > 0 ? Math.round((hitObs.length / activeObs.length) * 100) : 0;
+		const hitRate = activeCount > 0 ? Math.round((hitCount / activeCount) * 100) : 0;
 
 		// Format output
 		const lines: string[] = [];
-		lines.push(`Memory Stats (${totalCount} total, ${projectObs.length} this project)`);
+		lines.push(`Memory Stats (${totalCount} total, ${projectCount} this project)`);
 		lines.push("");
 
 		// Buckets
@@ -307,13 +304,13 @@ async function handleDiff(_args: string, ctx: MemoryCommandContext): Promise<Mem
 // ── /memory promote ────────────────────────────────────────────────────────
 
 async function handlePromote(_args: string, ctx: MemoryCommandContext): Promise<MemoryCommandResult> {
-	if (!ctx.runtime) {
+	if (!ctx.runtime && !ctx.getMessages) {
 		return { toast: { msg: "No runtime available for promote.", type: "error" } };
 	}
 
 	try {
 		// Find the last assistant message from the session's message history
-		const messages = ctx.runtime.session.messages;
+		const messages = ctx.getMessages?.() ?? ctx.runtime?.session.messages ?? [];
 		let lastAssistantText = "";
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const msg = messages[i] as any;
@@ -471,7 +468,12 @@ async function handleStatus(_args: string, ctx: MemoryCommandContext): Promise<M
 
 export async function executeDelete(id: number, ctx: MemoryCommandContext): Promise<MemoryCommandResult> {
 	try {
-		await prepareMemoryProject(ctx.cwd);
+		const { projectId, dataDir } = await prepareMemoryProject(ctx.cwd, { searchIndex: true });
+		const { getObservationStore } = await importFromMemorix("store/obs-store.js");
+		const observation = dataDir && await getObservationStore().getById(id);
+		if (!observation || observation.projectId !== projectId || (observation.visibility ?? "project") !== "project") {
+			return { toast: { msg: `Memory #${id} not found`, type: "error" } };
+		}
 		const resolveObservations = await getResolveObservations();
 		const result = await resolveObservations([id], "resolved");
 

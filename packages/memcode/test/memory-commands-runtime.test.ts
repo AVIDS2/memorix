@@ -9,6 +9,9 @@ const resolveObservations = vi.hoisted(() => vi.fn());
 
 vi.mock("../src/core/memorix-resolve.ts", () => ({
 	importFromMemorix: async (specifier: string) => {
+		if (specifier === "store/obs-store.js") {
+			return { getObservationStore: () => ({ getById: async (id: number) => ({ projectId: id === 42 ? "AVIDS2/memorix" : "other" }) }) };
+		}
 		if (specifier === "compact/engine.js") {
 			return { compactSearch };
 		}
@@ -77,6 +80,8 @@ describe("TUI /memory commands", () => {
 			addMessage: vi.fn(),
 		});
 
+		await MEMORY_COMMANDS.delete("43", { cwd: "demo", toast, addMessage: vi.fn() });
+		expect(resolveObservations).toHaveBeenCalledTimes(1);
 		expect(resolveObservations).toHaveBeenCalledWith([42], "resolved");
 		expect(initObservations).toHaveBeenCalledWith("C:\\Users\\Lenovo\\.memorix\\data");
 		expect(toast).toHaveBeenCalledWith("Memory #42 resolved", "success");

@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { buildPiUpstreamAuditReport, diffPiGitTrees } from "../../scripts/pi-upstream-audit.mjs";
+import { parsePiUpstreamAuditArgs, buildPiUpstreamAuditReport, diffPiGitTrees } from "../../scripts/pi-upstream-audit.mjs";
 
 const manifest = {
 	upstream: {
@@ -24,6 +25,18 @@ const manifest = {
 };
 
 describe("Pi upstream audit report", () => {
+	test("pins the embedded SDK and retains the independently tracked native fork", () => {
+		const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+		const { upstream, packages } = JSON.parse(readFileSync("packages/memcode/pi-upstream.json", "utf8"));
+		expect(parsePiUpstreamAuditArgs(["--sdk", "--json"])).toMatchObject({ sdk: true, json: true });
+		expect(upstream.embeddedCommit).toMatch(/^[a-f0-9]{40}$/);
+		expect(pkg.dependencies["@earendil-works/pi-coding-agent"]).toBe(upstream.embeddedSdk);
+		for (const item of packages) {
+			expect(pkg.workspaces).toContain(item.memorixPath.replace(/\/$/, ""));
+			expect(JSON.parse(readFileSync(item.memorixPath + "package.json", "utf8")).private).toBe(true);
+		}
+	});
+
 	test("groups upstream changes by the forked package and flags native overlay touchpoints", () => {
 		const report = buildPiUpstreamAuditReport(
 			{

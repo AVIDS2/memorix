@@ -5982,6 +5982,7 @@ export class InteractiveMode {
 				addMessage: (message) => this.appendMemoryCommandMessage(message),
 			});
 			this.applyMemoryCommandResult(result);
+			if (commandName !== "hooks") void this.initMemoryStatus();
 		} catch (error: unknown) {
 			this.showError(`Memory command failed: ${error instanceof Error ? error.message : String(error)}`);
 		}

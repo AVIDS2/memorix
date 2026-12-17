@@ -704,6 +704,14 @@ Use `memorix sync store status --json` first. It reports the current project
 namespace, eligible/excluded records, pending outbox work, and conflicts without
 creating a remote branch or uploading anything.
 
+### `[hooks]`
+
+- `host_timeout_seconds = 45` — timeout that `memorix setup` writes for the
+  agent-side hook entry (default 10). Keep it above `MEMORIX_HOOK_TIMEOUT_MS`,
+  otherwise the agent kills the hook before Memorix reaches its own limit. Read
+  from the global config only; run setup again after a change. Gemini CLI,
+  OpenCode, Pi, Oh-my-Pi, OpenClaw and Hermes do not use this key yet.
+
 ### Reserved sections (parsed, not yet enforced)
 
 These sections exist so future releases do not need a config format change.

@@ -15,6 +15,7 @@ import { execSync } from 'node:child_process';
 
 import type { AgentName, AgentHookConfig } from '../types.js';
 import { OFFICIAL_MEMORIX_SKILLS } from '../official-skills.js';
+import { applyHostHookSettings } from './host-settings.js';
 
 /**
  * Resolve the hook command for the current platform.
@@ -1540,6 +1541,7 @@ export async function installHooks(
     default:
       generated = generateClaudeConfig(); // fallback
   }
+  generated = applyHostHookSettings(generated);
 
   // Ensure directory exists
   await fs.mkdir(path.dirname(configPath), { recursive: true });

@@ -232,7 +232,7 @@ Memorix connects natively through the surfaces each agent already supports — p
 
 <h2 id="install"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-install.svg"><img src="assets/tags/section-install.svg" alt="Install" height="32" /></picture></h2>
 
-**Requirements:** Node.js `>=22.18.0` and Git (project identity is anchored to the Git root).
+**Requirements:** Node.js `>=22.19.0` and Git (project identity is anchored to the Git root).
 
 ```bash
 npm install -g memorix
@@ -424,11 +424,12 @@ npm uninstall -g memorix
 
 <h2 id="memcode-bundled-terminal-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memcode.svg"><img src="assets/tags/section-memcode.svg" alt="memcode" height="32" /></picture></h2>
 
-`memcode` is Memorix's bundled, Pi-derived terminal Coding Agent — ready out of the box with zero external dependencies, backed by the exact same project memory pool as your MCP-connected agents, and upgraded with upstream Pi v1.10.0 TUI scrollback/resize fixes. Set `MEMORIX_MEMCODE_ENGINE=pi` if you prefer delegating to a globally installed official `pi` CLI.
+`memcode` is Memorix's bundled, Pi-derived terminal Coding Agent — ready to use without installing a separate Pi CLI, backed by the exact same project memory pool as your MCP-connected agents, and upgraded with upstream Pi v1.10.0 TUI scrollback/resize fixes. Set `MEMORIX_MEMCODE_ENGINE=pi` if you prefer delegating to a globally installed official `pi` CLI.
 
 ```bash
 memorix          # interactive terminals open built-in memcode
 memcode          # direct command
+memcode --upstream  # embedded Pi SDK with native project memory
 memcode -p "summarize this repo"
 ```
 

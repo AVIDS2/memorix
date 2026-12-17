@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-16
+**Last updated:** 2026-12-17
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -12,6 +12,37 @@
 tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
+
+## Local reliability and Pi sync work (2026-12-17)
+
+**Release baseline** — v2.0.2 (`34592bb`) restored the four Pi-derived
+workspaces and the default interactive memcode. The v2.0.0 removal entry
+below is historical. This branch is unreleased.
+
+- Applied #442 and #444 by sama Pyb and #446 and #448 by Ravi Tharuma
+  locally. The upstream PRs remain open. Added regression coverage for
+  lazy SQLite reads, IPC, cross-process refresh, hook entry points, Code
+  Memory refresh settings, setup and repair.
+- The fix for #451 prevents new owner merges by basename. Unverified owner groups
+  are excluded from automatic row migration. Prior alias groups remain
+  intact and historical row ownership requires independent evidence.
+- The customized interface stays the default. The opt-in
+  [embedded Pi SDK](docs/MEMCODE.md) tracks 1.10.0. The native source
+  baseline remains 0.79.0 with selected ports. See the
+  [upstream checks](docs/DEVELOPMENT.md) before changing either pin.
+- Build and typecheck passed. Root tests passed 3,537 with 2 skipped.
+  The memcode gate passed 727 tests across agent-core framing, selected
+  agent integration cases and the TUI suite.
+- Windows checks used Node 24.11.0, temporary stores and offline agents.
+  Verified an installed tarball, hook stdin, the HTTP lifecycle, both RPC
+  engines and the native TUI. A 12,000-row SDK gate covered HTTP, hooks
+  and reopen. A separate 150,000-row synthetic SQLite fixture exercised
+  lazy point reads, resolution, timeline, cross-process writes, TUI status,
+  live HTTP search after an external SDK write and project ID isolation
+  under a 2 GiB JavaScript heap limit.
+- GitHub private vulnerability reporting is enabled. [#441](https://github.com/AVIDS2/memorix/issues/441#issuecomment-7806191094)
+  was answered. No private report was available for technical triage.
+  No release or remote CI run was initiated.
 
 ## v2.0.0 Release: Pure Memory Kernel, Legacy Pi Fork Removed & Community PR Integration (2026-12-16)
 

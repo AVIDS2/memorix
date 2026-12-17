@@ -2,7 +2,13 @@
 
 Memorix is an open-source cross-agent memory layer for coding agents via MCP.
 
-> **Architecture audit: 2026-11-05**
+The 2.x MCP runtime lives in `src/server/server-runtime.ts` and
+`src/server/tools/`. SQLite is authoritative. A large store may have an empty
+in-memory corpus even while records exist. Use scoped store queries for
+point reads and page through large result sets. See [memcode](MEMCODE.md)
+for the bundled agent and [active work](../ACTIVE_WORK.md) for release status.
+
+> **Historical 1.11 architecture audit, 2026-11-05**
 >
 > The current implementation is feature-rich but boundary-fragile. The largest
 > runtime files are `src/server.ts` (~5.5k lines), `src/store/orama-store.ts`
@@ -22,7 +28,7 @@ Memorix is an open-source cross-agent memory layer for coding agents via MCP.
 > The target architecture below is the refactor contract for 1.11. It preserves
 > SQLite local-first semantics and avoids a wholesale storage rewrite.
 
-## 0. Current Architecture Audit and Refactor Target
+## 0. Historical Architecture Audit and Refactor Target
 
 ### 0.1 What is going wrong
 

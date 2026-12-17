@@ -45,7 +45,7 @@ Contributors should assume the following areas are part of the current release l
 
 ## 1. Prerequisites
 
-- Node.js `>=22.18.0`
+- Node.js `>=22.19.0`
 - npm
 - Git
 
@@ -115,6 +115,7 @@ and the packed 40k transport fixture:
 ```bash
 npm run gate:context-matrix
 npm run gate:context-runtime
+# Includes a second SDK write while HTTP MCP remains open, then verifies search.
 node scripts/large-store-gate.mjs --records 100000
 ```
 
@@ -385,3 +386,25 @@ Memorix is strongest when its engineering truth layer, reasoning layer, and loca
 - [Git Memory Guide](GIT_MEMORY.md)
 - [Architecture](ARCHITECTURE.md)
 - [API Reference](API_REFERENCE.md)
+
+## Pi synchronization and package checks
+
+The native fork and the embedded SDK have separate version records in
+[`pi-upstream.json`](../packages/memcode/pi-upstream.json). Preserve the four
+private workspaces and the native default. Advance the native baseline only
+after reconciling every package and the listed overlay paths. A selective
+backport does not change that baseline.
+
+1. Run `npm run check:pi-sdk` to verify the pinned tag's commit and compare
+   it to the latest upstream release. A version difference returns a nonzero
+   exit code. Use `npm run audit:pi-upstream` to inspect the broader fork gap.
+2. Review release notes, engines, extensions, schemas and session compatibility.
+   Pin the exact SDK version and update its commit and lockfile together.
+   Retain the MIT notice for upstream source ports.
+3. Run `npm run build`, `npm run lint`, `npm test`, `npm run test:memcode`
+   and `npm run test:installed`. The last step packs the working tree, installs
+   the tarball in a temporary directory with install scripts disabled, then
+   exercises the actual hook launcher and both agent RPC entry points.
+   It waits for the embedded agent to finish `/memory hooks` and `/memory status`.
+   Dependency installation may require npm registry access. Neither agent
+   needs a paid model call for this check.

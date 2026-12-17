@@ -232,7 +232,7 @@ Memorix 直接复用每个 Agent 原生支持的扩展形态：插件包、MCP�
 
 <h2 id="安装"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-install.svg"><img src="assets/tags/section-install.svg" alt="安装" height="32" /></picture></h2>
 
-**环境要求：** Node.js `>=22.18.0` 与 Git（项目身份锚定到真实 Git 根目录）。
+**环境要求：** Node.js `>=22.19.0` 与 Git（项目身份锚定到真实 Git 根目录）。
 
 ```bash
 npm install -g memorix
@@ -424,11 +424,12 @@ npm uninstall -g memorix
 
 <h2 id="memcode内置终端-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memcode.svg"><img src="assets/tags/section-memcode.svg" alt="memcode" height="32" /></picture></h2>
 
-`memcode` 是 Memorix 内置的基于 Pi 深度定制的终端 Coding Agent：零外部依赖开箱即用，直接共享当前项目的 Memorix 记忆池，并已融合上游 Pi v1.10.0 的 TUI 滚屏断痕与缩放变形修复。如需切换到本机全局安装的官方 `pi` CLI，可设置环境变量 `MEMORIX_MEMCODE_ENGINE=pi`。
+`memcode` 是 Memorix 内置的基于 Pi 深度定制的终端 Coding Agent：无需另装 Pi CLI，直接共享当前项目的 Memorix 记忆池，并已融合上游 Pi v1.10.0 的 TUI 滚屏断痕与缩放变形修复。如需切换到本机全局安装的官方 `pi` CLI，可设置环境变量 `MEMORIX_MEMCODE_ENGINE=pi`。
 
 ```bash
 memorix          # 交互终端默认直接进入内置 memcode
 memcode          # 直接启动内置 memcode
+memcode --upstream  # 使用随包安装的 Pi SDK，共享原生项目记忆
 memcode -p "summarize this repo"
 ```
 

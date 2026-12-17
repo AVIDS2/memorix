@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- `memcode --upstream` runs the pinned Pi 1.10.0 SDK with native Memorix tools
+  and commands. The default terminal agent keeps its customized interface.
+  The SDK stores its settings, credentials and sessions separately.
+- Added `--agent-dir`, installed-package checks and a Pi release comparison.
+  Node.js 22.19.0 or later is required for the embedded SDK.
+
+### Fixed
+- Prevented same-name repositories under different owners from merging at
+  startup. Skipped automatic ID rewrites for unverified legacy owner groups.
+- Kept large SQLite stores lazy across process refreshes. Fixed point reads,
+  resolution, timelines and memcode status when the cache is empty.
+- Fixed duplicate store instances on Windows, streaming proxy framing and
+  split UTF-8 IPC frames. Raw IPC `invalidate` now requires project or device scope.
+- Restored the `memorix-hook` shebang, honored Code Memory refresh opt-out
+  and removed automatic vacuuming from refresh work.
+- Applied host hook timeouts and custom HTTP MCP URLs during setup and repair
+  while preserving plugin-owned routes.
+
 ## [2.0.2] - 2026-12-16
 
 ### Fixed

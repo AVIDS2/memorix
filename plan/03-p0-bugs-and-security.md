@@ -10,6 +10,13 @@
   - `plugins/openclaw/memorix/hooks/memorix/handler.ts`：将 `spawnSync` 改造为异步 `spawn`（Promise + 超时保护），不再阻塞宿主 async event loop。
 - [x] 补充针对 Pi/OMP/OpenClaw 插件及 `memorix-hook` 单进程零重启动的单元测试。
 
+### 2026-12-17 跨层复验
+
+- [x] 发布包启动器从临时安装路径执行，校验 Hook、原生 memcode 与内嵌 SDK。
+- [x] SQLite 按 ID 读取、时间线分页、跨进程写入后的懒加载、IPC 范围和 UTF-8 分帧已补充回归测试。
+- [x] 编辑事件和启动扫描遵守 `auto_refresh`，普通刷新不执行全库整理。
+- [ ] 私密报告渠道已启用。收到可复现材料后再确认 #441 的影响范围和处理结果。
+
 ### 2. 核心存储与检索 P0 Bug 修复
 - [x] **修复 `resolveObservations()`**（`src/memory/observations.ts`）：
   - 改为**先提交 SQLite 权威事务**（包含 `observation-project` outbox 登记），成功后再更新内存缓存与 Orama 索引。

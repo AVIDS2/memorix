@@ -13,16 +13,33 @@ npm install -g memorix
 memorix
 ```
 
-Or install the standalone package:
+The root package installs both `memorix` and `memcode`. The internal
+`@memorix/memcode` workspace is private. Use Node.js 22.19.0 or later.
+
+## Choose a runtime
+
+| Command | Runtime | Agent data |
+| --- | --- | --- |
+| `memcode` or interactive `memorix` | Native memcode with its customized UI, model lane, footer and memory commands | `~/.memorix/agent` |
+| `memcode --upstream` | Pinned Pi 1.10.0 SDK in this process, with the native memory extension and `/memory` | `~/.memorix/agent/upstream` |
+| `MEMORIX_MEMCODE_ENGINE=pi` | Optional external Pi CLI with the Memorix plugin | External Pi configuration |
+
+Put `--upstream` first with the default bundled engine. No global Pi install
+is needed. The SDK path provides upstream MCP, codemode, tool search and
+extension APIs. Configure its model and login using Pi's settings. It shares
+project memory with memcode and keeps separate session files, credentials
+and settings. The native UI and Pi's UI have different controls. Avoid enabling
+another copy of the Memorix extension in the SDK directory.
+
+Both bundled modes accept `--agent-dir <dir>` for a one-run directory override.
+With no arguments and piped stdin or stdout, `memorix` still starts MCP.
+Use `memcode` directly for scripting.
 
 ```bash
-npm install -g @memorix/memcode
-memcode
+memcode --agent-dir ./local-agent --offline
+memcode --upstream --version
+memcode --upstream --no-mcp
 ```
-
-Both routes enter the same TUI.
-
----
 
 ## What memcode Adds
 

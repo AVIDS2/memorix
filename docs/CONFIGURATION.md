@@ -600,6 +600,15 @@ Project identity is still resolved from the real `.git` root. A project
 `memorix.toml` is an override file under that root; it does not create or rename
 the Memorix project ID.
 
+Sharing a repository name does not link different owners. Startup may still
+pair the legacy placeholders `local/foo` and `untracked/foo`. Adding a remote
+to the same checkout registers a link using the checkout root. For groups
+containing an owner, automatic record migration requires a verified link.
+Previously grouped aliases remain in the registry. If an earlier version
+combined unrelated projects, preserve the database and registry and compare
+them with a pre-merge backup before attempting recovery. Rewritten IDs alone
+cannot establish which project owned a record.
+
 ### `[codegraph]`
 
 Code State, CodeGraph Memory, and Project Context scan/provider settings.
@@ -625,10 +634,11 @@ generated or minified source file cannot monopolize an incremental scan. Raise
 the limit only for a repository where that file is intentional source.
 
 Built-in CodeGraph keeps the latest two completed snapshots, removes stale
-symbols and dependent edges after a successful refresh, and reclaims SQLite WAL
-and free pages when derived data was removed. `auto_refresh = "never"` is useful
-for large BM25-only stores that do not need code indexing; `memorix codegraph`
-refresh remains available for an explicit scan.
+symbols and dependent edges after a successful refresh, and leaves full
+database compaction to explicit maintenance. Normal refreshes never run
+`VACUUM`. Setting `auto_refresh = "never"` disables automatic startup and
+file-edit scans, including previously queued jobs from those sources.
+An explicit CodeGraph refresh remains available.
 
 `external_context = "auto"` is deliberately conservative. Memorix checks for
 an already-initialized local `.codegraph` index and uses it only when its status
@@ -649,7 +659,10 @@ Common keys:
   `memorix repair agents` write when `--mcp` is not given. An explicit
   `memorix serve-http` still runs on HTTP and prints a notice.
 - `mcp_url = "http://localhost:3211/mcp"` — URL written for `--mcp http`. Setup
-  reads this key and `transport` from the global config only.
+  reads this key, `port` and `transport` from the global config only.
+  Without an explicit URL it uses `http://localhost:<port>/mcp`. Use HTTP
+  or HTTPS without embedded credentials. Repair preserves a working HTTP route
+  owned by the Claude or Codex plugin.
 - `port = 3211` — default listener port for `memorix serve-http` when
   `--port` is not given.
 - `dashboard = true`
@@ -709,11 +722,13 @@ creating a remote branch or uploading anything.
 
 ### `[hooks]`
 
-- `host_timeout_seconds = 45` — timeout that `memorix setup` writes for the
-  agent-side hook entry (default 10). Keep it above `MEMORIX_HOOK_TIMEOUT_MS`,
-  otherwise the agent kills the hook before Memorix reaches its own limit. Read
-  from the global config only; run setup again after a change. Gemini CLI,
-  OpenCode, Pi, Oh-my-Pi, OpenClaw and Hermes do not use this key yet.
+- `host_timeout_seconds = 45` sets a whole number of seconds from 1 to 600
+  in the user configuration. Run setup again to apply it to the generated
+  hook entries or copied bundles. It applies to existing timeout fields,
+  OpenCode, Pi, Oh-my-Pi, OpenClaw and Hermes. Gemini CLI retains its own
+  timeout policy. Without an override setup uses at least 30 seconds and
+  allows a five-second margin over the Memorix hook timeout. The default
+  internal hook deadline is 20 seconds. Keep any explicit host timeout higher.
 
 ### Reserved sections (parsed, not yet enforced)
 

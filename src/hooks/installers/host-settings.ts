@@ -1,5 +1,16 @@
 import { loadTomlConfig } from '../../config/toml-loader.js';
 
+import { resolveHookTimeoutMs } from '../lifecycle.js';
+
+export function hostTimeoutSeconds(): number {
+  const seconds = loadTomlConfig().hooks?.host_timeout_seconds;
+  if (seconds === undefined) return Math.max(30, Math.ceil(resolveHookTimeoutMs() / 1000) + 5);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) {
+    throw new Error('[hooks] host_timeout_seconds must be a whole number from 1 to 600');
+  }
+  return seconds;
+}
+
 /**
  * Apply `[hooks] host_timeout_seconds` to generated or bundled hook entries.
  *
@@ -7,12 +18,7 @@ import { loadTomlConfig } from '../../config/toml-loader.js';
  * hosts without that field and hooks owned by others stay as they are.
  */
 export function applyHostHookSettings<T>(config: T): T {
-  const seconds = loadTomlConfig().hooks?.host_timeout_seconds;
-  if (seconds === undefined) return config;
-  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) {
-    throw new Error('[hooks] host_timeout_seconds must be a whole number from 1 to 600');
-  }
-
+  const seconds = hostTimeoutSeconds();
   const visit = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(visit);
     if (!value || typeof value !== 'object') return value;

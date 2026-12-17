@@ -295,9 +295,8 @@ export class MemoryClient {
    */
   async get(id: number): Promise<Observation | undefined> {
     this._ensureOpen();
-    await this._observations.ensureCorpusLoaded();
-    await this._freshness.withFreshIndex(() => {});
-    const observation = this._observations.getObservation(id, this._projectId);
+    const observation = await this._obsStore.getObservationStore().getById(id);
+    if (observation?.projectId !== this._projectId) return undefined;
     return observation && canReadObservation(observation, this._reader) ? observation : undefined;
   }
 
@@ -306,10 +305,8 @@ export class MemoryClient {
    */
   async getAll(): Promise<Observation[]> {
     this._ensureOpen();
-    await this._observations.ensureCorpusLoaded();
-    await this._freshness.withFreshIndex(() => {});
     return filterReadableObservations(
-      this._observations.getProjectObservations(this._projectId),
+      await this._obsStore.getObservationStore().loadByProject(this._projectId),
       this._reader,
     );
   }
@@ -342,11 +339,14 @@ export class MemoryClient {
     options?: { supersededBy?: number; validUntil?: string },
   ): Promise<ResolveResult> {
     this._ensureOpen();
-    await this._observations.ensureCorpusLoaded();
-    const manageableIds = ids.filter((id) => {
-      const observation = this._observations.getObservation(id, this._projectId);
-      return observation && canManageObservation(observation, this._reader);
-    });
+    const store = this._obsStore.getObservationStore();
+    const manageableIds: number[] = [];
+    for (const id of ids) {
+      const observation = await store.getById(id);
+      if (observation?.projectId === this._projectId && canManageObservation(observation, this._reader)) {
+        manageableIds.push(id);
+      }
+    }
     const deniedIds = ids.filter((id) => !manageableIds.includes(id));
     const result = await this._observations.resolveObservations(manageableIds, status, options);
     return {

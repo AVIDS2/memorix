@@ -1971,24 +1971,39 @@ export async function getTimeline(
   depthAfter = 3,
   reader?: ObservationReader,
 ): Promise<{ before: IndexEntry[]; anchor: IndexEntry | null; after: IndexEntry[] }> {
-  // Use in-memory observations for reliable lookup
-  // (Orama search with empty term is unreliable — same fix as compactDetail)
-  const { withFreshIndex } = await import('../memory/freshness.js');
+  const { ensureFreshIndex, withFreshIndex } = await import('../memory/freshness.js');
   const { getAllObservations } = await import('../memory/observations.js');
-  const rawObs = await withFreshIndex(() => getAllObservations());
-
-  // Filter by project if specified — prevents cross-project context leaking
-  const allObs = (projectId
-    ? rawObs.filter((o) => o.projectId === projectId)
-    : rawObs).filter((observation) => canReadObservation(observation, reader));
-
-  // Sort by creation time
-  const sorted = allObs.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-
-  const anchorIndex = sorted.findIndex((o) => o.id === anchorId);
-  if (anchorIndex === -1) {
-    return { before: [], anchor: null, after: [] };
+  const store = getOptionalObservationStore();
+  let sorted: import('../types.js').Observation[];
+  if (projectId && store?.timelinePage) {
+    await ensureFreshIndex({ loadCorpus: false });
+    const anchor = await store.getById(anchorId);
+    if (!anchor || anchor.projectId !== projectId || !canReadObservation(anchor, reader)) {
+      return { before: [], anchor: null, after: [] };
+    }
+    const page = store.timelinePage.bind(store);
+    const adjacent = (direction: 'before' | 'after', depth: number) => {
+      const visible = [];
+      let cursor = anchor;
+      while (visible.length < depth) {
+        const rows = page(cursor, direction, 64);
+        for (const row of rows) {
+          if (canReadObservation(row, reader)) visible.push(row);
+          if (visible.length >= depth) break;
+        }
+        if (rows.length < 64) break;
+        cursor = rows[rows.length - 1];
+      }
+      return visible;
+    };
+    sorted = [...adjacent('before', depthBefore).reverse(), anchor, ...adjacent('after', depthAfter)];
+  } else {
+    const rows = await withFreshIndex(() => getAllObservations());
+    sorted = rows.filter(o => (!projectId || o.projectId === projectId) && canReadObservation(o, reader))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
   }
+  const anchorIndex = sorted.findIndex(o => o.id === anchorId);
+  if (anchorIndex === -1) return { before: [], anchor: null, after: [] };
 
   const toIndexEntry = (obs: {
     id: number; type: string; title: string; tokens: number; createdAt: string;

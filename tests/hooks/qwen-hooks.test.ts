@@ -30,7 +30,7 @@ describe('Qwen Code hooks', () => {
     expect(settings.hooks.SessionStart[0].hooks[0]).toMatchObject({
       type: 'command',
       command: expect.stringContaining('hook --agent qwen'),
-      timeout: 10,
+      timeout: 30,
     });
   });
 

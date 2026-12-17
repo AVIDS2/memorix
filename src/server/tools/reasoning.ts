@@ -121,7 +121,7 @@ export function registerReasoningTools(registrar: ToolRegistrar, ctx: ServerCont
           text: `[REASONING] Reasoning trace stored #${obs.id}: "${decision}"\nEntity: ${entityName} | ${facts.length} facts | ${obs.tokens} tokens${reasoningAttributionWarning}`,
         }],
       };
-      }); // withFreshIndex
+      }, { loadCorpus: false }); // withFreshIndex
     },
   );
 
@@ -233,14 +233,14 @@ export function registerReasoningTools(registrar: ToolRegistrar, ctx: ServerCont
         if (unresolved) return unresolved;
       }
       const safeLimit = limit != null ? coerceNumber(limit, 10) : 10;
-      const result = await withFreshIndex(() => compactSearch({
+      const result = await compactSearch({
         query,
         limit: safeLimit,
         type: 'reasoning' as ObservationType,
         projectId: scope === 'global' ? undefined : ctx.project.id,
         status: 'active',
         reader: getObservationReader(scope === 'global' ? 'global' : 'project'),
-      }));
+      });
 
       if (result.entries.length === 0) {
         return {

@@ -450,8 +450,8 @@ export async function compactDetail(
 async function getPersistedObservation(ref: ObservationRef) {
   try {
     const store = getObservationStore();
-    const all = await store.loadAll();
-    return all.find((obs) => obs.id === ref.id && (ref.projectId ? obs.projectId === ref.projectId : true));
+    const row = await store.getById(ref.id);
+    return row && (!ref.projectId || row.projectId === ref.projectId) ? row : undefined;
   } catch {
     return undefined;
   }

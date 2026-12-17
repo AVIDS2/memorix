@@ -20,7 +20,6 @@ import type {
 } from '../types.js';
 import { createDeviceMemoryAnchor } from '../core/memory-anchor.js';
 import {
-  getObservation,
   initObservations,
   prepareSearchIndex,
   resolveObservations,
@@ -28,7 +27,8 @@ import {
 } from '../memory/observations.js';
 import { runSleepReflection } from '../memory/sleep-reflection.js';
 import { retrievalFacade } from '../search/retrieval-facade.js';
-import { initObservationStore } from '../store/obs-store.js';
+import { canReadObservation, canManageObservation } from '../memory/visibility.js';
+import { getObservationStore, initObservationStore } from '../store/obs-store.js';
 
 export const MEMORY_IPC_PROTOCOL_VERSION = 1;
 export const MAX_MEMORY_IPC_BYTES = 2 * 1024 * 1024; // 2 MiB
@@ -146,13 +146,9 @@ function resolveScopeProjectId(req: MemoryIpcRequest): string {
   throw new Error('Either `deviceId` or `projectId` is required.');
 }
 
-function resolveOptionalScopeProjectId(req: MemoryIpcRequest): string | undefined {
-  const hasDeviceId = typeof req.deviceId === 'string' && req.deviceId.trim().length > 0;
-  const hasProjectId = typeof req.projectId === 'string' && req.projectId.trim().length > 0;
-  if (!hasDeviceId && !hasProjectId) {
-    return undefined;
-  }
-  return resolveScopeProjectId(req);
+async function readScopedObservation(id: number, projectId: string) {
+  const row = await getObservationStore().getById(id);
+  return row?.projectId === projectId && canReadObservation(row, { projectId }) ? row : undefined;
 }
 
 async function ensureMemoryStoreReady(dataDir: string): Promise<void> {
@@ -241,9 +237,10 @@ export async function dispatchMemoryIpcOperation(
         reader: { projectId },
       });
 
-      const hydrated = searchResult.entries
-        .map((entry) => ({ entry, full: getObservation(entry.id, projectId) }))
-        .filter(({ full }) => !zoneFilter || full?.spatialContext?.zone?.trim().toLowerCase() === zoneFilter)
+      const hydrated = (await Promise.all(searchResult.entries.map(async (entry) => ({
+        entry, full: await readScopedObservation(entry.id, projectId),
+      }))))
+        .filter(({ full }) => full && (!zoneFilter || full.spatialContext?.zone?.trim().toLowerCase() === zoneFilter))
         .slice(0, limit);
 
       return {
@@ -262,7 +259,7 @@ export async function dispatchMemoryIpcOperation(
       const id = Number(params.id);
       if (!Number.isSafeInteger(id) || id <= 0) throw new Error('get requires a positive integer `id`.');
       await ensureMemoryStoreReady(dataDir);
-      const observation = getObservation(id, projectId);
+      const observation = await readScopedObservation(id, projectId);
       return { observation: observation ?? null };
     }
 
@@ -271,20 +268,22 @@ export async function dispatchMemoryIpcOperation(
         ? params.ids.map((n) => Number(n)).filter((n) => Number.isSafeInteger(n) && n > 0)
         : [];
       if (ids.length === 0) throw new Error('invalidate requires a non-empty array of numeric `ids`.');
-      const scopeProjectId = resolveOptionalScopeProjectId(req);
+      const scopeProjectId = resolveScopeProjectId(req);
       await ensureMemoryStoreReady(dataDir);
       const status = (typeof params.status === 'string' ? params.status : 'resolved') as ObservationStatus;
       const supersededBy = typeof params.supersededBy === 'number' && Number.isSafeInteger(params.supersededBy)
         ? params.supersededBy
         : undefined;
       const validUntil = typeof params.validUntil === 'string' ? params.validUntil : undefined;
-      if (!scopeProjectId) {
-        return resolveObservations(ids, status, { supersededBy, validUntil });
+      if (!['active', 'resolved', 'archived'].includes(status)) throw new Error('Invalid observation status.');
+      if (supersededBy !== undefined && !await readScopedObservation(supersededBy, scopeProjectId)) {
+        throw new Error('Replacement observation unavailable in this scope.');
       }
       const scopedIds: number[] = [];
       const outOfScopeIds: number[] = [];
       for (const id of ids) {
-        if (getObservation(id, scopeProjectId)) {
+        const row = await readScopedObservation(id, scopeProjectId);
+        if (row && canManageObservation(row, { projectId: scopeProjectId })) {
           scopedIds.push(id);
         } else {
           outOfScopeIds.push(id);

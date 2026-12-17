@@ -372,6 +372,11 @@ export function createProjectMaintenanceHandler(
         import('../config/resolved-config.js'),
       ]);
       const codegraphConfig = getResolvedConfig({ projectRoot }).codegraph;
+      // Re-check queued automatic work if configuration changed while it waited.
+      if (codegraphConfig.autoRefresh === 'never' &&
+          (job.payload?.source === 'hook-file-mutation' || job.payload?.source === 'startup')) {
+        return { action: 'complete' };
+      }
       const codeGraphView = createCodeGraphDerivedView(projectDir);
       try {
         await codeGraphView.refresh({
@@ -381,7 +386,7 @@ export function createProjectMaintenanceHandler(
           maxFiles: codeGraphMaxFiles(job.payload),
           maxFileBytes: codegraphConfig.maxFileBytes,
         });
-        await codeGraphView.compact();
+        // The database is shared with live memory writers. Reserve VACUUM for explicit maintenance.
       } finally {
         await codeGraphView.close();
       }

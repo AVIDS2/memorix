@@ -5,35 +5,35 @@
       {
         "type": "command",
         "command": "memorix hook --agent copilot",
-        "timeoutSec": 10
+        "timeoutSec": 30
       }
     ],
     "sessionEnd": [
       {
         "type": "command",
         "command": "memorix hook --agent copilot",
-        "timeoutSec": 10
+        "timeoutSec": 30
       }
     ],
     "userPromptSubmitted": [
       {
         "type": "command",
         "command": "memorix hook --agent copilot",
-        "timeoutSec": 10
+        "timeoutSec": 30
       }
     ],
     "postToolUse": [
       {
         "type": "command",
         "command": "memorix hook --agent copilot",
-        "timeoutSec": 10
+        "timeoutSec": 30
       }
     ],
     "preCompact": [
       {
         "type": "command",
         "command": "memorix hook --agent copilot",
-        "timeoutSec": 10
+        "timeoutSec": 30
       }
     ]
   }

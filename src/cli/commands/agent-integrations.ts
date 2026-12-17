@@ -16,6 +16,8 @@ import {
   getMcpAdapter,
   installPluginPackage,
   configuredMcpTransport,
+  rewriteBundledMemorixMcpToHttp,
+  applyHostHookSettingsToBundle,
   installMcpConfig,
   migrateLegacyCodexIntegration,
   tryInstallCodexPlugin,
@@ -485,7 +487,7 @@ async function inspectCodexPluginBundle(): Promise<AgentPluginCheck> {
     try {
       const mcpConfig = asRecord(JSON.parse(await readFile(mcpPath, 'utf-8')));
       const server = coerceMcpServer('memorix', asRecord(mcpConfig?.mcpServers)?.memorix);
-      if (!server || !isRecommendedStdioServer(server)) {
+      if (!server || (!server.url && !isRecommendedStdioServer(server))) {
         issues.push('codex-plugin-mcp-manifest-invalid');
       }
     } catch {
@@ -851,10 +853,10 @@ async function installClaudeLocalMcpConfig(projectRoot: string): Promise<void> {
   const projectKey = existing?.key ?? defaultClaudeProjectKey(projectRoot);
   const project = existing?.project ?? asRecord(projects[projectKey]) ?? {};
   const mcpServers = asRecord(project.mcpServers) ?? {};
-  const server = buildMemorixServer('stdio');
+  const server = buildMemorixServer(configuredMcpTransport());
   server.alwaysLoad = true;
 
-  mcpServers.memorix = {
+  mcpServers.memorix = server.url ? { type: 'http', url: server.url, alwaysLoad: true } : {
     type: 'stdio',
     command: server.command,
     args: server.args,
@@ -866,6 +868,16 @@ async function installClaudeLocalMcpConfig(projectRoot: string): Promise<void> {
 
   await mkdir(dirname(configPath), { recursive: true });
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf-8');
+}
+
+async function pluginHttpUrl(filePath: string): Promise<string | undefined> {
+  if (!existsSync(filePath)) return undefined;
+  try {
+    const config = JSON.parse(await readFile(filePath, 'utf8'));
+    const url = config?.mcpServers?.memorix?.url;
+    if (typeof url === 'string' && /^https?:\/\//i.test(url) && URL.canParse(url)) return url;
+  } catch { /* Broken manifests are checked by the normal repair path. */ }
+  return undefined;
 }
 
 async function inspectCodexPluginMcp(): Promise<AgentMcpCheck | null> {
@@ -899,7 +911,7 @@ async function inspectCodexPluginMcp(): Promise<AgentMcpCheck | null> {
     }
     const issues: string[] = [];
     if (looksLikeStaleMemorixCommand(server)) issues.push('stale-command-path');
-    if (!isRecommendedStdioServer(server)) issues.push('nonstandard-mcp-command');
+    if (!server.url && !isRecommendedStdioServer(server)) issues.push('nonstandard-mcp-command');
     return {
       scope: 'global',
       path: mcpPath,
@@ -990,6 +1002,16 @@ async function inspectMcp(agent: AgentName, projectRoot: string, scope: AgentInt
       continue;
     }
 
+    if (targetScope === 'global' && (agent === 'claude' || agent === 'codex')) {
+      const pluginPath = agent === 'codex' ? codexPluginMcpPath()
+        : resolve(homedir(), '.claude/plugins/marketplaces/memorix-local/plugins/memorix/.mcp.json');
+      const url = await pluginHttpUrl(pluginPath);
+      if (url) {
+        checks.push({ scope: 'global', path: pluginPath, exists: true, status: 'ok',
+          issues: [], managedByPlugin: true, server: { transport: 'http', url } });
+        continue;
+      }
+    }
     if (agent === 'codex' && targetScope === 'global') {
       const pluginCheck = await inspectCodexPluginMcp();
       if (pluginCheck) {
@@ -1293,7 +1315,12 @@ export async function repairAgentIntegrations(options: {
           skipped.push('codex:plugin:global:missing');
         } else {
           if (!options.dry) {
-            await installPluginPackage({ agent: 'codex' });
+            const preserveUrl = await pluginHttpUrl(codexPluginMcpPath());
+            const result = await installPluginPackage({ agent: 'codex' });
+            await applyHostHookSettingsToBundle(result.pluginPath);
+            if (preserveUrl || configuredMcpTransport() === 'http') {
+              await rewriteBundledMemorixMcpToHttp(result.pluginPath, { agent: 'codex', preserveUrl });
+            }
             const install = tryInstallCodexPlugin();
             if (install.ok) {
               await migrateLegacyCodexIntegration({ projectRoot });

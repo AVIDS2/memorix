@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 
 const SESSION_ID = `openclaw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const COMMAND_LABEL = 'memorix-hook --agent openclaw';
-const HOOK_TIMEOUT_MS = 10_000;
+const HOOK_TIMEOUT_MS = 30_000;
 
 function safeJson(value: unknown): string {
   try {

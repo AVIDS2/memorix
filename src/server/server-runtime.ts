@@ -13,7 +13,7 @@ import { initMiniSkillStore } from '../store/mini-skill-store.js';
 import { initSessionStore } from '../store/session-store.js';
 import { detectProject } from '../project/detector.js';
 import { isHomeDirectory, writeLastProjectRoot } from '../project/launch-root.js';
-import { registerAlias, initAliasRegistry, autoMergeByBaseName } from '../project/aliases.js';
+import { registerAlias, initAliasRegistry, autoMergeByBaseName, canMigrateAliases } from '../project/aliases.js';
 import { getProjectDataDir } from '../store/persistence.js';
 import { WorkspaceSyncEngine } from '../workspace/engine.js';
 import { initLLM } from '../llm/provider.js';
@@ -83,7 +83,7 @@ async function runAliasMigrations(projectDir: string, ensureObservationsInit: bo
     const groups = await getAllAliasGroups();
     let totalMigrated = 0;
     for (const group of groups) {
-      if (group.aliases.length > 1) {
+      if (group.aliases.length > 1 && canMigrateAliases(group)) {
         const migrated = await migrateProjectIds(group.aliases, group.canonical);
         if (migrated > 0) {
           console.error(`[memorix] Migrated ${migrated} observations → ${group.canonical}`);
@@ -93,7 +93,7 @@ async function runAliasMigrations(projectDir: string, ensureObservationsInit: bo
     }
     if (totalMigrated > 0) {
       console.error(
-        `[memorix] Total migrated: ${totalMigrated} observations across ${groups.filter(g => g.aliases.length > 1).length} project(s)`,
+        `[memorix] Total migrated: ${totalMigrated} observations across ${groups.filter(g => g.aliases.length > 1 && canMigrateAliases(g)).length} project(s)`,
       );
     }
   } catch { /* migration is optional */ }
@@ -390,7 +390,7 @@ export async function createMemorixRuntime(
       const needsRefresh = status.files === 0
         || !Number.isFinite(indexedAt)
         || Date.now() - indexedAt > 10 * 60_000;
-      if (needsRefresh) {
+      if (needsRefresh && runtimeContext.config.codegraph.autoRefresh !== 'never') {
         lifecycle.enqueueCodegraphRefresh({
           dataDir: projectDir,
           projectId: project.id,

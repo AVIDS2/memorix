@@ -1,6 +1,5 @@
 import { z } from 'zod/v4';
 import { getAllObservations } from '../../memory/observations.js';
-import { withFreshIndex } from '../../memory/freshness.js';
 import { canManageObservation, filterReadableObservations, resolveObservationVisibility } from '../../memory/visibility.js';
 import { compactSearch } from '../../compact/engine.js';
 import { isLLMEnabled } from '../../llm/provider.js';
@@ -36,12 +35,11 @@ export function registerMaintenanceTools(registrar: ToolRegistrar, ctx: ServerCo
       },
     },
     async ({ query, dryRun }) => {
-      const { getAllObservations, resolveObservations } = await import('../../memory/observations.js');
       const reader = getObservationReader();
-      const allObs = await withFreshIndex(() => filterReadableObservations(
-        getAllObservations().filter(o => (o.status ?? 'active') === 'active' && o.projectId === ctx.project.id),
+      const allObs = filterReadableObservations(
+        await getObservationStore().loadByProject(ctx.project.id, { status: 'active' }),
         reader,
-      ).filter((observation) => canManageObservation(observation, reader)));
+      ).filter((observation) => canManageObservation(observation, reader));
 
       if (allObs.length < 2) {
         return { content: [{ type: 'text' as const, text: 'Not enough active memories to deduplicate.' }] };
@@ -127,13 +125,13 @@ export function registerMaintenanceTools(registrar: ToolRegistrar, ctx: ServerCo
       const { getDb, getObservationAccessStats } = await import('../../store/orama-store.js');
       const { search } = await import('@orama/orama');
 
-      // Shared: build MemorixDocument[] from in-memory observations
-      const { getAllObservations, resolveObservations } = await import('../../memory/observations.js');
+      // Scope retention to this project without hydrating the shared corpus.
+      const { resolveObservations } = await import('../../memory/observations.js');
       const reader = getObservationReader();
-      const allObs = await withFreshIndex(() => filterReadableObservations(
-        getAllObservations().filter((observation) => observation.projectId === ctx.project.id),
+      const allObs = filterReadableObservations(
+        await getObservationStore().loadByProject(ctx.project.id),
         reader,
-      ));
+      );
 
       // Pull current access metadata from the live Orama index so access-based
       // immunity (e.g. accessCount >= 3) still works in retention/report/archive
@@ -488,8 +486,9 @@ export function registerMaintenanceTools(registrar: ToolRegistrar, ctx: ServerCo
       }
 
       // Load observations by ID — only active observations can be promoted
-      const { getAllObservations } = await import('../../memory/observations.js');
-      const allObs = await withFreshIndex(() => getAllObservations());
+      const store = getObservationStore();
+      const allObs = (await Promise.all([...new Set(observationIds)].map(id => store.getById(id))))
+        .filter((row): row is NonNullable<typeof row> => Boolean(row));
       const reader = getObservationReader();
       const matched = filterReadableObservations(
         allObs.filter((observation) => observation.projectId === ctx.project.id && observationIds.includes(observation.id)),

@@ -203,6 +203,24 @@ describe('agent doctor and repair', () => {
     }, null, 2), 'utf-8');
   }
 
+  it.each(['claude', 'codex'])('preserves a plugin HTTP route when repairing %s globally', async (agent) => {
+    if (agent === 'codex') {
+      writeCurrentCodexPluginSetup({ trustedHooks: true });
+      mockCodexPluginList();
+    }
+    const root = agent === 'codex' ? path.join(sandboxRoot, 'plugins', 'memorix')
+      : path.join(sandboxRoot, '.claude', 'plugins', 'marketplaces', 'memorix-local', 'plugins', 'memorix');
+    mkdirSync(root, { recursive: true });
+    const file = path.join(root, '.mcp.json');
+    const url = 'http://127.0.0.1:4321/mcp';
+    writeFileSync(file, JSON.stringify({ mcpServers: { memorix: { type: 'http', url } } }));
+    const result = await runCommand(repairCommand, { _: ['agents'], agent, scope: 'global', json: true });
+    const report = JSON.parse(result.stdout);
+    expect(report.repair.changed).not.toContain(agent + ':mcp:global');
+    expect(JSON.parse(readFileSync(file, 'utf8')).mcpServers.memorix.url).toBe(url);
+    expect(report.repair.after.entries[0].mcp.checks[0].server.transport).toBe('http');
+  });
+
   function writeCurrentCodexGuidance() {
     const codexDir = path.join(sandboxRoot, '.codex');
     mkdirSync(codexDir, { recursive: true });

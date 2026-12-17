@@ -1,19 +1,19 @@
 {
   "hooks": {
     "SessionStart": [{
-      "hooks": [{ "type": "command", "command": "memorix hook --agent codebuddy", "timeout": 10 }]
+      "hooks": [{ "type": "command", "command": "memorix hook --agent codebuddy", "timeout": 30 }]
     }],
     "UserPromptSubmit": [{
-      "hooks": [{ "type": "command", "command": "memorix hook --agent codebuddy", "timeout": 10 }]
+      "hooks": [{ "type": "command", "command": "memorix hook --agent codebuddy", "timeout": 30 }]
     }],
     "PostToolUse": [{
-      "hooks": [{ "type": "command", "command": "memorix hook --agent codebuddy", "timeout": 10 }]
+      "hooks": [{ "type": "command", "command": "memorix hook --agent codebuddy", "timeout": 30 }]
     }],
     "PreCompact": [{
-      "hooks": [{ "type": "command", "command": "memorix hook --agent codebuddy", "timeout": 10 }]
+      "hooks": [{ "type": "command", "command": "memorix hook --agent codebuddy", "timeout": 30 }]
     }],
     "Stop": [{
-      "hooks": [{ "type": "command", "command": "memorix hook --agent codebuddy", "timeout": 10 }]
+      "hooks": [{ "type": "command", "command": "memorix hook --agent codebuddy", "timeout": 30 }]
     }]
   }
 }

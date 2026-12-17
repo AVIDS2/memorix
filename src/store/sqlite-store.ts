@@ -398,6 +398,15 @@ export class SqliteBackend implements ObservationStore {
     return rows.map(rowToObs);
   }
 
+  timelinePage(anchor: Observation, direction: 'before' | 'after', limit: number): Observation[] {
+    const comparison = direction === 'before' ? '<' : '>';
+    const order = direction === 'before' ? 'DESC' : 'ASC';
+    return this.db.prepare(`
+      SELECT * FROM observations WHERE projectId = ? AND (createdAt, id) ${comparison} (?, ?)
+      ORDER BY createdAt ${order}, id ${order} LIMIT ?
+    `).all(anchor.projectId, anchor.createdAt, anchor.id, limit).map(rowToObs);
+  }
+
   async listRecent(options: PersistentBrowseOptions = {}): Promise<Observation[]> {
     const projectIds = options.projectId == null
       ? undefined

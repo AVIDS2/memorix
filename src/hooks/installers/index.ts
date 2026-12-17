@@ -15,7 +15,7 @@ import { execSync } from 'node:child_process';
 
 import type { AgentName, AgentHookConfig } from '../types.js';
 import { OFFICIAL_MEMORIX_SKILLS } from '../official-skills.js';
-import { applyHostHookSettings } from './host-settings.js';
+import { applyHostHookSettings, hostTimeoutSeconds } from './host-settings.js';
 
 /**
  * Resolve the hook command for the current platform.
@@ -623,7 +623,7 @@ function generateOpenCodePlugin(): string {
  */
 import { spawnSync } from 'node:child_process';
 
-const HOOK_TIMEOUT_MS = 30_000;
+const HOOK_TIMEOUT_MS = ${hostTimeoutSeconds() * 1000};
 
 export const MemorixPlugin = async ({ project, client, $, directory, worktree }) => {
   // Generate a stable session ID for this plugin lifetime

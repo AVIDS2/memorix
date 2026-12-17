@@ -6,7 +6,7 @@
           {
             "type": "command",
             "command": "memorix hook",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -17,7 +17,7 @@
           {
             "type": "command",
             "command": "memorix hook",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -28,7 +28,7 @@
           {
             "type": "command",
             "command": "memorix hook",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -39,7 +39,7 @@
           {
             "type": "command",
             "command": "memorix hook",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -50,7 +50,7 @@
           {
             "type": "command",
             "command": "memorix hook",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }

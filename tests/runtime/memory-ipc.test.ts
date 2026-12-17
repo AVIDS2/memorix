@@ -140,10 +140,16 @@ describe('Cross-Language Local Memory IPC (Node & Python/ROS2 Bridge)', () => {
     });
     const newId = (newRes.data as { id: number }).id;
 
+    const unscoped = await sendNdjson(endpoint, {
+      v: MEMORY_IPC_PROTOCOL_VERSION, id: 'unscoped', op: 'invalidate', params: { ids: [oldId] },
+    });
+    expect(unscoped.ok).toBe(false);
     const inv = await sendNdjson(endpoint, {
       v: MEMORY_IPC_PROTOCOL_VERSION,
       id: 4,
       op: 'invalidate',
+      deviceId: 'jetson-rover-01',
+      environmentId: 'warehouse-a',
       params: { ids: [oldId], supersededBy: newId, validUntil: '2026-12-12T09:00:00.000Z' },
     });
     expect(inv.ok).toBe(true);

@@ -361,7 +361,7 @@ describe('plugin package installer', () => {
         type: 'stdio', command: 'memorix', args: ['serve', '--mode', 'lite'],
       });
       expect(JSON.parse(await fs.readFile(hooksPath, 'utf-8')).hooks.SessionStart[0].hooks[0]).toMatchObject({
-        command: 'memorix hook --agent codebuddy', timeout: 10,
+        command: 'memorix hook --agent codebuddy', timeout: 30,
       });
       await expectOfficialSkills(path.join(result.pluginPath, 'skills'));
       await expect(fs.access(path.join(tmpDir, '.codebuddy', 'settings.json'))).rejects.toThrow();
@@ -566,6 +566,23 @@ describe('plugin package installer', () => {
         else process.env[key] = value;
       }
       await cleanup(tmpDir);
+    }
+  });
+
+  it('uses the global listener port when mcp_url is omitted', async () => {
+    const dir = makeTmpDir();
+    const originalHome = process.env.HOME;
+    const originalProfile = process.env.USERPROFILE;
+    try {
+      process.env.HOME = process.env.USERPROFILE = dir;
+      await fs.mkdir(path.join(dir, '.memorix'));
+      await fs.writeFile(path.join(dir, '.memorix/config.toml'), '[server]\nport = 4432\n');
+      const { buildMemorixServer } = await import('../../src/cli/commands/setup.js');
+      expect(buildMemorixServer('http').url).toBe('http://localhost:4432/mcp');
+    } finally {
+      if (originalHome === undefined) delete process.env.HOME; else process.env.HOME = originalHome;
+      if (originalProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = originalProfile;
+      await cleanup(dir);
     }
   });
 

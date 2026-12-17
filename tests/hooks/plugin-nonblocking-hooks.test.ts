@@ -32,6 +32,7 @@ describe('non-blocking plugin hooks & single-process memorix-hook', () => {
   });
 
   it('keeps heap-respawn prelude out of hookBanner so memorix-hook never double-forks', () => {
+    expect(hookBanner.startsWith('#!/usr/bin/env node\n')).toBe(true);
     expect(hookBanner).not.toContain('__MEMORIX_HEAP');
     expect(hookBanner).not.toContain('--max-old-space-size');
     const cliConfig = readFileSync(path.join(repoRoot, 'tsup.cli.config.ts'), 'utf-8');

@@ -22,7 +22,7 @@ import {
 } from './init-shared.js';
 import { discoverLiteLLMModels, LITELLM_DEFAULT_BASE_URL, type LiteLLMModels } from '../../llm/litellm.js';
 
-type InitLlmProvider = 'none' | 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'atlara' | 'litellm' | 'custom';
+type InitLlmProvider = 'none' | 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'atlara' | 'hopscotch' | 'litellm' | 'custom';
 type InitEmbeddingProvider = 'off' | 'api' | 'fastembed' | 'litellm';
 type InitInjectMode = 'minimal' | 'full' | 'silent';
 
@@ -136,6 +136,7 @@ export default defineCommand({
         { value: 'morse', label: 'Morse', hint: 'open-weight inference' },
         { value: 'atlascloud', label: 'Atlas Cloud', hint: 'DeepSeek V3.2' },
         { value: 'atlara', label: 'Atlara', hint: 'local-first API' },
+        { value: 'hopscotch', label: 'Hopscotch', hint: 'LLM router' },
         { value: 'litellm', label: 'LiteLLM', hint: 'your self-hosted proxy' },
         { value: 'custom', label: 'Custom', hint: 'OpenAI-compatible endpoint' },
       ],
@@ -220,7 +221,7 @@ export default defineCommand({
 
     if (llmProvider !== 'none') {
       envLines.push('# LLM API key');
-      if (llmProvider === 'openai' || llmProvider === 'custom' || llmProvider === 'atlascloud' || llmProvider === 'apiroute' || llmProvider === 'cheaperinference' || llmProvider === 'runcrate' || llmProvider === 'morse' || llmProvider === 'atlara') {
+      if (llmProvider === 'openai' || llmProvider === 'custom' || llmProvider === 'atlascloud' || llmProvider === 'apiroute' || llmProvider === 'cheaperinference' || llmProvider === 'runcrate' || llmProvider === 'morse' || llmProvider === 'atlara' || llmProvider === 'hopscotch') {
         envLines.push('MEMORIX_LLM_API_KEY=sk-your-key-here');
       } else if (llmProvider === 'anthropic') {
         envLines.push('MEMORIX_LLM_API_KEY=sk-ant-your-key-here');
@@ -265,6 +266,7 @@ export default defineCommand({
     envLines.push('# RUNCRATE_API_KEY=...');
     envLines.push('# MORSE_API_KEY=...');
     envLines.push('# ATLARA_API_KEY=sk-...');
+    envLines.push('# HOPSCOTCH_API_KEY=...');
     envLines.push('# LITELLM_API_KEY=sk-...');
     envLines.push('');
 
@@ -377,6 +379,8 @@ export function buildInitTomlConfig(options: {
       lines.push('model = "deepseek-ai/deepseek-v3.2"');
     } else if (options.llmProvider === 'atlara') {
       lines.push('model = "DeepSeek-V4.1-Flash"');
+    } else if (options.llmProvider === 'hopscotch') {
+      lines.push('model = "z-ai/glm-5.3"');
     } else if (options.llmProvider === 'litellm') {
       lines.push('# A model alias from your proxy\'s config. The key comes from LITELLM_API_KEY and is optional.');
       lines.push(options.liteLLM?.chatModel

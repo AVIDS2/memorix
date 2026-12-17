@@ -461,7 +461,7 @@ formation = "active"
 密钥请存放在 `~/.memorix/config.toml` 或用户环境变量中，绝不要提交进 Git。
 
 <details>
-<summary><strong>支持的记忆 LLM 与 Embedding 预设（OpenRouter、LiteLLM、Atlas Cloud、Requesty、API Route、Cheaper Inference、Runcrate、Morse、Atlara、MiniMax）</strong></summary>
+<summary><strong>支持的记忆 LLM 与 Embedding 预设（OpenRouter、LiteLLM、Atlas Cloud、Requesty、API Route、Cheaper Inference、Runcrate、Morse、Atlara、Hopscotch、MiniMax）</strong></summary>
 
 | 预设 | `[memory.llm] provider` | Endpoint | 环境变量（或 `MEMORIX_LLM_API_KEY`） |
 | --- | --- | --- | --- |
@@ -474,6 +474,7 @@ formation = "active"
 | **[Runcrate](https://runcrate.ai)** | `runcrate` | `https://api.runcrate.ai/v1`（`deepseek-ai/DeepSeek-V4.1-Flash`） | `RUNCRATE_API_KEY` |
 | **[Morse](https://trymorse.ai/inference?src=gh-memorix)** | `morse` | `https://inference.trymorse.ai/v1`（`z-ai/glm-5.3-flash-uncensored`） | `MORSE_API_KEY` |
 | **[Atlara](https://atlara.ai)** | `atlara` | `https://api.atlara.ai/v1`（`DeepSeek-V4.1-Flash`） | `ATLARA_API_KEY` |
+| **[Hopscotch](https://hopscotchlabs.ai)** | `hopscotch` | `https://api.hopscotchlabs.ai/v1`（`z-ai/glm-5.3`） | `HOPSCOTCH_API_KEY` |
 | **MiniMax 媒体生成** | CLI / 按需开启 MCP | 国际区与中国区 Endpoint | `MINIMAX_API_KEY` / `MINIMAX_CN_API_KEY` |
 
 完整预设参数与说明见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。

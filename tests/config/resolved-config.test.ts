@@ -51,6 +51,7 @@ const ENV_KEYS = [
   'MORSE_API_KEY',
   'ATLASCLOUD_API_KEY',
   'ATLARA_API_KEY',
+  'HOPSCOTCH_API_KEY',
   'LITELLM_API_KEY',
 ];
 
@@ -238,6 +239,36 @@ describe('resolved config', () => {
     process.env.RUNCRATE_API_KEY = 'runcrate-test-key';
     process.env.ATLASCLOUD_API_KEY = 'atlas-test-key';
     process.env.MORSE_API_KEY = 'morse-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
+  });
+
+  it('uses the Hopscotch key only for the selected memory preset and preserves explicit keys', () => {
+    process.env.HOPSCOTCH_API_KEY = 'hopscotch-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    process.env.MEMORIX_LLM_PROVIDER = 'hopscotch';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('hopscotch-test-key');
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).agent.apiKey).toBeUndefined();
+    // Keep the existing agent-to-memory fallback when no agent lane is configured.
+    expect(getResolvedAgentLane({ projectRoot: null, homeDir: HOME }).apiKey).toBe('hopscotch-test-key');
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).sources.env).toContain('HOPSCOTCH_API_KEY');
+    process.env.MEMORIX_LLM_API_KEY = 'explicit-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('explicit-test-key');
+  });
+
+  it('does not borrow other provider keys for Hopscotch memory', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'hopscotch';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    process.env.REQUESTY_API_KEY = 'requesty-test-key';
+    process.env.API_ROUTE_API_KEY = 'api-route-test-key';
+    process.env.CHEAPER_INFERENCE_API_KEY = 'cheaper-inference-test-key';
+    process.env.RUNCRATE_API_KEY = 'runcrate-test-key';
+    process.env.ATLASCLOUD_API_KEY = 'atlas-test-key';
+    process.env.MORSE_API_KEY = 'morse-test-key';
+    process.env.ATLARA_API_KEY = 'atlara-test-key';
     expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
     expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
   });

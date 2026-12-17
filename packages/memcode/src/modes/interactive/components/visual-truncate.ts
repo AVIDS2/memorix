@@ -36,7 +36,7 @@ export function truncateToVisualLines(
 
 	// Create a temporary Text component to render and get visual lines
 	const tempText = new Text(text, paddingX, 0);
-	const allVisualLines = tempText.render(width);
+	const allVisualLines = [...tempText.render(width)];
 
 	if (allVisualLines.length <= maxVisualLines) {
 		return { visualLines: allVisualLines, skippedCount: 0 };

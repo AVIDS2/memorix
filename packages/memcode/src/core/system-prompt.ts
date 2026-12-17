@@ -5,19 +5,6 @@
 import { getReadmePath } from "../config.ts";
 import { formatSkillsForPrompt, type Skill } from "./skills.ts";
 
-const MEMORIX_GUIDANCE = `Memorix guidance:
-- Memorix is the native memory layer for this agent.
-- Use memory when it helps the current task: prior decisions, bugs, changes, or project context.
-- Skip it for greetings, small talk, identity questions, jokes, and one-off replies.
-- Use memorix_graph_context for broad memory overview, memory graph, or project-memory grounding questions.
-- Use memorix_status only when the user asks about Memorix itself or runtime memory state.
-- When memory is relevant, search first, then detail only what you need, and store only durable learnings.
-- If a memory detail call cannot find refs returned by search, do not retry the same refs in alternate formats or inspect storage with shell commands. Summarize what is already available and ask whether to run diagnostics.`;
-
-function formatMemorixSection(): string {
-	return `\n\n${MEMORIX_GUIDANCE}`;
-}
-
 export interface BuildSystemPromptOptions {
 	/** Custom system prompt (replaces default). */
 	customPrompt?: string;
@@ -81,8 +68,6 @@ export function buildSystemPrompt(options: BuildSystemPromptOptions): string {
 			prompt += appendSection;
 		}
 
-		// Persistent memory section (Memorix)
-		prompt += formatMemorixSection();
 		prompt += runtimeIdentitySection;
 
 		// Append project context files
@@ -176,8 +161,6 @@ Memcode documentation (read only when the user asks about memcode itself):
 		prompt += appendSection;
 	}
 
-	// Persistent memory section (Memorix)
-	prompt += formatMemorixSection();
 	prompt += runtimeIdentitySection;
 
 	// Append project context files

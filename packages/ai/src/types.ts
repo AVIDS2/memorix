@@ -292,6 +292,7 @@ export interface UserMessage {
 }
 
 export interface AssistantMessage {
+	thinkingLevel?: ModelThinkingLevel;
 	role: "assistant";
 	content: (TextContent | ThinkingContent | ToolCall)[];
 	api: Api;
@@ -307,6 +308,7 @@ export interface AssistantMessage {
 }
 
 export interface ToolResultMessage<TDetails = any> {
+	durationMs?: number;
 	role: "toolResult";
 	toolCallId: string;
 	toolName: string;
@@ -585,6 +587,7 @@ export interface Model<TApi extends Api> {
 	thinkingLevelMap?: ThinkingLevelMap;
 	input: ("text" | "image" | "video")[];
 	cost: {
+		tiers?: Array<{ inputTokensAbove: number; input: number; output: number; cacheRead: number; cacheWrite: number }>;
 		input: number; // $/million tokens
 		output: number; // $/million tokens
 		cacheRead: number; // $/million tokens

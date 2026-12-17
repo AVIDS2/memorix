@@ -44,7 +44,7 @@ try {
   assert.equal(run('memcode', ['--upstream', '--version']).trim(), sdk);
   for (const selector of [[], ['--upstream']]) {
     const requests = [{ id: 'probe', type: 'get_commands' }, { id: 'state', type: 'get_state' }];
-    if (selector.length) requests.push({ id: 'hooks', type: 'prompt', message: '/memory hooks' },
+    requests.push({ id: 'hooks', type: 'prompt', message: '/memory hooks' },
       { id: 'memory', type: 'prompt', message: '/memory status' });
     // Keep stdin open until asynchronous extension commands have finished.
     const child = spawn(process.execPath, [join(installed, pkg.bin.memcode), ...selector,
@@ -75,12 +75,10 @@ try {
     }
     assert.equal(child.exitCode, 0);
     assert.ok(events.some(event => event.id === 'state' && event.success));
-    if (selector.length) {
-      assert.ok(events.some(event => event.id === 'hooks' && event.success && event.data.disposition === 'handled'));
-      assert.ok(events.some(event => event.method === 'notify' && event.message?.includes('Native Hooks')));
-      assert.ok(events.some(event => event.method === 'notify' && event.message?.includes('## Memorix Status')));
-      assert.ok(events.some(event => event.id === 'probe' && event.data?.commands.some(cmd => cmd.name === 'memory')));
-    }
+    if (selector.length) assert.ok(events.some(event => event.id === 'hooks' && event.data?.disposition === 'handled'));
+    assert.ok(events.some(event => event.method === 'notify' && event.message?.includes('Native Hooks')));
+    assert.ok(events.some(event => event.method === 'notify' && event.message?.includes('## Memorix Status')));
+    assert.ok(events.some(event => event.id === 'probe' && event.data?.commands.filter(cmd => cmd.name === 'memory').length === 1));
   }
   console.log(`Installed hook and both memcode engines passed (Memorix ${pkg.version}, Pi ${sdk}).`);
 } finally {

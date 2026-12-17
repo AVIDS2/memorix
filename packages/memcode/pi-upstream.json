@@ -19,6 +19,8 @@
     },
     {
       "name": "tui",
+      "sourceBaseline": "v1.10.0",
+      "sourceCommit": "23b38e60d3506a7fefc2b31db65e680f4d7a8350",
       "upstreamPrefix": "packages/tui/",
       "memorixPath": "packages/tui/"
     },
@@ -29,6 +31,14 @@
     }
   ],
   "overlayWatchPaths": [
+    {
+      "name": "Terminal adapters, viewport and lifecycle",
+      "upstreamPaths": [
+        "packages/tui/src/tui.ts",
+        "packages/tui/src/tui-main-screen.ts",
+        "packages/tui/src/terminal.ts"
+      ]
+    },
     {
       "name": "Memorix command and memory integration",
       "upstreamPaths": [

@@ -82,6 +82,7 @@ export function buildPiUpstreamAuditReport(compare, manifest, refs, options = {}
 	const fileListMayBeTruncated = options.fileListMayBeTruncated ?? files.length >= GITHUB_COMPARE_FILE_LIMIT;
 	const packages = (manifest.packages ?? []).map((pkg) => ({
 		name: pkg.name,
+		...(pkg.sourceBaseline ? { sourceBaseline: pkg.sourceBaseline } : {}),
 		upstreamPrefix: pkg.upstreamPrefix,
 		changedFiles: 0,
 		overlayFiles: [],
@@ -122,7 +123,7 @@ export function buildPiUpstreamAuditReport(compare, manifest, refs, options = {}
 			fileListMayBeTruncated,
 			fileSource: options.fileSource ?? "compare",
 		},
-		packages: packages.map(({ name, changedFiles, overlayFiles }) => ({ name, changedFiles, overlayFiles })),
+		packages: packages.map(({ upstreamPrefix, ...impact }) => impact),
 		unmappedFiles,
 		warnings,
 	};
@@ -170,7 +171,8 @@ export function formatPiUpstreamAuditReport(report) {
 	];
 
 	for (const pkg of report.packages) {
-		lines.push(`- ${pkg.name}: ${pkg.changedFiles} changed file(s)`);
+		const note = pkg.sourceBaseline ? ` (native source baseline ${pkg.sourceBaseline})` : "";
+		lines.push(`- ${pkg.name}: ${pkg.changedFiles} changed file(s) in comparison range${note}`);
 		for (const file of pkg.overlayFiles) {
 			lines.push(`  - review native overlay: ${file.filename} (${file.areas.join(", ")})`);
 		}

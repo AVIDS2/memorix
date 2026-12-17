@@ -113,7 +113,7 @@ Memorix 给你已经在用的 AI 编程 Agent 装上一套共享、可检索且*
 | **常驻 IPC Hooks 与 Skills** | 极速 Named Pipe / UDS 钩子捕获（自动无缝回退），以及从高价值经验提炼出的可复用项目技能 | `memorix hooks`、`memorix skills` |
 | **Workbench、Dashboard 与 HTTP** | 交互式终端控制台、本地 Web UI 与共享 HTTP MCP 控制面，支持预览确认式清理、合并与去重 | `memorix workbench`、`memorix dashboard`、`memorix background start` |
 | **多 Agent 编排与团队锁** | 任务规划、隔离 worktree、文件锁、收件箱消息、验证门禁与 review loop | `memorix orchestrate`、`memorix team`、`memorix lock` |
-| **内置 `memcode`、CLI 与 SDK** | 开箱即用的魔改 Pi 终端 Coding Agent（`memcode`，已融合 Pi v1.10.0 零断痕 TUI 修复）、运维 CLI 与强类型 `createMemoryClient()` SDK | `memorix`、`memcode`、`memorix/sdk` |
+| **内置 `memcode`、CLI 与 SDK** | 开箱即用的魔改 Pi 终端 Coding Agent（`memcode`，采用 Pi 1.10.0 终端界面和原生记忆扩展）、运维 CLI 与强类型 `createMemoryClient()` SDK | `memorix`、`memcode`、`memorix/sdk` |
 | **可选多设备同步** | 经过隐私过滤的记忆事件同步（绝不上传 SQLite/WAL 原库），支持 GitHub JSONL / 文件系统 / S3 / Postgres | `memorix sync store status\|push\|pull` |
 
 <h2 id="支持你的-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="支持你的 Agent" height="32" /></picture></h2>
@@ -424,7 +424,7 @@ npm uninstall -g memorix
 
 <h2 id="memcode内置终端-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memcode.svg"><img src="assets/tags/section-memcode.svg" alt="memcode" height="32" /></picture></h2>
 
-`memcode` 是 Memorix 内置的基于 Pi 深度定制的终端 Coding Agent：无需另装 Pi CLI，直接共享当前项目的 Memorix 记忆池，并已融合上游 Pi v1.10.0 的 TUI 滚屏断痕与缩放变形修复。如需切换到本机全局安装的官方 `pi` CLI，可设置环境变量 `MEMORIX_MEMCODE_ENGINE=pi`。
+`memcode` 是 Memorix 内置的基于 Pi 深度定制的终端 Coding Agent：无需另装 Pi CLI，直接共享当前项目的 Memorix 记忆池，默认使用 Pi 1.10.0 的终端渲染器。输入 `/thinking` 选择推理等级，输入 `/memory` 查看记忆扩展命令。如需切换到本机全局安装的官方 `pi` CLI，可设置环境变量 `MEMORIX_MEMCODE_ENGINE=pi`。
 
 ```bash
 memorix          # 交互终端默认直接进入内置 memcode

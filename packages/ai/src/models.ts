@@ -1,7 +1,17 @@
-import { MODELS } from "./models.generated.ts";
+import { MODELS as BASE_MODELS } from "./models.generated.ts";
+import { PI_MODELS } from "./pi-models.generated.ts";
 import { isLegacyMiniMaxTextModel } from "./minimax-models.ts";
 export { isLegacyMiniMaxTextModel } from "./minimax-models.ts";
 import type { Api, KnownProvider, Model, ModelThinkingLevel, Usage } from "./types.ts";
+
+const MODELS = {
+	...BASE_MODELS,
+	openai: { ...BASE_MODELS.openai, ...PI_MODELS.openai },
+	"openai-codex": { ...BASE_MODELS["openai-codex"], ...PI_MODELS["openai-codex"] },
+	anthropic: { ...BASE_MODELS.anthropic, ...PI_MODELS.anthropic },
+	google: { ...BASE_MODELS.google, ...PI_MODELS.google },
+	deepseek: { ...BASE_MODELS.deepseek, ...PI_MODELS.deepseek },
+};
 
 const modelRegistry: Map<string, Map<string, Model<Api>>> = new Map();
 type GeneratedProvider = keyof typeof MODELS;
@@ -50,10 +60,19 @@ export function getModels<TProvider extends KnownProvider>(
 }
 
 export function calculateCost<TApi extends Api>(model: Model<TApi>, usage: Usage): Usage["cost"] {
-	usage.cost.input = (model.cost.input / 1000000) * usage.input;
-	usage.cost.output = (model.cost.output / 1000000) * usage.output;
-	usage.cost.cacheRead = (model.cost.cacheRead / 1000000) * usage.cacheRead;
-	usage.cost.cacheWrite = (model.cost.cacheWrite / 1000000) * usage.cacheWrite;
+	const inputTokens = usage.input + usage.cacheRead + usage.cacheWrite;
+	let rates = model.cost;
+	let matchedThreshold = -1;
+	for (const tier of model.cost.tiers ?? []) {
+		if (inputTokens > tier.inputTokensAbove && tier.inputTokensAbove > matchedThreshold) {
+			rates = tier;
+			matchedThreshold = tier.inputTokensAbove;
+		}
+	}
+	usage.cost.input = (rates.input / 1000000) * usage.input;
+	usage.cost.output = (rates.output / 1000000) * usage.output;
+	usage.cost.cacheRead = (rates.cacheRead / 1000000) * usage.cacheRead;
+	usage.cost.cacheWrite = (rates.cacheWrite / 1000000) * usage.cacheWrite;
 	usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cacheRead + usage.cost.cacheWrite;
 	return usage.cost;
 }

@@ -78,7 +78,6 @@ import { importFromMemorix } from "../../core/memorix-resolve.ts";
 import { configureHttpDispatcher, formatHttpIdleTimeoutMs } from "../../core/http-dispatcher.ts";
 import { type AppKeybinding, KeybindingsManager } from "../../core/keybindings.ts";
 import { createCompactionSummaryMessage } from "../../core/messages.ts";
-import { formatMemcodeFooterMemoryStatus, getMemorixRuntimeContext } from "../../memory/memorix-runtime-context.ts";
 import { defaultModelPerProvider, findExactModelReferenceMatch, resolveModelScope } from "../../core/model-resolver.ts";
 import { DefaultPackageManager } from "../../core/package-manager.ts";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../../core/provider-display-names.ts";
@@ -99,7 +98,6 @@ import { getPiUserAgent } from "../../utils/pi-user-agent.ts";
 import { killTrackedDetachedChildren } from "../../utils/shell.ts";
 import { ensureTool } from "../../utils/tools-manager.ts";
 import { checkForNewMemcodeVersion, type LatestMemcodeRelease } from "../../utils/version-check.ts";
-import { MEMORY_COMMANDS, type MemoryCommandResult } from "../../tui/commands/memory-commands.ts";
 import { getTuiSlashCommandRows, TUI_SLASH_COMMANDS } from "../../tui/command-registry.ts";
 import { createViewportWheelInputListener } from "./mouse-wheel.ts";
 import {
@@ -122,6 +120,9 @@ import { ExtensionEditorComponent } from "./components/extension-editor.ts";
 import { ExtensionInputComponent } from "./components/extension-input.ts";
 import { ExtensionSelectorComponent } from "./components/extension-selector.ts";
 import { FooterComponent } from "./components/footer.ts";
+import type { ThinkingLevel } from "@memorix/agent-core";
+import { DEFAULT_THINKING_LEVEL } from "../../core/defaults.ts";
+import { ThinkingSelectorComponent } from "./components/thinking-selector.ts";
 import { formatKeyText, keyDisplayText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.ts";
 import { LoginDialogComponent } from "./components/login-dialog.ts";
 import { ModelSelectorComponent } from "./components/model-selector.ts";
@@ -316,7 +317,6 @@ export class InteractiveMode {
 	private memorixLogRestore?: () => void;
 	private pendingMemorixWarnings = new Set<string>();
 	private shownMemorixWarnings = new Set<string>();
-	private memoryStatusRefreshTimer: ReturnType<typeof setTimeout> | undefined = undefined;
 
 	// Status line tracking (for mutating immediately-sequential status updates)
 	private lastStatusSpacer: Spacer | undefined = undefined;
@@ -419,7 +419,7 @@ export class InteractiveMode {
 			await this.rebindCurrentSession();
 		});
 		this.version = VERSION;
-		this.ui = new TUI(new ProcessTerminal(), this.settingsManager.getShowHardwareCursor());
+		this.ui = new TUI(new ProcessTerminal(), this.settingsManager.getShowHardwareCursor(), getAgentDir());
 		this.ui.setClearOnShrink(this.settingsManager.getClearOnShrink());
 		this.headerContainer = new Container();
 		this.chatContainer = new Container();
@@ -575,6 +575,13 @@ export class InteractiveMode {
 			description: command.description,
 		}));
 
+		const thinkingCommand = slashCommands.find(command => command.name === "thinking");
+		if (thinkingCommand) {
+			thinkingCommand.getArgumentCompletions = prefix =>
+				fuzzyFilter(this.session.getAvailableThinkingLevels(), prefix, level => level)
+					.map(level => ({ value: level, label: level }));
+		}
+
 		const modelCommand = slashCommands.find((command) => command.name === "model");
 		if (modelCommand) {
 			modelCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null => {
@@ -604,25 +611,6 @@ export class InteractiveMode {
 					description: item.provider,
 				}));
 			};
-		}
-
-		const memoryCommand = slashCommands.find((command) => command.name === "memory");
-		if (memoryCommand) {
-			const memorySubcommands = TUI_SLASH_COMMANDS.filter((command) => command.name.startsWith("/memory ")).map(
-				(command) => ({
-					value: command.name.slice("/memory ".length),
-					label: command.name.slice("/memory ".length),
-					description: command.description,
-				}),
-			);
-			memoryCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] =>
-				fuzzyFilter(memorySubcommands, prefix, (command) => `${command.value} ${command.description}`).map(
-					(command) => ({
-						value: command.value,
-						label: command.label,
-						description: command.description,
-					}),
-				);
 		}
 
 		// Convert prompt templates to SlashCommand format for autocomplete
@@ -850,9 +838,6 @@ export class InteractiveMode {
 
 		// Footer diagnostics are best-effort; keep the editor responsive on first paint.
 		void this.updateAvailableProviderCount();
-
-		// Initialize memory status in footer (non-blocking — if it fails, just show "unavailable")
-		void this.initMemoryStatus();
 	}
 
 	/**
@@ -2877,6 +2862,12 @@ export class InteractiveMode {
 				await this.showModelsSelector();
 				return;
 			}
+			if (text === "/thinking" || text.startsWith("/thinking ")) {
+				const searchTerm = text.startsWith("/thinking ") ? text.slice(10).trim() : undefined;
+				this.editor.setText("");
+				this.handleThinkingCommand(searchTerm);
+				return;
+			}
 			if (text === "/model" || text.startsWith("/model ")) {
 				const searchTerm = text.startsWith("/model ") ? text.slice(7).trim() : undefined;
 				this.editor.setText("");
@@ -2910,11 +2901,6 @@ export class InteractiveMode {
 			}
 			if (text === "/session") {
 				this.handleSessionCommand();
-				this.editor.setText("");
-				return;
-			}
-			if (text === "/memory" || text.startsWith("/memory ")) {
-				await this.handleMemoryCommand(text);
 				this.editor.setText("");
 				return;
 			}
@@ -4518,6 +4504,55 @@ export class InteractiveMode {
 		});
 	}
 
+	private handleThinkingCommand(searchTerm?: string): void {
+		const availableLevels = this.session.getAvailableThinkingLevels();
+		if (!searchTerm) {
+			this.showThinkingSelector();
+			return;
+		}
+
+		const normalized = searchTerm.trim().toLowerCase();
+		const level = availableLevels.find((candidate) => candidate.toLowerCase() === normalized);
+		if (!level) {
+			this.showError(`Unknown thinking level "${searchTerm}". Available levels: ${availableLevels.join(", ")}.`);
+			return;
+		}
+
+		this.selectThinkingLevel(level, false);
+	}
+
+	private selectThinkingLevel(level: ThinkingLevel, persist: boolean): void {
+		try {
+			this.session.setThinkingLevel(level, { persist });
+			this.footer.invalidate();
+			this.updateEditorBorderColor();
+			this.showStatus(persist ? `Default thinking level: ${level}` : `Thinking level: ${level}`);
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	private showThinkingSelector(): void {
+		this.showSelector((done) => {
+			const selectLevel = (level: ThinkingLevel, persist: boolean) => {
+				this.selectThinkingLevel(level, persist);
+				done();
+			};
+			const selector = new ThinkingSelectorComponent(
+				this.session.thinkingLevel ?? DEFAULT_THINKING_LEVEL,
+				this.session.getAvailableThinkingLevels(),
+				(level) => selectLevel(level, false),
+				() => {
+					done();
+					this.ui.requestRender();
+				},
+				(level) => selectLevel(level, true),
+				this.settingsManager.getDefaultThinkingLevel() ?? DEFAULT_THINKING_LEVEL,
+			);
+			return { component: selector, focus: selector };
+		});
+	}
+
 	private async handleModelCommand(searchTerm?: string): Promise<void> {
 		if (!searchTerm) {
 			this.showModelSelector();
@@ -4565,41 +4600,6 @@ export class InteractiveMode {
 		const models = await this.getModelCandidates();
 		const uniqueProviders = new Set(models.map((m) => m.provider));
 		this.footerDataProvider.setAvailableProviderCount(uniqueProviders.size);
-	}
-
-	/**
-	 * Initialize memory observation count in the footer.
-	 * Non-blocking: if it fails, shows "Memory: unavailable".
-	 */
-	private async initMemoryStatus(): Promise<void> {
-		try {
-			const cwd = this.sessionManager.getCwd();
-			const context = await getMemorixRuntimeContext(cwd, { mode: "footer" });
-			this.footerDataProvider.setMemoryStatus(formatMemcodeFooterMemoryStatus(context));
-			this.ui.requestRender();
-			this.scheduleMemoryStatusRefreshIfNeeded(context);
-		} catch {
-			this.footerDataProvider.setMemoryStatus("Memory: unavailable");
-			this.ui.requestRender();
-		}
-	}
-
-	private scheduleMemoryStatusRefreshIfNeeded(context: Awaited<ReturnType<typeof getMemorixRuntimeContext>>): void {
-		if (this.memoryStatusRefreshTimer) {
-			clearTimeout(this.memoryStatusRefreshTimer);
-			this.memoryStatusRefreshTimer = undefined;
-		}
-		const needsRefresh =
-			context.embedding.backfillRunning ||
-			(context.embedding.provider !== null && context.embedding.vectorMissing > 0) ||
-			(context.embedding.provider !== null && context.search.mode === "fulltext");
-		if (!needsRefresh) {
-			return;
-		}
-		this.memoryStatusRefreshTimer = setTimeout(() => {
-			this.memoryStatusRefreshTimer = undefined;
-			void this.initMemoryStatus();
-		}, 1500);
 	}
 
 	private async maybeWarnAboutAnthropicSubscriptionAuth(
@@ -5900,94 +5900,6 @@ export class InteractiveMode {
 		this.ui.requestRender();
 	}
 
-	private appendMemoryCommandMessage(message: string): void {
-		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new DynamicBorder());
-		this.chatContainer.addChild(new Text(theme.bold(theme.fg("accent", "Memorix")), 1, 0));
-		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new Markdown(message, 1, 1, this.getMarkdownThemeWithSettings()));
-		this.chatContainer.addChild(new DynamicBorder());
-		this.ui.requestRender();
-	}
-
-	private showMemoryToast(message: string, type: "info" | "success" | "error" = "info"): void {
-		if (type === "error") {
-			this.showError(message);
-			return;
-		}
-		this.showStatus(message);
-	}
-
-	private applyMemoryCommandResult(result: MemoryCommandResult): void {
-		if (result.message) {
-			this.appendMemoryCommandMessage(result.message);
-		}
-		if (result.items && result.items.length > 0) {
-			const lines = [
-				"| ID | Memory | Detail |",
-				"|---|---|---|",
-				...result.items.map(
-					(item) =>
-						`| \`${item.id.replace(/\|/g, "\\|")}\` | ${item.label.replace(/\|/g, "\\|")} | ${item.description.replace(/\|/g, "\\|")} |`,
-				),
-			];
-			this.appendMemoryCommandMessage(lines.join("\n"));
-		}
-		if (result.toast) {
-			this.showMemoryToast(result.toast.msg, result.toast.type);
-		}
-	}
-
-	private getMemoryHelpMessage(detail?: string): string {
-		const lines = [
-			"Memorix memory commands",
-			"",
-			detail,
-			detail ? "" : undefined,
-			"| Command | Purpose |",
-			"|---|---|",
-			"| `/memory status` | Show native Memorix runtime status |",
-			"| `/memory stats` | Show memory counts and vector status |",
-			"| `/memory hooks` | Show native hook capture status |",
-			"| `/memory search <query>` | Search project memories |",
-			"| `/memory show` | List recent project memories |",
-			"| `/memory diff` | Show recent memory changes |",
-			"| `/memory promote` | Store the last assistant response as memory |",
-			"| `/memory delete <id>` | Resolve a memory entry |",
-			"",
-			"Production path: search first to recover context, promote only durable decisions/fixes, use stats to spot stale or missing project memory.",
-		].filter((line): line is string => line !== undefined);
-		return lines.join("\n");
-	}
-
-	private async handleMemoryCommand(text: string): Promise<void> {
-		const rawArgs = text.startsWith("/memory ") ? text.slice(8).trim() : "";
-		if (!rawArgs) {
-			this.appendMemoryCommandMessage(this.getMemoryHelpMessage());
-			return;
-		}
-
-		const [commandName, ...rest] = rawArgs.split(/\s+/);
-		const handler = MEMORY_COMMANDS[commandName];
-		if (!handler) {
-			this.appendMemoryCommandMessage(this.getMemoryHelpMessage(`Unknown memory command: \`${commandName}\``));
-			return;
-		}
-
-		try {
-			const result = await handler(rest.join(" "), {
-				cwd: this.sessionManager.getCwd(),
-				runtime: this.runtimeHost,
-				toast: (message, type) => this.showMemoryToast(message, type),
-				addMessage: (message) => this.appendMemoryCommandMessage(message),
-			});
-			this.applyMemoryCommandResult(result);
-			if (commandName !== "hooks") void this.initMemoryStatus();
-		} catch (error: unknown) {
-			this.showError(`Memory command failed: ${error instanceof Error ? error.message : String(error)}`);
-		}
-	}
-
 	private handleChangelogCommand(): void {
 		const changelogPath = getChangelogPath();
 		const allEntries = parseChangelog(changelogPath);
@@ -6326,10 +6238,6 @@ export class InteractiveMode {
 		if (this.loadingAnimation) {
 			this.loadingAnimation.stop();
 			this.loadingAnimation = undefined;
-		}
-		if (this.memoryStatusRefreshTimer) {
-			clearTimeout(this.memoryStatusRefreshTimer);
-			this.memoryStatusRefreshTimer = undefined;
 		}
 		this.clearExtensionTerminalInputListeners();
 		this.footer.dispose();

@@ -205,7 +205,10 @@ async function runLoop(
 			const toolResults: ToolResultMessage[] = [];
 			hasMoreToolCalls = false;
 			if (toolCalls.length > 0) {
-				const executedToolBatch = await executeToolCalls(currentContext, message, config, signal, emit);
+				// A partially parsed argument can still pass schema validation.
+				const executedToolBatch = message.stopReason === "length"
+					? await failToolCallsFromTruncatedMessage(toolCalls, emit)
+					: await executeToolCalls(currentContext, message, config, signal, emit);
 				toolResults.push(...executedToolBatch.messages);
 				hasMoreToolCalls = !executedToolBatch.terminate;
 
@@ -341,7 +344,7 @@ async function streamAssistantResponse(
 
 			case "done":
 			case "error": {
-				const finalMessage = await response.result();
+				const finalMessage = { ...await response.result(), thinkingLevel: config.reasoning ?? "off" } satisfies AssistantMessage;
 				if (addedPartial) {
 					context.messages[context.messages.length - 1] = finalMessage;
 				} else {
@@ -356,7 +359,7 @@ async function streamAssistantResponse(
 		}
 	}
 
-	const finalMessage = await response.result();
+	const finalMessage = { ...await response.result(), thinkingLevel: config.reasoning ?? "off" } satisfies AssistantMessage;
 	if (addedPartial) {
 		context.messages[context.messages.length - 1] = finalMessage;
 	} else {
@@ -391,6 +394,33 @@ type ExecutedToolCallBatch = {
 	messages: ToolResultMessage[];
 	terminate: boolean;
 };
+
+async function failToolCallsFromTruncatedMessage(
+	toolCalls: AgentToolCall[],
+	emit: AgentEventSink,
+): Promise<ExecutedToolCallBatch> {
+	const messages: ToolResultMessage[] = [];
+	for (const toolCall of toolCalls) {
+		await emit({
+			type: "tool_execution_start",
+			toolCallId: toolCall.id,
+			toolName: toolCall.name,
+			args: toolCall.arguments,
+		});
+		const finalized: FinalizedToolCallOutcome = {
+			toolCall,
+			result: createErrorToolResult(
+				`Tool call "${toolCall.name}" was not executed: the response hit the output token limit, so its arguments may be truncated. Re-issue the tool call with complete arguments.`,
+			),
+			isError: true,
+		};
+		await emitToolExecutionEnd(finalized, emit);
+		const toolResultMessage = createToolResultMessage(finalized);
+		await emitToolResultMessage(toolResultMessage, emit);
+		messages.push(toolResultMessage);
+	}
+	return { messages, terminate: false };
+}
 
 async function executeToolCallsSequential(
 	currentContext: AgentContext,
@@ -529,11 +559,13 @@ type ImmediateToolCallOutcome = {
 };
 
 type ExecutedToolCallOutcome = {
+	durationMs: number;
 	result: AgentToolResult<any>;
 	isError: boolean;
 };
 
 type FinalizedToolCallOutcome = {
+	durationMs?: number;
 	toolCall: AgentToolCall;
 	result: AgentToolResult<any>;
 	isError: boolean;
@@ -636,6 +668,7 @@ async function executePreparedToolCall(
 ): Promise<ExecutedToolCallOutcome> {
 	const updateEvents: Promise<void>[] = [];
 
+	const started = performance.now();
 	try {
 		const result = await prepared.tool.execute(
 			prepared.toolCall.id,
@@ -655,11 +688,14 @@ async function executePreparedToolCall(
 				);
 			},
 		);
+		const durationMs = performance.now() - started;
 		await Promise.all(updateEvents);
-		return { result, isError: false };
+		return { result, isError: false, durationMs };
 	} catch (error) {
+		const durationMs = performance.now() - started;
 		await Promise.all(updateEvents);
 		return {
+			durationMs,
 			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
 			isError: true,
 		};
@@ -706,6 +742,7 @@ async function finalizeExecutedToolCall(
 
 	return {
 		toolCall: prepared.toolCall,
+		durationMs: executed.durationMs,
 		result,
 		isError,
 	};
@@ -725,6 +762,7 @@ async function emitToolExecutionEnd(finalized: FinalizedToolCallOutcome, emit: A
 		toolName: finalized.toolCall.name,
 		result: finalized.result,
 		isError: finalized.isError,
+		...(finalized.durationMs === undefined ? {} : { durationMs: finalized.durationMs }),
 	});
 }
 
@@ -736,6 +774,7 @@ function createToolResultMessage(finalized: FinalizedToolCallOutcome): ToolResul
 		content: finalized.result.content,
 		details: finalized.result.details,
 		isError: finalized.isError,
+		...(finalized.durationMs === undefined ? {} : { durationMs: finalized.durationMs }),
 		timestamp: Date.now(),
 	};
 }

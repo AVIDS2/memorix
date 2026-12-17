@@ -60,7 +60,7 @@ describe("TUI /memory commands", () => {
 			projectId: "AVIDS2/memorix",
 			limit: 20,
 		});
-		expect(addMessage).toHaveBeenCalledWith("Found project memory");
+		expect(addMessage).toHaveBeenCalledWith("#1  [discovery] Search works");
 		expect(result.toast).toEqual({ msg: "1 result(s), ~4 tokens", type: "info" });
 	});
 

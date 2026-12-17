@@ -31,6 +31,12 @@ describe("Pi upstream audit report", () => {
 		expect(parsePiUpstreamAuditArgs(["--sdk", "--json"])).toMatchObject({ sdk: true, json: true });
 		expect(upstream.embeddedCommit).toMatch(/^[a-f0-9]{40}$/);
 		expect(pkg.dependencies["@earendil-works/pi-coding-agent"]).toBe(upstream.embeddedSdk);
+		const tui = packages.find(item => item.name === "tui");
+		expect(tui.sourceBaseline).toMatch(/^v\d+\.\d+\.\d+$/);
+		expect(tui.sourceCommit).toMatch(/^[a-f0-9]{40}$/);
+		const report = buildPiUpstreamAuditReport({ files: [] }, { upstream, packages },
+			{ base: upstream.baseline, head: tui.sourceBaseline });
+		expect(report.packages.find(item => item.name === "tui").sourceBaseline).toBe(tui.sourceBaseline);
 		for (const item of packages) {
 			expect(pkg.workspaces).toContain(item.memorixPath.replace(/\/$/, ""));
 			expect(JSON.parse(readFileSync(item.memorixPath + "package.json", "utf8")).private).toBe(true);

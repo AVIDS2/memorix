@@ -26,13 +26,15 @@ below is historical. This branch is unreleased.
 - The fix for #451 prevents new owner merges by basename. Unverified owner groups
   are excluded from automatic row migration. Prior alias groups remain
   intact and historical row ownership requires independent evidence.
-- The customized interface stays the default. The opt-in
-  [embedded Pi SDK](docs/MEMCODE.md) tracks 1.10.0. The native source
-  baseline remains 0.79.0 with selected ports. See the
-  [upstream checks](docs/DEVELOPMENT.md) before changing either pin.
+- Native memcode now uses the Pi 1.10.0 terminal source tree. The other
+  workspaces retain the 0.79.0 common base with selected upstream changes.
+  The shared memory extension registers tools, lifecycle handlers, the
+  command, prompt guidance and footer in both bundled modes. See the
+  [per-package status and checks](docs/DEVELOPMENT.md#pi-synchronization-and-package-checks).
 - Build and typecheck passed. Root tests passed 3,537 with 2 skipped.
-  The memcode gate passed 727 tests across agent-core framing, selected
-  agent integration cases and the TUI suite.
+  The memcode gate passed 1,164 tests across the model catalog, loop,
+  proxy, agent integration and TUI. The clipboard mutation test is opt-in
+  and was skipped. Live provider calls and remote CI were not run.
 - Windows checks used Node 24.11.0, temporary stores and offline agents.
   Verified an installed tarball, hook stdin, the HTTP lifecycle, both RPC
   engines and the native TUI. A 12,000-row SDK gate covered HTTP, hooks

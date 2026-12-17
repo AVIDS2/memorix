@@ -47,7 +47,7 @@ function isBlankRenderedLine(line: string): boolean {
 	return line.replace(ANSI_ESCAPE_REGEX, "").trim().length === 0;
 }
 
-function trimRenderedResultLines(lines: string[]): string[] {
+function trimRenderedResultLines(lines: readonly string[]): string[] {
 	let start = 0;
 	let end = lines.length;
 	while (start < end && isBlankRenderedLine(lines[start])) start++;
@@ -110,7 +110,7 @@ export function createToolHtmlRenderer(deps: ToolHtmlRendererDeps): ToolHtmlRend
 					createRenderContext(toolCallId, renderedCallComponents.get(toolCallId), false, true, false),
 				);
 				renderedCallComponents.set(toolCallId, component);
-				const lines = component.render(width);
+				const lines = [...component.render(width)];
 				return ansiLinesToHtml(lines);
 			} catch {
 				// On error, return undefined so HTML export can fall back to structured result rendering

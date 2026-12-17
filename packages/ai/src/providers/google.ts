@@ -37,7 +37,7 @@ export interface GoogleOptions extends StreamOptions {
 	thinking?: {
 		enabled: boolean;
 		budgetTokens?: number; // -1 for dynamic, 0 to disable
-		level?: GoogleThinkingLevel;
+		level?: GoogleThinkingLevel | "XHIGH";
 	};
 }
 
@@ -288,6 +288,14 @@ export const streamSimpleGoogle: StreamFunction<"google-generative-ai", SimpleSt
 	}
 
 	const base = buildBaseOptions(model, options, apiKey);
+	if (usesDiscreteGeminiLevel(model.id)) {
+		const level = clampThinkingLevel(model, options?.reasoning ?? "off");
+		const mapped = level === "off" ? "low" : (model.thinkingLevelMap?.[level] ?? level);
+		return streamGoogle(model, context, {
+			...base,
+			thinking: { enabled: true, level: toGoogleLevel(mapped) },
+		});
+	}
 	if (!options?.reasoning) {
 		return streamGoogle(model, context, { ...base, thinking: { enabled: false } } satisfies GoogleOptions);
 	}
@@ -393,6 +401,26 @@ function buildParams(
 	};
 
 	return params;
+}
+
+// Pi 1.10 uses named levels for Gemini 4, including gateway-prefixed IDs.
+function usesDiscreteGeminiLevel(id: string): boolean {
+	const major = id.toLowerCase().match(/gemini(?:-live)?-(\d+)/)?.[1];
+	return Number(major) >= 4;
+}
+
+function toGoogleLevel(mapped: string): GoogleThinkingLevel | "XHIGH" {
+	const level = mapped.toUpperCase();
+	switch (level) {
+		case "MINIMAL":
+		case "LOW":
+		case "MEDIUM":
+		case "HIGH":
+		case "XHIGH":
+			return level;
+		default:
+			throw new Error("Unsupported Google thinking level: " + mapped);
+	}
 }
 
 type ClampedThinkingLevel = Exclude<ThinkingLevel, "xhigh">;

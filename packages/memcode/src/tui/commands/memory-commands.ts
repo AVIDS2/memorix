@@ -221,7 +221,9 @@ async function handleSearch(args: string, ctx: MemoryCommandContext): Promise<Me
 			return { message: `No memories found for "${query}".` };
 		}
 
-		ctx.addMessage(result.formatted);
+		ctx.addMessage(result.entries.map((entry: { id: number; title: string; type: string; ref?: string }) =>
+			(entry.ref ?? "#" + entry.id) + "  [" + entry.type + "] " + entry.title,
+		).join("\n"));
 		return {
 			toast: { msg: `${result.entries.length} result(s), ~${result.totalTokens} tokens`, type: "info" },
 		};
@@ -250,7 +252,6 @@ async function handleShow(_args: string, ctx: MemoryCommandContext): Promise<Mem
 			description: entry.narrative?.slice(0, 80) ?? "",
 		}));
 
-		ctx.addMessage(result.formatted);
 		return {
 			toast: { msg: `${items.length} memory entry/entries`, type: "info" },
 			items,

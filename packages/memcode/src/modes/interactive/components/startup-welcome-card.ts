@@ -183,7 +183,7 @@ export class StartupWelcomeCard implements Component {
 		const lines = [
 			theme.bold(theme.fg("warning", "Start here")),
 			formatCommand("/commands", "browse the full command surface"),
-			formatCommand("/model", "switch model or thinking profile"),
+			formatCommand("/model", "choose a model"),
 			formatCommand("/memory search", "recover project context"),
 			formatCommand("/tree", "jump branches and resume threads"),
 			divider(width),
@@ -192,9 +192,9 @@ export class StartupWelcomeCard implements Component {
 			theme.fg("text", "native hooks capture durable project knowledge"),
 			formatCommand("/memory hooks", "inspect hook capture status"),
 			divider(width),
-			theme.bold(theme.fg("warning", "This build")),
-			theme.fg("text", "legacy interactive mode remains the release path"),
-			theme.fg("text", "mouse selection and wheel scroll stay enabled"),
+			theme.bold(theme.fg("warning", "Reasoning")),
+			formatCommand("/thinking", "choose a level for this session"),
+			theme.fg("text", "Ctrl+S in the selector saves the default"),
 			theme.fg("muted", `${detailsKey} startup details and hotkeys`),
 		];
 		if (this.expanded) {

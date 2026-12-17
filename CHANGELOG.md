@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- Native memcode uses the Pi 1.10.0 terminal renderer and editor. The
+  `/thinking` selector supports session-only changes and saving a default.
+  The model catalog includes 46 additional chat entries.
+- Both bundled agents register memory commands, footer status and prompt
+  guidance through the same extension. Tool calls from length-truncated
+  responses are rejected and can be retried with complete arguments.
 - `memcode --upstream` runs the pinned Pi 1.10.0 SDK with native Memorix tools
   and commands. The default terminal agent keeps its customized interface.
   The SDK stores its settings, credentials and sessions separately.

@@ -392,15 +392,26 @@ Memorix is strongest when its engineering truth layer, reasoning layer, and loca
 The native fork and the embedded SDK have separate version records in
 [`pi-upstream.json`](../packages/memcode/pi-upstream.json). Preserve the four
 private workspaces and the native default. Advance the native baseline only
-after reconciling every package and the listed overlay paths. A selective
-backport does not change that baseline.
+after reconciling every package and the listed overlay paths. Record a package-level `sourceBaseline` only after checking the entire
+source tree of that package. The overall comparison still uses the common
+fork point.
+
+| Native package | Source status | Preserve when porting |
+| --- | --- | --- |
+| `tui` | Pi 1.10.0 TypeScript sources | Upstream `tui.ts` is `tui-base.ts` here. `tui.ts` keeps the original constructor import. Preserve manual scrolling, transient overlays, idempotent terminal start/stop and Windows hidden subprocesses. Native prebuilds come from the pinned Pi dependency. |
+| `ai` | Selected 1.10.0 provider changes and additional chat models | Keep the fork’s existing providers, MiniMax and video support. |
+| `agent-core` | Selected 1.10.0 loop and proxy changes | Check truncated responses, tool allowlists, event ordering and the existing harness. |
+| `memcode` | Selected 1.10.0 CLI and interactive changes | Register [memory](../packages/memcode/src/extensions/memory-extension.ts) once via the extension factory. Keep memory guidance, commands and footer status out of the generic Pi services. |
 
 1. Run `npm run check:pi-sdk` to verify the pinned tag's commit and compare
    it to the latest upstream release. A version difference returns a nonzero
    exit code. Use `npm run audit:pi-upstream` to inspect the broader fork gap.
 2. Review release notes, engines, extensions, schemas and session compatibility.
    Pin the exact SDK version and update its commit and lockfile together.
-   Retain the MIT notice for upstream source ports.
+   Retain the MIT notice for upstream source ports. Run
+   `npm run sync:pi-models` after installing a new pin or regenerating the
+   original catalog. This reads the installed Pi AI data locally. Review
+   any changes in API compatibility and thinking levels before committing.
 3. Run `npm run build`, `npm run lint`, `npm test`, `npm run test:memcode`
    and `npm run test:installed`. The last step packs the working tree, installs
    the tarball in a temporary directory with install scripts disabled, then

@@ -20,7 +20,7 @@ import {
 } from './init-shared.js';
 import { discoverLiteLLMModels, LITELLM_DEFAULT_BASE_URL, type LiteLLMModels } from '../../llm/litellm.js';
 
-type InitLlmProvider = 'none' | 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'atlara' | 'litellm' | 'custom';
+type InitLlmProvider = 'none' | 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'atlara' | 'hopscotch' | 'litellm' | 'custom';
 type InitEmbeddingProvider = 'off' | 'api' | 'fastembed' | 'litellm';
 type InitInjectMode = 'minimal' | 'full' | 'silent';
 
@@ -133,6 +133,7 @@ export default defineCommand({
         { value: 'morse', label: 'Morse', hint: 'open-weight inference' },
         { value: 'atlascloud', label: 'Atlas Cloud', hint: 'DeepSeek V3.2' },
         { value: 'atlara', label: 'Atlara', hint: 'local-first API' },
+        { value: 'hopscotch', label: 'Hopscotch', hint: 'LLM router' },
         { value: 'litellm', label: 'LiteLLM', hint: 'your self-hosted proxy' },
         { value: 'custom', label: 'Custom', hint: 'OpenAI-compatible endpoint' },
       ],
@@ -292,6 +293,8 @@ export function buildInitTomlConfig(options: {
       lines.push('model = "deepseek-ai/deepseek-v3.2"');
     } else if (options.llmProvider === 'atlara') {
       lines.push('model = "DeepSeek-V4.1-Flash"');
+    } else if (options.llmProvider === 'hopscotch') {
+      lines.push('model = "z-ai/glm-5.3"');
     } else if (options.llmProvider === 'litellm') {
       lines.push('# A model alias from your proxy\'s config. The key comes from LITELLM_API_KEY and is optional.');
       lines.push(options.liteLLM?.chatModel

@@ -389,6 +389,37 @@ does not enable paid background memory processing. Embeddings and memcode's
 model registry are unchanged. The default model also accepts images, so image
 analysis works with the preset default.
 
+### Hopscotch memory preset
+
+[Hopscotch](https://hopscotchlabs.ai) is an OpenAI-compatible LLM router with
+500+ models at provider rate-card prices. It is available in `memorix init`
+and the configuration TUI as an optional memory LLM preset.
+
+```toml
+[memory.llm]
+provider = "hopscotch"
+model = "z-ai/glm-5.3"
+```
+
+The preset uses `https://api.hopscotchlabs.ai/v1` and the existing
+OpenAI-compatible chat completion transport. Set `HOPSCOTCH_API_KEY` or
+`MEMORIX_LLM_API_KEY` (keys are created at https://platform.hopscotchlabs.ai/keys), or
+store `api_key` in your private global config. Keep credentials out of project
+TOML. Explicit `model` and `base_url` overrides still apply. Model IDs are
+pinned as `provider/model`, for example `z-ai/glm-5.3` or
+`google-aistudio/gemini-4-neon`, and are listed by
+`GET https://api.hopscotchlabs.ai/v1/models` (the key is required). See
+https://docs.hopscotchlabs.ai/integrations/overview.
+
+`HOPSCOTCH_API_KEY` is used only when this memory preset is selected, and the
+preset does not borrow OpenAI, Anthropic, OpenRouter, Requesty, API Route,
+Cheaper Inference, Runcrate, Morse, Atlas Cloud, or Atlara keys. Setting the
+key alone does not enable paid background memory processing. Hopscotch has no
+embeddings endpoint, so embeddings need another provider; memcode's model
+registry is unchanged. The default model is text-only, so image analysis needs
+an explicitly selected vision model (for example
+`google-aistudio/gemini-4-neon`).
+
 ### OrcaRouter custom endpoint
 
 OrcaRouter works through the generic OpenAI-compatible gateway path. Keep the

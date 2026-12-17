@@ -140,6 +140,17 @@ describe('init TOML templates', () => {
     expect(content).not.toContain('api_key');
   });
 
+  it('generates Hopscotch project setup with a pinned model and no credentials', async () => {
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    const content = buildInitTomlConfig({
+      scope: 'project', llmProvider: 'hopscotch', embeddingProvider: 'off',
+      gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-17',
+    });
+    expect(content).toContain('provider = "hopscotch"');
+    expect(content).toContain('model = "z-ai/glm-5.3"');
+    expect(content).not.toContain('api_key');
+  });
+
   it('writes the LiteLLM proxy and discovered aliases for memory and embeddings, without credentials', async () => {
     const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
     const content = buildInitTomlConfig({

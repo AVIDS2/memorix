@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import memoryCommand from '../../src/cli/commands/memory.js';
 import purgeCommand from '../../src/cli/commands/purge.js';
+import { getAllObservations, resetObservationRuntime } from '../../src/memory/observations.js';
 import { initObservationStore, getObservationStore, resetObservationStore } from '../../src/store/obs-store.js';
 import { getProjectDataDir } from '../../src/store/persistence.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
@@ -39,6 +40,7 @@ describe('purge command exam', () => {
   const originalCwd = process.cwd();
   const originalDataDir = process.env.MEMORIX_DATA_DIR;
   const originalEmbedding = process.env.MEMORIX_EMBEDDING;
+  const originalHydrationThreshold = process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD;
   let root = '';
   let projectA = '';
   let projectB = '';
@@ -67,6 +69,9 @@ describe('purge command exam', () => {
     else process.env.MEMORIX_DATA_DIR = originalDataDir;
     if (originalEmbedding === undefined) delete process.env.MEMORIX_EMBEDDING;
     else process.env.MEMORIX_EMBEDDING = originalEmbedding;
+    if (originalHydrationThreshold === undefined) delete process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD;
+    else process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = originalHydrationThreshold;
+    resetObservationRuntime();
     resetObservationStore();
     resetSessionStore();
     resetTeamStore();
@@ -74,6 +79,15 @@ describe('purge command exam', () => {
     closeAllDatabases();
     rmSync(root, { recursive: true, force: true });
   });
+
+  async function simulateFreshProcess(): Promise<void> {
+    resetObservationRuntime();
+    resetObservationStore();
+    resetSessionStore();
+    resetTeamStore();
+    await resetDb();
+    closeAllDatabases();
+  }
 
   async function activeObservationCount(projectRoot: string): Promise<number> {
     const { detectProject } = await import('../../src/project/detector.js');
@@ -163,5 +177,104 @@ describe('purge command exam', () => {
     expect(JSON.parse(purged.stdout).observationsArchived).toBeGreaterThanOrEqual(2);
     expect(await activeObservationCount(projectA)).toBe(0);
     expect(await activeObservationCount(projectB)).toBe(0);
+  });
+
+  it('archives durable observations in a fresh CLI runtime and skips already-archived rows', async () => {
+    const storedA = await runCommand(memoryCommand, {
+      _: ['store'],
+      title: 'Cold process target observation',
+      text: 'Must be archived even when purge runs in a fresh CLI process.',
+      entity: 'purge',
+      type: 'decision',
+      json: true,
+    });
+    expect(storedA.exitCode).toBe(0);
+
+    const storedResolvedA = await runCommand(memoryCommand, {
+      _: ['store'],
+      title: 'Cold process resolved observation',
+      text: 'Resolved observations should still transition to archived during purge.',
+      entity: 'purge',
+      type: 'decision',
+      json: true,
+    });
+    expect(storedResolvedA.exitCode).toBe(0);
+    const resolvedId = JSON.parse(storedResolvedA.stdout).observation.id;
+    const resolved = await runCommand(memoryCommand, {
+      _: ['resolve', String(resolvedId)],
+      status: 'resolved',
+      json: true,
+    });
+    expect(resolved.exitCode).toBe(0);
+
+    process.chdir(projectB);
+    const storedB = await runCommand(memoryCommand, {
+      _: ['store'],
+      title: 'Cold process other project observation',
+      text: 'Must survive project A purge and be archived by --all.',
+      entity: 'purge',
+      type: 'decision',
+      json: true,
+    });
+    expect(storedB.exitCode).toBe(0);
+    process.chdir(projectA);
+
+    await simulateFreshProcess();
+
+    const firstPurge = await runCommand(purgeCommand, { yes: true, json: true });
+    expect(firstPurge.exitCode).toBe(0);
+    expect(JSON.parse(firstPurge.stdout).observationsArchived).toBe(2);
+    expect(await activeObservationCount(projectA)).toBe(0);
+    expect(await activeObservationCount(projectB)).toBe(1);
+
+    await simulateFreshProcess();
+
+    const secondPurge = await runCommand(purgeCommand, { yes: true, json: true });
+    expect(secondPurge.exitCode).toBe(0);
+    expect(JSON.parse(secondPurge.stdout).observationsArchived).toBe(0);
+
+    await simulateFreshProcess();
+
+    const purgeAll = await runCommand(purgeCommand, { all: true, yes: true, json: true });
+    expect(purgeAll.exitCode).toBe(0);
+    expect(JSON.parse(purgeAll.stdout).observationsArchived).toBe(1);
+    expect(await activeObservationCount(projectB)).toBe(0);
+  });
+
+  it('archives project observations in large-corpus lazy mode without hydrating all projects', async () => {
+    process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = '2';
+
+    for (const title of ['Lazy A observation 1', 'Lazy A observation 2']) {
+      const stored = await runCommand(memoryCommand, {
+        _: ['store'],
+        title,
+        text: `${title} stored in project A.`,
+        entity: 'purge',
+        type: 'decision',
+        json: true,
+      });
+      expect(stored.exitCode).toBe(0);
+    }
+
+    process.chdir(projectB);
+    const storedB = await runCommand(memoryCommand, {
+      _: ['store'],
+      title: 'Lazy B observation',
+      text: 'Stored in project B to keep total rows above lazy hydration threshold.',
+      entity: 'purge',
+      type: 'decision',
+      json: true,
+    });
+    expect(storedB.exitCode).toBe(0);
+    process.chdir(projectA);
+
+    await simulateFreshProcess();
+
+    const purged = await runCommand(purgeCommand, { yes: true, json: true });
+    expect(purged.exitCode).toBe(0);
+    expect(JSON.parse(purged.stdout).observationsArchived).toBe(2);
+    expect(getAllObservations()).toHaveLength(0);
+    expect(await activeObservationCount(projectA)).toBe(0);
+    expect(await activeObservationCount(projectB)).toBe(1);
   });
 });

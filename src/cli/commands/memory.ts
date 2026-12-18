@@ -1,8 +1,7 @@
 import path from 'node:path';
 import { defineCommand } from 'citty';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
-import { withFreshIndex } from '../../memory/freshness.js';
-import { getAllObservations, getObservation, getProjectObservations, resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
+import { resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
 import { buildGraphContextPacket, formatGraphContextPrompt } from '../../memory/graph-context.js';
 import { applyDeduplicationPlan, planMemoryDeduplication } from '../../memory/deduplication.js';
 import { canManageObservation, filterReadableObservations, resolveObservationVisibility } from '../../memory/visibility.js';
@@ -117,7 +116,10 @@ export default defineCommand({
             emitError('query is required for "memorix memory graph-context"', asJson);
             return;
           }
-          const observations = filterReadableObservations(getAllObservations(), reader);
+          const observations = filterReadableObservations(
+            await getObservationStore().loadByProject(project.id),
+            reader,
+          );
           const packet = buildGraphContextPacket(observations, {
             projectId: project.id,
             query,
@@ -142,8 +144,10 @@ export default defineCommand({
 
         case 'recent': {
           const limit = parsePositiveInt(args.limit as string | undefined, 10);
-          const observations = filterReadableObservations(getProjectObservations(project.id), reader)
-            .filter((obs) => (obs.status ?? 'active') === 'active')
+          const observations = filterReadableObservations(
+            await getObservationStore().loadByProject(project.id, { status: 'active' }),
+            reader,
+          )
             .slice(-limit)
             .reverse();
           emitResult(
@@ -262,10 +266,14 @@ export default defineCommand({
             return;
           }
           const status = coerceObservationStatus(args.status as string | undefined);
-          const authorizedIds = ids.filter((id) => {
-            const observation = getObservation(id, project.id);
-            return observation ? canManageObservation(observation, reader) : false;
-          });
+          const store = getObservationStore();
+          const authorizedIds: number[] = [];
+          for (const id of ids) {
+            const observation = await store.getById(id);
+            if (observation?.projectId === project.id && canManageObservation(observation, reader)) {
+              authorizedIds.push(id);
+            }
+          }
           if (authorizedIds.length === 0) {
             emitError('No requested observations are manageable with the active CLI scope.', asJson);
             return;
@@ -303,12 +311,10 @@ export default defineCommand({
             return;
           }
 
-          const allObs = await withFreshIndex(() =>
-            filterReadableObservations(
-              getAllObservations().filter((obs) => (obs.status ?? 'active') === 'active' && obs.projectId === project.id),
-              reader,
-            ).filter((observation) => canManageObservation(observation, reader)),
-          );
+          const allObs = filterReadableObservations(
+            await getObservationStore().loadByProject(project.id, { status: 'active' }),
+            reader,
+          ).filter((observation) => canManageObservation(observation, reader));
 
           if (allObs.length < 2) {
             emitResult({ project, actions: [], resolved: [] }, 'Not enough active memories to deduplicate.', asJson);
@@ -418,9 +424,11 @@ export default defineCommand({
             emitError('Provide --id <n> or --ids 1,2,3 for "memorix memory promote"', asJson);
             return;
           }
-          const observations = await withFreshIndex(() => getAllObservations());
+          const store = getObservationStore();
+          const observations = (await Promise.all([...new Set(ids)].map((id) => store.getById(id))))
+            .filter((row): row is NonNullable<typeof row> => Boolean(row));
           const matched = filterReadableObservations(
-            observations.filter((obs) => obs.projectId === project.id && ids.includes(obs.id)),
+            observations.filter((obs) => obs.projectId === project.id),
             reader,
           ).filter((observation) => resolveObservationVisibility(observation) === 'project');
           if (matched.length === 0) {
@@ -551,7 +559,8 @@ export default defineCommand({
                 emitError('fromObservation or id must be an observation ID for "memorix memory long-term promote"', asJson);
                 return;
               }
-              const observation = getObservation(observationId, project.id);
+              const candidate = await getObservationStore().getById(observationId);
+              const observation = candidate?.projectId === project.id ? candidate : undefined;
               if (!observation || !canManageObservation(observation, reader)) {
                 emitError('Observation was not found or is outside the active write scope.', asJson);
                 return;
@@ -634,7 +643,7 @@ export default defineCommand({
             : path.join(project.rootPath, '.memorix', 'projection');
           const includeInactive = Boolean(args.includeInactive || args['include-inactive'] || args.all);
           const dryRun = Boolean(args.dryRun || args['dry-run']);
-          const observations = getProjectObservations(project.id);
+          const observations = await getObservationStore().loadByProject(project.id);
           const result = await projectMemoryToMarkdown({
             projectId: project.id,
             dataDir,

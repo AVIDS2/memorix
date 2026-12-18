@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import memoryCommand from '../../src/cli/commands/memory.js';
 import { setLLMConfig } from '../../src/llm/provider.js';
+import { getAllObservations, resetObservationRuntime } from '../../src/memory/observations.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
-import { resetObservationStore } from '../../src/store/obs-store.js';
+import { getObservationStore, resetObservationStore } from '../../src/store/obs-store.js';
+import { resetMiniSkillStore } from '../../src/store/mini-skill-store.js';
 import { resetSessionStore } from '../../src/store/session-store.js';
 import { resetTeamStore } from '../../src/team/team-store.js';
 import { resetDb } from '../../src/store/orama-store.js';
@@ -54,7 +56,9 @@ describe('memory store CLI argument coercion', () => {
     else process.env.MEMORIX_DATA_DIR = originalDataDir;
     if (originalEmbedding === undefined) delete process.env.MEMORIX_EMBEDDING;
     else process.env.MEMORIX_EMBEDDING = originalEmbedding;
+    resetObservationRuntime();
     resetObservationStore();
+    resetMiniSkillStore();
     resetSessionStore();
     resetTeamStore();
     await resetDb();
@@ -125,6 +129,185 @@ describe('memory store CLI argument coercion', () => {
       expect(JSON.parse(result.stdout)).toMatchObject({ project: { id: expect.any(String) } });
     } finally {
       setLLMConfig(null);
+      for (const [key, value] of Object.entries({
+        MEMORIX_LLM_API_KEY: originalKeys.apiKey,
+        MEMORIX_LLM_PROVIDER: originalKeys.provider,
+        MEMORIX_LLM_MODEL: originalKeys.model,
+        MEMORIX_LLM_BASE_URL: originalKeys.baseUrl,
+      })) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it('serves memory subcommands from the durable store when large-corpus lazy mode is active', async () => {
+    const originalThreshold = process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD;
+    const originalKeys = {
+      apiKey: process.env.MEMORIX_LLM_API_KEY,
+      provider: process.env.MEMORIX_LLM_PROVIDER,
+      model: process.env.MEMORIX_LLM_MODEL,
+      baseUrl: process.env.MEMORIX_LLM_BASE_URL,
+    };
+
+    try {
+      const first = JSON.parse((await runCommand(memoryCommand, {
+        _: ['store'],
+        title: 'Lazy mode cache decision',
+        text: 'Keep large SQLite stores lazy when reading observations from the CLI.',
+        entity: 'lazy-store',
+        facts: 'sqlite stays lazy,cli reads durable store',
+        json: true,
+      })).stdout);
+      const second = JSON.parse((await runCommand(memoryCommand, {
+        _: ['store'],
+        title: 'Lazy mode cache decision follow-up',
+        text: 'Keep large SQLite stores lazy when reading observations from the CLI and avoid hydrating all rows.',
+        entity: 'lazy-store',
+        facts: 'sqlite stays lazy,cli avoids loadAll',
+        json: true,
+      })).stdout);
+
+      // Seed a foreign-project observation to verify cross-project isolation in lazy mode.
+      const store = getObservationStore();
+      const foreignId = (await store.loadIdCounter()) + 10;
+      await store.insert({
+        id: foreignId,
+        projectId: 'other-owner/other-repo',
+        entityName: 'foreign-entity',
+        type: 'discovery',
+        title: 'Foreign project memory',
+        narrative: 'Should never appear in this project CLI scope.',
+        facts: ['foreign only'],
+        concepts: [],
+        filesRead: [],
+        filesModified: [],
+        tokens: 12,
+        status: 'active',
+        createdAt: new Date().toISOString(),
+        source: 'manual',
+      });
+      await store.saveIdCounter(foreignId + 1);
+
+      // Force lazy mode (durable count 3 >= threshold 2) on a fresh runtime with empty observations[].
+      process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = '2';
+      resetObservationRuntime();
+      resetObservationStore();
+      resetMiniSkillStore();
+      resetSessionStore();
+      resetTeamStore();
+      await resetDb();
+      closeAllDatabases();
+
+      // 1. recent
+      const recentRes = await runCommand(memoryCommand, { _: ['recent'], limit: '10', json: true });
+      expect(recentRes.exitCode).toBe(0);
+      const recentJson = JSON.parse(recentRes.stdout);
+      expect(recentJson.observations.map((o: { id: number }) => o.id)).toEqual([
+        second.observation.id,
+        first.observation.id,
+      ]);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 2. graph-context
+      const graphRes = await runCommand(memoryCommand, {
+        _: ['graph-context'],
+        query: 'lazy sqlite store',
+        json: true,
+      });
+      expect(graphRes.exitCode).toBe(0);
+      const graphJson = JSON.parse(graphRes.stdout);
+      expect(graphJson.packet.memories.length).toBeGreaterThan(0);
+      expect(graphJson.packet.entities.some((e: { name: string }) => e.name === 'lazy-store')).toBe(true);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 3. project-md --dry-run
+      const projectMdRes = await runCommand(memoryCommand, {
+        _: ['project-md'],
+        dryRun: true,
+        json: true,
+      });
+      expect(projectMdRes.exitCode).toBe(0);
+      expect(JSON.parse(projectMdRes.stdout).stats.observations).toBe(2);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 4. promote (mini-skill)
+      const promoteRes = await runCommand(memoryCommand, {
+        _: ['promote'],
+        ids: `${first.observation.id},${foreignId}`,
+        json: true,
+      });
+      expect(promoteRes.exitCode).toBe(0);
+      expect(JSON.parse(promoteRes.stdout).sourceObservationIds).toEqual([first.observation.id]);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 5. long-term promote
+      const ltForeignRes = await runCommand(memoryCommand, {
+        _: ['long-term', 'promote'],
+        fromObservation: String(foreignId),
+        kind: 'semantic',
+        scope: 'project',
+        json: true,
+      });
+      expect(ltForeignRes.exitCode).toBe(1);
+
+      const ltRes = await runCommand(memoryCommand, {
+        _: ['long-term', 'promote'],
+        fromObservation: String(first.observation.id),
+        kind: 'semantic',
+        scope: 'project',
+        json: true,
+      });
+      expect(ltRes.exitCode).toBe(0);
+      expect(JSON.parse(ltRes.stdout).sourceObservationId).toBe(first.observation.id);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 6. deduplicate --dry-run (sees the 2 active observations instead of reporting < 2)
+      process.env.MEMORIX_LLM_API_KEY = 'test-memory-key';
+      process.env.MEMORIX_LLM_PROVIDER = 'openai';
+      process.env.MEMORIX_LLM_MODEL = 'test-memory-model';
+      process.env.MEMORIX_LLM_BASE_URL = 'http://127.0.0.1:9/v1';
+      const dedupRes = await runCommand(memoryCommand, {
+        _: ['deduplicate'],
+        dryRun: true,
+        json: true,
+      });
+      expect(dedupRes.exitCode).toBe(0);
+      expect(JSON.parse(dedupRes.stdout).plan.scanned).toBe(2);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 7. resolve (--dry-run and real)
+      const resolveDryRes = await runCommand(memoryCommand, {
+        _: ['resolve'],
+        ids: `${first.observation.id},${foreignId}`,
+        dryRun: true,
+        json: true,
+      });
+      expect(resolveDryRes.exitCode).toBe(0);
+      expect(JSON.parse(resolveDryRes.stdout)).toMatchObject({
+        wouldResolve: [first.observation.id],
+        unavailableIds: [foreignId],
+      });
+
+      const resolveRes = await runCommand(memoryCommand, {
+        _: ['resolve'],
+        id: String(first.observation.id),
+        json: true,
+      });
+      expect(resolveRes.exitCode).toBe(0);
+      expect(JSON.parse(resolveRes.stdout).result.resolved).toEqual([first.observation.id]);
+
+      const recentAfter = JSON.parse((await runCommand(memoryCommand, {
+        _: ['recent'],
+        limit: '10',
+        json: true,
+      })).stdout);
+      expect(recentAfter.observations.map((o: { id: number }) => o.id)).toEqual([second.observation.id]);
+      expect(getAllObservations()).toHaveLength(0);
+    } finally {
+      setLLMConfig(null);
+      if (originalThreshold === undefined) delete process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD;
+      else process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = originalThreshold;
       for (const [key, value] of Object.entries({
         MEMORIX_LLM_API_KEY: originalKeys.apiKey,
         MEMORIX_LLM_PROVIDER: originalKeys.provider,

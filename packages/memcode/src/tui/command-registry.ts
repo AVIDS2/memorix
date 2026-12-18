@@ -32,6 +32,7 @@ const BUILTIN_COMMAND_MODES: Readonly<Partial<Record<string, TuiSlashCommandMode
 	commands: "text-input",
 	settings: "selector",
 	model: "selector",
+	thinking: "selector",
 	"scoped-models": "selector",
 	export: "text-input",
 	import: "text-input",
@@ -45,7 +46,7 @@ const BUILTIN_COMMAND_MODES: Readonly<Partial<Record<string, TuiSlashCommandMode
 	resume: "selector",
 };
 
-const MEMORIX_MEMORY_SUBCOMMANDS: readonly TuiSlashCommandEntry[] = [
+export const MEMORIX_MEMORY_SUBCOMMANDS: readonly TuiSlashCommandEntry[] = [
 	{ name: "/memory status", description: "Show native Memorix runtime status", mode: "no-arg" },
 	{ name: "/memory stats", description: "Show project memory statistics", mode: "no-arg" },
 	{ name: "/memory hooks", description: "Show native hook capture status", mode: "no-arg" },

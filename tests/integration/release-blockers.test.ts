@@ -428,7 +428,7 @@ describe('B1+B2: Real embedded serve-http route tests', () => {
     const res = await fetch(`${REAL_BASE}/api/project`, {
       headers: { 'Origin': 'https://evil.com' },
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
     expect(res.headers.get('access-control-allow-origin')).toBeNull();
   });
 
@@ -459,7 +459,7 @@ describe('B1+B2: Real embedded serve-http route tests', () => {
       method: 'OPTIONS',
       headers: { 'Origin': 'https://attacker.io' },
     });
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(403);
     expect(res.headers.get('access-control-allow-origin')).toBeNull();
   });
 

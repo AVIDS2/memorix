@@ -151,7 +151,7 @@ Response format:
 async function resolveWithLLM(
   extracted: ExtractResult,
   hits: SearchHit[],
-  getObservation: (id: number) => ExistingMemoryRef | null,
+  getObservation: (id: number) => ExistingMemoryRef | null | Promise<ExistingMemoryRef | null>,
   signal?: AbortSignal,
 ): Promise<ResolveResult | null> {
   try {
@@ -192,7 +192,7 @@ ${existingMemories.map(m => `[ID:${m.id}] ${m.title} | ${m.content} | Facts: ${m
       return { action: 'new', reason: `LLM: ${reason}` };
     }
     if (action === 'UPDATE' && targetId) {
-      const existing = getObservation(targetId);
+      const existing = await getObservation(targetId);
       const oldFacts = existing?.facts ?? [];
       return {
         action: 'merge',
@@ -203,7 +203,7 @@ ${existingMemories.map(m => `[ID:${m.id}] ${m.title} | ${m.content} | Facts: ${m
       };
     }
     if (action === 'DELETE' && targetId) {
-      const existing = getObservation(targetId);
+      const existing = await getObservation(targetId);
       const oldFacts = existing?.facts ?? [];
       return {
         action: 'evolve',
@@ -263,7 +263,7 @@ export async function runResolve(
   extracted: ExtractResult,
   projectId: string,
   searchMemories: (query: string, limit: number, projectId: string, signal?: AbortSignal) => Promise<SearchHit[]>,
-  getObservation: (id: number) => ExistingMemoryRef | null,
+  getObservation: (id: number) => ExistingMemoryRef | null | Promise<ExistingMemoryRef | null>,
   useLLM = false,
   signal?: AbortSignal,
 ): Promise<ResolveResult> {
@@ -306,7 +306,7 @@ export async function runResolve(
   if (best.searchSimilarity >= SIMILARITY_DUPLICATE) {
     if (best.richer) {
       // New is richer → evolve (supersede)
-      const existing = getObservation(best.hit.observationId);
+      const existing = await getObservation(best.hit.observationId);
       const oldFacts = existing?.facts ?? best.hit.facts.split('\n').filter(Boolean);
       return {
         action: 'evolve',
@@ -327,7 +327,7 @@ export async function runResolve(
   if (best.score >= SIMILARITY_HIGH) {
     if (best.contradiction) {
       // Content contradicts existing → evolve
-      const existing = getObservation(best.hit.observationId);
+      const existing = await getObservation(best.hit.observationId);
       const oldFacts = existing?.facts ?? best.hit.facts.split('\n').filter(Boolean);
       return {
         action: 'evolve',
@@ -340,7 +340,7 @@ export async function runResolve(
 
     if (best.richer) {
       // New is richer → merge
-      const existing = getObservation(best.hit.observationId);
+      const existing = await getObservation(best.hit.observationId);
       const oldFacts = existing?.facts ?? best.hit.facts.split('\n').filter(Boolean);
       return {
         action: 'merge',
@@ -361,7 +361,7 @@ export async function runResolve(
 
   // Medium similarity + entity match → merge
   if (best.score >= SIMILARITY_MEDIUM && best.entityMatch) {
-    const existing = getObservation(best.hit.observationId);
+    const existing = await getObservation(best.hit.observationId);
     const oldFacts = existing?.facts ?? best.hit.facts.split('\n').filter(Boolean);
     const newFactCount = extracted.facts.length;
     const oldFactCount = oldFacts.length;

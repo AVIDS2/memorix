@@ -6,6 +6,7 @@
  * Test with: npx tsx src/cli-new.ts [args...]
  */
 import { fileURLToPath } from "node:url";
+import { applyAgentDirArg } from "./cli/agent-dir-arg.ts";
 import { APP_NAME } from "./config.ts";
 import { configureHttpDispatcher } from "./core/http-dispatcher.ts";
 import { importFromMemorix } from "./core/memorix-resolve.ts";
@@ -25,7 +26,15 @@ export async function runCli(args: string[] = process.argv.slice(2)): Promise<vo
 	// Runtime settings are applied once SettingsManager has loaded global/project settings.
 	configureHttpDispatcher();
 
-	await main(args);
+	// Keep the native TUI and all its integrations as the default. Only an
+	// explicit leading selector enters the pinned, in-process Pi SDK.
+	if (args[0] === "--upstream") {
+		const { runUpstream } = await import("./cli/upstream.ts");
+		return runUpstream(args.slice(1));
+	}
+	const parsed = applyAgentDirArg(args);
+	if (parsed.kind === "error") throw new Error(parsed.message);
+	await main(parsed.args);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

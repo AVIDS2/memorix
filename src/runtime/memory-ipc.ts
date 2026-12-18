@@ -20,7 +20,6 @@ import type {
 } from '../types.js';
 import { createDeviceMemoryAnchor } from '../core/memory-anchor.js';
 import {
-  getObservation,
   initObservations,
   prepareSearchIndex,
   resolveObservations,
@@ -28,7 +27,8 @@ import {
 } from '../memory/observations.js';
 import { runSleepReflection } from '../memory/sleep-reflection.js';
 import { retrievalFacade } from '../search/retrieval-facade.js';
-import { initObservationStore } from '../store/obs-store.js';
+import { canReadObservation, canManageObservation } from '../memory/visibility.js';
+import { getObservationStore, initObservationStore } from '../store/obs-store.js';
 
 export const MEMORY_IPC_PROTOCOL_VERSION = 1;
 export const MAX_MEMORY_IPC_BYTES = 2 * 1024 * 1024; // 2 MiB
@@ -129,6 +129,10 @@ function probeLiveSocket(endpoint: string, timeoutMs = 120): Promise<boolean> {
   });
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function resolveScopeProjectId(req: MemoryIpcRequest): string {
   if (typeof req.deviceId === 'string' && req.deviceId.trim()) {
     return createDeviceMemoryAnchor({
@@ -142,6 +146,11 @@ function resolveScopeProjectId(req: MemoryIpcRequest): string {
   throw new Error('Either `deviceId` or `projectId` is required.');
 }
 
+async function readScopedObservation(id: number, projectId: string) {
+  const row = await getObservationStore().getById(id);
+  return row?.projectId === projectId && canReadObservation(row, { projectId }) ? row : undefined;
+}
+
 async function ensureMemoryStoreReady(dataDir: string): Promise<void> {
   await initObservationStore(dataDir);
   await initObservations(dataDir, { embeddingWriteMode: 'background' });
@@ -152,6 +161,9 @@ export async function dispatchMemoryIpcOperation(
   dataDir: string,
   req: MemoryIpcRequest,
 ): Promise<unknown> {
+  if (req.params !== undefined && !isPlainObject(req.params)) {
+    throw new Error('`params` must be a JSON object when provided.');
+  }
   const params = req.params ?? {};
 
   switch (req.op) {
@@ -184,11 +196,11 @@ export async function dispatchMemoryIpcOperation(
         sessionId: typeof params.sessionId === 'string' ? params.sessionId : undefined,
         validFrom: typeof params.validFrom === 'string' ? params.validFrom : undefined,
         validUntil: typeof params.validUntil === 'string' ? params.validUntil : undefined,
-        spatialContext: (params.spatialContext && typeof params.spatialContext === 'object')
-          ? (params.spatialContext as SpatialContext)
+        spatialContext: isPlainObject(params.spatialContext)
+          ? (params.spatialContext as unknown as SpatialContext)
           : undefined,
-        executionOutcome: (params.executionOutcome && typeof params.executionOutcome === 'object')
-          ? (params.executionOutcome as ExecutionOutcome)
+        executionOutcome: isPlainObject(params.executionOutcome)
+          ? (params.executionOutcome as unknown as ExecutionOutcome)
           : undefined,
         source: 'agent',
         sourceDetail: 'explicit',
@@ -225,25 +237,20 @@ export async function dispatchMemoryIpcOperation(
         reader: { projectId },
       });
 
-      let entries = searchResult.entries;
-      if (zoneFilter) {
-        entries = entries.filter((entry) => {
-          const full = getObservation(entry.id, projectId);
-          return full?.spatialContext?.zone?.trim().toLowerCase() === zoneFilter;
-        }).slice(0, limit);
-      }
+      const hydrated = (await Promise.all(searchResult.entries.map(async (entry) => ({
+        entry, full: await readScopedObservation(entry.id, projectId),
+      }))))
+        .filter(({ full }) => full && (!zoneFilter || full.spatialContext?.zone?.trim().toLowerCase() === zoneFilter))
+        .slice(0, limit);
 
       return {
         projectId,
-        total: entries.length,
-        entries: entries.map((entry) => {
-          const full = getObservation(entry.id, projectId);
-          return {
-            ...entry,
-            ...(full?.spatialContext ? { spatialContext: full.spatialContext } : {}),
-            ...(full?.executionOutcome ? { executionOutcome: full.executionOutcome } : {}),
-          };
-        }),
+        total: hydrated.length,
+        entries: hydrated.map(({ entry, full }) => ({
+          ...entry,
+          ...(full?.spatialContext ? { spatialContext: full.spatialContext } : {}),
+          ...(full?.executionOutcome ? { executionOutcome: full.executionOutcome } : {}),
+        })),
       };
     }
 
@@ -252,7 +259,7 @@ export async function dispatchMemoryIpcOperation(
       const id = Number(params.id);
       if (!Number.isSafeInteger(id) || id <= 0) throw new Error('get requires a positive integer `id`.');
       await ensureMemoryStoreReady(dataDir);
-      const observation = getObservation(id, projectId);
+      const observation = await readScopedObservation(id, projectId);
       return { observation: observation ?? null };
     }
 
@@ -261,13 +268,35 @@ export async function dispatchMemoryIpcOperation(
         ? params.ids.map((n) => Number(n)).filter((n) => Number.isSafeInteger(n) && n > 0)
         : [];
       if (ids.length === 0) throw new Error('invalidate requires a non-empty array of numeric `ids`.');
+      const scopeProjectId = resolveScopeProjectId(req);
       await ensureMemoryStoreReady(dataDir);
       const status = (typeof params.status === 'string' ? params.status : 'resolved') as ObservationStatus;
       const supersededBy = typeof params.supersededBy === 'number' && Number.isSafeInteger(params.supersededBy)
         ? params.supersededBy
         : undefined;
       const validUntil = typeof params.validUntil === 'string' ? params.validUntil : undefined;
-      return resolveObservations(ids, status, { supersededBy, validUntil });
+      if (!['active', 'resolved', 'archived'].includes(status)) throw new Error('Invalid observation status.');
+      if (supersededBy !== undefined && !await readScopedObservation(supersededBy, scopeProjectId)) {
+        throw new Error('Replacement observation unavailable in this scope.');
+      }
+      const scopedIds: number[] = [];
+      const outOfScopeIds: number[] = [];
+      for (const id of ids) {
+        const row = await readScopedObservation(id, scopeProjectId);
+        if (row && canManageObservation(row, { projectId: scopeProjectId })) {
+          scopedIds.push(id);
+        } else {
+          outOfScopeIds.push(id);
+        }
+      }
+      if (scopedIds.length === 0) {
+        return { resolved: [], notFound: outOfScopeIds };
+      }
+      const res = await resolveObservations(scopedIds, status, { supersededBy, validUntil });
+      return {
+        resolved: res.resolved,
+        notFound: [...res.notFound, ...outOfScopeIds],
+      };
     }
 
     case 'reflect': {
@@ -321,7 +350,8 @@ export async function startMemoryIpcServer(
     activeSockets.add(socket);
     socket.once('close', () => activeSockets.delete(socket));
 
-    let buffer = '';
+    let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+    let rejectedOversize = false;
     let chain: Promise<void> = Promise.resolve();
 
     const writeResponse = (res: MemoryIpcResponse) => {
@@ -333,13 +363,42 @@ export async function startMemoryIpcServer(
       }
     };
 
+    const rejectOversize = () => {
+      if (rejectedOversize) return;
+      rejectedOversize = true;
+      pending = Buffer.alloc(0);
+      counters.rejected++;
+      chain = chain.then(() => {
+        if (socket.destroyed || !socket.writable) return;
+        try {
+          socket.end(
+            `${JSON.stringify({
+              v: MEMORY_IPC_PROTOCOL_VERSION,
+              ok: false,
+              error: 'payload_too_large',
+            })}\n`,
+            'utf8',
+          );
+        } catch {
+          try { socket.destroy(); } catch { /* ignore */ }
+          return;
+        }
+        const destroyTimer = setTimeout(() => {
+          if (!socket.destroyed) {
+            try { socket.destroy(); } catch { /* ignore */ }
+          }
+        }, 250);
+        destroyTimer.unref?.();
+      });
+    };
+
     const handleLine = async (rawLine: string) => {
       const line = rawLine.trim();
       if (!line) return;
       const startedAt = Date.now();
-      let parsed: Partial<MemoryIpcRequest>;
+      let parsed: unknown;
       try {
-        parsed = JSON.parse(line) as Partial<MemoryIpcRequest>;
+        parsed = JSON.parse(line);
       } catch {
         counters.rejected++;
         writeResponse({
@@ -349,25 +408,34 @@ export async function startMemoryIpcServer(
         });
         return;
       }
-      if (!parsed || typeof parsed !== 'object' || parsed.v !== MEMORY_IPC_PROTOCOL_VERSION || typeof parsed.op !== 'string') {
+      if (
+        !isPlainObject(parsed) ||
+        parsed.v !== MEMORY_IPC_PROTOCOL_VERSION ||
+        typeof parsed.op !== 'string' ||
+        (parsed.params !== undefined && !isPlainObject(parsed.params))
+      ) {
         counters.rejected++;
+        const rawId = isPlainObject(parsed) ? parsed.id : undefined;
+        const safeId = typeof rawId === 'string' || typeof rawId === 'number' ? rawId : undefined;
         writeResponse({
           v: MEMORY_IPC_PROTOCOL_VERSION,
-          ...(parsed?.id !== undefined ? { id: parsed.id } : {}),
+          ...(safeId !== undefined ? { id: safeId } : {}),
           ok: false,
           error: 'invalid_request',
         });
         return;
       }
 
+      const req = parsed as unknown as MemoryIpcRequest;
+      const safeId = typeof req.id === 'string' || typeof req.id === 'number' ? req.id : undefined;
       try {
         const data = await runSerialized(() =>
-          dispatchMemoryIpcOperation(options.dataDir, parsed as MemoryIpcRequest),
+          dispatchMemoryIpcOperation(options.dataDir, req),
         );
         counters.handled++;
         writeResponse({
           v: MEMORY_IPC_PROTOCOL_VERSION,
-          ...(parsed.id !== undefined ? { id: parsed.id } : {}),
+          ...(safeId !== undefined ? { id: safeId } : {}),
           ok: true,
           data,
           latencyMs: Date.now() - startedAt,
@@ -376,7 +444,7 @@ export async function startMemoryIpcServer(
         counters.errors++;
         writeResponse({
           v: MEMORY_IPC_PROTOCOL_VERSION,
-          ...(parsed.id !== undefined ? { id: parsed.id } : {}),
+          ...(safeId !== undefined ? { id: safeId } : {}),
           ok: false,
           error: err instanceof Error ? err.message : String(err),
           latencyMs: Date.now() - startedAt,
@@ -385,31 +453,38 @@ export async function startMemoryIpcServer(
     };
 
     socket.on('data', (chunk: Buffer | string) => {
-      buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-      if (Buffer.byteLength(buffer, 'utf8') > MAX_MEMORY_IPC_BYTES) {
-        counters.rejected++;
-        buffer = '';
-        writeResponse({
-          v: MEMORY_IPC_PROTOCOL_VERSION,
-          ok: false,
-          error: 'payload_too_large',
-        });
-        socket.destroy();
-        return;
-      }
-      let idx = buffer.indexOf('\n');
-      while (idx >= 0) {
-        const line = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 1);
+      if (rejectedOversize) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8');
+      pending = pending.length === 0 ? buf : Buffer.concat([pending, buf]);
+
+      let nl = pending.indexOf(0x0a);
+      while (nl >= 0) {
+        const lineBuf = pending.subarray(0, nl);
+        pending = pending.subarray(nl + 1);
+        if (lineBuf.length > MAX_MEMORY_IPC_BYTES) {
+          rejectOversize();
+          return;
+        }
+        const line = lineBuf.toString('utf8');
         chain = chain.then(() => handleLine(line));
-        idx = buffer.indexOf('\n');
+        nl = pending.indexOf(0x0a);
+      }
+
+      if (pending.length > MAX_MEMORY_IPC_BYTES) {
+        rejectOversize();
       }
     });
 
     socket.once('end', () => {
-      if (buffer.trim()) {
-        const trailing = buffer;
-        buffer = '';
+      if (rejectedOversize || pending.length === 0) return;
+      const trailingBuf = pending;
+      pending = Buffer.alloc(0);
+      if (trailingBuf.length > MAX_MEMORY_IPC_BYTES) {
+        rejectOversize();
+        return;
+      }
+      const trailing = trailingBuf.toString('utf8');
+      if (trailing.trim()) {
         chain = chain.then(() => handleLine(trailing));
       }
     });

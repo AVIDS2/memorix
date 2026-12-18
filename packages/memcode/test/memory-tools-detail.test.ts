@@ -14,6 +14,9 @@ const getAllObservations = vi.hoisted(() => vi.fn(() => []));
 
 vi.mock("../src/core/memorix-resolve.ts", () => ({
 	importFromMemorix: async (specifier: string) => {
+		if (specifier === "store/obs-store.js") {
+			return { getObservationStore: () => ({ loadByProject: getAllObservations }) };
+		}
 		if (specifier === "compact/engine.js") {
 			return {
 				compactDetail,

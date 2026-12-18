@@ -4,7 +4,7 @@
       {
         "type": "command",
         "command": "memorix-hook --agent antigravity --event PreInvocation",
-        "timeout": 10
+        "timeout": 30
       }
     ],
     "PreToolUse": [
@@ -14,7 +14,7 @@
           {
             "type": "command",
             "command": "memorix-hook --agent antigravity --event PreToolUse",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -26,7 +26,7 @@
           {
             "type": "command",
             "command": "memorix-hook --agent antigravity --event PostToolUse",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -35,14 +35,14 @@
       {
         "type": "command",
         "command": "memorix-hook --agent antigravity --event PostInvocation",
-        "timeout": 10
+        "timeout": 30
       }
     ],
     "Stop": [
       {
         "type": "command",
         "command": "memorix-hook --agent antigravity --event Stop",
-        "timeout": 10
+        "timeout": 30
       }
     ]
   }

@@ -32,6 +32,8 @@ export interface AliasGroup {
   rootPaths: string[];
   /** Git remote URL if known */
   gitRemote?: string;
+  /** Set only when every link was established by project registration. */
+  identityVerified?: boolean;
 }
 
 interface AliasRegistry {
@@ -163,6 +165,9 @@ export async function registerAlias(projectInfo: ProjectInfo, baseDir?: string):
     let changed = false;
 
     if (!existingGroup.aliases.includes(projectInfo.id)) {
+      // A new ID matched a root or remote. This proves the link to a
+      // singleton, but cannot retroactively validate a legacy group.
+      if (existingGroup.aliases.length === 1) existingGroup.identityVerified = true;
       existingGroup.aliases.push(projectInfo.id);
       changed = true;
     }
@@ -249,111 +254,52 @@ export async function getAllAliasGroups(baseDir?: string): Promise<AliasGroup[]>
   return registry.groups;
 }
 
-/**
- * Auto-merge obvious alias groups by scanning existing observation projectIds.
- *
- * Detects project IDs that share the same base name but have different prefixes:
- *   - placeholder/foo + local/foo → merge under the higher-priority one
- *   - AVIDS2/test-repo + local/test-repo → merge under AVIDS2/test-repo
- *
- * Called once during server startup after observations are loaded.
- *
- * @param observedIds - All unique projectIds found in observations data
- * @returns Number of new merges performed
- */
+/** Old name-only groups lack provenance. Keep their registry entries intact
+ * but never rewrite their records to an owner ID on startup. */
+export function canMigrateAliases(group: AliasGroup): boolean {
+  return group.identityVerified === true ||
+    [group.canonical, ...group.aliases].every(id => idPriority(id) < 2);
+}
+
+/** Only legacy local/foo and untracked/foo placeholders can pair by name.
+ * Remote identities require registration with a matching root or remote. */
 export async function autoMergeByBaseName(
   observedIds: string[],
   baseDir?: string,
 ): Promise<number> {
-  if (observedIds.length <= 1) return 0;
+  const byBaseName = new Map<string, string[]>();
+  for (const id of new Set(observedIds)) {
+    const match = /^(?:local|untracked)\/([^/]+)$/.exec(id);
+    if (!match) continue;
+    const ids = byBaseName.get(match[1]) ?? [];
+    ids.push(id);
+    byBaseName.set(match[1], ids);
+  }
 
   const registry = await loadRegistry(baseDir);
-
-  // Group observed IDs by their base name (the part after the last /)
-  const byBaseName = new Map<string, string[]>();
-  for (const id of observedIds) {
-    const baseName = id.split('/').pop() ?? id;
-    if (!byBaseName.has(baseName)) byBaseName.set(baseName, []);
-    byBaseName.get(baseName)!.push(id);
-  }
-
   let mergeCount = 0;
-
-  for (const [_baseName, ids] of byBaseName) {
-    if (ids.length <= 1) continue;
-
-    // Check if these IDs are already in the same alias group
-    const existingGroups = new Set<number>();
-    const ungroupedIds: string[] = [];
-
-    for (const id of ids) {
-      const groupIdx = registry.groups.findIndex(
-        g => g.aliases.includes(id) || g.canonical === id,
-      );
-      if (groupIdx >= 0) {
-        existingGroups.add(groupIdx);
-      } else {
-        ungroupedIds.push(id);
-      }
-    }
-
-    // If all IDs are already in the same group, skip
-    if (existingGroups.size <= 1 && ungroupedIds.length === 0) continue;
-
-    // Merge: pick the best canonical from all IDs
-    const allIdsInGroup = [...ids];
-    const canonical = selectCanonical(allIdsInGroup);
-
-    if (existingGroups.size > 0) {
-      // Merge into the first existing group
-      const primaryIdx = [...existingGroups][0];
-      const primaryGroup = registry.groups[primaryIdx];
-
-      // Add all IDs to primary group
-      for (const id of allIdsInGroup) {
-        if (!primaryGroup.aliases.includes(id)) {
-          primaryGroup.aliases.push(id);
-        }
-      }
-
-      // Absorb other existing groups into primary
-      const otherIdxs = [...existingGroups].slice(1).sort((a, b) => b - a);
-      for (const idx of otherIdxs) {
-        const other = registry.groups[idx];
-        for (const alias of other.aliases) {
-          if (!primaryGroup.aliases.includes(alias)) {
-            primaryGroup.aliases.push(alias);
-          }
-        }
-        for (const rp of other.rootPaths) {
-          if (!primaryGroup.rootPaths.includes(rp)) {
-            primaryGroup.rootPaths.push(rp);
-          }
-        }
-        if (other.gitRemote && !primaryGroup.gitRemote) {
-          primaryGroup.gitRemote = other.gitRemote;
-        }
-        registry.groups.splice(idx, 1);
-      }
-
-      // Re-evaluate canonical
-      primaryGroup.canonical = selectCanonical(primaryGroup.aliases);
-      mergeCount++;
+  for (const ids of byBaseName.values()) {
+    if (ids.length !== 2) continue;
+    const groups = registry.groups.filter(group =>
+      ids.some(id => group.canonical === id || group.aliases.includes(id)),
+    );
+    // Do not join existing projects or absorb a remote via a local alias.
+    if (groups.length > 1) continue;
+    const group = groups[0];
+    if (group) {
+      if (group.gitRemote || !ids.includes(group.canonical) ||
+          group.aliases.some(id => !ids.includes(id)) ||
+          ids.every(id => group.aliases.includes(id))) continue;
+      group.aliases = ids;
+      group.canonical = selectCanonical(ids);
+      group.identityVerified = false;
     } else {
-      // All ungrouped — create new group
-      registry.groups.push({
-        canonical,
-        aliases: allIdsInGroup,
-        rootPaths: [],
-      });
-      mergeCount++;
+      registry.groups.push({ canonical: selectCanonical(ids), aliases: ids, rootPaths: [] });
     }
+    mergeCount++;
   }
 
-  if (mergeCount > 0) {
-    await saveRegistry(baseDir);
-  }
-
+  if (mergeCount > 0) await saveRegistry(baseDir);
   return mergeCount;
 }
 

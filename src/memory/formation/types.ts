@@ -210,7 +210,7 @@ export interface FormationConfig {
   /** Function to search existing memories (injected dependency) */
   searchMemories: (query: string, limit: number, projectId: string, signal?: AbortSignal) => Promise<SearchHit[]>;
   /** Function to get observation by ID (injected dependency) */
-  getObservation: (id: number) => ExistingMemoryRef | null;
+  getObservation: (id: number) => ExistingMemoryRef | null | Promise<ExistingMemoryRef | null>;
   /** Function to list existing entity names (injected dependency) */
   getEntityNames: () => string[];
   /** Optional stage callback for diagnostics/logging */

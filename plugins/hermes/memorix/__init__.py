@@ -22,7 +22,7 @@ def _run_memorix(args, input_data=None):
             input=input_data,
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=30,
             check=False,
         )
     except Exception as exc:

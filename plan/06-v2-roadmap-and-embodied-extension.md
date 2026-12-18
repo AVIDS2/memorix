@@ -1,5 +1,7 @@
 # 06 · v1.13 → v2.0 路线图：公开 Benchmark、Pi 官方薄封装瘦身与具身智能扩展
 
+> **2026-12-17 路线更正**　下文移除四个工作区的方案仅记录 v2.0.0 的历史决策，已由 v2.0.2 的恢复提交取代。当前保留四个私有工作区。默认 memcode 直接使用 Pi 1.10.0 终端源码，与可选的内嵌 SDK 共用记忆扩展。其余工作区按接口兼容性逐项移植。同步流程见 [开发指南](../docs/DEVELOPMENT.md#pi-synchronization-and-package-checks)。
+
 > **建立日期**：2026-12-12  
 > **基准版本**：`v1.12.0`（已全渠道上线：npm / GitHub Release / Official MCP Registry）  
 > **战略定位**：从“跨 Coding Agent 的时序记忆内核”演进为**端侧通用的本地优先时序记忆内核（Edge-First Temporal Memory Kernel）**，借力当前开源高星社区认可度，平滑打通 **Coding Agent（软件工程）→ Embodied AI / 软硬件边缘设备（物理世界）** 的技术跃迁。

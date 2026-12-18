@@ -27,7 +27,7 @@ describe('CodeBuddy plugin hooks', () => {
       'SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PreCompact', 'Stop',
     ]);
     expect(hooks.hooks.SessionStart[0].hooks[0]).toMatchObject({
-      type: 'command', command: 'memorix hook --agent codebuddy', timeout: 10,
+      type: 'command', command: 'memorix hook --agent codebuddy', timeout: 30,
     });
     expect(manifest).toMatchObject({
       name: 'memorix', skills: './skills', hooks: './hooks/hooks.json', mcpServers: './.mcp.json',

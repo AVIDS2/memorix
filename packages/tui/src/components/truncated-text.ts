@@ -1,4 +1,4 @@
-import type { Component } from "../tui.ts";
+import type { Component } from "../tui-base.ts";
 import { truncateToWidth, visibleWidth } from "../utils.ts";
 
 /**

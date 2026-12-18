@@ -6,6 +6,7 @@ import { type Component, Container, type Focusable, TUI } from "../../tui/src/tu
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
 import type { AutocompleteProviderFactory } from "../src/core/extensions/types.ts";
 import type { SourceInfo } from "../src/core/source-info.ts";
+import memoryExtension, { createMemoryFooter } from "../src/extensions/memory-extension.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 
@@ -276,84 +277,66 @@ describe("InteractiveMode.handleCtrlC", () => {
 	});
 });
 
-describe("InteractiveMode.initMemoryStatus", () => {
-	test("uses the native runtime context instead of a hand-built project data directory", async () => {
-		getMemorixRuntimeContext.mockResolvedValue({
-			memory: { activeCount: 782, totalCount: 782 },
-			search: { mode: "hybrid", probed: true },
-			embedding: { enabledInIndex: true, provider: "api-text-embedding-v4", vectorTotal: 1240, vectorMissing: 0 },
+describe("Pi thinking command", () => {
+	test("offers only supported levels and leaves the default alone for a one-session change", () => {
+		const mode = Object.assign({
+			handleThinkingCommand: (InteractiveMode.prototype as any).handleThinkingCommand,
+			selectThinkingLevel: (InteractiveMode.prototype as any).selectThinkingLevel,
+		}, {
+			session: { getAvailableThinkingLevels: () => ["low", "high"], setThinkingLevel: vi.fn() },
+			footer: { invalidate: vi.fn() },
+			updateEditorBorderColor: vi.fn(), showError: vi.fn(), showStatus: vi.fn(), showThinkingSelector: vi.fn(),
 		});
-		formatMemcodeFooterMemoryStatus.mockReturnValue("Memory: 782 active / 782 shared · Search: semantic ready · Embedding: 1240/1240");
-		const fakeThis: any = {
-			sessionManager: {
-				getCwd: () => "E:\\my_idea_cc\\my_copilot\\memorix",
-			},
-			memoryStatusRefreshTimer: undefined,
-			footerDataProvider: {
-				setMemoryStatus: vi.fn(),
-			},
-			ui: {
-				requestRender: vi.fn(),
-			},
-			scheduleMemoryStatusRefreshIfNeeded: vi.fn(),
-		};
+		mode.handleThinkingCommand();
+		expect(mode.showThinkingSelector).toHaveBeenCalledOnce();
+		mode.handleThinkingCommand("medium");
+		expect(mode.showError).toHaveBeenCalledWith(expect.stringContaining("low, high"));
+		expect(mode.session.setThinkingLevel).not.toHaveBeenCalled();
+		mode.handleThinkingCommand("HIGH");
+		expect(mode.session.setThinkingLevel).toHaveBeenCalledWith("high", { persist: false });
+		mode.selectThinkingLevel("high", true);
+		expect(mode.session.setThinkingLevel).toHaveBeenLastCalledWith("high", { persist: true });
+	});
+});
 
-		await (InteractiveMode as any).prototype.initMemoryStatus.call(fakeThis);
-
-		expect(getMemorixRuntimeContext).toHaveBeenCalledWith("E:\\my_idea_cc\\my_copilot\\memorix", {
-			mode: "footer",
-		});
-		expect(formatMemcodeFooterMemoryStatus).toHaveBeenCalledWith(await getMemorixRuntimeContext.mock.results[0].value);
-		expect(fakeThis.footerDataProvider.setMemoryStatus).toHaveBeenCalledWith(
-			"Memory: 782 active / 782 shared · Search: semantic ready · Embedding: 1240/1240",
-		);
-		expect(fakeThis.footerDataProvider.setMemoryStatus).not.toHaveBeenCalledWith(
-			expect.stringContaining("observations indexed"),
-		);
-		expect(fakeThis.ui.requestRender).toHaveBeenCalledTimes(1);
-		expect(fakeThis.scheduleMemoryStatusRefreshIfNeeded).toHaveBeenCalledWith(await getMemorixRuntimeContext.mock.results[0].value);
+describe("memory extension footer", () => {
+	test("uses the session cwd and publishes status through Pi", async () => {
+		const footer = createMemoryFooter();
+		const ctx = { mode: "tui", cwd: "project", ui: { setStatus: vi.fn() } };
+		const status = { embedding: { backfillRunning: false } };
+		getMemorixRuntimeContext.mockResolvedValue(status);
+		formatMemcodeFooterMemoryStatus.mockReturnValue("Memory: 782 active / 782 shared");
+		await footer.refresh(ctx as any);
+		expect(getMemorixRuntimeContext).toHaveBeenCalledWith("project", { mode: "footer" });
+		expect(formatMemcodeFooterMemoryStatus).toHaveBeenCalledWith(status);
+		expect(ctx.ui.setStatus).toHaveBeenCalledWith("memorix", "Memory: 782 active / 782 shared");
 	});
 
-	test("schedules a follow-up refresh while semantic vectors are warming", () => {
+	test("only polls while a backfill is running, and cancels on shutdown", async () => {
 		vi.useFakeTimers();
-		const fakeThis: any = {
-			memoryStatusRefreshTimer: undefined,
-			initMemoryStatus: vi.fn(),
-		};
-		const context: any = {
-			embedding: {
-				provider: "api-text-embedding-v4",
-				backfillRunning: true,
-				vectorMissing: 10,
-			},
-			search: { mode: "fulltext" },
-		};
-
-		(InteractiveMode as any).prototype.scheduleMemoryStatusRefreshIfNeeded.call(fakeThis, context);
-		expect(fakeThis.memoryStatusRefreshTimer).toBeDefined();
-
-		vi.advanceTimersByTime(1500);
-		expect(fakeThis.initMemoryStatus).toHaveBeenCalledTimes(1);
-		vi.useRealTimers();
+		const footer = createMemoryFooter();
+		try {
+			const ctx = { mode: "tui", cwd: "project", ui: { setStatus: vi.fn() } };
+			getMemorixRuntimeContext.mockResolvedValue({ embedding: { backfillRunning: true } });
+			await footer.refresh(ctx as any);
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(ctx.ui.setStatus).toHaveBeenCalledTimes(2);
+			footer.stop();
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(ctx.ui.setStatus).toHaveBeenCalledTimes(2);
+		} finally {
+			footer.stop();
+			vi.useRealTimers();
+		}
 	});
 
-	test("does not schedule a follow-up refresh once semantic status is ready", () => {
-		const fakeThis: any = {
-			memoryStatusRefreshTimer: undefined,
-			initMemoryStatus: vi.fn(),
-		};
-		const context: any = {
-			embedding: {
-				provider: "api-text-embedding-v4",
-				backfillRunning: false,
-				vectorMissing: 0,
-			},
-			search: { mode: "hybrid" },
-		};
-
-		(InteractiveMode as any).prototype.scheduleMemoryStatusRefreshIfNeeded.call(fakeThis, context);
-
-		expect(fakeThis.memoryStatusRefreshTimer).toBeUndefined();
+	test("does not publish a stale status after shutdown", async () => {
+		const footer = createMemoryFooter();
+		const ctx = { mode: "tui", cwd: "project", ui: { setStatus: vi.fn() } };
+		const pending = footer.refresh(ctx as any);
+		footer.stop();
+		await pending;
+		expect(ctx.ui.setStatus).not.toHaveBeenCalled();
 	});
 });
 
@@ -398,7 +381,8 @@ describe("InteractiveMode startup header", () => {
 		expect(output).toContain("anthropic/claude-sonnet");
 		expect(output).toContain("project memorix · feat/ui-she");
 		expect(output).toContain("Start here");
-		expect(output).toContain("/model switch model");
+		expect(output).toContain("/model choose a model");
+		expect(output).toContain("/thinking");
 		expect(output).toContain("Memorix native");
 		expect(output).toContain("auto context injection");
 		expect(output).toContain("/memory hooks");
@@ -719,12 +703,16 @@ describe("InteractiveMode.setupAutocompleteProvider", () => {
 
 describe("InteractiveMode.createBaseAutocompleteProvider", () => {
 	test("offers executable Memorix memory subcommands in the real interactive editor", async () => {
+		const registerCommand = vi.fn();
+		memoryExtension({ registerTool: vi.fn(), registerCommand, on: vi.fn() } as any);
+		const [name, command] = registerCommand.mock.calls[0];
 		const fakeThis = {
+			prefixAutocompleteDescription: (description: string) => description,
 			session: {
 				scopedModels: [],
 				modelRegistry: { getAvailable: () => [] },
 				promptTemplates: [],
-				extensionRunner: { getRegisteredCommands: () => [] },
+				extensionRunner: { getRegisteredCommands: () => [{ ...command, name, invocationName: name }] },
 				resourceLoader: { getSkills: () => ({ skills: [] }) },
 			},
 			settingsManager: { getEnableSkillCommands: () => false },

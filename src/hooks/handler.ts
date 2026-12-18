@@ -667,6 +667,8 @@ async function queueCodegraphRefreshForMutation(input: NormalizedHookInput): Pro
     ]);
     const project = detectProject(input.cwd || process.cwd());
     if (!project) return;
+    const { getResolvedConfig } = await import('../config/resolved-config.js');
+    if (getResolvedConfig({ projectRoot: project.rootPath }).codegraph.autoRefresh === 'never') return;
     const dataDir = await getProjectDataDir(project.id);
     initAliasRegistry(dataDir);
     const projectId = await registerAlias(project);

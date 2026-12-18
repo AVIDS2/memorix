@@ -247,7 +247,7 @@ function createFakeRequest(body: Record<string, unknown>) {
     rawHeaders: string[];
     url: string;
   };
-  req.headers = { 'content-type': 'application/json' };
+  req.headers = { host: 'localhost:3211', 'content-type': 'application/json' };
   req.method = 'POST';
   req.rawHeaders = [];
   req.url = '/mcp';

@@ -40,7 +40,9 @@ import {
   getSetupIntegrationRows as readSetupIntegrationRows,
 } from '../../integrations/registry.js';
 import { OFFICIAL_MEMORIX_SKILLS } from '../../hooks/official-skills.js';
+import { applyHostHookSettings, hostTimeoutSeconds } from '../../hooks/installers/host-settings.js';
 import { getCliVersion } from '../version.js';
+import { loadTomlConfig } from '../../config/toml-loader.js';
 
 export type SetupAgent = AgentName | 'all';
 export type SetupMcpTransport = 'stdio' | 'http' | 'none';
@@ -407,13 +409,39 @@ export function getMcpAdapter(agent: McpConfigAgent): MCPConfigAdapter {
 
 export const MEMORIX_HTTP_MCP_URL = 'http://localhost:3211/mcp';
 
+// Both read the user-level config only: a repository must not be able to
+// redirect the MCP routes that setup writes into agent configs.
+function configuredMcpUrl(): string {
+  const server = loadTomlConfig().server;
+  if (server?.mcp_url !== undefined) {
+    const value = server.mcp_url;
+    if (typeof value !== 'string' || !URL.canParse(value) || /[\s"\\]/.test(value)) {
+      throw new Error('Invalid [server] mcp_url');
+    }
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+      throw new Error('[server] mcp_url must use HTTP(S) without embedded credentials');
+    }
+    return value;
+  }
+  if (server?.port === undefined) return MEMORIX_HTTP_MCP_URL;
+  if (!Number.isInteger(server.port) || server.port < 1 || server.port > 65535) {
+    throw new Error('Invalid [server] port');
+  }
+  return `http://localhost:${server.port}/mcp`;
+}
+
+export function configuredMcpTransport(): 'stdio' | 'http' {
+  return loadTomlConfig().server?.transport === 'http' ? 'http' : 'stdio';
+}
+
 export function buildMemorixServer(mcp: Exclude<SetupMcpTransport, 'none'>): MCPServerEntry {
   if (mcp === 'http') {
     return {
       name: 'memorix',
       command: '',
       args: [],
-      url: MEMORIX_HTTP_MCP_URL,
+      url: configuredMcpUrl(),
     };
   }
 
@@ -429,6 +457,7 @@ export function buildMemorixServer(mcp: Exclude<SetupMcpTransport, 'none'>): MCP
 const HTTP_MCP_TYPE_REQUIRED_AGENTS = new Set<AgentName>(['claude', 'codebuddy']);
 
 export interface RewriteBundledMcpOptions {
+  preserveUrl?: string;
   agent?: AgentName;
 }
 
@@ -455,7 +484,7 @@ function toHttpMemorixServer(
   if (requireHttpType || typeof existing.type === 'string') {
     next.type = 'http';
   }
-  next.url = MEMORIX_HTTP_MCP_URL;
+  next.url = configuredMcpUrl();
   if (existing.alwaysLoad === true) next.alwaysLoad = true;
   return next;
 }
@@ -489,6 +518,7 @@ export async function rewriteBundledMemorixMcpToHttp(
     if (!existing || typeof existing !== 'object' || Array.isArray(existing)) continue;
     const requireHttpType = shouldWriteHttpMcpType(root, fileName, options);
     serverMap.memorix = toHttpMemorixServer(existing as Record<string, unknown>, requireHttpType);
+    if (options?.preserveUrl) (serverMap.memorix as Record<string, unknown>).url = options.preserveUrl;
     await writeFile(filePath, JSON.stringify(record, null, 2) + '\n', 'utf-8');
     rewritten.push(filePath);
   }
@@ -1523,6 +1553,26 @@ function tryInstallOmpPackage(packagePath: string): { ok: boolean; message: stri
   };
 }
 
+export async function applyHostHookSettingsToBundle(root: string): Promise<void> {
+  const seconds = hostTimeoutSeconds();
+  // Only patch the fixed timeout markers in our own copied plugin files.
+  for (const relative of ['extensions/memorix.js', 'hooks/memorix/handler.ts', '__init__.py']) {
+    const filePath = path.join(root, relative);
+    if (!existsSync(filePath)) continue;
+    const source = await readFile(filePath, 'utf-8');
+    const updated = relative.endsWith('.py')
+      ? source.replace(/^( +)timeout=30,/m, `$1timeout=${seconds},`)
+      : source.replace('const HOOK_TIMEOUT_MS = 30_000;', `const HOOK_TIMEOUT_MS = ${seconds * 1000};`);
+    if (source !== updated) await writeFile(filePath, updated, 'utf-8');
+  }
+  for (const filePath of [path.join(root, 'hooks', 'hooks.json'), path.join(root, 'hooks.json')]) {
+    if (!existsSync(filePath)) continue;
+    const manifest: unknown = JSON.parse(await readFile(filePath, 'utf-8'));
+    const next = applyHostHookSettings(manifest);
+    if (next !== manifest) await writeFile(filePath, JSON.stringify(next, null, 2) + '\n', 'utf-8');
+  }
+}
+
 export async function installAgentSetup(agent: AgentName, plan: SetupPlan, global: boolean): Promise<void> {
   const { installAgentGuidance, installHooks } = await import('../../hooks/installers/index.js');
   const targetRoot = global ? homedir() : process.cwd();
@@ -1542,6 +1592,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
     && !(agent === 'grok' && plan.mcp !== 'http');
   const rewrittenBundledMcpFiles: string[] = [];
   const registerBundledMcpRoot = async (root: string): Promise<void> => {
+    await applyHostHookSettingsToBundle(root);
     if (wantsMcpConfig && plan.mcp === 'http') {
       // Rewrite before host plugin CLIs snapshot or validate the copied bundle.
       const rewritten = await rewriteBundledMemorixMcpToHttp(root, { agent });
@@ -1609,6 +1660,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
 
   if (hasPiPackage) {
     const result = await installPiPackage({ global });
+    await applyHostHookSettingsToBundle(result.packagePath);
     p.log.success(`${agent}: package -> ${result.packagePath}`);
     const install = tryInstallPiPackage(result.packagePath, global);
     if (install.ok) p.log.success(install.message);
@@ -1642,6 +1694,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
 
   if (hasHermesPlugin) {
     const result = await installHermesPluginPackage();
+    await applyHostHookSettingsToBundle(result.pluginPath);
     p.log.success(`${agent}: plugin -> ${result.pluginPath}`);
     p.log.success(`${agent}: plugin enabled in -> ${result.configPath}`);
     const install = tryEnableHermesPlugin('memorix', result.hermesHome);
@@ -1655,6 +1708,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
 
   if (hasOmpPackage) {
     const result = await installOmpPackage({ global });
+    await applyHostHookSettingsToBundle(result.packagePath);
     p.log.success(`${agent}: package -> ${result.packagePath}`);
     const install = tryInstallOmpPackage(result.packagePath);
     if (install.ok) p.log.success(install.message);
@@ -1749,7 +1803,7 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
   } else if (plan.mcp === 'stdio') {
     p.log.info(`${agent}: MCP server command is \`memorix serve\``);
   } else if (plan.mcp === 'http') {
-    p.log.info(`${agent}: start HTTP MCP with \`memorix background start\` and use http://localhost:3211/mcp`);
+    p.log.info(`${agent}: start HTTP MCP with \`memorix background start\` and use the configured HTTP route`);
   }
 }
 
@@ -1787,9 +1841,8 @@ export default defineCommand({
     },
     mcp: {
       type: 'string',
-      description: 'MCP transport to document/configure: stdio, http, or none',
+      description: 'MCP transport to document/configure: stdio, http, or none (default: [server] transport in config.toml, else stdio)',
       required: false,
-      default: 'stdio',
     },
     global: {
       type: 'boolean',
@@ -1835,7 +1888,7 @@ export default defineCommand({
 
     let mcp: SetupMcpTransport;
     try {
-      mcp = parseMcp(args.mcp);
+      mcp = parseMcp(args.mcp ?? configuredMcpTransport());
     } catch (error) {
       p.log.error(error instanceof Error ? error.message : String(error));
       process.exitCode = 1;

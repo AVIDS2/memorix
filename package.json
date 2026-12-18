@@ -1,7 +1,7 @@
 {
   "name": "memorix",
   "mcpName": "io.github.AVIDS2/memorix",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "Local-first shared memory layer for AI coding agents across MCP clients, Git history, reasoning context, and project sessions.",
   "type": "module",
   "sideEffects": false,
@@ -53,7 +53,9 @@
     "!clients/**/__pycache__",
     "!clients/**/*.pyc",
     "TEAM.md",
+    "SECURITY.md",
     "LICENSE",
+    "packages/PI-LICENSE",
     "CHANGELOG.md",
     "CLAUDE.md",
     "llms.txt",
@@ -69,6 +71,9 @@
     "update-models": "npm --workspace @memorix/ai run update-models",
     "start": "node dist/index.js",
     "test": "vitest run --maxWorkers=2",
+    "sync:pi-models": "node packages/ai/scripts/sync-pi-models.mjs",
+    "test:memcode": "npm test --workspace @memorix/ai -- test/pi-catalog.test.ts && npm test --workspace @memorix/agent-core -- test/agent-loop.test.ts test/proxy-framing.test.ts && npm test --workspace @memorix/memcode -- test/memorix- test/memory- test/slash- test/cli-bootstrap.test.ts test/interactive-mode-memory-command.test.ts test/interactive-mode-status.test.ts test/footer-width.test.ts test/system-prompt.test.ts --maxWorkers=2 && npm test --workspace @memorix/tui",
+    "test:installed": "node scripts/installed-smoke.mjs",
     "test:stress": "vitest run tests/stress/ --no-file-parallelism --maxWorkers=1",
     "test:hook-stdin-file-smoke": "node scripts/hook-stdin-file-smoke.mjs",
     "test:mcp-stdio-smoke": "node scripts/mcp-stdio-smoke.mjs",
@@ -91,6 +96,7 @@
     "check:mcp-registry": "node scripts/check-mcp-registry-manifest.mjs",
     "sync:plugin-release": "node scripts/sync-plugin-release-manifests.mjs",
     "check:plugin-release": "node scripts/sync-plugin-release-manifests.mjs --check",
+    "check:pi-sdk": "node scripts/pi-upstream-audit.mjs --sdk",
     "audit:pi-upstream": "node scripts/pi-upstream-audit.mjs",
     "lint": "tsc --noEmit",
     "prepublishOnly": "npm run check:mcp-registry && npm run check:plugin-release && npm audit signatures && npm run build && npm test"
@@ -145,15 +151,16 @@
     "url": "https://github.com/sponsors/AVIDS2"
   },
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=22.19.0"
   },
   "dependencies": {
     "@clack/prompts": "^0.9.1",
+    "@earendil-works/pi-coding-agent": "1.10.0",
     "@modelcontextprotocol/node": "^2.0.0",
-    "@modelcontextprotocol/server": "^2.0.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
-    "brace-expansion": "^5.0.12",
+    "@modelcontextprotocol/server": "^2.0.0",
     "@orama/orama": "^3.1.0",
+    "brace-expansion": "^5.0.12",
     "citty": "^0.1.6",
     "dotenv": "^17.3.1",
     "gpt-tokenizer": "^2.8.0",
@@ -163,9 +170,9 @@
     "ink-scroll-view": "^0.3.6",
     "ink-spinner": "^5.0.0",
     "react": "19.2.7",
+    "typescript": "^5.7.0",
     "unpdf": "^1.8.0",
     "yaml": "2.9.0",
-    "typescript": "^5.7.0",
     "zod": "^3.24.0"
   },
   "optionalDependencies": {
@@ -175,7 +182,7 @@
   "overrides": {
     "tar": "^7.5.22",
     "react": "19.2.7",
-    "@types/react": "19.2.7",
+    "@types/react": "19.2.17",
     "protobufjs": "^7.6.5",
     "lodash": "^4.18.1",
     "hono": "^4.13.13",
@@ -199,7 +206,7 @@
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.0",
     "@types/node": "^22.0.0",
-    "@types/react": "19.2.7",
+    "@types/react": "19.2.17",
     "ink-testing-library": "^4.0.0",
     "tsup": "^8.4.0",
     "vitest": "5.0.3"

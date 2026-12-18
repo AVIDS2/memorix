@@ -34,6 +34,22 @@ describe('serve-http session timeout configuration', () => {
     expect(_testing.parseMaxHttpSessions('0')).toBe(64);
   });
 
+  it('accepts local HTTP clients with or without browser origins', () => {
+    for (const host of ['127.0.0.1:3211', 'LOCALHOST', '[::1]:3211']) {
+      expect(_testing.isLocalHttpRequest(host, undefined)).toBe(true);
+      expect(_testing.isLocalHttpRequest(host, 'http://localhost:3211')).toBe(true);
+    }
+  });
+
+  it('requires a local authority and checks any supplied origin independently', () => {
+    for (const host of [undefined, '', 'example.org', 'localhost.example.org', 'localhost:bad']) {
+      expect(_testing.isLocalHttpRequest(host, undefined)).toBe(false);
+    }
+    for (const origin of ['', 'null', 'https://example.org']) {
+      expect(_testing.isLocalHttpRequest('127.0.0.1', origin)).toBe(false);
+    }
+  });
+
   it('requires an explicit policy before a non-loopback bind', () => {
     expect(_testing.isLoopbackHost('127.0.0.1')).toBe(true);
     expect(_testing.isLoopbackHost('0.0.0.0')).toBe(false);

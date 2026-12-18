@@ -45,15 +45,18 @@ describe("Memorix runtime context", () => {
 					resolveAliases: async () => ["AVIDS2/memorix", "local/memorix"],
 				};
 			}
+			if (subpath === "store/obs-store.js") {
+				return { getObservationStore: () => ({ loadByProject: async (id: string) => [
+						{ id: 1, projectId: "AVIDS2/memorix", status: "active", type: "decision", sourceDetail: "explicit", valueCategory: "core" },
+						{ id: 2, projectId: "local/memorix", status: "active", type: "gotcha", sourceDetail: "hook", valueCategory: "contextual" },
+						{ id: 3, projectId: "other/project", status: "active", type: "decision" },
+					].filter(row => row.projectId === id) }) };
+			}
 			if (subpath === "memory/observations.js") {
 				return {
 					ensureFreshObservations: async () => false,
 					initObservations: async () => undefined,
-					getAllObservations: () => [
-						{ id: 1, projectId: "AVIDS2/memorix", status: "active", type: "decision", sourceDetail: "explicit", valueCategory: "core" },
-						{ id: 2, projectId: "local/memorix", status: "active", type: "gotcha", sourceDetail: "hook", valueCategory: "contextual" },
-						{ id: 3, projectId: "other/project", status: "active", type: "decision" },
-					],
+
 					getVectorStatus: () => ({ total: 3, missing: 1, missingIds: [2], backfillRunning: true }),
 				};
 			}

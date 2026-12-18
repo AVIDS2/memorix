@@ -88,6 +88,24 @@ function resolveOramaHydrationThreshold(): number {
     : DEFAULT_ORAMA_HYDRATION_THRESHOLD;
 }
 
+async function shouldUseLargeCorpusLazyMode(
+  store: Pick<ObservationStore, 'countAll' | 'hasLexicalIndex'>,
+): Promise<boolean> {
+  if (!store.hasLexicalIndex?.()) return false;
+  const durableCount = await store.countAll?.();
+  return durableCount !== undefined && durableCount >= resolveOramaHydrationThreshold();
+}
+
+async function releaseCorpusToLazyMode(): Promise<void> {
+  observations = [];
+  corpusLoaded = false;
+  largeCorpusLazyMode = true;
+  searchIndexPrepared = false;
+  deferredMissingVectorDetection = null;
+  missingVectorDetectionGeneration += 1;
+  await resetDb();
+}
+
 /** @internal Reset in-process observation state between tests. */
 export function resetObservationRuntime(): void {
   observations = [];
@@ -547,7 +565,7 @@ export async function ensureFreshObservations(options: { loadCorpus?: boolean } 
       observations = await store.loadAll();
       nextId = await store.loadIdCounter();
       corpusLoaded = true;
-      largeCorpusLazyMode = false;
+      largeCorpusLazyMode = await shouldUseLargeCorpusLazyMode(store);
       searchIndexPrepared = false;
       deferredMissingVectorDetection = null;
       missingVectorDetectionGeneration += 1;
@@ -556,9 +574,18 @@ export async function ensureFreshObservations(options: { loadCorpus?: boolean } 
     if (wasStale) {
       nextId = await store.loadIdCounter();
       if (corpusLoaded) {
-        observations = await store.loadAll();
-        await reindexObservations();
-        searchIndexPrepared = true;
+        if (await shouldUseLargeCorpusLazyMode(store)) {
+          await releaseCorpusToLazyMode();
+          if (loadCorpus) {
+            observations = await store.loadAll();
+            corpusLoaded = true;
+          }
+        } else {
+          largeCorpusLazyMode = false;
+          observations = await store.loadAll();
+          await reindexObservations();
+          searchIndexPrepared = true;
+        }
       }
       return true;
     }
@@ -584,6 +611,11 @@ export async function refreshObservationsFromStore(): Promise<void> {
   if (loadedObservationStore !== store) return;
   nextId = await store.loadIdCounter();
   if (corpusLoaded) {
+    if (await shouldUseLargeCorpusLazyMode(store)) {
+      await releaseCorpusToLazyMode();
+      return;
+    }
+    largeCorpusLazyMode = false;
     observations = await store.loadAll();
     if (searchIndexPrepared) {
       await reindexObservations();
@@ -817,13 +849,7 @@ export async function storeObservation(input: {
         observations.length >= resolveOramaHydrationThreshold() &&
         store.hasLexicalIndex?.()
       ) {
-        observations = [];
-        corpusLoaded = false;
-        largeCorpusLazyMode = true;
-        searchIndexPrepared = false;
-        deferredMissingVectorDetection = null;
-        missingVectorDetectionGeneration += 1;
-        await resetDb();
+        await releaseCorpusToLazyMode();
       }
 
       if (upsertedInsideLock || reloadCacheAfterCommit) {
@@ -923,7 +949,7 @@ export async function storeObservation(input: {
     // Hook / write-only processes persist SQLite only. The control plane
     // picks the row up via ensureFresh. Creating Orama here would load the
     // embedding provider and the on-disk vector cache in a 10s hook budget.
-    if (corpusLoaded) {
+    if (corpusLoaded && !largeCorpusLazyMode) {
       await insertObservation(doc);
     }
   };
@@ -1093,7 +1119,7 @@ async function upsertObservation(
     supersededBy: updated.supersededBy ?? 0,
   };
 
-  if (corpusLoaded) {
+  if (corpusLoaded && !largeCorpusLazyMode) {
     const oramaId = makeOramaObservationId(updated.projectId, updated.id);
     try {
       try { await removeObservation(oramaId); } catch { /* index row may be absent */ }
@@ -1293,7 +1319,7 @@ export async function resolveObservations(
       observations[existingIndex] = obs;
     }
 
-    if (largeCorpusLazyMode && !corpusLoaded) {
+    if (largeCorpusLazyMode) {
       continue;
     }
 

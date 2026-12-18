@@ -93,6 +93,9 @@ export interface ObservationStore {
     options?: { status?: string; limit?: number; offset?: number; afterId?: number; newestFirst?: boolean },
   ): Promise<Observation[]>;
 
+  /** Keyset page, nearest first. Visibility is checked by the caller before counting results. */
+  timelinePage?(anchor: Observation, direction: 'before' | 'after', limit: number): Observation[];
+
   /** Count one project's observations without materializing the rows. */
   countByProject(projectId: string, options?: { status?: string; visibility?: 'project' }): Promise<number>;
 

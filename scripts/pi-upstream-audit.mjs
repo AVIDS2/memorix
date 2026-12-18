@@ -58,6 +58,10 @@ export function parsePiUpstreamAuditArgs(args) {
 			index += 1;
 			continue;
 		}
+		if (arg === "--sdk") {
+			options.sdk = true;
+			continue;
+		}
 		if (arg === "--json") {
 			options.json = true;
 			continue;
@@ -78,6 +82,7 @@ export function buildPiUpstreamAuditReport(compare, manifest, refs, options = {}
 	const fileListMayBeTruncated = options.fileListMayBeTruncated ?? files.length >= GITHUB_COMPARE_FILE_LIMIT;
 	const packages = (manifest.packages ?? []).map((pkg) => ({
 		name: pkg.name,
+		...(pkg.sourceBaseline ? { sourceBaseline: pkg.sourceBaseline } : {}),
 		upstreamPrefix: pkg.upstreamPrefix,
 		changedFiles: 0,
 		overlayFiles: [],
@@ -118,7 +123,7 @@ export function buildPiUpstreamAuditReport(compare, manifest, refs, options = {}
 			fileListMayBeTruncated,
 			fileSource: options.fileSource ?? "compare",
 		},
-		packages: packages.map(({ name, changedFiles, overlayFiles }) => ({ name, changedFiles, overlayFiles })),
+		packages: packages.map(({ upstreamPrefix, ...impact }) => impact),
 		unmappedFiles,
 		warnings,
 	};
@@ -166,7 +171,8 @@ export function formatPiUpstreamAuditReport(report) {
 	];
 
 	for (const pkg of report.packages) {
-		lines.push(`- ${pkg.name}: ${pkg.changedFiles} changed file(s)`);
+		const note = pkg.sourceBaseline ? ` (native source baseline ${pkg.sourceBaseline})` : "";
+		lines.push(`- ${pkg.name}: ${pkg.changedFiles} changed file(s) in comparison range${note}`);
 		for (const file of pkg.overlayFiles) {
 			lines.push(`  - review native overlay: ${file.filename} (${file.areas.join(", ")})`);
 		}
@@ -265,8 +271,16 @@ async function fetchGitTree(repository, ref) {
 export async function runPiUpstreamAudit(options = {}) {
 	const manifest = await readManifest();
 	const repository = manifest.upstream.repository;
-	const base = options.base ?? manifest.upstream.baseline;
+	const base = options.base ?? (options.sdk ? `v${manifest.upstream.embeddedSdk}` : manifest.upstream.baseline);
 	const head = await resolveHeadRef(repository, options.head);
+	if (options.sdk) {
+		const tag = `v${manifest.upstream.embeddedSdk}`;
+		const pin = await fetchGitHubJson(`/repos/${repository}/commits/${encodeURIComponent(tag)}`);
+		if (pin.sha !== manifest.upstream.embeddedCommit) throw new Error(`Pi ${tag} commit does not match the audited pin.`);
+		if (base === head) {
+			return buildPiUpstreamAuditReport({ ahead_by: 0, total_commits: 0, files: [] }, manifest, { base, head });
+		}
+	}
 	let compare = await fetchGitHubJson(
 		`/repos/${repository}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
 	);
@@ -288,9 +302,10 @@ export async function runPiUpstreamAudit(options = {}) {
 }
 
 function printUsage() {
-	console.log(`Usage: npm run audit:pi-upstream -- [--base <ref>] [--head <ref>] [--json]
+	console.log(`Usage: npm run audit:pi-upstream -- [--base <ref>] [--head <ref>] [--sdk] [--json]
 
-Compare the pinned Pi baseline to an upstream release. With no --head, the
+Compare the native fork baseline to an upstream release. Use --sdk to verify
+the pinned SDK commit and compare the SDK against the requested release. With no --head, the
 official latest release is used. The command is read-only and does not merge or
 replace any source files.`);
 }
@@ -302,6 +317,10 @@ async function main() {
 		return;
 	}
 	const report = await runPiUpstreamAudit(options);
+	if (options.sdk && !options.base && report.upstream.base !== report.upstream.head) {
+		console.error("Pi SDK drift detected. Review the upstream release and native overlay before updating the pin.");
+		process.exitCode = 1;
+	}
 	console.log(options.json ? JSON.stringify(report, null, 2) : formatPiUpstreamAuditReport(report));
 }
 

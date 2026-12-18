@@ -110,6 +110,24 @@ export function verifyToken(token: string) {
 
       const jobs = new MaintenanceJobStore(dataDir).list({ projectId: 'local/repo' });
       expect(jobs).toHaveLength(1);
+      const { createProjectMaintenanceHandler } = await import('../../src/runtime/project-maintenance.js');
+      const { initObservationStore } = await import('../../src/store/obs-store.js');
+      const { CodeGraphStore } = await import('../../src/codegraph/store.js');
+      await initObservationStore(dataDir);
+      const compact = vi.spyOn(CodeGraphStore.prototype, 'compactStorage');
+      try {
+        const run = createProjectMaintenanceHandler('local/repo', dataDir, repoDir);
+        await run(jobs[0]);
+        expect(compact).not.toHaveBeenCalled();
+      } finally {
+        compact.mockRestore();
+      }
+      const disabled = path.join(sandboxRoot, 'disabled');
+      mkdirSync(disabled);
+      execSync('git init', { cwd: disabled, stdio: 'ignore' });
+      writeFileSync(path.join(disabled, 'memorix.toml'), '[codegraph]\nauto_refresh = "never"\n');
+      await handleHookEvent({ ...input, cwd: disabled });
+      expect(new MaintenanceJobStore(dataDir).list({ projectId: 'local/disabled' })).toHaveLength(0);
       expect(jobs[0]).toMatchObject({
         kind: 'codegraph-refresh',
         dedupeKey: 'codegraph-refresh',

@@ -57,31 +57,10 @@ describe("buildSystemPrompt", () => {
 			expect(prompt).toContain("Do not assume package-installed docs/examples exist");
 		});
 
-		test("describes memcode as a Memorix-native agent with shared project memory", () => {
-			const prompt = buildSystemPrompt({
-				contextFiles: [],
-				skills: [],
-				cwd: process.cwd(),
-			});
-
-			expect(prompt).toContain("Memorix is the native memory layer for this agent.");
-			expect(prompt).toContain("memorix_graph_context");
-			expect(prompt).toContain("memorix_status");
-			expect(prompt).toContain("runtime memory state");
-		});
-
-		test("keeps Memorix guidance short and conditional", () => {
-			const prompt = buildSystemPrompt({
-				contextFiles: [],
-				skills: [],
-				cwd: process.cwd(),
-			});
-
-			expect(prompt).toContain("Memorix guidance:");
-			expect(prompt).toContain("Use memory when it helps the current task");
-			expect(prompt).toContain("Skip it for greetings, small talk, identity questions, jokes, and one-off replies");
-			expect(prompt).toContain("do not retry the same refs in alternate formats");
-			expect(prompt).not.toContain("Before starting non-trivial development work, search memory");
+		test("leaves memory guidance to the registered extension", () => {
+			const prompt = buildSystemPrompt({ contextFiles: [], skills: [], cwd: process.cwd() });
+			expect(prompt).not.toContain("Memorix guidance:");
+			expect(prompt).not.toContain("memorix_graph_context");
 		});
 
 		test("uses Windows-safe shell guidance on Windows", () => {
@@ -126,7 +105,7 @@ describe("buildSystemPrompt", () => {
 				cwd: process.cwd(),
 			});
 
-			expect(prompt.match(/Memorix guidance:/g)).toHaveLength(1);
+			expect(prompt).not.toContain("Memorix guidance:");
 			expect(prompt).toContain("Custom base prompt.");
 			expect(prompt).toContain("Current working directory:");
 		});

@@ -70,6 +70,7 @@ export interface MemorixRuntimeContextOptions {
 let lastInjectedRefs: string[] = [];
 
 type ObservationLike = {
+	visibility?: string;
 	id: number;
 	projectId?: string;
 	status?: string;
@@ -154,6 +155,20 @@ export async function resolveMemorixProjectContext(cwd: string): Promise<Memorix
 	};
 }
 
+export async function* visibleProjectPages(
+	store: { loadByProject(id: string, options: { limit: number; afterId: number }): Promise<ObservationLike[]> },
+	projectId: string,
+): AsyncGenerator<ObservationLike[]> {
+	const limit = 512;
+	let afterId = 0;
+	for (;;) {
+		const rows = await store.loadByProject(projectId, { limit, afterId });
+		yield rows.filter(row => (row.visibility ?? "project") === "project");
+		if (rows.length < limit) return;
+		afterId = rows[rows.length - 1].id;
+	}
+}
+
 export async function getMemorixRuntimeContext(
 	cwd: string,
 	options: MemorixRuntimeContextOptions = {},
@@ -163,20 +178,42 @@ export async function getMemorixRuntimeContext(
 
 	const observationsMod = await importFromMemorix("memory/observations.js");
 	await observationsMod.initObservations?.(project.dataDir);
-	await observationsMod.ensureFreshObservations?.();
-	const allObs = (observationsMod.getAllObservations?.() ?? []) as ObservationLike[];
-	const aliasSet = new Set(project.aliases);
-	const projectObs = allObs.filter((obs) => obs.projectId && aliasSet.has(obs.projectId));
-	const activeObs = projectObs.filter((obs) => (obs.status ?? "active") === "active");
-
+	await observationsMod.ensureFreshObservations?.({ loadCorpus: false });
+	const { getObservationStore } = await importFromMemorix("store/obs-store.js");
+	const store = getObservationStore();
+	const ids = new Set([project.canonicalId, ...project.aliases]);
+	let totalCount = 0;
+	let activeCount = 0;
 	const byType: Record<string, number> = {};
 	const bySourceDetail: Record<string, number> = {};
 	const byValueCategory: Record<string, number> = {};
-	for (const obs of activeObs) {
-		increment(byType, obs.type);
-		increment(bySourceDetail, obs.sourceDetail);
-		increment(byValueCategory, obs.valueCategory);
+	const retention = { active: 0, stale: 0, archiveCandidates: 0, immune: 0 };
+	const retentionMod = mode === "full" ? await importFromMemorix("memory/retention.js").catch(() => null) : null;
+	for (const id of ids) {
+		if (mode === "footer") {
+			totalCount += await store.countByProject(id, { visibility: "project" });
+			activeCount += await store.countByProject(id, { visibility: "project", status: "active" });
+			continue;
+		}
+		for await (const page of visibleProjectPages(store, id)) {
+			totalCount += page.length;
+			for (const obs of page) {
+				if ((obs.status ?? "active") !== "active") continue;
+				activeCount++;
+				increment(byType, obs.type);
+				increment(bySourceDetail, obs.sourceDetail);
+				increment(byValueCategory, obs.valueCategory);
+			}
+			const summary = retentionMod?.getRetentionSummary?.(page.map(toRetentionDocument));
+			if (summary) {
+				retention.active += summary.active;
+				retention.stale += summary.stale;
+				retention.archiveCandidates += summary.archiveCandidates;
+				retention.immune += summary.immune;
+			}
+		}
 	}
+	if (!retentionMod?.getRetentionSummary) retention.active = activeCount;
 
 	const oramaMod = await importFromMemorix("store/orama-store.js");
 	const configMod = await importFromMemorix("config.js");
@@ -184,7 +221,7 @@ export async function getMemorixRuntimeContext(
 	const configuredEmbeddingModel = configMod.getEmbeddingModel?.() ?? process.env.MEMORIX_EMBEDDING_MODEL;
 	const configuredEmbeddingApiKey = configMod.getEmbeddingApiKey?.();
 	let searchIndexPrepared = false;
-	if (mode === "full" && activeObs.length > 0 && typeof observationsMod.prepareSearchIndex === "function") {
+	if (mode === "full" && activeCount > 0 && typeof observationsMod.prepareSearchIndex === "function") {
 		try {
 			await observationsMod.prepareSearchIndex();
 			searchIndexPrepared = true;
@@ -206,7 +243,7 @@ export async function getMemorixRuntimeContext(
 				? `api-${configuredEmbeddingModel ?? "embedding"}`
 				: configuredEmbeddingMode;
 	const vectorStatus = observationsMod.getVectorStatus?.() ?? {
-		total: projectObs.length,
+		total: totalCount,
 		missing: 0,
 		backfillRunning: false,
 	};
@@ -223,11 +260,11 @@ export async function getMemorixRuntimeContext(
 	const refreshedVectorStatus = observationsMod.getVectorStatus?.() ?? vectorStatus;
 	let searchMode = searchIndexStatus.lastSearchMode ?? "fulltext";
 	let searchProbed = false;
-	const vectorsReady = (refreshedVectorStatus.total ?? projectObs.length) > 0 && (refreshedVectorStatus.missing ?? 0) === 0;
+	const vectorsReady = (refreshedVectorStatus.total ?? totalCount) > 0 && (refreshedVectorStatus.missing ?? 0) === 0;
 	const shouldProbeSearch =
 		mode === "full" &&
 		searchMode === "fulltext" &&
-		activeObs.length > 0 &&
+		activeCount > 0 &&
 		configuredEmbeddingMode !== "off" &&
 		Boolean(searchIndexStatus.embeddingEnabled) &&
 		vectorsReady;
@@ -257,21 +294,11 @@ export async function getMemorixRuntimeContext(
 	const llmMod = await importFromMemorix("llm/provider.js");
 	const llmConfig = llmMod.initLLM?.({ scope: "memory" }) ?? llmMod.getLLMConfig?.() ?? null;
 
-	let retention = { active: activeObs.length, stale: 0, archiveCandidates: 0, immune: 0 };
-	if (mode === "full") {
-		try {
-			const retentionMod = await importFromMemorix("memory/retention.js");
-			retention = retentionMod.getRetentionSummary(projectObs.map(toRetentionDocument));
-		} catch {
-			// Retention status is observability-only; keep the rest of the context intact.
-		}
-	}
-
 	return {
 		project,
 		memory: {
-			totalCount: projectObs.length,
-			activeCount: activeObs.length,
+			totalCount,
+			activeCount,
 			sharedAliasCount: project.aliases.length,
 			byType,
 			bySourceDetail,
@@ -288,7 +315,7 @@ export async function getMemorixRuntimeContext(
 			enabledInIndex: Boolean(searchIndexStatus.embeddingEnabled),
 			provider: embeddingProvider,
 			dimensions: configMod.getEmbeddingDimensions?.() ?? indexVectorDimensions,
-			vectorTotal: refreshedVectorStatus.total ?? projectObs.length,
+			vectorTotal: refreshedVectorStatus.total ?? totalCount,
 			vectorMissing: refreshedVectorStatus.missing ?? 0,
 			backfillRunning: Boolean(refreshedVectorStatus.backfillRunning || backfillTriggered),
 			lastBackfill: refreshedVectorStatus.lastBackfill ?? null,

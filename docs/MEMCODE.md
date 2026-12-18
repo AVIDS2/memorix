@@ -13,16 +13,33 @@ npm install -g memorix
 memorix
 ```
 
-Or install the standalone package:
+The root package installs both `memorix` and `memcode`. The internal
+`@memorix/memcode` workspace is private. Use Node.js 22.19.0 or later.
+
+## Choose a runtime
+
+| Command | Runtime | Agent data |
+| --- | --- | --- |
+| `memcode` or interactive `memorix` | Native memcode with the Pi 1.10.0 terminal renderer, Memorix model settings and memory extension | `~/.memorix/agent` |
+| `memcode --upstream` | Pinned Pi 1.10.0 SDK in this process, with the native memory extension and `/memory` | `~/.memorix/agent/upstream` |
+| `MEMORIX_MEMCODE_ENGINE=pi` | Optional external Pi CLI with the Memorix plugin | External Pi configuration |
+
+Put `--upstream` first with the default bundled engine. No global Pi install
+is needed. The SDK path provides upstream MCP, codemode, tool search and
+extension APIs. Configure its model and login using Pi's settings. It shares
+project memory with memcode and keeps separate session files, credentials
+and settings. The native UI and Pi's UI have different controls. Avoid enabling
+another copy of the Memorix extension in the SDK directory.
+
+Both bundled modes accept `--agent-dir <dir>` for a one-run directory override.
+With no arguments and piped stdin or stdout, `memorix` still starts MCP.
+Use `memcode` directly for scripting.
 
 ```bash
-npm install -g @memorix/memcode
-memcode
+memcode --agent-dir ./local-agent --offline
+memcode --upstream --version
+memcode --upstream --no-mcp
 ```
-
-Both routes enter the same TUI.
-
----
 
 ## What memcode Adds
 
@@ -78,6 +95,8 @@ Common slash commands:
 ```text
 /commands         show available commands
 /model            switch model or filter the model picker
+/thinking         select a level supported by the current model
+/thinking high    apply high to this session if the model supports it
 /memory status    inspect Memorix runtime and memory health
 /memory search    search shared project memory
 /memory show      browse stored memories
@@ -90,13 +109,21 @@ Common slash commands:
 /quit             exit memcode
 ```
 
-The TUI is designed for normal coding-agent work: keep a session open, let the agent inspect files and run commands, then resume later without re-explaining the project.
+In the native `/thinking` selector, Enter changes the current session.
+Ctrl+S saves the selected level as the default. The native selector exposes
+levels up to `xhigh` where supported. The embedded SDK may offer additional
+levels and provider APIs. Model availability also depends on the account.
 
 ---
 
 ## Memory Model
 
-memcode does not create a separate private memory bucket.
+Both bundled runtimes register the same in-process Pi extension. It owns
+the five memory tools, `/memory` and its completions, lifecycle capture,
+prompt enrichment and the terminal status line. The extension uses the
+current session branch for `/memory promote`. The generic system prompt
+does not contain memory instructions. The extension adds them before an
+agent turn when `memorix_search` is active.
 
 ```text
 one Git project -> one shared Memorix memory pool

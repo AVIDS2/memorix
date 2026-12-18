@@ -125,7 +125,7 @@ describe('Issue #45: OpenCode compaction', () => {
       expect(content).toContain("ctx.tool.hook('execute.after'");
       expect(content).toContain('session.text.delta');
       expect(content).toContain('session.step.ended');
-      expect(content).toContain('const HOOK_TIMEOUT_MS = 30_000');
+      expect(content).toContain('const HOOK_TIMEOUT_MS = 30000');
     });
 
     it('should expose loadable v1 and v2 plugin exports', async () => {

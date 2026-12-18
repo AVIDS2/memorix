@@ -19,6 +19,22 @@ class LinesComponent implements Component {
 }
 
 describe("TUI viewport scrolling", () => {
+	it("restores the live frame when the wheel scrolls back to the bottom", async () => {
+		const terminal = new VirtualTerminal(20, 4);
+		const tui = new TUI(terminal);
+		tui.addChild(new LinesComponent(["0", "1", "2", "3", "4", "5"]));
+		tui.start();
+		try {
+			await terminal.waitForRender();
+			tui.scrollViewportBy(2);
+			await terminal.waitForRender();
+			assert.equal(terminal.getViewport()[0].trim(), "0");
+			tui.scrollViewportBy(-2);
+			await terminal.waitForRender();
+			assert.equal(terminal.getViewport()[0].trim(), "2");
+		} finally { tui.stop(); }
+	});
+
 	it("renders older lines when scrolled up and returns to bottom when reset", async () => {
 		const terminal = new VirtualTerminal(20, 4);
 		const tui = new TUI(terminal);

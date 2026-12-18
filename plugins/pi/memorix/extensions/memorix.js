@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 
 const SESSION_ID = `pi-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-const HOOK_TIMEOUT_MS = 10_000;
+const HOOK_TIMEOUT_MS = 30_000;
 const MAX_TELEMETRY_QUEUE = 32;
 
 function asText(value) {

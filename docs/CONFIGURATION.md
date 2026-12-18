@@ -109,7 +109,11 @@ authentication boundary. `MEMORIX_HTTP_AUTH_TOKEN` enables Bearer-token
 authentication for every endpoint except `/health`. Non-loopback binds are
 refused unless this token is set or the operator explicitly sets
 `MEMORIX_HTTP_ALLOW_UNAUTHENTICATED_BIND=1` behind a private network or
-authenticated reverse proxy.
+authenticated reverse proxy. When bound to loopback, the server requires a
+local Host (`localhost`, `127.0.0.1` or `[::1]`, with an optional port).
+Browser requests must also have a local HTTP or HTTPS Origin. Native clients
+can omit Origin. A proxy forwarding to a loopback listener should set the
+upstream Host to the local endpoint.
 
 If you want the simplest setup, configure `~/.memorix/config.toml` once and stop
 there. Add `<git-root>/memorix.toml` only when a repository needs different
@@ -600,6 +604,15 @@ Project identity is still resolved from the real `.git` root. A project
 `memorix.toml` is an override file under that root; it does not create or rename
 the Memorix project ID.
 
+Sharing a repository name does not link different owners. Startup may still
+pair the legacy placeholders `local/foo` and `untracked/foo`. Adding a remote
+to the same checkout registers a link using the checkout root. For groups
+containing an owner, automatic record migration requires a verified link.
+Previously grouped aliases remain in the registry. If an earlier version
+combined unrelated projects, preserve the database and registry and compare
+them with a pre-merge backup before attempting recovery. Rewritten IDs alone
+cannot establish which project owned a record.
+
 ### `[codegraph]`
 
 Code State, CodeGraph Memory, and Project Context scan/provider settings.
@@ -625,10 +638,11 @@ generated or minified source file cannot monopolize an incremental scan. Raise
 the limit only for a repository where that file is intentional source.
 
 Built-in CodeGraph keeps the latest two completed snapshots, removes stale
-symbols and dependent edges after a successful refresh, and reclaims SQLite WAL
-and free pages when derived data was removed. `auto_refresh = "never"` is useful
-for large BM25-only stores that do not need code indexing; `memorix codegraph`
-refresh remains available for an explicit scan.
+symbols and dependent edges after a successful refresh, and leaves full
+database compaction to explicit maintenance. Normal refreshes never run
+`VACUUM`. Setting `auto_refresh = "never"` disables automatic startup and
+file-edit scans, including previously queued jobs from those sources.
+An explicit CodeGraph refresh remains available.
 
 `external_context = "auto"` is deliberately conservative. Memorix checks for
 an already-initialized local `.codegraph` index and uses it only when its status
@@ -645,8 +659,14 @@ Server and dashboard behavior.
 
 Common keys:
 
-- `transport = "stdio"` — advisory. An explicit `memorix serve-http` still
-  runs on HTTP and prints a notice; this key documents the intended mode.
+- `transport = "stdio"` — MCP transport that `memorix setup` and
+  `memorix repair agents` write when `--mcp` is not given. An explicit
+  `memorix serve-http` still runs on HTTP and prints a notice.
+- `mcp_url = "http://localhost:3211/mcp"` — URL written for `--mcp http`. Setup
+  reads this key, `port` and `transport` from the global config only.
+  Without an explicit URL it uses `http://localhost:<port>/mcp`. Use HTTP
+  or HTTPS without embedded credentials. Repair preserves a working HTTP route
+  owned by the Claude or Codex plugin.
 - `port = 3211` — default listener port for `memorix serve-http` when
   `--port` is not given.
 - `dashboard = true`
@@ -703,6 +723,16 @@ memorix sync store device rotate
 Use `memorix sync store status --json` first. It reports the current project
 namespace, eligible/excluded records, pending outbox work, and conflicts without
 creating a remote branch or uploading anything.
+
+### `[hooks]`
+
+- `host_timeout_seconds = 45` sets a whole number of seconds from 1 to 600
+  in the user configuration. Run setup again to apply it to the generated
+  hook entries or copied bundles. It applies to existing timeout fields,
+  OpenCode, Pi, Oh-my-Pi, OpenClaw and Hermes. Gemini CLI retains its own
+  timeout policy. Without an override setup uses at least 30 seconds and
+  allows a five-second margin over the Memorix hook timeout. The default
+  internal hook deadline is 20 seconds. Keep any explicit host timeout higher.
 
 ### Reserved sections (parsed, not yet enforced)
 

@@ -25,7 +25,7 @@ describe("BUILTIN_SLASH_COMMANDS", () => {
 		expect(tuiRows.some((row) => row.name === "/memory hooks")).toBe(true);
 		expect(tuiRows.some((row) => row.name === "/memory search")).toBe(true);
 		expect(tuiRows.some((row) => row.name === "/git status")).toBe(false);
-		expect(builtinNames.has("/memory")).toBe(true);
+		expect(builtinNames.has("/memory")).toBe(false);
 		expect(builtinNames.has("/memory hooks")).toBe(false);
 	});
 });

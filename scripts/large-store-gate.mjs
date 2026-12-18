@@ -252,6 +252,40 @@ async function exerciseHttpMcp(port, projectRoot, lookupToken) {
     throw new Error(`HTTP MCP search did not return planted token ${lookupToken}`);
   }
 
+  // #443: a different process commits while this HTTP session is warm.
+  // The next request must see the write without hydrating the full corpus.
+  const { createMemoryClient } = await import('../dist/sdk.js');
+  const external = await createMemoryClient({ projectRoot, silent: true });
+  const marker = 'outsidewriterfreshnessprobe';
+  try {
+    await external.store({
+      type: 'decision',
+      entityName: 'large-store-sdk',
+      title: marker,
+      narrative: 'SDK write after HTTP startup, before a second search.',
+    });
+  } finally {
+    await external.close();
+  }
+  const refreshed = await measure(() => mcpPost(port, {
+    jsonrpc: '2.0',
+    method: 'tools/call',
+    params: {
+      name: 'memorix_search',
+      arguments: {
+        query: marker,
+        quality: 'fast',
+        limit: 5,
+        purpose: 'Check cross-process visibility on a warm HTTP session.',
+      },
+    },
+    id: 6,
+  }, sessionId, 120_000));
+  requireMcpSuccess('HTTP MCP search after external write', refreshed.value);
+  if (!toolText(refreshed.value).includes(marker)) {
+    throw new Error('HTTP MCP missed the SDK write in a warm session');
+  }
+
   const stored = await measure(() => mcpPost(port, {
     jsonrpc: '2.0',
     method: 'tools/call',
@@ -274,6 +308,7 @@ async function exerciseHttpMcp(port, projectRoot, lookupToken) {
     contextMs: context.elapsedMs,
     receiptAssemblyMs: receipt.elapsedMs,
     searchMs: searched.elapsedMs,
+    externalRefreshSearchMs: refreshed.elapsedMs,
     storeMs: stored.elapsedMs,
   };
 }
@@ -489,10 +524,11 @@ async function main() {
     if (report.httpMcp.contextMs > 5_000) failed.push(`MCP context ${report.httpMcp.contextMs}ms > 5000ms`);
     if (report.httpMcp.receiptAssemblyMs > 5_000) failed.push(`receipt assembly ${report.httpMcp.receiptAssemblyMs}ms > 5000ms`);
     if (report.httpMcp.searchMs > 15_000) failed.push(`MCP cold search ${report.httpMcp.searchMs}ms > 15000ms`);
+    if (report.httpMcp.externalRefreshSearchMs > 15_000) failed.push(`MCP refresh search ${report.httpMcp.externalRefreshSearchMs}ms > 15000ms`);
     if (report.httpMcp.storeMs > 5_000) failed.push(`MCP store ${report.httpMcp.storeMs}ms > 5000ms`);
     if (report.hookMs > 20_000) failed.push(`hook ${report.hookMs}ms > 20000ms`);
     if (report.sdkReopenMs > 15_000) failed.push(`SDK reopen ${report.sdkReopenMs}ms > 15000ms`);
-    if (diskCount < records + 2) failed.push(`SQLite count ${diskCount} < ${records + 2} after MCP/hook writes`);
+    if (diskCount < records + 3) failed.push(`SQLite count ${diskCount} < ${records + 3} after SDK/MCP/hook writes`);
     if (!diskRows.some((row) => row.title === 'MCP marker 1')) {
       failed.push('SQLite missed the HTTP MCP marker');
     }

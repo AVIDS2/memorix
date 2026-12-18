@@ -885,6 +885,7 @@ CREATE TABLE IF NOT EXISTS mcp_bindings (
 
 const CREATE_INDEXES = `
 CREATE INDEX IF NOT EXISTS idx_observations_projectId ON observations(projectId);
+CREATE INDEX IF NOT EXISTS idx_observations_timeline ON observations(projectId, createdAt, id);
 CREATE INDEX IF NOT EXISTS idx_observations_topicKey ON observations(projectId, topicKey);
 CREATE INDEX IF NOT EXISTS idx_observations_status ON observations(status);
 CREATE INDEX IF NOT EXISTS idx_observations_project_status_id ON observations(projectId, status, id);

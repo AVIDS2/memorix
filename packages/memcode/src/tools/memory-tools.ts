@@ -30,10 +30,6 @@ async function getStoreObservation() {
 async function getGraphContextModule() {
 	return importFromMemorix("memory/graph-context.js");
 }
-async function getAllObservations() {
-	const mod = await importFromMemorix("memory/observations.js");
-	return mod.getAllObservations;
-}
 
 interface PreparedMemoryProject {
 	projectId: string;
@@ -51,7 +47,7 @@ async function prepareMemoryProject(cwd: string, options: { searchIndex?: boolea
 		if (project.dataDir) {
 			const observationsMod = await importFromMemorix("memory/observations.js");
 			await observationsMod.initObservations?.(project.dataDir);
-			await observationsMod.ensureFreshObservations?.();
+			await observationsMod.ensureFreshObservations?.({ loadCorpus: false });
 			if (options.searchIndex) {
 				await observationsMod.prepareSearchIndex?.();
 			}
@@ -122,11 +118,12 @@ function isBroadMemoryBrowseQuery(query: string): boolean {
 }
 
 async function buildGraphContextToolResult(projectId: string, query: string, limit?: number): Promise<AgentToolResult<unknown>> {
-	const [allObservations, graphContextMod] = await Promise.all([
-		getAllObservations(),
+	const [{ getObservationStore }, graphContextMod] = await Promise.all([
+		importFromMemorix("store/obs-store.js"),
 		getGraphContextModule(),
 	]);
-	const observations = allObservations();
+	const rows = await getObservationStore().loadByProject(projectId);
+	const observations = rows.filter((row: { visibility?: string }) => (row.visibility ?? "project") === "project");
 	const packet = graphContextMod.buildGraphContextPacket(observations, {
 		projectId,
 		query,

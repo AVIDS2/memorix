@@ -26,6 +26,8 @@ function createExtensionApi() {
 		handlers,
 		api: {
 			registerTool: vi.fn(),
+			registerCommand: vi.fn(),
+			getActiveTools: vi.fn(() => ["memorix_search"]),
 			on: vi.fn((event: string, handler: (event: any, ctx: any) => unknown) => {
 				const list = handlers.get(event) ?? [];
 				list.push(handler);
@@ -43,6 +45,22 @@ function createContext() {
 }
 
 describe("memoryExtension native hooks", () => {
+	test("adds guidance once on active tools and preserves a custom system prompt", async () => {
+		const { api, handlers } = createExtensionApi();
+		memoryExtension(api as any);
+		const start = handlers.get("before_agent_start")![0];
+		const initial = { prompt: "hello", systemPrompt: "Custom base prompt." };
+		api.getActiveTools.mockReturnValueOnce([]);
+		expect(await start(initial, createContext())).toBeUndefined();
+		const result = await start(initial, createContext()) as { systemPrompt: string };
+		expect(result.systemPrompt).toContain("Custom base prompt.");
+		expect(result.systemPrompt).toContain("Skip it for greetings");
+		expect(result.systemPrompt).toContain("do not retry the same refs");
+		expect(result.systemPrompt.match(/Memorix guidance:/g)).toHaveLength(1);
+		expect(await start({ ...initial, ...result }, createContext())).toBeUndefined();
+		bridge.captureUserPrompt.mockClear();
+	});
+
 	test("keeps memory tool prompt guidance opt-in instead of eager", () => {
 		expect(memorixSearchTool.promptGuidelines).toContain(
 			"Use memorix_search only when prior project context would materially help the current task.",

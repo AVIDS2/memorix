@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { storeObservation, getObservation, getAllObservations } from '../../memory/observations.js';
+import { storeObservation, getAllObservations } from '../../memory/observations.js';
 import { withFreshIndex } from '../../memory/freshness.js';
 import { getObservationStore } from '../../store/obs-store.js';
 import { checkProjectAttribution } from '../../memory/attribution-guard.js';
@@ -203,8 +203,8 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
                 score: result.entries[i]?.score ?? 0,
               }));
             },
-            getObservation: (id: number) => {
-              const o = getObservation(id);
+            getObservation: async (id: number) => {
+              const o = await getObservationStore().getById(id);
               if (!o || o.projectId !== ctx.project.id || !canReadObservation(o, reader)) return null;
               return {
                 id: o.id,
@@ -265,8 +265,8 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
 
         if (action === 'merge' && targetId) {
           // Merge into existing observation
-          const targetObs = getObservation(targetId);
-          if (targetObs && targetObs.projectId === ctx.project.id && canReadObservation(targetObs, reader)) {
+          const targetObs = await getObservationStore().getById(targetId);
+          if (targetObs && targetObs.projectId === ctx.project.id && canManageObservation(targetObs, reader)) {
             await storeObservation({
               entityName: targetObs.entityName,
               type: targetObs.type,
@@ -292,8 +292,8 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
           }
         } else if (action === 'evolve' && targetId) {
           // Evolve existing observation
-          const targetObs = getObservation(targetId);
-          if (targetObs && targetObs.projectId === ctx.project.id && canReadObservation(targetObs, reader)) {
+          const targetObs = await getObservationStore().getById(targetId);
+          if (targetObs && targetObs.projectId === ctx.project.id && canManageObservation(targetObs, reader)) {
             await storeObservation({
               entityName: targetObs.entityName,
               type: targetObs.type,
@@ -367,8 +367,8 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
 
             if (decision.action === 'UPDATE' && decision.targetId) {
               // Merge into existing memory (Mem0-style UPDATE)
-              const targetObs = getObservation(decision.targetId);
-              if (targetObs && targetObs.projectId === ctx.project.id && canReadObservation(targetObs, reader)) {
+              const targetObs = await getObservationStore().getById(decision.targetId);
+              if (targetObs && targetObs.projectId === ctx.project.id && canManageObservation(targetObs, reader)) {
                 await storeObservation({
                   entityName: targetObs.entityName,
                   type: targetObs.type,
@@ -642,8 +642,8 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
                 score: result.entries[i]?.score ?? 0,
               }));
             },
-            getObservation: (id: number) => {
-              const o = getObservation(id);
+            getObservation: async (id: number) => {
+              const o = await getObservationStore().getById(id);
               if (!o || o.projectId !== ctx.project.id || !canReadObservation(o, reader)) return null;
               return { id: o.id, entityName: o.entityName, type: o.type, title: o.title, narrative: o.narrative, facts: o.facts, topicKey: o.topicKey };
             },
@@ -685,7 +685,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
           },
         ],
       };
-      }); // withFreshIndex
+      }, { loadCorpus: false }); // withFreshIndex
       } catch (error) {
         return {
           content: [{
@@ -1075,13 +1075,17 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       },
     },
     async ({ ids, status }) => {
-      const { resolveObservations, getObservation } = await import('../../memory/observations.js');
+      const { resolveObservations } = await import('../../memory/observations.js');
       const safeIds = (Array.isArray(ids) ? ids : [ids]).map(id => coerceNumber(id, 0)).filter(id => id > 0);
       const reader = getObservationReader();
-      const authorizedIds = safeIds.filter((id) => {
-        const observation = getObservation(id, ctx.project.id);
-        return observation ? canManageObservation(observation, reader) : false;
-      });
+      const authorizedIds: number[] = [];
+      const store = getObservationStore();
+      for (const id of safeIds) {
+        const observation = await store.getById(id);
+        if (observation?.projectId === ctx.project.id && canManageObservation(observation, reader)) {
+          authorizedIds.push(id);
+        }
+      }
       const result = await resolveObservations(authorizedIds, (status as 'resolved' | 'archived') ?? 'resolved');
       const deniedCount = safeIds.length - authorizedIds.length;
 

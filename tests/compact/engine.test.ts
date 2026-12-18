@@ -183,7 +183,8 @@ describe('Compact Engine', () => {
       const { setObservationStore } = await import('../../src/store/obs-store.js');
       setObservationStore({
         init: async () => {},
-        loadAll: async () => [persisted],
+        getById: async (id: number) => id === persisted.id ? persisted : undefined,
+        loadAll: async () => { throw new Error('ID fallback must not load the corpus'); },
         loadIdCounter: async () => persisted.id + 1,
         insert: async () => {},
         update: async () => {},

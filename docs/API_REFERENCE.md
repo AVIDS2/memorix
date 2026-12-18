@@ -1030,3 +1030,25 @@ Git Memory, retention, skills, and orchestration coordination tools sit on top o
 - [Git Memory Guide](GIT_MEMORY.md)
 - [Architecture](ARCHITECTURE.md)
 - [Development Guide](DEVELOPMENT.md)
+
+## Local memory IPC
+
+The local memory endpoint accepts newline-delimited UTF-8 JSON on a named pipe
+or Unix socket. Each request has a 2 MiB limit. A packet can carry several
+requests and a code point can span packets. Supply an object for `params`.
+
+All operations except `ping` require a non-empty `projectId` or `deviceId`
+(with optional `environmentId`). Raw clients that previously submitted
+`invalidate` with only IDs must now include the same scope as the original
+write. The Python client sends its configured scope. Inaccessible observations
+are omitted from results and reported as missing on invalidation. The optional
+replacement must belong to that scope too.
+
+```json
+{"v":1,"id":"check","op":"get","projectId":"example/demo","params":{"id":42}}
+```
+
+Project timelines use SQLite pages ordered by creation time and ID. Access
+checks apply before a neighbor counts towards the requested depth. Detail,
+resolve, reasoning search and timeline requests preserve large-store lazy
+mode. Retention reports still examine the selected project's records.

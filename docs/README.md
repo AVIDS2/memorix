@@ -30,6 +30,7 @@ The public docs are organized by user intent:
 
 | Topic | Document |
 | --- | --- |
+| Local memory IPC framing and project scope | [API reference](API_REFERENCE.md#local-memory-ipc) |
 | CLI commands and MCP tools | [API_REFERENCE.md](API_REFERENCE.md) |
 | Memory Autopilot, Code State, and context packs | [API_REFERENCE.md § Memory Autopilot, Code State, and Context Packs](API_REFERENCE.md#memory-autopilot-code-state-and-context-packs), [1.2 Code State](1.2.0-CODE-STATE.md), and [1.2 Workset Retrieval](1.2.0-WORKSET-RETRIEVAL.md) |
 | Requirement, decision, and verification continuity | [API_REFERENCE.md § Task Continuity](API_REFERENCE.md#task-continuity) |
@@ -118,6 +119,7 @@ Historical/deep-reference documents may describe older designs. If they conflict
 
 | Topic | Document |
 | --- | --- |
+| Private vulnerability disclosure and contact | [Security policy](../SECURITY.md) |
 | Contributor workflow, tests, build, release checks | [DEVELOPMENT.md](DEVELOPMENT.md) |
 | AI-facing project context note | [AI_CONTEXT.md](AI_CONTEXT.md) |
 | LLM-friendly short summary | [../llms.txt](../llms.txt) |

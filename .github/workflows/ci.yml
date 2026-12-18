@@ -26,12 +26,29 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Verify installed package entry points on Windows and macOS
+        if: runner.os != 'Linux'
+        run: npm run test:installed
       - run: npm test
         env:
           # Avoid double Node startup (heap respawn) on every CLI child process during tests.
           __MEMORIX_HEAP: "1"
       - name: Verify legacy disconnect cleanup and stateless discovery on the built host
         run: node scripts/http-session-lifecycle-smoke.mjs
+
+  memcode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:memcode
+      - run: npm run test:installed
 
   typecheck:
     runs-on: ubuntu-latest

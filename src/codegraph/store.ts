@@ -1131,10 +1131,18 @@ export class CodeGraphStore {
     return snapshot!;
   }
 
-  /** Reclaim WAL/free pages after a derived codegraph sweep. */
+  /**
+   * Reclaim WAL/free pages after a derived codegraph sweep. VACUUM rewrites the
+   * whole database and blocks writers, so it only runs when a quarter is free;
+   * SQLite reuses smaller amounts of free pages by itself.
+   */
   compactStorage(): void {
     try { this.db.pragma('wal_checkpoint(TRUNCATE)'); } catch { /* best effort */ }
-    try { this.db.exec('VACUUM'); } catch { /* another reader may be active */ }
+    try {
+      const freePages = Number(this.db.pragma('freelist_count', { simple: true }));
+      const pages = Number(this.db.pragma('page_count', { simple: true }));
+      if (freePages * 4 >= pages) this.db.exec('VACUUM');
+    } catch { /* another reader may be active */ }
   }
 
   status(projectId: string): CodeGraphStatus {

@@ -35,7 +35,7 @@ describe('Grok Build hooks', () => {
       : 'memorix hook --agent grok';
     expect(config.hooks.UserPromptSubmit[0].hooks[0].command).toBe(expectedCmd);
     expect(config.hooks.UserPromptSubmit[0].hooks[0].command.includes(' ')).toBe(true);
-    expect(config.hooks.SessionStart[0].hooks[0].timeout).toBe(10);
+    expect(config.hooks.SessionStart[0].hooks[0].timeout).toBe(30);
     expect(config.hooks.SessionEnd).toBeDefined();
     expect(config.hooks.Stop).toBeDefined();
     expect(config.hooks.StopFailure).toBeDefined();

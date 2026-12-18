@@ -113,7 +113,7 @@ Use **Claude Code** in the morning, **Codex** at noon, and **Cursor** or **Antig
 | **Resident IPC Hooks & Skills** | Low-latency Named Pipe / UDS hook capture with automatic fallback, plus reusable skills promoted from durable lessons | `memorix hooks`, `memorix skills` |
 | **Workbench, Dashboard & HTTP** | Interactive terminal TUI, local Web Dashboard, and shared HTTP MCP control plane with preview-first maintenance | `memorix workbench`, `memorix dashboard`, `memorix background start` |
 | **Orchestration & Team Locks** | Multi-worker task planning, worktree isolation, file locks, inbox messaging, and verification gates | `memorix orchestrate`, `memorix team`, `memorix lock` |
-| **Built-in `memcode`, CLI & SDK** | Bundled Claude Code-style terminal Coding Agent (`memcode`, Pi-derived with Pi v1.10.0 TUI scrollback/resize fixes), operator CLI, and typed `createMemoryClient()` SDK | `memorix`, `memcode`, `memorix/sdk` |
+| **Built-in `memcode`, CLI & SDK** | Bundled Claude Code-style terminal Coding Agent (`memcode`, Pi 1.10.0 terminal UI and a native memory extension), operator CLI, and typed `createMemoryClient()` SDK | `memorix`, `memcode`, `memorix/sdk` |
 | **Optional Multi-Device Sync** | Privacy-filtered event relay (GitHub JSONL, filesystem, S3, or Postgres) keeping local SQLite canonical | `memorix sync store status\|push\|pull` |
 
 <h2 id="works-with-your-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="Works with every agent" height="32" /></picture></h2>
@@ -232,7 +232,7 @@ Memorix connects natively through the surfaces each agent already supports — p
 
 <h2 id="install"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-install.svg"><img src="assets/tags/section-install.svg" alt="Install" height="32" /></picture></h2>
 
-**Requirements:** Node.js `>=22.18.0` and Git (project identity is anchored to the Git root).
+**Requirements:** Node.js `>=22.19.0` and Git (project identity is anchored to the Git root).
 
 ```bash
 npm install -g memorix
@@ -424,11 +424,12 @@ npm uninstall -g memorix
 
 <h2 id="memcode-bundled-terminal-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memcode.svg"><img src="assets/tags/section-memcode.svg" alt="memcode" height="32" /></picture></h2>
 
-`memcode` is Memorix's bundled, Pi-derived terminal Coding Agent — ready out of the box with zero external dependencies, backed by the exact same project memory pool as your MCP-connected agents, and upgraded with upstream Pi v1.10.0 TUI scrollback/resize fixes. Set `MEMORIX_MEMCODE_ENGINE=pi` if you prefer delegating to a globally installed official `pi` CLI.
+`memcode` is Memorix's bundled, Pi-derived terminal Coding Agent — ready to use without installing a separate Pi CLI, backed by the exact same project memory pool as your MCP-connected agents, and built on the Pi 1.10.0 terminal renderer. Use `/thinking` to select a supported reasoning level and `/memory` to inspect the memory extension. Set `MEMORIX_MEMCODE_ENGINE=pi` if you prefer delegating to a globally installed official `pi` CLI.
 
 ```bash
 memorix          # interactive terminals open built-in memcode
 memcode          # direct command
+memcode --upstream  # embedded Pi SDK with native project memory
 memcode -p "summarize this repo"
 ```
 

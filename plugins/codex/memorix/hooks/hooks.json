@@ -8,7 +8,7 @@
             "type": "command",
             "command": "memorix hook --agent codex",
             "commandWindows": "memorix.cmd hook --agent codex",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -21,7 +21,7 @@
             "type": "command",
             "command": "memorix hook --agent codex",
             "commandWindows": "memorix.cmd hook --agent codex",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -33,7 +33,7 @@
             "type": "command",
             "command": "memorix hook --agent codex",
             "commandWindows": "memorix.cmd hook --agent codex",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -46,7 +46,7 @@
             "type": "command",
             "command": "memorix hook --agent codex",
             "commandWindows": "memorix.cmd hook --agent codex",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }
@@ -58,7 +58,7 @@
             "type": "command",
             "command": "memorix hook --agent codex",
             "commandWindows": "memorix.cmd hook --agent codex",
-            "timeout": 10
+            "timeout": 30
           }
         ]
       }

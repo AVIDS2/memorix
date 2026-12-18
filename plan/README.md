@@ -1,5 +1,9 @@
 # Memorix 全局治理与长期迭代计划 (`plan/`)
 
+**v2.1.0 发布范围**（2026-12-17）包含 Pi 1.10.0 终端同步、记忆扩展、项目隔离、
+大库读取、CodeGraph 维护、HTTP 和安装修复。后续版本评估 #49 与 #313 的扩展边界，
+不在内核中预置邮件服务或托管后端。#297 单独按社区收录事项处理。
+
 > **建立日期**：2026-12-11  
 > **基准版本**：`v1.11.0` (`origin/main` @ `67c5179`)  
 > **定位**：Memorix 主仓库的长期工程规划目录，承接“彻底拨乱反正 → `v1.11.1` 质量与体验补丁 → 1.11 内核真落地 → 长期生态演进”的全生命周期计划。公开运行状态摘要仍同步维护在根 [ACTIVE_WORK.md](../ACTIVE_WORK.md)。
@@ -16,7 +20,7 @@
 | **03** | [03-p0-bugs-and-security.md](03-p0-bugs-and-security.md) | 修复 `resolveObservations` 权威先提交/删键/懒加载缺陷、`withFreshIndex` 击穿懒加载、`CodeGraph` 同步 `VACUUM` + SQL 变量上限、`toml-loader` 原型污染、`memorix-hook` 多层派生与 Issue #431 (Pi/OMP/OpenClaw 同步阻塞) | P0 | 已完成 |
 | **04** | [04-community-and-1.11.1.md](04-community-and-1.11.1.md) | 审阅集成社区 PR `#434`、`#435`、`#432`，闭环 Issue `#431` 并完成 `v1.11.1` 全渠道发布 | P0 | 已完成（npm / GitHub / MCP Registry 全绿） |
 | **05** | [05-architecture-convergence.md](05-architecture-convergence.md) | 1.11/1.12 P2/P3 内核真落地与前沿演进（Provider 单一注册表、Dashboard 去重、`server.ts` 领域拆解、原生 MCP v2 去套娃桥、`DerivedViewLifecycle`、全 Store SQLite 重试 + Outbox 闭环、`RuntimeContext` 收敛、Sleep-Time 反思巩固、Bi-Temporal + `RetrievalPolicy`、Markdown 投影视图、本地常驻 IPC Hook 通道） | P1 | 全部完成（`v1.12.0` 已全渠道上线） |
-| **06** | [06-v2-roadmap-and-embodied-extension.md](06-v2-roadmap-and-embodied-extension.md) | `v1.13 → v2.0` 公开 Benchmark 实证、路线 A（Pi 官方 `@earendil-works/pi-coding-agent@1.10+` 薄封装与移除 `packages/*` 彻底瘦身）及面向具身智能/端侧软硬件的 `MemoryAnchor` 与 IPC 扩展 | P1 | 全部完成（`v1.13.0` 已发版，`v2.0` 拆仓完成） |
+| **06** | [06-v2-roadmap-and-embodied-extension.md](06-v2-roadmap-and-embodied-extension.md) | `v1.13 → v2.0` 公开 Benchmark 实证、Pi 同步与 memcode 内置工作区维护（原拆仓方案已被取代）及面向具身智能/端侧软硬件的 `MemoryAnchor` 与 IPC 扩展 | P1 | v2.0.2 已恢复工作区。本地默认版已同步 Pi 1.10.0 终端源码，记忆通过扩展接入 |
 
 ---
 

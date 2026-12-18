@@ -7,7 +7,7 @@
     "url": "https://github.com/AVIDS2/memorix",
     "source": "github"
   },
-  "version": "2.0.2",
+  "version": "2.1.0",
   "websiteUrl": "https://mem.rglens.com",
   "icons": [
     {
@@ -22,7 +22,7 @@
     {
       "registryType": "npm",
       "identifier": "memorix",
-      "version": "2.0.2",
+      "version": "2.1.0",
       "runtimeHint": "npx",
       "packageArguments": [
         {

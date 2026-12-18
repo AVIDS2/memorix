@@ -97,6 +97,18 @@ export function isLoopbackHost(host: string): boolean {
     || normalized === '[::1]';
 }
 
+const LOCAL_AUTHORITY = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+
+function isLocalOrigin(origin: string): boolean {
+  const match = /^https?:\/\/(.+)$/i.exec(origin);
+  return !!match && LOCAL_AUTHORITY.test(match[1]);
+}
+
+function isLocalHttpRequest(authority: string | undefined, origin: string | undefined): boolean {
+  return authority !== undefined && LOCAL_AUTHORITY.test(authority)
+    && (origin === undefined || isLocalOrigin(origin));
+}
+
 export function validateHttpBindSecurity(
   host: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -672,11 +684,9 @@ export default defineCommand({
      * Non-browser MCP clients (rmcp, Windsurf, curl) typically send no Origin
      * header at all, so they bypass CORS entirely (browser-only mechanism).
      */
-    const ALLOWED_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
-
     function setCorsHeaders(req: IncomingMessage, res: ServerResponse) {
       const origin = req.headers['origin'];
-      if (origin && ALLOWED_ORIGIN_RE.test(origin)) {
+      if (origin && isLocalOrigin(origin)) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
       }
@@ -1954,7 +1964,13 @@ export default defineCommand({
     }
 
     let httpReadyAt: string | null = null;
+    const localOnly = isLoopbackHost(host);
     const httpServer = createServer(async (req, res) => {
+      if (localOnly && !isLocalHttpRequest(req.headers.host, req.headers.origin)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Local HTTP client required' }));
+        return;
+      }
       setCorsHeaders(req, res);
 
       // Handle CORS preflight
@@ -2333,6 +2349,7 @@ export const _testing = {
   parseMaxHttpSessions,
   parseHttpBodyLimit,
   isLoopbackHost,
+  isLocalHttpRequest,
   validateHttpBindSecurity,
   parseTcpPortOrReport,
 };

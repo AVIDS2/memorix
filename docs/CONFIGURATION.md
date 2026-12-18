@@ -109,7 +109,11 @@ authentication boundary. `MEMORIX_HTTP_AUTH_TOKEN` enables Bearer-token
 authentication for every endpoint except `/health`. Non-loopback binds are
 refused unless this token is set or the operator explicitly sets
 `MEMORIX_HTTP_ALLOW_UNAUTHENTICATED_BIND=1` behind a private network or
-authenticated reverse proxy.
+authenticated reverse proxy. When bound to loopback, the server requires a
+local Host (`localhost`, `127.0.0.1` or `[::1]`, with an optional port).
+Browser requests must also have a local HTTP or HTTPS Origin. Native clients
+can omit Origin. A proxy forwarding to a loopback listener should set the
+upstream Host to the local endpoint.
 
 If you want the simplest setup, configure `~/.memorix/config.toml` once and stop
 there. Add `<git-root>/memorix.toml` only when a repository needs different

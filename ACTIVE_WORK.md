@@ -13,14 +13,14 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
-## Local reliability and Pi sync work (2026-12-17)
+## v2.1.0 release candidate (2026-12-17)
 
 **Release baseline** — v2.0.2 (`34592bb`) restored the four Pi-derived
 workspaces and the default interactive memcode. The v2.0.0 removal entry
-below is historical. This branch is unreleased.
+below is historical. Verify publication against npm, GitHub and the MCP Registry.
 
-- Applied #442 and #444 by sama Pyb and #446 and #448 by Ravi Tharuma
-  locally. The upstream PRs remain open. Added regression coverage for
+- Integrated #442 and #444 by sama Pyb and #446, #448 and #452 by Ravi Tharuma
+  with original commit ancestry. Added regression coverage for
   lazy SQLite reads, IPC, cross-process refresh, hook entry points, Code
   Memory refresh settings, setup and repair.
 - The fix for #451 prevents new owner merges by basename. Unverified owner groups
@@ -31,7 +31,7 @@ below is historical. This branch is unreleased.
   The shared memory extension registers tools, lifecycle handlers, the
   command, prompt guidance and footer in both bundled modes. See the
   [per-package status and checks](docs/DEVELOPMENT.md#pi-synchronization-and-package-checks).
-- Build and typecheck passed. Root tests passed 3,537 with 2 skipped.
+- Before release integration, build and typecheck passed. Root tests passed 3,537 with 2 skipped.
   The memcode gate passed 1,164 tests across the model catalog, loop,
   proxy, agent integration and TUI. The clipboard mutation test is opt-in
   and was skipped. Live provider calls and remote CI were not run.
@@ -43,8 +43,7 @@ below is historical. This branch is unreleased.
   live HTTP search after an external SDK write and project ID isolation
   under a 2 GiB JavaScript heap limit.
 - GitHub private vulnerability reporting is enabled. [#441](https://github.com/AVIDS2/memorix/issues/441#issuecomment-7806191094)
-  was answered. No private report was available for technical triage.
-  No release or remote CI run was initiated.
+  was answered. Keep private follow-up in GitHub's reporting channel.
 
 ## v2.0.0 Release: Pure Memory Kernel, Legacy Pi Fork Removed & Community PR Integration (2026-12-16)
 

@@ -13,7 +13,10 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const sdk = JSON.parse(readFileSync(join(root, 'packages/memcode/pi-upstream.json'), 'utf8')).upstream.embeddedSdk;
 const dir = mkdtempSync(join(tmpdir(), 'memorix-pack-'));
 const options = { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 180_000 };
-const npm = (cwd, ...args) => execFileSync(process.execPath, [process.env.npm_execpath, ...args], { ...options, cwd });
+// Cold registry downloads on hosted Windows runners can exceed three minutes.
+const npm = (cwd, ...args) => execFileSync(process.execPath, [process.env.npm_execpath, ...args], {
+  ...options, cwd, timeout: args[0] === 'install' ? 480_000 : options.timeout,
+});
 
 try {
   writeFileSync(join(dir, 'package.json'), '{"name":"memorix-installed-check","private":true}');

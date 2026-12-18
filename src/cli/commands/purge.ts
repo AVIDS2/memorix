@@ -61,6 +61,7 @@ export default defineCommand({
     }
 
     let projectId: string | null = null;
+    let projectRoot: string | undefined;
     if (!purgeAll) {
       const project = detectProject();
       if (!project) {
@@ -69,17 +70,23 @@ export default defineCommand({
         return;
       }
       projectId = project.id;
+      projectRoot = project.rootPath;
     }
 
     const dataDir = await getProjectDataDir(projectId ?? '');
-    const { initObservationStore } = await import('../../store/obs-store.js');
-    const { getAllObservations, resolveObservations } = await import('../../memory/observations.js');
-    const { withFreshIndex } = await import('../../memory/freshness.js');
-    await initObservationStore(dataDir);
+    const { getObservationStore } = await import('../../store/obs-store.js');
+    const { initObservations, resolveObservations } = await import('../../memory/observations.js');
+    await initObservations(dataDir, {
+      embeddingWriteMode: 'deferred',
+      ...(projectRoot ? { projectRoot } : {}),
+    });
 
-    const observations = await withFreshIndex(() => getAllObservations());
-    const target = purgeAll ? observations : observations.filter((o) => o.projectId === projectId);
+    const store = getObservationStore();
+    const target = purgeAll
+      ? await store.loadAll()
+      : await store.loadByProject(projectId!);
     const ids = target
+      .filter((o) => o.status !== 'archived')
       .map((o) => o.id)
       .filter((id): id is number => typeof id === 'number');
     const archived = ids.length > 0

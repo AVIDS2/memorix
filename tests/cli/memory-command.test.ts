@@ -141,6 +141,19 @@ describe('memory store CLI argument coercion', () => {
     }
   });
 
+  it('reads newest visible rows beyond a page of private observations', async () => {
+    const { observation } = JSON.parse((await runCommand(memoryCommand, {
+      _: ['store'], title: 'Public decision', text: 'A project-wide decision.', json: true,
+    })).stdout);
+    const store = getObservationStore();
+    for (let i = 1; i <= 33; i++) {
+      await store.insert({ ...observation, id: observation.id + i, visibility: 'personal',
+        createdByAgentId: 'private-agent', createdAt: '2099-03-01T00:00:00.000Z' });
+    }
+    const result = await runCommand(memoryCommand, { _: ['recent'], limit: '1', json: true });
+    expect(JSON.parse(result.stdout).observations.map((row: { id: number }) => row.id)).toEqual([observation.id]);
+  });
+
   it('serves memory subcommands from the durable store when large-corpus lazy mode is active', async () => {
     const originalThreshold = process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD;
     const originalKeys = {

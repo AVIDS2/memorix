@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { Observation } from '../../types.js';
 import { defineCommand } from 'citty';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
 import { resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
@@ -144,12 +145,16 @@ export default defineCommand({
 
         case 'recent': {
           const limit = parsePositiveInt(args.limit as string | undefined, 10);
-          const observations = filterReadableObservations(
-            await getObservationStore().loadByProject(project.id, { status: 'active' }),
-            reader,
-          )
-            .slice(-limit)
-            .reverse();
+          const store = getObservationStore();
+          const observations: Observation[] = [];
+          const pageSize = Math.min(256, Math.max(32, limit));
+          for (let offset = 0; observations.length < limit; offset += pageSize) {
+            const page = await store.loadByProject(project.id, {
+              status: 'active', newestFirst: true, limit: pageSize, offset,
+            });
+            observations.push(...filterReadableObservations(page, reader).slice(0, limit - observations.length));
+            if (page.length < pageSize) break;
+          }
           emitResult(
             { project, observations },
             observations.length === 0

@@ -147,6 +147,50 @@ task changes the observed solve rate by about 4.8 percentage points in this
 cohort. Report individual wins and regressions before drawing broader
 conclusions. See the [decision criteria](../plan/07-verified-engineering-experience.md).
 
+### Replaying a historical task without a model
+
+The [Python adapter](../scripts/vibemem/memorix.py) implements the upstream
+[MemorySystem interface](https://github.com/AlibabaResearch/DAMO-ConvAI/blob/faf754671f5b850e1b4d1ff870db37a6a2480df6/VibeMemBench/scripts/memory_interface.py).
+Build this checkout first. Use Python 3.12 with the trusted upstream
+`VibeMemBench/scripts` directory on `PYTHONPATH`. The adapter and replay
+script need only the interface module and the standard library. Set
+`MEMORIX_BENCH_ROOT` to the absolute path of this checkout if placing
+`memorix.py` under the upstream `scripts/memory_systems/` directory.
+Select only pinned JS/TS tasks in the upstream runner.
+
+```sh
+python -B scripts/vibemem/test_adapter.py -v
+python -B scripts/vibemem/replay.py target.json /path/to/benchmark/history
+```
+
+The [replay command](../scripts/vibemem/replay.py) accepts one local JSON
+object with exactly `instance_id`, `repo`, `language`, `base_commit` and
+`problem_statement` from the pinned dataset. Prepare this projection outside
+the solver. Keep the original directory layout beneath `history/`. Use
+`node scripts/benchmark-experience.mjs --plan` to identify required paths.
+Match paths case-sensitively, including the repository directory. The
+command itself downloads nothing and prints only source IDs, counts and
+timings. Its local input files must come from the declared dataset revision.
+The manifest checks IDs and scope, not the authenticity of file contents.
+
+Each adapter instance permits one user and target. It creates a private
+temporary directory and calls the compiled SDK synchronously in a separate
+Node process per add or search. The adapter extracts a bounded earlier
+issue description, paths from diff headers and the count of nonzero tool
+exits. It discards command bodies, raw tool outputs, patch bodies and model
+reasoning. Empty histories are skipped. This is a lexical SDK baseline.
+The SDK returns at most five records with a combined content allowance of
+600 tokens. Prompt formatting by an external solver can add tokens.
+A historical path or nonzero exit does not establish a verified fix.
+
+**Pilot on 2026-12-19.** The target `pulumi__actions-994` used four earlier
+histories numbered 117, 300, 658 and 925. The compiled SDK stored four
+summaries and returned 925, 117 and 658 in that order, with 457 content
+tokens. A local Windows replay took 3.83 seconds for ingestion and 1.02
+seconds for search, including Node startup. The pilot checked storage,
+attribution and retrieval only. It did not run a solver, execute a patch,
+judge relevance, or contribute a score to the paired experiment.
+
 ## Additional Specialized Benchmarks
 
 - `npm run benchmark:retrieval` — configurable record count (`--records`, `--runs`) hot lexical retrieval micro-benchmark.

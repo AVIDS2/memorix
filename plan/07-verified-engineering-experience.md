@@ -191,6 +191,7 @@
 | 反馈与自动注入 | 已实现显式纠正、负向验证、冲突、变化、撤销与陈旧卡保护 | [检索策略测试](../tests/search/retrieval-feedback-policy.test.ts)、[双引擎回环检查](../scripts/memcode-memory-smoke.mjs) |
 | 选中引用与任务结果 | 已实现项目校验、单次运行关联和反馈诊断。只有显式选择进入工作流 | [工作流测试](../tests/knowledge/workflows.test.ts)、[接口](../docs/API_REFERENCE.md) |
 | 公开任务集 | 已冻结元数据并实现配对评分与输入检查。真实求解器运行待完成 | [样本](../tests/fixtures/vibemem/js-ts.json)、[评分脚本](../scripts/benchmark-experience.mjs) |
+| 真实历史回放 | 已对接 VibeMemBench 的存取接口，并用 pulumi/actions 第 994 号任务及四条早期历史完成本地检索回放。暂未执行求解器和隐藏测试 | [回放脚本](../scripts/vibemem/replay.py)、[实验边界与复现](../docs/BENCHMARKS.md#replaying-a-historical-task-without-a-model) |
 | 自动发现源码变化、跨助手收益 | 待验证 | 先以 Pi 工作区和 Windows 失败恢复为回放案例 |
 | 具身与 GPU | 仅已有设备存储和 IPC 基础测试。真实轨迹、仿真闭环、硬件实验均待验证 | [设备测试](../tests/memory/embodiment-memory.test.ts)、[IPC 测试](../tests/runtime/memory-ipc.test.ts) |
 

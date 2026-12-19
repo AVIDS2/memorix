@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { arms, plan, revision, score } from '../../scripts/benchmark-experience.mjs';
+import replay from '../fixtures/vibemem/retrieval.json';
+import { arms, plan, revision, score, verifyReplay } from '../../scripts/benchmark-experience.mjs';
 
 describe('paired engineering experience evaluation', () => {
   const cohort = plan();
@@ -27,6 +28,29 @@ describe('paired engineering experience evaluation', () => {
     expect(report.totals.candidate).toMatchObject({ solved: 1, winsVsOff: 1, costPerSolve: 1 });
     expect(report.totals.off.costPerSolve).toBeNull();
     expect(report.cases).toHaveLength(1);
+  });
+
+  it('requires the entire approved history in upstream order for both automatic arms', () => {
+    for (const history of [sample.history.slice(1), [...sample.history].reverse()]) {
+      const altered = runs.map(row => row.arm === 'candidate' || row.arm === 'v2.2.0' ? { ...row, history } : row);
+      expect(() => score(altered, [sample])).toThrow(/history inputs/);
+    }
+    for (const task of cohort) expect(task.history).toEqual([...task.history].sort());
+  });
+
+  it('checks an actual offline cohort separately from solver scores', () => {
+    expect(verifyReplay(replay)).toMatchObject({
+      targets: 21, stored: 507, retrieved: 73, empty: [], maxContentTokens: 598, solverExecuted: false,
+      deliveryDigest: 'b3f424b2af4175f14f13f364c8478467b677542693f8cc11bbf599b2b20620ef',
+    });
+    const [first, ...others] = replay.results;
+    for (const change of [{ target: others[0].target }, { solverExecuted: true }, { passed: true },
+      { contentTokens: 601 }, { stored: 0 }, { sources: [first.target] },
+      { sources: [first.sources[0], first.sources[0]] }, { sources: [others[0].sources[0]] }]) {
+      expect(() => verifyReplay({ ...replay, results: [{ ...first, ...change }, ...others] })).toThrow();
+    }
+    expect(() => verifyReplay({ ...replay, results: others })).toThrow();
+    expect(() => score(replay.results)).toThrow();
   });
 
   it('rejects missing, duplicated, mismatched and contaminated runs', () => {

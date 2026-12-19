@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Verified the frozen JS/TS benchmark inputs and added full-cohort offline
+  retrieval replay. Paired scoring requires the complete ordered history in
+  both automatic conditions.
 - Added opt-in source checks for project memories. Pin reviewed file snapshots
   and recheck each worktree before reusing evidence with either MemCode engine.
 - Both MemCode engines skip automatically injecting observations with active

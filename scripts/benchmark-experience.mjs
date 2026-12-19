@@ -1,5 +1,6 @@
 // Offline protocol for the JS/TS slice of Tongyi-ConvAI/VibeMemBench (Apache-2.0).
 // Only allowlisted metadata crosses this boundary. Never evaluate dataset commands.
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -12,7 +13,7 @@ export const arms = ['off', 'v2.2.0', 'reviewed', 'candidate'];
 
 export function plan(tasksToRun = tasks) {
   const seen = new Set();
-  return tasksToRun.map(({ id, repo, language, base, eligible }, index) => {
+  const cohort = tasksToRun.map(({ id, repo, language, base, eligible }, index) => {
     assert.match(repo, /^[\w.-]+\/[\w.-]+$/);
     const slug = repo.replace('/', '__');
     const number = Number(id.split('-').at(-1));
@@ -23,7 +24,7 @@ export function plan(tasksToRun = tasks) {
     assert.match(base, /^[a-f0-9]{40}$/);
     assert.ok(['js', 'ts'].includes(language));
     assert.ok(eligible.length && new Set(eligible).size === eligible.length);
-    const history = eligible.map(n => {
+    const history = [...eligible].sort().map(n => {
       assert.ok(Number.isSafeInteger(n) && n > 0 && n < number, 'history must precede target');
       const past = slug.toLowerCase() + '-' + n;
       return 'history/' + language + '/' + slug + '/' + past + '/' + past + '.traj.json';
@@ -31,6 +32,52 @@ export function plan(tasksToRun = tasks) {
     const order = arms.map((_, i) => arms[(index + i) % arms.length]);
     return { id, repo, language, base, history, order };
   });
+  if (tasksToRun === tasks) {
+    const lock = JSON.parse(readFileSync(new URL('inputs.json', manifest), 'utf8'));
+    assert.equal(lock.revision, revision);
+    assert.deepEqual(Object.keys(lock.targets).sort(), cohort.map(t => t.id).sort());
+    const paths = new Set(cohort.flatMap(t => t.history.map(path => path.slice('history/'.length))));
+    assert.deepEqual(Object.keys(lock.history).sort(), [...paths].sort());
+    for (const hash of [lock.parquet, ...Object.values(lock.targets), ...Object.values(lock.history)]) {
+      assert.match(hash, /^[a-f0-9]{64}$/);
+    }
+  }
+  return cohort;
+}
+
+// A retrieval receipt can establish input coverage and delivery bounds, never a solve.
+export function verifyReplay(report) {
+  const cohort = plan();
+  assert.equal(report.revision, revision);
+  assert.equal(report.solverExecuted, false);
+  assert.equal(report.failed, 0);
+  assert.equal(report.results.length, cohort.length);
+  const cases = [];
+  for (const [i, task] of cohort.entries()) {
+    const row = report.results[i];
+    assert.equal(row.target, task.id, 'missing, repeated or reordered target');
+    assert.equal(row.revision, revision);
+    assert.equal(row.solverExecuted, false);
+    assert.ok(!('error' in row) && !('passed' in row));
+    assert.equal(row.histories, task.history.length);
+    assert.equal(row.stored, row.histories, 'incomplete ingestion');
+    const allowed = new Set(task.history.map(path => path.split('/').at(-2)));
+    assert.ok(Array.isArray(row.sources) && row.sources.length <= 5
+      && row.sources.length === new Set(row.sources).size
+      && row.sources.every(id => allowed.has(id)), 'unexpected or duplicate source');
+    assert.ok(Number.isSafeInteger(row.contentTokens) && row.contentTokens >= 0 && row.contentTokens <= 600);
+    assert.equal(row.contentTokens === 0, row.sources.length === 0);
+    for (const value of [row.buildSeconds, row.searchSeconds]) assert.ok(Number.isFinite(value) && value >= 0);
+    cases.push([row.target, row.sources, row.contentTokens]);
+  }
+  return {
+    revision, solverExecuted: false, targets: cohort.length,
+    stored: report.results.reduce((n, row) => n + row.stored, 0),
+    retrieved: report.results.reduce((n, row) => n + row.sources.length, 0),
+    empty: report.results.filter(row => !row.sources.length).map(row => row.target),
+    maxContentTokens: Math.max(...report.results.map(row => row.contentTokens)),
+    deliveryDigest: createHash('sha256').update(JSON.stringify(cases)).digest('hex'),
+  };
 }
 
 // A complete block per task prevents silently dropping failures or cherry-picking wins.
@@ -67,13 +114,14 @@ export function score(rows, cohort = plan()) {
   }
   assert.equal(runs.size, cohort.length * arms.length, 'incomplete comparison');
   const cases = [];
-  for (const { id } of cohort) {
+  for (const { id, history } of cohort) {
     const off = runs.get(id + '/off');
     const passed = {};
     const baseline = runs.get(id + '/v2.2.0');
     const candidate = runs.get(id + '/candidate');
-    assert.deepEqual([...candidate.history].sort(), [...baseline.history].sort(), 'history inputs must match');
-    assert.ok(candidate.history.length > 0, 'missing historical input');
+    for (const run of [baseline, candidate]) {
+      assert.deepEqual(run.history, history, 'history inputs must match the full ordered plan');
+    }
     for (const arm of arms) {
       const run = runs.get(id + '/' + arm);
       const total = totals[arm];
@@ -96,10 +144,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (action === '--score' && file) {
     const rows = readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
     console.log(JSON.stringify(score(rows, cohort), null, 2));
+  } else if (action === '--verify-replay' && file) {
+    console.log(JSON.stringify(verifyReplay(JSON.parse(readFileSync(file, 'utf8'))), null, 2));
   } else if (action === '--plan') {
     console.log(JSON.stringify({ revision, cohort }, null, 2));
   } else {
-    assert.equal(action, undefined, 'expected --plan or --score <runs.jsonl>');
+    assert.equal(action, undefined, 'expected --plan, --verify-replay <report.json> or --score <runs.jsonl>');
     console.log(JSON.stringify({ revision, tasks: cohort.length, repositories: new Set(cohort.map(t => t.repo)).size,
       eligiblePairs: cohort.reduce((n, t) => n + t.history.length, 0),
       plannedRuns: cohort.length * arms.length, executedRuns: 0 }, null, 2));

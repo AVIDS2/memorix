@@ -131,7 +131,9 @@ PR descriptions or construction metadata to the solver.
 
 Use a clean checkout and a fresh, isolated data directory for each run. Keep
 the model, harness, allowed tools, timeout and total token budget fixed.
-Use the plan's rotating order. Record four runs per task.
+Use the plan's rotating order. Record four runs per task. Both automatic
+conditions require the complete history array in the order emitted by
+`--plan`. The reviewed condition may select a subset.
 
 | Arm | Inputs |
 | --- | --- |
@@ -174,38 +176,64 @@ script need only the interface module and the standard library. Set
 `memorix.py` under the upstream `scripts/memory_systems/` directory.
 Select only pinned JS/TS tasks in the upstream runner.
 
+The [input lock](../tests/fixtures/vibemem/inputs.json) contains SHA-256
+digests of the pinned `test.parquet`, the 21 canonical solver projections and
+482 distinct trajectory files. Keep the evaluator table separate from the
+solver. Only the evaluator-side projection step requires PyArrow (tested with
+26.0.1). It checks the table digest, reads only `instance_id`, `repo`,
+`language`, `base_commit` and `problem_statement`, verifies each projection
+and writes to a new directory. Use a trusted local copy of the pinned
+[dataset](https://huggingface.co/datasets/Tongyi-ConvAI/VibeMemBench/tree/11164976b4f920cdb0d0cd570ca572e49acea1e8).
+The following commands do not download data.
+
 ```sh
+python -B scripts/vibemem/vmb_inputs.py project /evaluator/test.parquet /staging/targets
+python -B scripts/vibemem/vmb_inputs.py audit /staging/targets /staging/history
 python -B scripts/vibemem/test_adapter.py -v
-python -B scripts/vibemem/replay.py target.json /path/to/benchmark/history
+python -B scripts/vibemem/replay.py /staging/targets/pulumi__actions-994.json /staging/history
+python -B scripts/vibemem/replay.py --cohort /staging/targets /staging/history > retrieval.json
+node scripts/benchmark-experience.mjs --verify-replay retrieval.json
 ```
 
-The [replay command](../scripts/vibemem/replay.py) accepts one local JSON
-object with exactly `instance_id`, `repo`, `language`, `base_commit` and
-`problem_statement` from the pinned dataset. Prepare this projection outside
-the solver. Keep the original directory layout beneath `history/`. Use
-`node scripts/benchmark-experience.mjs --plan` to identify required paths.
-Match paths case-sensitively, including the repository directory. The
-command itself downloads nothing and prints only source IDs, counts and
-timings. Its local input files must come from the declared dataset revision.
-The manifest checks IDs and scope, not the authenticity of file contents.
+Keep the original path case and bytes beneath `history/`. The lock paths are
+relative to this directory. The audit reports missing or changed approved
+inputs and exits unsuccessfully on any difference. It ignores other files.
+Before changing the dataset, keep the old audit, review every difference
+and update the revision, allowlist and lock together. Compute trajectory
+digests over the original bytes and target digests over sorted compact
+ASCII JSON as defined by `canonical` in [vmb_inputs.py](../scripts/vibemem/vmb_inputs.py).
 
-Each adapter instance permits one user and target. It creates a private
-temporary directory and calls the compiled SDK synchronously in a separate
-Node process per add or search. The adapter extracts a bounded earlier
-issue description, paths from diff headers and the count of nonzero tool
-exits. It discards command bodies, raw tool outputs, patch bodies and model
-reasoning. Empty histories are skipped. This is a lexical SDK baseline.
-The SDK returns at most five records with a combined content allowance of
-600 tokens. Prompt formatting by an external solver can add tokens.
-A historical path or nonzero exit does not establish a verified fix.
+The [replay command](../scripts/vibemem/replay.py) checks the target and each
+history before sending any summaries to the SDK. Every target gets a fresh
+temporary directory. History session IDs follow the upstream runner's
+lexicographic order. The adapter extracts bounded earlier issue text, paths
+from diff headers and counts of nonzero tool exits. It discards command bodies,
+raw tool outputs, patch bodies and model reasoning. A nonzero exit by itself
+does not identify a failed approach. The standalone replay batches summaries
+in one SDK process per target and searches from a second process. Calls to
+the upstream adapter's `add` remain individually synchronous. That interface
+accepts preprocessed messages, so the upstream runner must authenticate
+its own input files before processing.
 
-**Pilot on 2026-12-19.** The target `pulumi__actions-994` used four earlier
-histories numbered 117, 300, 658 and 925. The compiled SDK stored four
-summaries and returned 925, 117 and 658 in that order, with 457 content
-tokens. A local Windows replay took 3.83 seconds for ingestion and 1.02
-seconds for search, including Node startup. The pilot checked storage,
-attribution and retrieval only. It did not run a solver, execute a patch,
-judge relevance, or contribute a score to the paired experiment.
+The SDK returns at most five records within a 600-token content allowance.
+External prompt formatting can add tokens. Each failed target stays in the
+cohort report and causes a nonzero exit. The independent Node check validates
+the reported target order, complete ingestion, source IDs and bounds. Compare
+`deliveryDigest` across runs to detect changes to IDs, ranking or token counts.
+This digest excludes timing and does not verify the actual answer text.
+
+**Offline cohort on 2026-12-19.** On Windows x64 with Node 24.11.0 and
+Python 3.12.10, two fresh runs using the SDK built at `e2509d8` produced
+the same ordered sources and token counts for all 21 targets. Each run
+ingested 507 target/history pairs, returned 73 references across 21 tasks
+and delivered 11,232 content tokens in total. The largest packet used 598.
+The [first run](../tests/fixtures/vibemem/retrieval.json) took 24.563 seconds
+to verify and ingest history and 22.047 seconds to search, summed over
+individual targets including SDK startup. The earlier single-task pilot
+for `pulumi__actions-994` returned the same three sources (925, 117 and 658)
+in 457 content tokens. No solver, patch execution, hidden tests or relevance
+judgments were involved. These retrieval runs contribute zero rows to the
+84-run solver comparison.
 
 ## Additional Specialized Benchmarks
 

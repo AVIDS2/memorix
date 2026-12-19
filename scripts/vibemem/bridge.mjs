@@ -14,14 +14,17 @@ try {
   const { redactCredentials } = await modules['memory/secret-filter.js']();
   const { countTextTokens } = await modules['compact/token-budget.js']();
   if (request.op === 'add') {
-    const { session, summary } = request;
-    const { observation } = await client.store({
-      entityName: session, sessionId: session, topicKey: 'vmb-' + session,
-      type: 'discovery', title: 'Earlier issue ' + session,
-      narrative: redactCredentials(summary), source: 'manual',
-    });
-    if (observation.sessionId !== session) throw new Error('Session attribution lost');
-    console.log(JSON.stringify({ stored: session }));
+    const stored = [];
+    for (const [session, summary] of request.entries) {
+      const { observation } = await client.store({
+        entityName: session, sessionId: session, topicKey: 'vmb-' + session,
+        type: 'discovery', title: 'Earlier issue ' + session,
+        narrative: redactCredentials(summary), source: 'manual',
+      });
+      if (observation.sessionId !== session) throw new Error('Session attribution lost');
+      stored.push(session);
+    }
+    console.log(JSON.stringify({ stored }));
   } else if (request.op === 'search') {
     const hits = await client.search({ query: request.query, limit: request.limit, quality: 'fast' });
     const results = [];

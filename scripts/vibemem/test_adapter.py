@@ -48,6 +48,43 @@ class AdapterTests(unittest.TestCase):
                 m.add(history(n), scope=SCOPE)
         self.assertEqual(m.count(), 1)
 
+    def test_replay_rejects_changed_statement_before_opening_histories(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "target.json"
+            target.write_text(json.dumps({"instance_id": TASK["id"], "repo": TASK["repo"],
+                "language": TASK["language"], "base_commit": TASK["base"],
+                "problem_statement": "a substituted target answer"}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "target digest"):
+                replay(target, Path(root))
+
+    def test_valid_metadata_cannot_launder_a_substituted_trajectory(self):
+        from vmb_inputs import history_paths, load_history
+        with tempfile.TemporaryDirectory() as root:
+            _, _, relative = next(history_paths(TASK))
+            path = Path(root) / relative
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({"messages": history().messages}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "history digest"):
+                load_history(Path(root), relative)
+
+    def test_bad_session_at_end_of_batch_writes_nothing(self):
+        m = MEMORY_SYSTEM()
+        self.addCleanup(m.close)
+        with self.assertRaises(ValueError):
+            m.add_many([history(), history(994)], scope=SCOPE)
+        self.assertEqual(m.count(), 0)
+        self.assertEqual(list(m._data.iterdir()), [])
+
+    def test_incomplete_cohort_keeps_every_id_without_reporting_solver_results(self):
+        from replay import cohort
+        from vmb_inputs import audit
+        with tempfile.TemporaryDirectory() as root:
+            result = cohort(Path(root), Path(root))
+            self.assertEqual(result["failed"], 21)
+            self.assertEqual([row["target"] for row in result["results"]], list(TASKS))
+            self.assertFalse(any(row["solverExecuted"] for row in result["results"]))
+            self.assertEqual(len(audit(Path(root), Path(root))["differences"]), 503)
+
     def test_forbids_evaluator_fields(self):
         with tempfile.TemporaryDirectory() as root:
             target = Path(root) / "target.json"

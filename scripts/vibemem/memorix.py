@@ -88,7 +88,7 @@ class MemorixMemory(MemorySystem):
             raise RuntimeError(f"Isolated Memorix SDK failed with status {proc.returncode}")
         return json.loads(proc.stdout)
 
-    def add(self, session: HistorySession, *, scope: MemoryScope) -> None:
+    def _validate(self, session: HistorySession, scope: MemoryScope) -> str:
         task = self._bind(scope)
         number = session.meta.get("issue_number")
         expected = task["repo"].lower().replace("/", "__") + "-" + str(number)
@@ -96,12 +96,26 @@ class MemorixMemory(MemorySystem):
         if (type(number) is not int or number >= cutoff or number not in task["eligible"]
                 or session.session_id != expected or session.meta.get("target_issue_number") != cutoff):
             raise ValueError("History is outside the target's allowed earlier issues")
-        if expected in self._seen:
-            return
-        summary = _summarize(session)
-        if summary:
-            self._call({"op": "add", "session": expected, "summary": summary})
-            self._seen.add(expected)
+        return expected
+
+    def add(self, session: HistorySession, *, scope: MemoryScope) -> None:
+        self.add_many([session], scope=scope)
+
+    def add_many(self, sessions, *, scope: MemoryScope) -> None:
+        # Fully validate the input stream before writing. Keep only bounded summaries.
+        entries = {}
+        for session in sessions:
+            key = self._validate(session, scope)
+            if key in self._seen or key in entries:
+                continue
+            summary = _summarize(session)
+            if summary:
+                entries[key] = summary
+        if entries:
+            result = self._call({"op": "add", "entries": list(entries.items())})
+            if result["stored"] != list(entries):
+                raise ValueError("Incomplete or misattributed ingestion")
+            self._seen.update(entries)
 
     def search(self, query: str, *, scope: MemoryScope, top_k: int) -> list[RetrievedMemory]:
         self._bind(scope)

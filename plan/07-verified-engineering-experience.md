@@ -190,8 +190,8 @@
 | Git 导入 | 按项目和目标提交查询，避免 fork 共享历史被误判为已导入 | [回归测试](../tests/git/ingest-log-dedup.test.ts)、[Git Memory](../docs/GIT_MEMORY.md#duplicate-commits-and-forks) |
 | 反馈与自动注入 | 已实现显式纠正、负向验证、冲突、变化、撤销与陈旧卡保护 | [检索策略测试](../tests/search/retrieval-feedback-policy.test.ts)、[双引擎回环检查](../scripts/memcode-memory-smoke.mjs) |
 | 选中引用与任务结果 | 已实现项目校验、单次运行关联和反馈诊断。只有显式选择进入工作流 | [工作流测试](../tests/knowledge/workflows.test.ts)、[接口](../docs/API_REFERENCE.md) |
-| 公开任务集 | 已冻结元数据并实现配对评分与输入检查。真实求解器运行待完成 | [样本](../tests/fixtures/vibemem/js-ts.json)、[评分脚本](../scripts/benchmark-experience.mjs) |
-| 真实历史回放 | 已对接 VibeMemBench 的存取接口，并用 pulumi/actions 第 994 号任务及四条早期历史完成本地检索回放。暂未执行求解器和隐藏测试 | [回放脚本](../scripts/vibemem/replay.py)、[实验边界与复现](../docs/BENCHMARKS.md#replaying-a-historical-task-without-a-model) |
+| 公开任务集 | 已固定题面和历史文件摘要，提供输入差异报告。评分器拒绝两组同时漏掉相同历史或改变顺序。真实求解器运行待完成 | [样本](../tests/fixtures/vibemem/js-ts.json)、[评分脚本](../scripts/benchmark-experience.mjs) |
+| 真实历史回放 | 已用 VibeMemBench 全部 JS/TS 目标独立回放两轮，引用顺序和内容令牌数一致。仅验证离线检索，未执行求解器和隐藏测试 | [回放脚本](../scripts/vibemem/replay.py)、[逐题结果](../tests/fixtures/vibemem/retrieval.json)、[实验边界与复现](../docs/BENCHMARKS.md#replaying-a-historical-task-without-a-model) |
 | 显式源码复核 | 本地 CLI 已支持按关联文件固定基线、按工作区复核和撤销。覆盖分支、回滚、同名、删除、未跟踪文件、依赖、注释和部分函数签名及移动提示。两种引擎只读上次检查结果。尚未启用后台检测，真实任务收益待测 | [接口](../docs/API_REFERENCE.md#review-linked-source-files)、[检索回归](../tests/search/retrieval-feedback-policy.test.ts)、[命令回归](../tests/cli/memory-command.test.ts)、[跨进程与懒加载](../docs/BENCHMARKS.md#source-review-across-processes)、[双引擎回环](../scripts/memcode-memory-smoke.mjs) |
 | 自动发现源码变化、跨助手收益 | 待验证 | 先以 Pi 工作区和 Windows 失败恢复为回放案例 |
 | 具身与 GPU | 仅已有设备存储和 IPC 基础测试。真实轨迹、仿真闭环、硬件实验均待验证 | [设备测试](../tests/memory/embodiment-memory.test.ts)、[IPC 测试](../tests/runtime/memory-ipc.test.ts) |

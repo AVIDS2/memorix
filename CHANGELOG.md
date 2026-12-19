@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Added offline event-time device state lookup to the SDK and local IPC,
+  including Python. Incompatible or expired observations withhold coordinates.
+  SDK replacement IDs and IPC topic updates now enforce the caller's scope.
 - Limited workflow failure warnings to matching tasks, definitions, conditions
   and code snapshots. Preview now shows recent runs and historical exceptions.
 - Scoped task verification by environment and reviewed source. CLI and MCP

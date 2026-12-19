@@ -128,6 +128,56 @@ This exercises two transports and a scripted retry. No assistant model or
 host-native memory participates. It cannot measure independent discovery,
 steps saved or success rate across assistants.
 
+## Device state replay
+
+Build first and run `node scripts/device-state-replay.mjs`. A writer and a
+fresh reader use a temporary SQLite database with embeddings disabled.
+The synthetic trace uses two cameras, two environments and one tray ID.
+Sixty-five delayed frames force a page boundary. Both methods see the same
+entity, device, environment and event-time cutoff. The baseline takes the
+location of the highest inserted ID within that set. It is a last-write
+policy constructed for this test, independent of text search.
+
+Two runs on Windows x64 with Node 24.11.0 gave identical results.
+
+| Policy | Correct checks | Wrong position on 6 answerable cases | Returned a position on 6 cases requiring abstention | Unnecessary refusals |
+| --- | ---: | ---: | ---: | ---: |
+| Last write | 6/12 | 2 | 4 | 0 |
+| [Event-time state](API_REFERENCE.md#device-state-at-an-event-time) | 12/12 | 0 | 0 | 0 |
+
+After restart, the baseline would need to inspect two frames in reverse
+arrival order to find the one recorded human correction. One state query
+returned the corrected pose, reviewer alias and observation ID. The original
+sensor pose remained readable. These are caller lookups. SQLite reads and
+human effort were not measured. The changed fixture and the failed action both
+withheld coordinates. There were zero hits outside the requested scope.
+No action recommendations or operator interventions were measured.
+
+This is a deterministic regression fixture. The cases were designed to
+exercise the rules. They cannot estimate field accuracy or justify a simulator,
+a robot deployment or a safety claim.
+
+## GPU experiment admission
+
+The comparison target is the H200 evaluation in
+[KernelBench-Verified v1](https://arxiv.org/html/2607.16241v1).
+The pinned upstream [requirements](https://github.com/facebookresearch/kernel_bench_verified/blob/3fdf6fec7372a4d0cb682635f00e7bdcbc55d50e/requirements.txt)
+specify PyTorch 2.12.0. Its [build image](https://github.com/facebookresearch/kernel_bench_verified/blob/3fdf6fec7372a4d0cb682635f00e7bdcbc55d50e/Dockerfile)
+uses CUDA 12.4.1 on Ubuntu 22.04.
+
+The 2026-12-19 local preflight found an RTX 3060 Laptop GPU with 6144 MiB,
+compute capability 8.6, driver 610.62 and CUDA compiler V12.6.77 on Windows.
+The active Python 3.12 environment had no PyTorch or Triton distribution.
+Recheck with `nvidia-smi --query-gpu=name,memory.total,compute_cap,driver_version --format=csv`,
+`nvcc --version` and `python -m pip show torch triton`.
+
+Stop before execution for this comparison. No upstream benchmark code ran and no
+GPU timing, speedup or compilation result exists. Reopen with matching
+hardware and an isolated evaluator. Freeze the task, data layout, shapes,
+precision and error bounds before compilation. Compare with the same TF32
+baseline, warmups and repeated timings. Retain failed attempts, peak memory,
+compiler invocations and GPU minutes to the first correct result.
+
 ## Engineering experience protocol
 
 This is an offline **plan and scorer** for paired coding experiments. It

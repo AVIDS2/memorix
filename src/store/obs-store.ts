@@ -93,6 +93,9 @@ export interface ObservationStore {
     options?: { status?: string; limit?: number; offset?: number; afterId?: number; newestFirst?: boolean },
   ): Promise<Observation[]>;
 
+  /** Exact device stream in insertion order. Callers resolve event time and visibility. */
+  visitSpatialEvents?(projectId: string, entityName: string, visit: (event: Observation) => void): void;
+
   /** Keyset page, nearest first. Visibility is checked by the caller before counting results. */
   timelinePage?(anchor: Observation, direction: 'before' | 'after', limit: number): Observation[];
 

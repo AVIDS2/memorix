@@ -42,10 +42,12 @@ import {
   canReadObservation,
   filterReadableObservations,
 } from './memory/visibility.js';
+import { readDeviceState, validateDeviceEvent, type DeviceState, type DeviceStateQuery } from './memory/device-state.js';
 import { retrievalFacade } from './search/retrieval-facade.js';
 
 // ── Re-exports for convenience ──────────────────────────────────────
 
+export type { DeviceState, DeviceStateQuery } from './memory/device-state.js';
 export { createMemorixServer } from './server.js';
 export type { CreateMemorixServerOptions } from './server.js';
 export { detectProject, detectProjectWithDiagnostics } from './project/detector.js';
@@ -252,11 +254,18 @@ export class MemoryClient {
    */
   async store(input: StoreInput): Promise<StoreResult> {
     this._ensureOpen();
+    if (this._anchor.kind === 'device') validateDeviceEvent(input);
     return this._observations.storeObservation({
       ...input,
       projectId: this._projectId,
       visibilityReader: this._reader,
     });
+  }
+
+  /** Read the last known event at a device and environment, independent of text ranking. */
+  async deviceState(query: DeviceStateQuery): Promise<DeviceState> {
+    this._ensureOpen();
+    return readDeviceState(this._obsStore.getObservationStore(), { ...this._anchor, id: this._projectId }, query);
   }
 
   /**
@@ -340,6 +349,9 @@ export class MemoryClient {
   ): Promise<ResolveResult> {
     this._ensureOpen();
     const store = this._obsStore.getObservationStore();
+    if (options?.supersededBy !== undefined && !await this.get(options.supersededBy)) {
+      throw new Error('Replacement observation unavailable in this scope.');
+    }
     const manageableIds: number[] = [];
     for (const id of ids) {
       const observation = await store.getById(id);

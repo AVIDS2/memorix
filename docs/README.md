@@ -30,6 +30,7 @@ The public docs are organized by user intent:
 
 | Topic | Document |
 | --- | --- |
+| Offline device state and replay | [SDK and IPC contract](API_REFERENCE.md#device-state-at-an-event-time), [synthetic checks](BENCHMARKS.md#device-state-replay) |
 | Local memory IPC framing and project scope | [API reference](API_REFERENCE.md#local-memory-ipc) |
 | CLI commands and MCP tools | [API_REFERENCE.md](API_REFERENCE.md) |
 | Memory Autopilot, Code State, and context packs | [API_REFERENCE.md § Memory Autopilot, Code State, and Context Packs](API_REFERENCE.md#memory-autopilot-code-state-and-context-packs), [1.2 Code State](1.2.0-CODE-STATE.md), and [1.2 Workset Retrieval](1.2.0-WORKSET-RETRIEVAL.md) |

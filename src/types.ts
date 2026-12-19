@@ -124,6 +124,12 @@ export interface ProgressInfo {
  * Ignored by ordinary coding-agent workflows when absent.
  */
 export interface SpatialContext {
+  /** Calibration revision for event-time device state lookup. */
+  calibrationId?: string;
+  /** Explicit loss of visibility supersedes older locations. */
+  visible?: boolean;
+  /** Optional fixture compatibility constraint. */
+  fixtureId?: string;
   /** Coordinate frame identifier (e.g. 'map', 'odom', 'base_link', 'floor-2') */
   frameId?: string;
   /** Semantic zone or room name (e.g. 'kitchen', 'charging-dock', 'aisle-3') */
@@ -151,6 +157,8 @@ export type ExecutionOutcomeStatus = 'success' | 'failure' | 'partial' | 'human_
  */
 export interface ExecutionOutcome {
   status: ExecutionOutcomeStatus;
+  /** Local reviewer alias for a human-corrected device observation. */
+  correctedBy?: string;
   /** Optional scalar reward/score signal (e.g. -1.0 .. 1.0) */
   rewardSignal?: number;
   /** Optional external task/episode identifier */

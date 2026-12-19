@@ -196,6 +196,8 @@
 | 交接与失败复用 | 在公开的 v2.2.0 检出上验证 CLI 与 MCP stdio 双向交接。按条件和来源区分尝试、环境受阻、失败与恢复，保留事件链。模型、宿主原生记忆及实际节省步骤尚未验证 | [任务交接](../docs/API_REFERENCE.md#handing-a-check-to-another-assistant)、[回放脚本](../scripts/continuity-handoff-smoke.mjs)、[验证边界](../docs/BENCHMARKS.md#task-handoff-across-processes) |
 | 工作流复核 | 自动提示仅匹配相同项目、流程定义、任务、条件与快照。验证通过后解除提示，人工预览保留历史例外。已验证预览不写入适配器 | [操作说明](../docs/API_REFERENCE.md#reviewing-past-workflow-failures)、[工作流测试](../tests/knowledge/workflows.test.ts)、[交接验收](../scripts/continuity-handoff-smoke.mjs) |
 | 自动发现源码变化、跨助手收益 | 待验证 | 先以 Pi 工作区和 Windows 失败恢复为回放案例 |
-| 具身与 GPU | 仅已有设备存储和 IPC 基础测试。真实轨迹、仿真闭环、硬件实验均待验证 | [设备测试](../tests/memory/embodiment-memory.test.ts)、[IPC 测试](../tests/runtime/memory-ipc.test.ts) |
+| 具身离线回放 | SDK 和本地 IPC 已按事件时间查询设备状态，支持纠正来源、过期与前提不符时拒答。合成回放和跨进程恢复通过。缺少真实轨迹、硬件与现场合作条件，暂停仿真及设备接入 | [使用说明](../docs/API_REFERENCE.md#device-state-at-an-event-time)、[回放](../scripts/device-state-replay.mjs)、[结果与局限](../docs/BENCHMARKS.md#device-state-replay)、[设备测试](../tests/memory/embodiment-memory.test.ts)、[IPC 测试](../tests/runtime/memory-ipc.test.ts) |
+| 可复用操作 | SDK 与 IPC v1 复用同一个只读状态选择函数，按设备、环境和实体分页，显式区分拒答与输入错误。仅开放具体设备查询，暂不新增通用算子层 | [实现](../src/memory/device-state.ts)、[预算与接口](../docs/API_REFERENCE.md#device-state-at-an-event-time) |
+| GPU 可行性 | 已核对选定论文、固定上游依赖及本机硬件。环境不匹配，按停止条件结束本机评估。未编译内核、未跑 GPU 计时 | [准入检查与重启条件](../docs/BENCHMARKS.md#gpu-experiment-admission) |
 
 每次改变行为，在本表更新证据，在对应使用文档更新操作方法。历史数字只在 [评测文档](../docs/BENCHMARKS.md) 维护。不得将计划中的能力写成已经发布的功能。

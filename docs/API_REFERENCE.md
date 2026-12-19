@@ -1244,3 +1244,68 @@ Project timelines use SQLite pages ordered by creation time and ID. Access
 checks apply before a neighbor counts towards the requested depth. Detail,
 resolve, reasoning search and timeline requests preserve large-store lazy
 mode. Retention reports still examine the selected project's records.
+
+### Device state at an event time
+
+Use the SDK's `deviceState`, IPC v1 operation `deviceState` or Python client's
+`device_state` to replay a single entity. Bind both device and environment.
+Use distinct, stable lowercase ASCII IDs of at most 64 characters per segment.
+Existing anchor normalization can map different labels to the same slug.
+Check the normalized anchor before assigning a station. Local scope selects
+records and does not authenticate the sender.
+
+```ts
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createMemoryClient } from 'memorix/sdk';
+
+const dataDir = await mkdtemp(join(tmpdir(), 'tray-replay-'));
+const client = await createMemoryClient({ deviceId: 'cam-1', environmentId: 'bench-a', dataDir });
+try {
+  const query = { entityName: 'tray-7', frameId: 'map', calibrationId: 'cal-a' };
+  await client.store({
+    entityName: query.entityName, type: 'discovery', title: 'Tray moved',
+    narrative: 'Camera observed the tray at the center of the bench.',
+    validFrom: '2025-01-01T00:03:20Z', validUntil: '2025-01-01T00:05:00Z',
+    spatialContext: { frameId: 'map', calibrationId: 'cal-a', visible: true, location: 'center' },
+  });
+  const result = await client.deviceState({ ...query, asOf: '2025-01-01T00:04:00Z' });
+  // result.status === 'observed' and result.location === 'center'
+} finally {
+  await client.close();
+}
+```
+
+```json
+{"v":1,"id":"tray","op":"deviceState","deviceId":"cam-1","environmentId":"bench-a","params":{"entityName":"tray-7","frameId":"map","calibrationId":"cal-a","asOf":"2025-01-01T00:04:00Z"}}
+```
+
+For Python, call `client.device_state(entity_name="tray-7", frame_id="map", calibration_id="cal-a", as_of="2025-01-01T00:04:00Z")`.
+Keep `projectId` unset for this request. The SDK also checks that a replacement
+ID is readable in the same scope before resolving a record. IPC topic updates
+require permission to manage the existing observation.
+
+- Append one event per observation. Supplying `spatialContext.calibrationId`
+  on device writes requires UTC `validFrom` with a trailing `Z` and at most
+  millisecond precision, `frameId`, explicit `visible` and no `topicKey`.
+  A visible event needs a location or finite pose. Supply `validUntil` when
+  data has a shelf life. Without expiry an observation may persist indefinitely.
+- Reads inspect project-visible spatial events for the exact entity in a
+  SQLite snapshot, 64 rows at a time. Work grows with history. No vector
+  retrieval, model call or feedback write occurs in the selector. `asOf`
+  defaults to now and selects by event time, including late arrivals. This
+  reconstructs what happened using evidence available today.
+- At equal times a single `human_corrected` outcome with a `correctedBy`
+  alias wins over sensor frames. Other ties at the winning priority require
+  another observation. Aliases are self-reported. The source remains available
+  by observation ID subject to visibility.
+- Check compatibility **after** choosing the latest event. Frame, calibration
+  and optional `fixtureId` must match exactly, including omission. Expiry is
+  exclusive. Loss of visibility, failed or partial outcomes, a missing or
+  archived winner and incomplete legacy frames produce `reobserve` with a
+  reason and no pose. An unorderable timestamp blocks the stream until repaired.
+  Invalid requests raise an error. Generic search retains its text ranking.
+
+This [offline replay](BENCHMARKS.md#device-state-replay) returns recorded
+observations only. It cannot verify the physical world or direct motion.

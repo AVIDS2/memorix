@@ -398,6 +398,25 @@ export class SqliteBackend implements ObservationStore {
     return rows.map(rowToObs);
   }
 
+  visitSpatialEvents(projectId: string, entityName: string, visit: (event: Observation) => void): void {
+    const page = this.db.prepare(`
+      SELECT * FROM observations
+      WHERE projectId = ? AND entityName = ? AND spatialContext IS NOT NULL AND id > ?
+        AND (visibility IS NULL OR visibility = 'project')
+      ORDER BY id LIMIT 64
+    `);
+    // Keep a single read snapshot even when another process appends late frames.
+    this.db.transaction(() => {
+      let afterId = 0;
+      while (true) {
+        const rows = page.all(projectId, entityName, afterId);
+        for (const row of rows) visit(rowToObs(row));
+        if (rows.length < 64) return;
+        afterId = rows[rows.length - 1].id;
+      }
+    })();
+  }
+
   timelinePage(anchor: Observation, direction: 'before' | 'after', limit: number): Observation[] {
     const comparison = direction === 'before' ? '<' : '>';
     const order = direction === 'before' ? 'DESC' : 'ASC';

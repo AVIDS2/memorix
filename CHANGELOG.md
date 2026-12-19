@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- MemCode now scopes automatic recall to one turn, rechecks SQLite records and
+  delivers bounded evidence through Pi context events. Both engines support
+  `--memory-mode auto|recall|capture|manual`. Native capture now identifies
+  MemCode separately, queues writes and saves compaction checkpoints.
+
 ## [2.1.0] - 2026-12-18
 
 ### Added

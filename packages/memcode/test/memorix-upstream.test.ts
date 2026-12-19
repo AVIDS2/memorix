@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 
 describe("Pi SDK integration", () => {
 	test("upstream exposes the native tools, memory command and capture hooks once", async () => {
-		const pi = { registerTool: vi.fn(), registerCommand: vi.fn(), on: vi.fn() };
+		const pi = { registerFlag: vi.fn(), getFlag: vi.fn(), registerTool: vi.fn(), registerCommand: vi.fn(), on: vi.fn() };
 		installNativeMemory(pi as any);
 		expect(pi.registerTool.mock.calls.map(([tool]) => tool.name).sort()).toEqual(
 			["memorix_detail", "memorix_graph_context", "memorix_search", "memorix_status", "memorix_store"]);

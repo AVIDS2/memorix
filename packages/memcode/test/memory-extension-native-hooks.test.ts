@@ -14,7 +14,7 @@ vi.mock("../src/memory/memorix-hook-bridge.ts", () => ({
 }));
 
 vi.mock("../src/memory/memory-injection.ts", () => ({
-	createMemoryInjectionHandler: () => async () => undefined,
+	createTurnMemory: () => ({prepare: vi.fn(), reset: vi.fn(), finish: vi.fn(), refs: () => []}),
 }));
 
 const { default: memoryExtension } = await import("../src/extensions/memory-extension.ts");
@@ -25,7 +25,7 @@ function createExtensionApi() {
 	return {
 		handlers,
 		api: {
-			registerTool: vi.fn(),
+			registerTool: vi.fn(), registerFlag: vi.fn(), getFlag: vi.fn(),
 			registerCommand: vi.fn(),
 			getActiveTools: vi.fn(() => ["memorix_search"]),
 			on: vi.fn((event: string, handler: (event: any, ctx: any) => unknown) => {
@@ -140,6 +140,6 @@ describe("memoryExtension native hooks", () => {
 		expect(bridge.captureUserPrompt).toHaveBeenCalledTimes(1);
 		expect(bridge.captureToolResult).toHaveBeenCalledTimes(1);
 		expect(bridge.captureAssistantMessage).toHaveBeenCalledTimes(1);
-		expect(bridge.captureSessionEnd).toHaveBeenCalledTimes(1);
+		expect(bridge.captureSessionEnd).not.toHaveBeenCalled();
 	});
 });

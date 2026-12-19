@@ -6,6 +6,7 @@ export default defineConfig({
     index: 'src/index.ts',
     types: 'src/types.ts',
     sdk: 'src/sdk.ts',
+    'native-memory': 'src/runtime/native-memory.ts',
     'maintenance-runner': 'src/runtime/maintenance-runner.ts',
     'vector-backfill-runner': 'src/runtime/vector-backfill-runner.ts',
     'media-video-runner': 'src/runtime/media-video-runner.ts',

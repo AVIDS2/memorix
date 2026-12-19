@@ -1,42 +1,17 @@
-import { describe, expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
+import { memoryQuery } from "../src/memory/memory-injection.ts";
 
-const getCachedOrFetch = vi.hoisted(() => vi.fn());
-const recordMemorixInjectedRefs = vi.hoisted(() => vi.fn());
-
-vi.mock("../src/memory/memory-prefetch.ts", () => ({
-	getPrefetcher: () => ({ getCachedOrFetch }),
-}));
-
-vi.mock("../src/memory/memorix-runtime-context.ts", () => ({
-	recordMemorixInjectedRefs,
-}));
-
-const { injectMemories } = await import("../src/memory/memory-injection.ts");
-
-describe("memory injection intent gate", () => {
-	test("does not search memories for greetings or casual chat", async () => {
-		const prompt = "你好";
-		const systemPrompt = "base system prompt";
-
-		const result = await injectMemories(systemPrompt, prompt, "AVIDS2/memorix");
-
-		expect(result).toBe(systemPrompt);
-		expect(getCachedOrFetch).not.toHaveBeenCalled();
-		expect(recordMemorixInjectedRefs).not.toHaveBeenCalled();
-	});
-
-	test("injects memories for concrete development work", async () => {
-		getCachedOrFetch.mockResolvedValueOnce({
-			entries: [{ id: 42, projectId: "AVIDS2/memorix", type: "gotcha", title: "TUI scroll fix" }],
-			formatted: "",
-			ts: Date.now(),
-		});
-
-		const result = await injectMemories("base", "修复 TUI 输出过程中滚动串台 bug", "AVIDS2/memorix");
-
-		expect(getCachedOrFetch).toHaveBeenCalledWith("修复 TUI 输出过程中滚动串台 bug");
-		expect(result).toContain("## Relevant Memories");
-		expect(result).toContain("[gotcha] TUI scroll fix");
-		expect(recordMemorixInjectedRefs).toHaveBeenCalledWith([{ id: 42, projectId: "AVIDS2/memorix" }]);
-	});
+test.each(["你好", "今天天气怎么样我想看海", "hello", "继续", "write a joke"])("abstains on %s", text => {
+	expect(memoryQuery(text)).toBe("");
+});
+test.each(["修复登录", "请帮我优化缓存策略", "Implement cache isolation", "Fix login regression",
+	"how did we decide on sqlite?", "修复 TUI 输出过程中滚动串台 bug", "src/login.ts:27"])("recognizes %s", text => {
+	expect(memoryQuery(text)).toBe(text);
+});
+test("continuation uses the nearest task on the active branch", () => {
+	const message = (content: string) => ({type: "message", message: {role: "user", content}});
+	const history = [message("fix the old issue"), message("修复登录"), message("继续")];
+	expect(memoryQuery("继续", () => history)).toBe("修复登录");
+	expect(memoryQuery("继续", () => [...history, message("hello")])).toBe("");
+	expect(memoryQuery("继续", () => [message("修复登录"), {type: "branch_summary"}])).toBe("");
 });

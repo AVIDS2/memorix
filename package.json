@@ -73,6 +73,7 @@
     "test": "vitest run --maxWorkers=2",
     "sync:pi-models": "node packages/ai/scripts/sync-pi-models.mjs",
     "test:memcode": "npm test --workspace @memorix/ai -- test/pi-catalog.test.ts && npm test --workspace @memorix/agent-core -- test/agent-loop.test.ts test/proxy-framing.test.ts && npm test --workspace @memorix/memcode -- test/memorix- test/memory- test/slash- test/cli-bootstrap.test.ts test/interactive-mode-memory-command.test.ts test/interactive-mode-status.test.ts test/footer-width.test.ts test/system-prompt.test.ts --maxWorkers=2 && npm test --workspace @memorix/tui",
+    "test:memcode-memory": "node scripts/memcode-memory-smoke.mjs",
     "test:installed": "node scripts/installed-smoke.mjs",
     "test:stress": "vitest run tests/stress/ --no-file-parallelism --maxWorkers=1",
     "test:hook-stdin-file-smoke": "node scripts/hook-stdin-file-smoke.mjs",

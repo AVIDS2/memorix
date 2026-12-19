@@ -4,7 +4,7 @@ import { MEMORY_COMMANDS } from "../src/tui/commands/memory-commands.ts";
 
 function setup() {
 	const registerCommand = vi.fn();
-	memoryExtension({ registerCommand, registerTool: vi.fn(), on: vi.fn() } as any);
+	memoryExtension({ registerFlag: vi.fn(), getFlag: vi.fn(), registerCommand, registerTool: vi.fn(), on: vi.fn() } as any);
 	expect(registerCommand).toHaveBeenCalledTimes(1);
 	const [name, command] = registerCommand.mock.calls[0];
 	expect(name).toBe("memory");

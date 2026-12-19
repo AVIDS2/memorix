@@ -46,7 +46,7 @@ memcode --upstream --no-mcp
 | Capability | What it means |
 | --- | --- |
 | Shared project memory | memcode reads and writes the same Memorix memory pool as MCP-connected agents |
-| Automatic capture | prompts, tool calls, assistant output, and session lifecycle feed the Memorix memory pipeline |
+| Automatic capture | prompts, tool results, shell commands and assistant text feed the Memorix admission pipeline |
 | Session continuity | continue, resume, fork, name, export, and inspect coding sessions |
 | Model control | provider/model flags, `/model`, thinking levels, scoped model cycling |
 | Tool control | read, bash, edit, write, grep, find, ls plus allow/deny lists |
@@ -133,9 +133,100 @@ That means:
 
 - memcode can use memories captured by Claude Code, Codex, Cursor, Windsurf, and other Memorix-connected agents
 - those agents can use memories captured by memcode
-- memcode-specific records are distinguished by source metadata, not by a separate store
+- the native bridge identifies automatic capture as `memcode` in development builds after v2.1.0
 
-Automatic capture lets useful project knowledge from memcode sessions become durable Memorix memory without wiring an external MCP server into memcode.
+### Automatic memory modes
+
+The following behavior applies to the development branch after v2.1.0.
+The same Pi extension runs in both engines. Choose a mode at startup.
+
+| Mode | Automatic recall | Automatic capture and checkpoints |
+| --- | --- | --- |
+| `auto` (default) | Yes | Yes |
+| `recall` | Yes | No |
+| `capture` | No | Yes |
+| `manual` | No | No |
+
+```bash
+memcode --memory-mode manual
+memcode --upstream --memory-mode recall
+```
+
+All modes retain the five tools and `/memory` commands. In particular,
+`manual` still allows explicit tool calls, including writes, and does not
+disable Pi's own session history. An unrecognized mode disables both automatic
+paths and produces a warning. Check the active mode with `/memory hooks`.
+
+### What the model receives
+
+1. On submission the [extension](../packages/memcode/src/extensions/memory-extension.ts)
+   adds stable tool guidance when `memorix_search` is active. No unsent
+   keystrokes go to the search engine. The [intent check](../packages/memcode/src/memory/memory-injection.ts)
+   recognizes English and Chinese development requests and file references.
+   An explicit continuation such as “继续” can reuse the nearest user task
+   within the last 40 entries on the active branch. It stops at a compaction
+   or branch summary. Pi already retains summaries in its conversation.
+2. [Recall](../packages/memcode/src/memory/memory-prefetch.ts) makes one scoped
+   compact search of up to five hits. It checks the selected observation IDs
+   against SQLite, discarding foreign, personal, provisional, ephemeral,
+   resolved, expired and superseded records. It accepts qualified observations
+   and eligible older records without admission metadata. No graph rescan or
+   cross-turn result cache is involved. The explicit graph tool remains available.
+3. The rendered packet has a 600-token budget including labels and references.
+   Redacted narrative excerpts are optional. An oversized entry is skipped.
+   Recall has a 300 ms wait timer. A timeout or missing binding yields no packet.
+   Synchronous work can delay the timer, and an underlying search may finish
+   later. Its result is discarded.
+4. Pi's `context` callback places the evidence before the user's text in the
+   model-facing copy. The stored transcript and system instructions do not
+   receive the packet. Tool iterations reuse that packet. A new turn, branch
+   change, compaction or shutdown invalidates it. After a run, only its
+   delivered references remain available to `/memory status` until the next
+   submission or reset.
+
+### What gets saved
+
+The [native bridge](../packages/memcode/src/memory/memorix-hook-bridge.ts)
+attributes events to `memcode`. It forwards user prompts, ordinary tools,
+included shell commands and completed assistant text to the existing
+[admission policy](../src/hooks/admission.ts). Memory tools, excluded shell
+commands, intermediate tool-call messages and failed or truncated answers
+are skipped. An event is not a guaranteed write. New automatic observations
+start private. They must qualify for project delivery. Completing an agent
+run does not also submit a duplicate session summary.
+
+Capture is serialized within the extension. When 32 jobs are outstanding,
+additional ordinary events are skipped. Compact checkpoints retain priority
+for admission to the queue. The bridge records preflight and redacted
+completion metadata through the existing checkpoint store. Pi owns transcript
+compaction and resume. Shutdown waits up to 1.5 seconds for pending writes,
+so abrupt termination can lose outstanding work. `/memory hooks` reports recent
+event outcomes without a copy of the prompt or shell command in the event list.
+
+`/memory promote` explicitly stores the last assistant answer as a decision.
+Review the answer first. `/memory delete <id>` marks a record resolved and
+retains its history in SQLite.
+
+### Verification and limits
+
+Run `npm run build`, `npm run test:memcode` and `npm run test:memcode-memory`.
+The last command starts a loopback model and launches both built engines
+against a temporary project. It inspects the actual model requests and
+checks SQLite for capture and attribution. Set
+`MEMORIX_ORAMA_HYDRATION_THRESHOLD=1` in the test process to exercise lazy
+reads on the same small fixture.
+
+This validates delivery and isolation. To evaluate coding outcomes, replay
+identical repository snapshots and tasks with manual tools, v2.1.0 and the
+new extension. Include unrelated and superseded history as negative controls.
+Compare executable task success, incorrect reuse, extra tokens, duplicate
+writes and first-request latency. A mock provider cannot measure coding quality.
+
+Design references include [Pi's extension model](https://pi.dev/docs/sdk),
+[Pi context events](https://pi.dev/docs/latest/extensions#context),
+[Claude Code's bounded index](https://code.claude.com/docs/en/memory),
+[Codex background memory generation](https://developers.openai.com/codex/memories)
+and [VibeMemBench](https://arxiv.org/abs/2609.23570).
 
 ---
 

@@ -85,6 +85,6 @@ describe("TUI /memory commands", () => {
 		expect(resolveObservations).toHaveBeenCalledWith([42], "resolved");
 		expect(initObservations).toHaveBeenCalledWith("C:\\Users\\Lenovo\\.memorix\\data");
 		expect(toast).toHaveBeenCalledWith("Memory #42 resolved", "success");
-		expect(result.toast).toEqual({ msg: "Deleted memory #42", type: "success" });
+		expect(result.toast).toEqual({ msg: "Resolved memory #42", type: "success" });
 	});
 });

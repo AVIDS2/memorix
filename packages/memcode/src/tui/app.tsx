@@ -13,7 +13,6 @@ import { theme } from "./theme.ts";
 import { InputBar } from "./components/inputbar.tsx";
 import type { Message, MemorySource } from "./components/messages.tsx";
 import { useKeymap } from "./keymap.ts";
-import { getPrefetcher, disposePrefetcher } from "../memory/memory-prefetch.ts";
 import { VERSION } from "../config.ts";
 
 // ---------------------------------------------------------------------------
@@ -74,15 +73,6 @@ function App({ runtime }: AppProps) {
 	const scrollRef = useRef<any>(null);
 	const pendingAttributionRef = useRef<MemorySource[]>([]);
 
-	// --- Memory prefetcher (searches while user types) ---
-	const prefetcherRef = useRef(getPrefetcher(cwd));
-	useEffect(() => {
-		return () => { disposePrefetcher(); };
-	}, []);
-
-	const handleInputChange = useCallback((text: string) => {
-		prefetcherRef.current.onInput(text);
-	}, []);
 
 	// --- Keyboard shortcuts ---
 	const keymap = useKeymap({
@@ -228,7 +218,7 @@ function App({ runtime }: AppProps) {
 				<box width="75%" maxWidth={90} flexShrink={0}>
 					<InputBar
 						onSend={handleSend}
-						onInputChange={handleInputChange}
+
 						vimMode={keymap.vimMode}
 						onSwitchToNormal={() => keymap.setVimMode("NORMAL")}
 					/>
@@ -284,7 +274,7 @@ function App({ runtime }: AppProps) {
 				{/* Input bar */}
 				<InputBar
 					onSend={handleSend}
-					onInputChange={handleInputChange}
+
 					vimMode={keymap.vimMode}
 					onSwitchToNormal={() => keymap.setVimMode("NORMAL")}
 				/>

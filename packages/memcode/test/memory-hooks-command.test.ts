@@ -1,10 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { MEMORY_COMMANDS } from "../src/tui/commands/memory-commands.ts";
-import { createMemorixHookBridge, resetMemorixHookBridgeStatus } from "../src/memory/memorix-hook-bridge.ts";
+import { createMemorixHookBridge } from "../src/memory/memorix-hook-bridge.ts";
 
 describe("/memory hooks command", () => {
 	test("renders native hook status from the live bridge", async () => {
-		resetMemorixHookBridgeStatus();
 		const bridge = createMemorixHookBridge({
 			processHook: async () => ({
 				observation: {
@@ -32,6 +31,7 @@ describe("/memory hooks command", () => {
 		);
 
 		const result = await MEMORY_COMMANDS.hooks("", {
+			diagnostics: { hooks: bridge.getStatus(), refs: [] },
 			cwd: "E:\\project\\memorix",
 			toast: () => undefined,
 			addMessage: () => undefined,

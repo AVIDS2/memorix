@@ -116,6 +116,14 @@ function resolveMemorixModulePath(moduleRoot: MemorixModuleRoot, subpath: string
  * Converts Windows paths to file:// URLs for ESM compatibility.
  */
 export async function importFromMemorix(subpath: string): Promise<any> {
+	// Only use the companion artifact beside the built agent. Source checkouts
+	// and old package layouts retain the Jiti fallback.
+	const runtime = join(getCurrentDir(), "..", "native-memory.js");
+	if (existsSync(runtime)) {
+		const { modules } = await import(pathToFileURL(runtime).href);
+		if (!Object.hasOwn(modules, subpath)) throw new Error("Unknown native memory module: " + subpath);
+		return modules[subpath]();
+	}
 	const moduleRoot = resolveMemorixModuleRoot();
 	const fullPath = resolveMemorixModulePath(moduleRoot, subpath);
 	if (fullPath.endsWith(".ts")) {

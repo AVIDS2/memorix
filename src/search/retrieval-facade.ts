@@ -5,6 +5,7 @@ import { getObservationStoreDataDir } from '../store/obs-store.js';
 import { searchObservationsDetailed } from '../store/orama-store.js';
 
 export const retrievalFacade = createRetrievalFacade(async (plan) => {
+  if (plan.automaticRecall && !plan.projectId) throw new Error('Automatic recall requires a project.');
   const result = await searchObservationsDetailed(plan);
   const baseExecution = {
     entries: result.entries,
@@ -23,8 +24,24 @@ export const retrievalFacade = createRetrievalFacade(async (plan) => {
     try {
       const feedback = new MemoryFeedbackStore();
       await feedback.init(getObservationStoreDataDir());
-      selected = applyRetrievalFeedback(validExecution, feedback.weights(plan.projectId, 'observation'), plan.status);
-    } catch {
+      const ids = validExecution.entries.map(entry => String(entry.id));
+      const weights = feedback.observationWeights(plan.projectId, ids);
+      selected = applyRetrievalFeedback(validExecution, weights, plan.status);
+      if (plan.automaticRecall) {
+        const projectId = plan.projectId;
+        const entries = selected.entries.filter(entry =>
+          entry.projectId === projectId && (!entry.documentType || entry.documentType === 'observation')
+          && entry.feedbackStatus !== 'archived' && !feedback.recallHold(projectId, String(entry.id)));
+        const omitted = selected.entries.length - entries.length;
+        selected = { ...selected, entries, receipt: {
+          ...selected.receipt, selectedCount: entries.length,
+          omittedCount: selected.receipt.omittedCount + omitted,
+          omittedByFeedback: (selected.receipt.omittedByFeedback ?? 0) + omitted,
+        } };
+      }
+    } catch (error) {
+      // The optional Pi extension skips injection on policy failure.
+      if (plan.automaticRecall) throw error;
       selected = {
         ...validExecution,
         receipt: {

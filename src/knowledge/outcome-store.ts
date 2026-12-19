@@ -90,7 +90,7 @@ export class OutcomeStore {
     const rows = this.db.prepare(`
       SELECT * FROM memory_outcome_signals
       WHERE projectId = ? AND candidateKind = ? AND candidateId IN (${placeholders})
-      ORDER BY observedAt DESC, id DESC
+      ORDER BY observedAt DESC, rowid DESC
     `).all(projectId, candidateKind, ...ids);
     const latest = new Map<string, MemoryOutcomeSignal>();
     for (const row of rows) {

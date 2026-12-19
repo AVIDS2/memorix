@@ -16,6 +16,7 @@ import {
 } from '../../src/knowledge/workflows.js';
 import type { WorkflowSpec } from '../../src/knowledge/workflow-types.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
+import { MemoryFeedbackStore } from '../../src/memory/feedback.js';
 import { OutcomeStore } from '../../src/knowledge/outcome-store.js';
 
 let root: string | null = null;
@@ -274,7 +275,7 @@ describe('Workflow Inheritance', () => {
         outcome: 'failed',
         verificationVerdict: 'failed',
         failureReason: 'Package smoke failed.',
-        selectedEvidence: ['claim:claim-a', 'durable:memory-a'],
+        selectedEvidence: ['claim:claim-a', 'durable:memory-a', 'claim:7', 'obs:7@org/repo', 'obs:7@org/repo'],
       },
     });
     const outcomes = new OutcomeStore();
@@ -286,6 +287,25 @@ describe('Workflow Inheritance', () => {
     expect(outcomes.latestForCandidates('org/repo', 'durable-memory', ['memory-a']).get('memory-a')).toMatchObject({
       kind: 'verification-failed',
     });
+    expect(outcomes.latestForCandidates('org/repo', 'claim', ['7']).get('7')?.kind).toBe('verification-failed');
+    expect(outcomes.latestForCandidates('org/repo', 'observation', ['7']).get('7')).toMatchObject({
+      kind: 'selected-in-failed-run', sourceRef: 'workflow-run:' + run.id,
+    });
+    const feedback = new MemoryFeedbackStore();
+    await feedback.init(dataDir);
+    const diagnostic = feedback.describe('org/repo', 'observation', 'obs:7@org/repo');
+    expect(diagnostic).toMatchObject({ weight: 1, audit: [], lastWorkflowSelection: {
+      kind: 'selected-in-failed-run', sourceRef: 'workflow-run:' + run.id,
+    } });
+    expect(diagnostic).not.toHaveProperty('automaticRecallHold');
+    const passing = { workflowId: release.id, projectId: 'org/repo', task: 'Check packaging.',
+      outcome: 'passed' as const, verificationVerdict: 'passed' as const };
+    for (const ref of ['obs:8@org/foreign', 'obs:8', 'obs:0@org/repo', 'obs:-8@org/repo']) {
+      await expect(recordWorkflowRun({ workspace, run: { ...passing, selectedEvidence: [ref] } })).rejects.toThrow();
+    }
+    await expect(recordWorkflowRun({ workspace, run: { ...passing, projectId: 'org/foreign' } })).rejects.toThrow();
+    await recordWorkflowRun({ workspace, run: { ...passing, selectedEvidence: ['obs:9@org/repo'] } });
+    expect(outcomes.latestForCandidates('org/repo', 'observation', ['9']).get('9')?.kind).toBe('selected-in-passed-run');
   });
 
   it('previews and applies only Memorix-owned adapters, preserving user project files', async () => {

@@ -48,6 +48,10 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:memcode
+      - name: Verify feedback across both Pi engines in lazy mode
+        run: npm run test:memcode-memory
+        env:
+          MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"
       - run: npm run test:installed
 
   typecheck:

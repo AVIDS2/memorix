@@ -5,6 +5,7 @@ import path from 'node:path';
 import { getByID } from '@orama/orama';
 import { compactSearch } from '../../src/compact/engine.js';
 import { MemoryFeedbackStore } from '../../src/memory/feedback.js';
+import { EvidenceCardStore } from '../../src/store/evidence-store.js';
 import { initObservations, resetObservationRuntime, storeObservation } from '../../src/memory/observations.js';
 import { retrievalFacade } from '../../src/search/retrieval-facade.js';
 import { resetObservationStore } from '../../src/store/obs-store.js';
@@ -42,6 +43,58 @@ describe('retrieval feedback policy', () => {
     else process.env.MEMORIX_EMBEDDING = originalEmbedding;
     await rm(dataDir, { recursive: true, force: true });
     await rm(defaultDir, { recursive: true, force: true });
+  });
+
+  it('withholds corrected evidence from automatic recall until rechecked or revoked, without hiding manual history', async () => {
+    const projectId = 'org/repo';
+    const { observation } = await storeObservation({
+      projectId, entityName: 'pi', type: 'decision',
+      title: 'Pi workspace migration', narrative: 'Remove the Pi workspace.',
+      filesModified: ['packages/memcode/package.json'],
+    });
+    const feedback = new MemoryFeedbackStore();
+    await feedback.init(dataDir);
+    const candidateId = 'obs:' + observation.id + '@' + projectId;
+    const target = { projectId, candidateKind: 'observation' as const, candidateId, sourceRef: 'test:pi' };
+    const query = { projectId, query: 'Pi workspace migration' };
+    const recall = async () => (await compactSearch({ ...query, automaticRecall: true })).entries.map(e => e.id);
+    expect(await recall()).toEqual([observation.id]);
+    expect(() => feedback.record({ ...target, projectId: 'other/repo', signal: 'user-correction' })).toThrow(/project/i);
+    const correction = feedback.record({ ...target, signal: 'user-correction' });
+    expect(correction.event.candidateId).toBe(String(observation.id));
+    feedback.record({ ...target, signal: 'used' });
+    feedback.record({ ...target, signal: 'strengthen' });
+    expect(await recall()).toEqual([]);
+    expect((await compactSearch(query)).entries).toHaveLength(1);
+    const verified = feedback.record({ ...target, signal: 'verification-success' });
+    expect(await recall()).toEqual([observation.id]);
+    feedback.record({ ...target, signal: 'revoke', targetEventId: verified.event.id });
+    expect(await recall()).toEqual([]);
+    feedback.record({ ...target, signal: 'revoke', targetEventId: correction.event.id });
+    expect(await recall()).toEqual([observation.id]);
+    expect(feedback.audit(projectId, 'observation', candidateId)).toHaveLength(6);
+    const cards = new EvidenceCardStore();
+    await cards.init(dataDir);
+    cards.upsertObservation(observation);
+    expect(cards.markStaleForPaths(projectId, ['packages/memcode/package.json'])).toBe(1);
+    expect(await recall()).toEqual([]);
+    expect((await compactSearch(query)).entries).toHaveLength(1);
+  });
+
+  it('uses only returned candidate weights even with many ids, and scopes negative signals', async () => {
+    const feedback = new MemoryFeedbackStore();
+    await feedback.init(dataDir);
+    for (const [i, signal] of (['verification-failure', 'code-conflict', 'code-change'] as const).entries()) {
+      const id = String(500 + i);
+      feedback.record({ projectId: 'org/repo', candidateKind: 'observation',
+        candidateId: id, signal, sourceRef: 'test:source' });
+      expect(feedback.recallHold('org/repo', id)).toBe(signal);
+      expect(feedback.recallHold('org/other', id)).toBeUndefined();
+    }
+    const states = feedback.observationWeights('org/repo', Array.from({ length: 502 }, (_, i) => String(i)));
+    expect([...states.keys()].sort()).toEqual(['500', '501']);
+    expect(states.get('500')).toEqual({ weight: 0.75, status: 'active' });
+    await expect(retrievalFacade.search({ query: 'invalid', automaticRecall: true })).rejects.toThrow(/project/);
   });
 
   it('applies feedback from the bound store and reports omitted results', async () => {

@@ -1170,7 +1170,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       inputSchema: {
         action: z.enum(['record', 'show', 'audit']).describe('Feedback operation'),
         candidateKind: z.enum(['observation', 'claim', 'durable-memory', 'workflow']).optional().default('observation'),
-        candidateId: z.string().describe('Memory or knowledge candidate id'),
+        candidateId: z.string().describe('Candidate id or obs:<id>@<project> receipt for an observation'),
         signal: z.enum(['user-correction', 'verification-success', 'verification-failure', 'code-change', 'used', 'not-used', 'code-conflict', 'strengthen', 'weaken', 'revoke']).optional(),
         sourceRef: z.string().max(500).optional().describe('Source of this feedback, such as test:run-42 or user:chat'),
         actor: z.string().max(200).optional(),
@@ -1185,11 +1185,14 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       const feedback = new MemoryFeedbackStore();
       await feedback.init(ctx.projectDir);
       const kind = candidateKind ?? 'observation';
-      if (action === 'show') {
-        return { content: [{ type: 'text' as const, text: JSON.stringify(feedback.getState(ctx.project.id, kind, candidateId), null, 2) }] };
-      }
-      if (action === 'audit') {
-        return { content: [{ type: 'text' as const, text: JSON.stringify(feedback.audit(ctx.project.id, kind, candidateId, limit), null, 2) }] };
+      if (action === 'show' || action === 'audit') {
+        try {
+          const result = action === 'show' ? feedback.describe(ctx.project.id, kind, candidateId)
+            : feedback.audit(ctx.project.id, kind, candidateId, limit);
+          return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+        } catch (error) {
+          return { content: [{ type: 'text' as const, text: error instanceof Error ? error.message : String(error) }], isError: true };
+        }
       }
       if (!signal || !sourceRef?.trim()) {
         return { content: [{ type: 'text' as const, text: 'record requires signal and sourceRef.' }], isError: true };
@@ -1208,7 +1211,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         if (kind === 'observation') {
           const cards = new EvidenceCardStore();
           await cards.init(ctx.projectDir);
-          const card = cards.get(ctx.project.id, 'observation', candidateId);
+          const card = cards.get(ctx.project.id, 'observation', result.event.candidateId);
           if (card) {
             const verification = signal === 'verification-success' || signal === 'strengthen' ? 'verified' : signal === 'user-correction' || signal === 'code-conflict' || signal === 'weaken' ? 'conflicted' : card.verification;
             cards.recordEvent(ctx.project.id, card.id, `feedback:${signal}`, note);

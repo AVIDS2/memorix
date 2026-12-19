@@ -13,6 +13,7 @@ const root = mkdtempSync(join(tmpdir(), 'memorix-turn-'));
 const cwd = join(root, 'workspace');
 const agent = join(root, 'agent');
 const cli = fileURLToPath(new URL('../dist/cli/memcode.js', import.meta.url));
+const operator = fileURLToPath(new URL('../dist/cli/index.js', import.meta.url));
 Object.assign(process.env, {
   HOME: root, USERPROFILE: root, MEMORIX_DATA_DIR: join(root, 'data'),
   MEMCODE_CODING_AGENT_DIR: agent, MEMCODE_OFFLINE: '1', PI_OFFLINE: '1',
@@ -98,6 +99,15 @@ try {
       && JSON.parse(row.facts).includes('Agent: memcode')));
     await check(engine, 'Fix orchardcache', true, 'auto');
   }
+  const ref = 'obs:' + observation.id + '@' + observation.projectId;
+  const feedback = (...args) => JSON.parse(execFileSync(process.execPath,
+    [operator, 'feedback', ...args, '--id', ref, '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).result;
+  feedback('record', '--signal', 'user-correction', '--source', 'user:fixture');
+  assert.equal(feedback('show').automaticRecallHold, 'user-correction');
+  for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', false);
+  feedback('record', '--signal', 'verification-success', '--source', 'test:fixture');
+  assert.equal(feedback('show').automaticRecallHold, undefined);
+  for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', true);
   client = await createMemoryClient({ projectRoot: cwd, silent: true });
   assert.deepEqual((await client.resolve([observation.id])).resolved, [observation.id]);
   await client.close();

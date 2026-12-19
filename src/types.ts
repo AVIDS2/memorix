@@ -373,6 +373,8 @@ export interface SearchOptions {
   source?: 'agent' | 'git' | 'manual';
   /** Internal observability probes can disable access tracking without affecting normal search behavior. */
   trackAccess?: boolean;
+  /** Opt in to stricter evidence checks before unattended context injection. */
+  automaticRecall?: boolean;
   /** Internal reader context for agent-facing visibility filtering. */
   reader?: ObservationReader;
   /**

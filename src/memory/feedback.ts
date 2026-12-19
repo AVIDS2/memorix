@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ObservationStatus } from '../types.js';
 import { getDatabase } from '../store/sqlite-db.js';
+import { observationIdFromRef } from '../core/observation-ref.js';
 export { feedbackWeightMultiplier } from './feedback-model.js';
 
 export type MemoryFeedbackSignal =
@@ -130,6 +131,7 @@ export class MemoryFeedbackStore {
   }
 
   getState(projectId: string, candidateKind: FeedbackCandidateKind, candidateId: string): FeedbackState {
+    if (candidateKind === 'observation') candidateId = observationIdFromRef(projectId, candidateId);
     const row = this.requireDb().prepare(`
       SELECT weight, lifecycle_status FROM memory_feedback_states
       WHERE project_id = ? AND candidate_kind = ? AND candidate_id = ?
@@ -140,6 +142,22 @@ export class MemoryFeedbackStore {
       status: row.lifecycle_status ?? 'active',
       audit: this.loadEvents(projectId, candidateKind, candidateId),
     };
+  }
+
+  /** Human-facing diagnostics. A workflow result describes the run, not the truth of this record. */
+  describe(projectId: string, kind: FeedbackCandidateKind, id: string) {
+    const state = this.getState(projectId, kind, id);
+    if (kind !== 'observation') return state;
+    const candidateId = observationIdFromRef(projectId, id);
+    const hold = state.status === 'archived' ? 'archived' : this.recallHold(projectId, candidateId);
+    const selection = this.requireDb().prepare(`
+      SELECT kind, sourceRef, observedAt FROM memory_outcome_signals
+      WHERE projectId = ? AND candidateKind = 'observation' AND candidateId = ?
+        AND kind IN ('selected-in-passed-run','selected-in-failed-run')
+      ORDER BY observedAt DESC, rowid DESC LIMIT 1
+    `).get(projectId, candidateId);
+    return { ...state, ...(hold ? { automaticRecallHold: hold } : {}),
+      ...(selection ? { lastWorkflowSelection: selection } : {}) };
   }
 
   listStates(projectId: string, candidateKind: FeedbackCandidateKind = 'observation'): Array<{ candidateId: string; weight: number; status: ObservationStatus; updatedAt: string }> {
@@ -153,6 +171,45 @@ export class MemoryFeedbackStore {
       status: row.lifecycle_status,
       updatedAt: String(row.updated_at),
     }));
+  }
+
+  /** Search only needs the projection for its own hits, never every candidate's audit history. */
+  observationWeights(projectId: string, ids: string[]): Map<string, Pick<FeedbackState, 'status' | 'weight'>> {
+    const states = new Map<string, Pick<FeedbackState, 'status' | 'weight'>>();
+    const unique = [...new Set(ids)];
+    for (let offset = 0; offset < unique.length; offset += 500) {
+      const batch = unique.slice(offset, offset + 500);
+      const rows = this.requireDb().prepare(`
+        SELECT candidate_id, weight, lifecycle_status FROM memory_feedback_states
+        WHERE project_id = ? AND candidate_kind = 'observation'
+          AND candidate_id IN (${batch.map(() => '?').join(',')})
+      `).all(projectId, ...batch);
+      for (const row of rows) states.set(row.candidate_id, { weight: row.weight, status: row.lifecycle_status });
+    }
+    return states;
+  }
+
+  /** Only explicit verification can clear a correction. Usage and votes are not verification. */
+  recallHold(projectId: string, id: string): MemoryFeedbackSignal | 'stale-source' | undefined {
+    const candidateId = observationIdFromRef(projectId, id);
+    const db = this.requireDb();
+    const card = db.prepare(`
+      SELECT freshness FROM evidence_cards
+      WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ?
+    `).get(projectId, candidateId);
+    if (card?.freshness === 'stale') return 'stale-source';
+    const event = db.prepare(`
+      SELECT signal FROM memory_feedback_events
+      WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ?
+        AND signal IN ('user-correction','verification-failure','code-conflict','code-change','verification-success')
+        AND id NOT IN (
+          SELECT target_event_id FROM memory_feedback_events
+          WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ?
+            AND signal = 'revoke' AND target_event_id IS NOT NULL
+        )
+      ORDER BY observed_at DESC, rowid DESC LIMIT 1
+    `).get(projectId, candidateId, projectId, candidateId);
+    return event?.signal === 'verification-success' ? undefined : event?.signal;
   }
 
   weights(projectId: string, candidateKind: FeedbackCandidateKind = 'observation'): Map<string, FeedbackState> {
@@ -174,6 +231,9 @@ export class MemoryFeedbackStore {
     targetEventId?: string;
     at?: string;
   }): { event: PersistedFeedbackEvent; state: FeedbackState } {
+    if (input.candidateKind === 'observation') {
+      input = { ...input, candidateId: observationIdFromRef(input.projectId, input.candidateId) };
+    }
     if (input.signal === 'revoke' && !input.targetEventId) {
       throw new Error('A revoke feedback event requires targetEventId.');
     }
@@ -211,6 +271,7 @@ export class MemoryFeedbackStore {
   }
 
   audit(projectId: string, candidateKind: FeedbackCandidateKind, candidateId: string, limit = 100): PersistedFeedbackEvent[] {
+    if (candidateKind === 'observation') candidateId = observationIdFromRef(projectId, candidateId);
     return this.requireDb().prepare(`
       SELECT * FROM memory_feedback_events
       WHERE project_id = ? AND candidate_kind = ? AND candidate_id = ?

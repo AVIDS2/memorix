@@ -148,8 +148,10 @@ export class EvidenceCardStore {
         captured_hash = excluded.captured_hash,
         session_id = excluded.session_id,
         status = excluded.status,
-        freshness = 'current',
-        stale_reason = NULL,
+        freshness = CASE WHEN evidence_cards.captured_hash = excluded.captured_hash
+          THEN evidence_cards.freshness ELSE 'current' END,
+        stale_reason = CASE WHEN evidence_cards.captured_hash = excluded.captured_hash
+          THEN evidence_cards.stale_reason ELSE NULL END,
         files_json = excluded.files_json,
         related_entities_json = excluded.related_entities_json,
         updated_at = excluded.updated_at

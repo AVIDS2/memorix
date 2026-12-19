@@ -52,6 +52,10 @@ describe('1.8 persisted evidence and feedback', () => {
     await reopened.init(tempDir);
     const restored = reopened.get('org/project', 'observation', '7');
     expect(restored?.freshness).toBe('stale');
+    const [unchanged] = reopened.syncObservations([observation()]);
+    expect(unchanged.freshness).toBe('stale');
+    expect(unchanged.staleReason).toBe(restored?.staleReason);
+    expect(reopened.upsertObservation({ ...observation(), narrative: 'Reviewed after the change.' }).freshness).toBe('current');
     expect(reopened.listEvents(card.id)).toHaveLength(1);
   });
 

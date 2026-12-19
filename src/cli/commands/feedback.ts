@@ -8,7 +8,7 @@ export default defineCommand({
   meta: { name: 'feedback', description: 'Record and audit memory feedback' },
   args: {
     action: { type: 'positional', description: 'record, show, or audit', required: false },
-    id: { type: 'string', description: 'Candidate id' },
+    id: { type: 'string', description: 'Candidate id or obs:<id>@<project> receipt' },
     kind: { type: 'string', description: 'observation, claim, durable-memory, or workflow' },
     signal: { type: 'string', description: 'Feedback signal' },
     source: { type: 'string', description: 'Source reference for the feedback' },
@@ -31,7 +31,7 @@ export default defineCommand({
       const store = new MemoryFeedbackStore();
       await store.init(dataDir);
       if (action === 'show') {
-        const result = store.getState(project.id, kind, id);
+        const result = store.describe(project.id, kind, id);
         emitResult({ project, result }, JSON.stringify(result, null, 2), asJson);
         return;
       }

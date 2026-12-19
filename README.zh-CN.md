@@ -46,9 +46,11 @@
 
 <h2 id="memorix-是什么"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-overview.svg"><img src="assets/tags/section-overview.svg" alt="Memorix 概览" height="32" /></picture></h2>
 
-Memorix 给你已经在用的 AI 编程 Agent 装上一套共享、可检索且**具备时间感知能力**的项目记忆，让关键上下文跨越新对话、切换 IDE、重开终端与多人交接都不丢失。记忆归属于真实的 Git 仓库，不再被锁死在某个单一聊天窗口或工具孤岛里。
+Memorix 让不同的编程助手在同一个项目里共享决策、失败尝试和修复经验。记录保存在本地 SQLite 中，Git 仓库用于识别项目。你可以选择哪些记忆允许共享。
 
-上午用 **Claude Code**，中午切 **Codex**，下午换 **Cursor** 或 **Antigravity**。Agent 可以随时换，项目记忆始终在线、保鲜、且可对照最新源码核验。
+例如，同事用 Claude Code 找到了 Windows 构建失败的临时解决办法。你在 Codex 里接手同一项目时，可以查到这个办法和出处。等上游修复了问题，给旧建议标记一次纠正，MemCode 就会停止自动推荐它。
+
+**从源码体验一次交接。** 在仓库根目录执行 `npm ci` 和 `npm run build` 后，运行 `npm run test:memcode-memory`。脚本创建临时项目，通过 CLI 纠正一条决策，再检查两套 Pi 引擎发给本机模拟模型的内容，无需模型密钥。[纠正机制](docs/MEMCODE.md#correcting-a-delivered-observation) · [评测方法](docs/BENCHMARKS.md#engineering-experience-protocol) · [后续规划](plan/07-verified-engineering-experience.md)
 
 <h3 id="系统架构">系统架构一览</h3>
 

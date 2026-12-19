@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Both MemCode engines skip automatically injecting observations with active
+  corrections, failed checks, code changes, conflicts or stale evidence cards.
+  Feedback accepts project-scoped delivery references. Workflow history records
+  explicit selections separately from verification of individual observations.
+- Search reads feedback weights for the current results without replaying the
+  entire project's feedback history. Added an offline JS/TS evaluation manifest
+  and paired scoring protocol for future coding experiments.
+
+### Fixed
+- Read durable observations in CLI memory commands and initialize purge in a
+  fresh process, including lazy mode (Pybsama, #454 and #455). Recent results
+  page past hidden observations. Syncing unchanged evidence preserves stale flags.
+
 ## [2.2.0] - 2026-12-19
 
 ### Changed

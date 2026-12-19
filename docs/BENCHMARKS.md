@@ -1,11 +1,30 @@
 # Memorix Benchmarks
 
-All numbers below are produced offline by running the reproducible suite shipped in this repository — zero external LLM APIs, zero remote vector services, zero cherry-picking:
+The reference measurements use a local fixture and run without model APIs or remote vector services.
 
 ```bash
 npm run build
 npm run benchmark:suite
 ```
+
+## Local engineering check (2026-12-19, source revision 339c800)
+
+One Windows x64 run on Node 24.11.0 with other tests running concurrently.
+The package still reports the 2.2.0 baseline version. These observations
+are useful for reproduction, not for comparing machines or claiming a speedup
+over a previous release.
+
+| Fixture | Observed result |
+| --- | --- |
+| 1,000 lexical records, specific and broad queries | P95 3.25 ms and 7.42 ms |
+| 30 explicitly time-bounded or superseded decisions | 0% stale hits, 100% current and historical retrieval |
+| Resident CLI hook and cold process | Median 74.70 ms and 414.40 ms |
+| Workset compared with the complete fixture history | 98.4% fewer estimated tokens |
+| Repeating an unchanged Markdown projection | 0 writes |
+
+The time fixture supplies validity dates. It cannot establish how well
+an agent detects an unreported change in the source tree. Compression
+alone does not establish that an agent can solve the task.
 
 ## Reference Run (`v1.12.0` · Node `v24.11.0` · `win32 x64`)
 
@@ -51,6 +70,65 @@ Measured against a live local `memorix serve-http` daemon over Windows Named Pip
 | --- | --- | --- |
 | First run (`project-md`) | 167 written | 0 |
 | Repeat run (identical SQLite state) | **0 writes** | **167 / 167 (100% idempotent)** |
+
+## Engineering experience protocol
+
+This is an offline **plan and scorer** for paired coding experiments. It
+does not execute repository code, call a model or report a task success rate
+without measured inputs. The latency suite above answers separate questions.
+
+```sh
+npm run benchmark:experience
+node scripts/benchmark-experience.mjs --plan
+node scripts/benchmark-experience.mjs --score runs.jsonl
+```
+
+The default command validates the manifest and reports zero executed runs.
+Use the plan for the evaluator and keep the scorer input separate from the solver.
+
+The [manifest](../tests/fixtures/vibemem/js-ts.json) adapts metadata from
+[Tongyi-ConvAI/VibeMemBench](https://huggingface.co/datasets/Tongyi-ConvAI/VibeMemBench/tree/11164976b4f920cdb0d0cd570ca572e49acea1e8)
+under [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0).
+It retains the 16 JS and 5 TS targets from 20 repositories, their starting
+commits, and eligible history numbers. Per the [dataset protocol](https://github.com/AlibabaResearch/DAMO-ConvAI/tree/main/VibeMemBench),
+a history path must be in the same repository and have a smaller trailing
+issue number. There are 507 allowed target/history pairs covering 482 distinct files.
+Some targets share history. Do not expose target patches, hidden tests,
+PR descriptions or construction metadata to the solver.
+
+Use a clean checkout and a fresh, isolated data directory for each run. Keep
+the model, harness, allowed tools, timeout and total token budget fixed.
+Use the plan's rotating order. Record four runs per task.
+
+| Arm | Inputs |
+| --- | --- |
+| `off` | Disable native memory, hooks, injection and memory tools. Manual mode alone leaves tools available. |
+| `v2.2.0` | Released baseline with a fixed set of earlier trajectories. |
+| `reviewed` | Human-reviewed earlier evidence under the same 600-token delivery budget. No access to hidden answers. |
+| `candidate` | Candidate implementation with the same history inputs as the baseline. |
+
+The scorer consumes 84 JSON lines. Each line has the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `base`, `revision` | Target ID, base commit and dataset revision from the plan |
+| `arm`, `model`, `harness` | Condition name and pinned solver and harness versions |
+| `budget`, `steps` | Positive integer token ceiling and nonnegative executed step count |
+| `memoryDisabled`, `history` | Boolean and array of actual history input paths. The off arm requires true and an empty list. |
+| `passed`, `cost` | Boolean executable verdict and nonnegative total cost in one declared currency, including failed attempts |
+
+Capture these fields in the external test runner. The scorer validates
+declared metadata and input lists. It cannot enforce isolation, inspect
+model prompts, verify test verdicts or measure actual expenditure. Treat
+trajectories and build instructions as untrusted data. Only an isolated
+evaluator should apply hidden tests. Report environment failures separately,
+preserve all task IDs, and do not combine repeated experiments into one file.
+
+For a fully offline regression check run `npm run gate:memory-quality`.
+Synthetic protocol tests exercise rejection paths and scoring. A single
+task changes the observed solve rate by about 4.8 percentage points in this
+cohort. Report individual wins and regressions before drawing broader
+conclusions. See the [decision criteria](../plan/07-verified-engineering-experience.md).
 
 ## Additional Specialized Benchmarks
 

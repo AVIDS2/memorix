@@ -215,6 +215,43 @@ preserved. A memory without explicit feedback keeps the legacy relevance and
 retention score. The first feedback event opts that candidate into the
 feedback projection.
 
+### Observation receipts
+
+After v2.2.0, `memorix feedback` and `memorix_feedback` accept a numeric
+observation ID or `obs:<positive-integer>@<project>` copied from MemCode.
+The project suffix must match the active project exactly. A receipt identifies
+a candidate. It grants no additional access and does not prove a tool used it.
+
+```sh
+memorix feedback audit --id "obs:7@acme/editor" --json
+memorix feedback record --id "obs:7@acme/editor" --signal revoke --source user:undo --targetEventId "<event-id>" --json
+memorix feedback show --id "obs:7@acme/editor" --json
+```
+
+The audit retains revoked events. `show` can include `automaticRecallHold`
+and `lastWorkflowSelection`. A missing hold only means that the feedback and
+source checks found no block. Normal visibility, lifecycle and budget rules
+still apply. The latest non-revoked correction, verification, code change or
+conflict decides the feedback hold. A verification success clears that hold.
+An archived feedback state still needs review or revocation of its cause.
+A source marked stale stays stale across a sync of identical content.
+Review the affected record and update its content or supersede it with a
+current observation. The source check relies on recorded evidence changes,
+without scanning the working tree on each prompt.
+
+For an existing workflow, pass only evidence actually selected for the run.
+
+```sh
+memorix knowledge workflow run --id "<workflow-id>" --task "Check packaging" --outcome passed --verdict passed --evidence "obs:7@acme/editor"
+```
+
+For MCP, use the `evidenceIds` field on the workflow run. The run must match
+the workspace project. A failed run or failed verdict records
+`selected-in-failed-run`. Both outcome and verdict must pass to record
+`selected-in-passed-run`. These signals preserve the workflow run reference
+and leave the observation's verification and weight alone. Use a separate
+feedback event for a check of the observation itself.
+
 ### MCP Compatibility
 
 Legacy clients use stateful Streamable HTTP with `Mcp-Session-Id` and the

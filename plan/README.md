@@ -1,5 +1,7 @@
 # Memorix 全局治理与长期迭代计划 (`plan/`)
 
+**当前主线**　[07 · 可验证工程经验与跨助手协作](07-verified-engineering-experience.md) 负责目标、验证顺序与实施登记。基线为 v2.2.0。历史计划中的完成状态仅适用于当时的交付范围。
+
 **v2.2.0 发布范围**（2026-12-19）聚焦 [MemCode 记忆扩展](../docs/MEMCODE.md#automatic-memory-modes)，
 覆盖按轮召回、项目隔离、写入与压缩生命周期、双引擎离线验收。
 
@@ -24,6 +26,7 @@
 | **04** | [04-community-and-1.11.1.md](04-community-and-1.11.1.md) | 审阅集成社区 PR `#434`、`#435`、`#432`，闭环 Issue `#431` 并完成 `v1.11.1` 全渠道发布 | P0 | 已完成（npm / GitHub / MCP Registry 全绿） |
 | **05** | [05-architecture-convergence.md](05-architecture-convergence.md) | 1.11/1.12 P2/P3 内核真落地与前沿演进（Provider 单一注册表、Dashboard 去重、`server.ts` 领域拆解、原生 MCP v2 去套娃桥、`DerivedViewLifecycle`、全 Store SQLite 重试 + Outbox 闭环、`RuntimeContext` 收敛、Sleep-Time 反思巩固、Bi-Temporal + `RetrievalPolicy`、Markdown 投影视图、本地常驻 IPC Hook 通道） | P1 | 全部完成（`v1.12.0` 已全渠道上线） |
 | **06** | [06-v2-roadmap-and-embodied-extension.md](06-v2-roadmap-and-embodied-extension.md) | `v1.13 → v2.0` 公开 Benchmark 实证、Pi 同步与 memcode 内置工作区维护（原拆仓方案已被取代）及面向具身智能/端侧软硬件的 `MemoryAnchor` 与 IPC 扩展 | P1 | v2.0.2 已恢复工作区。本地默认版已同步 Pi 1.10.0 终端源码，记忆通过扩展接入 |
+| **07** | [07-verified-engineering-experience.md](07-verified-engineering-experience.md) | 纠正与撤销、受控召回、工作流证据、配对评测、具身与算子试验 | P0 | 第一阶段已实现，真实编程收益待测 |
 
 ---
 

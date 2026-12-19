@@ -184,6 +184,24 @@ paths and produces a warning. Check the active mode with `/memory hooks`.
    delivered references remain available to `/memory status` until the next
    submission or reset.
 
+### Correcting a delivered observation
+
+In a source build after v2.2.0, copy a reference from `/memory status` after
+an assisted turn. From the same project, run the following with your own
+reference and source. Only record a correction when the evidence is wrong.
+
+```sh
+memorix feedback record --id "obs:7@acme/editor" --signal user-correction --source user:review --json
+memorix feedback show --id "obs:7@acme/editor" --json
+```
+
+On a new turn, either engine skips that observation. A code change, code
+conflict or failed verification also pauses automatic recall. Usage and votes
+do not clear the pause. Explicit verification of that observation or revoking
+the blocking event can restore eligibility. A stale evidence card or archived
+state still blocks delivery. Manual queries keep their usual filters.
+See [feedback events and workflow selections](API_REFERENCE.md#observation-receipts).
+
 ### What gets saved
 
 The [native bridge](../packages/memcode/src/memory/memorix-hook-bridge.ts)
@@ -216,11 +234,9 @@ checks SQLite for capture and attribution. Set
 `MEMORIX_ORAMA_HYDRATION_THRESHOLD=1` in the test process to exercise lazy
 reads on the same small fixture.
 
-This validates delivery and isolation. To evaluate coding outcomes, replay
-identical repository snapshots and tasks with manual tools, v2.1.0 and the
-new extension. Include unrelated and superseded history as negative controls.
-Compare executable task success, incorrect reuse, extra tokens, duplicate
-writes and first-request latency. A mock provider cannot measure coding quality.
+The loopback test also checks suppression after a correction and recovery
+after explicit verification. Use the [paired coding protocol](BENCHMARKS.md#engineering-experience-protocol)
+for task outcomes. A mock provider cannot measure coding quality.
 
 Design references include [Pi's extension model](https://pi.dev/docs/sdk),
 [Pi context events](https://pi.dev/docs/latest/extensions#context),

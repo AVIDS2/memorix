@@ -82,7 +82,9 @@ The public docs are organized by user intent:
 | Design decisions and rationale | [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) |
 | Module-by-module notes | [MODULES.md](MODULES.md) |
 | Current implementation status and ecosystem watch | [ACTIVE_WORK.md](../ACTIVE_WORK.md) |
-| Long-term product and version roadmap | [1.9.12–2.0 Roadmap](ROADMAP-1.9.12-2.0.md) |
+| Active roadmap and acceptance decisions | [Verified engineering experience](../plan/07-verified-engineering-experience.md) |
+| Performance measurements and task evaluation protocol | [Benchmarks](BENCHMARKS.md) |
+| Historical product roadmap | [1.9.12–2.0 Roadmap](ROADMAP-1.9.12-2.0.md) |
 | 1.8.7 CodeGraph implementation plan and acceptance contract | [1.8.7 CodeGraph](1.8.7-CODEGRAPH.md) |
 | CodeGraph Memory / Context Fabric design | [2026-06-29-codegraph-memory-context-fabric-design.md](superpowers/specs/2026-06-29-codegraph-memory-context-fabric-design.md) |
 | Auto Context Layer design | [2026-06-29-auto-context-layer-design.md](superpowers/specs/2026-06-29-auto-context-layer-design.md) |
@@ -129,16 +131,12 @@ Historical/deep-reference documents may describe older designs. If they conflict
 
 ## Current Product Line
 
-The current product line is **1.11.0**; it adds bounded LiteLLM and MiniMax H3
-provider support, a dedicated low-overhead Antigravity hook entry, awaited
-vector-backfill detection, safer HTTP plugin setup, improved small-project
-Lance/FTS retrieval, and configuration parsing/redaction fixes. It builds on
-the 1.10.x reliability work for project-scoped Lance identities, HTTP session
-cleanup, derived-view receipts, and maintenance outbox processing.
-Multi-device store sync is opt-in and keeps local SQLite canonical; existing
-users do not upload anything until they configure a relay provider explicitly.
-The authoritative acceptance contract for the current implementation is
-[1.8.0 Release Specification](1.8.0-RELEASE-CANDIDATE-SPEC.md).
+The released baseline is **2.2.0**. Both [MemCode engines](MEMCODE.md)
+share a turn-scoped Pi memory extension. SQLite remains the canonical local
+store. Multi-device sync requires explicit relay configuration. See the
+[changelog](../CHANGELOG.md) for changes after this baseline and the
+[1.8.0 specification](1.8.0-RELEASE-CANDIDATE-SPEC.md) for historical criteria.
+
 The current baseline has:
 
 - `memorix setup --agent <agent> --global` is the default agent integration command

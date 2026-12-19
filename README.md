@@ -46,9 +46,11 @@
 
 <h2 id="what-memorix-is"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-overview.svg"><img src="assets/tags/section-overview.svg" alt="Memorix Overview" height="32" /></picture></h2>
 
-Memorix gives the AI coding agents you already use a shared, searchable, **time-aware** project memory that survives new chats, IDE switches, terminal sessions, and handoffs. Memory lives under your Git project — never trapped inside a single chat window or vendor silo.
+Memorix lets coding agents share project decisions, failed attempts and fixes across sessions. It stores records locally in SQLite and uses the Git repository to identify the project. You choose which memories to share.
 
-Use **Claude Code** in the morning, **Codex** at noon, and **Cursor** or **Antigravity** in the afternoon. The agent changes; your project memory stays intact, current, and verifiable against live code.
+Suppose a teammate finds a workaround for a Windows build failure in Claude Code. When you open the same project in Codex, you can retrieve the workaround and its source. If the next release fixes the underlying bug, record the correction so MemCode stops suggesting the old workaround.
+
+**Try the handoff locally from this checkout.** After `npm ci` and `npm run build`, run `npm run test:memcode-memory`. It creates a temporary project, corrects a decision through the CLI, and checks what both Pi engines send to a loopback model. No model key is required. [How corrections work](docs/MEMCODE.md#correcting-a-delivered-observation) · [What the tests measure](docs/BENCHMARKS.md#engineering-experience-protocol)
 
 <h3 id="architecture">Architecture at a Glance</h3>
 

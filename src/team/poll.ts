@@ -9,6 +9,7 @@
  */
 
 import type { TeamStore, TeamAgentRow, TeamTaskRow, TeamMessageRow } from './team-store.js';
+import { DEFAULT_TEAM_QUERY_LIMIT } from './team-store.js';
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -100,21 +101,15 @@ export function computePoll(
   const unreadCount = agentId ? teamStore.getUnreadCount(projectId, agentId) : 0;
   const messages = agentId ? teamStore.getInbox(projectId, agentId) : [];
 
-  // Tasks
-  const allTasks = teamStore.listTasks(projectId);
+  // Page each actionable queue independently of the recent task board.
   const myInProgress = agentId
-    ? allTasks.filter(t => t.assignee_agent_id === agentId && t.status === 'in_progress')
+    ? teamStore.listTasks(projectId, { assignee: agentId, status: 'in_progress' })
     : [];
+  const availableToClaim = agentId
+    ? teamStore.listTasksForAgent(projectId, agentId, DEFAULT_TEAM_QUERY_LIMIT)
+    : teamStore.listTasks(projectId, { available: true });
 
-  // Available to claim: pending, no assignee, all deps met
-  const pendingTasks = allTasks.filter(t => t.status === 'pending' && !t.assignee_agent_id);
-  const availableToClaim = pendingTasks.filter(t => {
-    const unmet = teamStore.getTaskDeps(t.task_id)
-      .map(depId => teamStore.getTask(depId))
-      .filter(dep => dep && dep.status !== 'completed');
-    return unmet.length === 0;
-  });
-
+  const allTasks = teamStore.listTasks(projectId);
   const recentlyCompleted = allTasks.filter(t => t.status === 'completed');
   const recentlyFailed = allTasks.filter(t => t.status === 'failed');
 

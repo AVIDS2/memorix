@@ -6,7 +6,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { computeWatermark, computePoll } from '../../src/team/poll.js';
-import { TeamStore } from '../../src/team/team-store.js';
+import { DEFAULT_TEAM_QUERY_LIMIT, TeamStore } from '../../src/team/team-store.js';
 import { closeDatabase } from '../../src/store/sqlite-db.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -141,6 +141,29 @@ describe('computePoll', () => {
     expect(poll.inbox.unreadCount).toBe(1);
     expect(poll.inbox.messages).toHaveLength(1);
     expect(poll.inbox.messages[0].content).toBe('hello');
+  });
+
+  it('keeps claimable work visible behind a full queue of blocked tasks', () => {
+    const projectId = path.basename(tmpDir);
+    const agent = store.registerAgent({ projectId, agentType: 'cli', role: 'reviewer' });
+    const active = store.createTask({ projectId, description: 'Review the task queue' });
+    expect(store.claimTask(active.task_id, agent.agent_id).success).toBe(true);
+
+    const blocked = Array.from({ length: DEFAULT_TEAM_QUERY_LIMIT }, () =>
+      store.createTask({ projectId, description: 'Follow up on the review', deps: [active.task_id] }),
+    );
+    const ready = store.createTask({ projectId, description: 'Check the poll result' });
+    store.createTask({ projectId, description: 'Implement the change', requiredRole: 'engineer' });
+
+    const poll = computePoll(store, projectId, agent.agent_id, computeWatermark(0, 0, 0));
+    expect(poll.tasks.myInProgress.map(t => t.task_id)).toEqual([active.task_id]);
+    expect(poll.tasks.availableToClaim).toEqual([ready]);
+    expect(store.listTasksForAgent(projectId, agent.agent_id)).toEqual([ready]);
+    expect(store.claimTask(ready.task_id, agent.agent_id).success).toBe(true);
+
+    expect(store.completeTask(active.task_id, agent.agent_id).success).toBe(true);
+    const preferred = store.createTask({ projectId, description: 'Review the fix', preferredRole: 'reviewer' });
+    expect(store.listTasksForAgent(projectId, agent.agent_id, 2)).toEqual([preferred, blocked[0]]);
   });
 
   it('should exclude tasks with unmet deps from availableToClaim', () => {

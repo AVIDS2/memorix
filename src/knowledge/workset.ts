@@ -194,6 +194,7 @@ export interface TaskWorkset {
 }
 
 export interface BuildTaskWorksetInput {
+  conditions?: string;
   projectId: string;
   dataDir: string;
   task?: string;
@@ -1179,6 +1180,9 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
           task,
           projectId: input.projectId,
           store: workflowStore,
+          conditions: input.conditions,
+          startingSnapshotId: !input.worktreeDirty && input.snapshot?.worktreeState === 'clean'
+            && !input.snapshot.incomplete ? input.snapshot.id : undefined,
           ...(input.agent ? { agent: input.agent } : {}),
           limit: 2,
         });

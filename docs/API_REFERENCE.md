@@ -425,6 +425,33 @@ The advanced MCP action tool is `memorix_knowledge`. It is registered only in th
 
 `memorix_compaction_checkpoint` is a separate advanced MCP action tool registered only in the `full` profile. Its `list`, `show`, `context`, and `archive` actions match `memorix checkpoint` for explicit continuity inspection. Normal agents should not call it during ordinary work; automatic recovery and `memorix_project_context` already handle the bounded path.
 
+#### Reviewing past workflow failures
+
+Use the same task wording, environment label and starting snapshot to check
+a previous result. For example, after replacing `<snapshot-id>` with the
+recorded code snapshot, run these commands in an initialized workspace.
+
+```sh
+memorix knowledge workflow run --id release-checklist --task "Validate package" --conditions linux-node24 --snapshot "<snapshot-id>" --outcome failed --verdict failed --failure "Package check failed"
+memorix knowledge workflow select --task "Validate package" --conditions linux-node24 --snapshot "<snapshot-id>" --json
+memorix knowledge workflow preview --id release-checklist --agent codex --json
+```
+
+Use `conditions` and `startingSnapshotId` on the MCP actions `workflow_run`
+and `workflow_select`. Workflow selection still uses triggers and task
+lenses. Past failure cautions require the same project, workflow ID,
+workflow definition, trimmed task text, conditions and snapshot ID.
+Project context uses its saved code snapshot only when the scan is complete
+and the worktree is clean. A later run must both pass and report a passed
+verification to clear a matching caution. A different environment, an
+unchecked run or a cancellation without a verdict leaves it unchanged.
+
+Preview includes a separate `review` with up to five recent runs and three
+historical exceptions across conditions. An exception can have a subsequent
+recovery. Use the run IDs to inspect the history before deciding whether
+to apply the adapter. Run history stays out of generated files. Applying
+an adapter remains an explicit operation.
+
 ### Cross-Agent Handoff Receipt
 
 `memorix receipt` creates a privacy-safe diagnostic artifact for cross-agent memory handoff debugging.

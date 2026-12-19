@@ -1,12 +1,23 @@
 import { randomUUID } from 'node:crypto';
+import { sanitizeCredentials, redactCredentials } from '../memory/secret-filter.js';
+import { sourceDigest } from '../store/source-policy.js';
+import { conditionDigest } from './continuity-verification.js';
 import { getDatabase } from '../store/sqlite-db.js';
 import type {
   WorkflowRun,
   WorkflowRunInput,
+  WorkflowRunContext,
   WorkflowRunOutcome,
   WorkflowSpec,
   WorkflowVerificationVerdict,
 } from './workflow-types.js';
+
+function verificationScope(workflow: WorkflowSpec | undefined, context: WorkflowRunContext): string | null {
+  const conditions = conditionDigest(context.conditions);
+  const snapshot = context.startingSnapshotId?.trim();
+  if (!conditions || !snapshot || !workflow?.sourceHash) return null;
+  return sourceDigest(JSON.stringify([workflow.sourceHash, context.task.trim(), snapshot, conditions]));
+}
 
 function parseJson<T>(value: unknown, fallback: T): T {
   if (typeof value !== 'string' || !value) return fallback;
@@ -55,13 +66,13 @@ function rowToRun(row: any): WorkflowRun {
     id: row.id,
     workflowId: row.workflowId,
     projectId: row.projectId,
-    task: row.task,
+    task: redactCredentials(row.task),
     ...(optionalText(row.startingSnapshotId) ? { startingSnapshotId: row.startingSnapshotId } : {}),
     selectedEvidence: parseJson<string[]>(row.selectedEvidenceJson, []),
     phaseState: parseJson<WorkflowRun['phaseState']>(row.phaseStateJson, {}),
     outcome: row.outcome as WorkflowRunOutcome,
     verificationVerdict: row.verificationVerdict as WorkflowVerificationVerdict,
-    ...(optionalText(row.failureReason) ? { failureReason: row.failureReason } : {}),
+    ...(optionalText(row.failureReason) ? { failureReason: redactCredentials(row.failureReason) } : {}),
     startedAt: row.startedAt,
     ...(optionalText(row.completedAt) ? { completedAt: row.completedAt } : {}),
   };
@@ -116,18 +127,18 @@ export class WorkflowStore {
       id: randomUUID(),
       workflowId: input.workflowId,
       projectId: input.projectId,
-      task: input.task.trim(),
+      task: sanitizeCredentials(input.task.trim()),
       ...(input.startingSnapshotId ? { startingSnapshotId: input.startingSnapshotId } : {}),
       selectedEvidence: [...new Set(input.selectedEvidence ?? [])],
       phaseState: input.phaseState ?? {},
       outcome: input.outcome,
       verificationVerdict: input.verificationVerdict ?? (input.outcome === 'failed' ? 'failed' : 'not-run'),
-      ...(input.failureReason?.trim() ? { failureReason: input.failureReason.trim() } : {}),
+      ...(input.failureReason?.trim() ? { failureReason: sanitizeCredentials(input.failureReason.trim()).slice(0, 1000) } : {}),
       startedAt: input.startedAt ?? new Date().toISOString(),
       ...(input.completedAt ? { completedAt: input.completedAt } : input.outcome !== 'in-progress' ? { completedAt: new Date().toISOString() } : {}),
     };
     this.db.prepare(
-      'INSERT INTO knowledge_workflow_runs (id, workflowId, projectId, task, startingSnapshotId, selectedEvidenceJson, phaseStateJson, outcome, verificationVerdict, failureReason, startedAt, completedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO knowledge_workflow_runs (id, workflowId, projectId, task, startingSnapshotId, selectedEvidenceJson, phaseStateJson, outcome, verificationVerdict, failureReason, startedAt, completedAt, verificationScope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
       run.id,
       run.workflowId,
@@ -141,6 +152,7 @@ export class WorkflowStore {
       run.failureReason ?? null,
       run.startedAt,
       run.completedAt ?? null,
+      verificationScope(this.getWorkflow(input.workflowId), input),
     );
     return this.getRun(run.id)!;
   }
@@ -158,11 +170,36 @@ export class WorkflowStore {
     return rows.map(rowToRun);
   }
 
-  recentFailureCautions(projectId: string, workflowId: string, limit = 2): string[] {
-    return this.listRuns(projectId, workflowId, limit)
-      .filter(run => run.outcome === 'failed' || run.verificationVerdict === 'failed')
-      .map(run => run.failureReason
-        ? 'Previous run failed: ' + run.failureReason
-        : 'Previous run has a failed verification gate.');
+  recentFailureCautions(projectId: string, workflow: WorkflowSpec, context: WorkflowRunContext): string[] {
+    const scope = verificationScope(workflow, context);
+    if (!scope) return [];
+    const row = this.db.prepare(`
+      SELECT id, outcome, verificationVerdict, failureReason FROM knowledge_workflow_runs
+      WHERE projectId = ? AND workflowId = ? AND verificationScope = ?
+        AND (outcome = 'failed' OR verificationVerdict = 'failed'
+          OR (outcome = 'passed' AND verificationVerdict = 'passed'))
+      ORDER BY startedAt DESC, rowid DESC LIMIT 1
+    `).get(projectId, workflow.id, scope);
+    if (!row || (row.outcome === 'passed' && row.verificationVerdict === 'passed')) return [];
+    const reason = row.failureReason ? redactCredentials(row.failureReason).replace(/\s+/g, ' ').slice(0, 280)
+      : 'Verification failed.';
+    return ['Previous run failed: ' + reason + ' [workflow-run:' + row.id + ']'];
+  }
+
+  /** Preview-only history. Exceptions include recovered failures and are never copied into adapters. */
+  review(projectId: string, workflow: WorkflowSpec) {
+    const rows = (failuresOnly: boolean) => this.db.prepare(`
+      SELECT id, outcome, verificationVerdict, startedAt, task, failureReason FROM knowledge_workflow_runs
+      WHERE projectId = ? AND workflowId = ?
+        ${failuresOnly ? "AND (outcome = 'failed' OR verificationVerdict = 'failed')" : ''}
+      ORDER BY startedAt DESC, rowid DESC LIMIT ?
+    `).all(projectId, workflow.id, failuresOnly ? 3 : 5).map((row: any) => ({
+      sourceRef: 'workflow-run:' + row.id, outcome: row.outcome,
+      verificationVerdict: row.verificationVerdict, startedAt: row.startedAt,
+      task: redactCredentials(row.task).replace(/\s+/g, ' ').slice(0, 160),
+      ...(failuresOnly && row.failureReason
+        ? { reason: redactCredentials(row.failureReason).replace(/\s+/g, ' ').slice(0, 280) } : {}),
+    }));
+    return { recentRuns: rows(false), exceptions: rows(true) };
   }
 }

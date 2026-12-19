@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Limited workflow failure warnings to matching tasks, definitions, conditions
+  and code snapshots. Preview now shows recent runs and historical exceptions.
 - Scoped task verification by environment and reviewed source. CLI and MCP
   handoffs distinguish attempts, unavailable environments and recovered failures.
   Retried task starts now preserve a single copy of each requirement.

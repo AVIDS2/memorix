@@ -87,7 +87,8 @@ export default defineCommand({
     outcome: { type: 'string', description: 'Workflow run outcome: passed, failed, cancelled, or in-progress' },
     verdict: { type: 'string', description: 'Workflow verification verdict: passed, failed, or not-run' },
     failure: { type: 'string', description: 'Sanitized failure reason for a workflow run' },
-    snapshot: { type: 'string', description: 'Starting code snapshot id for a workflow run' },
+    snapshot: { type: 'string', description: 'Starting code snapshot id for workflow run or select' },
+    conditions: { type: 'string', description: 'Exact environment label for workflow run or select' },
     evidence: { type: 'string', description: 'Comma-separated evidence ids selected for a workflow run' },
     review: { type: 'string', description: 'Claim review verdict: approved or rejected' },
     detail: { type: 'string', description: 'Evidence check performed for a claim review' },
@@ -196,7 +197,7 @@ export default defineCommand({
 
         if (workflowAction === 'select') {
           const task = requiredText(args.task, 'task');
-          const result = await selectWorkspaceWorkflows({ workspace, task });
+          const result = await selectWorkspaceWorkflows({ workspace, task, conditions: args.conditions, startingSnapshotId: args.snapshot });
           emitResult(
             { project, workspace, task, ...result },
             result.selections.length
@@ -219,9 +220,10 @@ export default defineCommand({
           const result = workflowAction === 'preview'
             ? await previewWorkflowAdapter({ workflow, projectRoot, agent: agent as any })
             : await applyWorkflowAdapter({ workflow, projectRoot, agent: agent as any });
+          const review = workflowAction === 'preview' ? workflowStore.review(project.id, workflow) : undefined;
           emitResult(
-            { project, workspace, result },
-            'Workflow adapter ' + result.status + ': ' + result.reason,
+            { project, workspace, result, ...(review ? { review } : {}) },
+            review ? JSON.stringify({ result, review }, null, 2) : 'Workflow adapter ' + result.status + ': ' + result.reason,
             asJson,
           );
           return;
@@ -239,6 +241,7 @@ export default defineCommand({
               outcome,
               ...(workflowVerdict(args.verdict) ? { verificationVerdict: workflowVerdict(args.verdict) } : {}),
               ...(typeof args.failure === 'string' && args.failure.trim() ? { failureReason: args.failure.trim() } : {}),
+              conditions: args.conditions,
               ...(typeof args.snapshot === 'string' && args.snapshot.trim() ? { startingSnapshotId: args.snapshot.trim() } : {}),
               selectedEvidence: evidenceList(args.evidence),
             },

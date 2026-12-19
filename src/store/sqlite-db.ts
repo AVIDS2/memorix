@@ -513,6 +513,7 @@ const CREATE_KNOWLEDGE_WORKFLOW_RUNS_TABLE = [
   '  projectId             TEXT NOT NULL,',
   '  task                  TEXT NOT NULL,',
   '  startingSnapshotId    TEXT,',
+  '  verificationScope     TEXT,',
   "  selectedEvidenceJson  TEXT NOT NULL DEFAULT '[]',",
   "  phaseStateJson        TEXT NOT NULL DEFAULT '{}',",
   '  outcome               TEXT NOT NULL,',
@@ -1212,6 +1213,13 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
     apply: (db) => {
       addColumnIfMissing(db, 'task_continuity_events', 'condition_hash', 'condition_hash TEXT');
       addColumnIfMissing(db, 'task_continuity_events', 'source_binding', 'source_binding TEXT');
+    },
+  },
+  {
+    id: '1.16-workflow-verification-scope',
+    apply: (db) => {
+      addColumnIfMissing(db, 'knowledge_workflow_runs', 'verificationScope', 'verificationScope TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_workflow_verification_scope ON knowledge_workflow_runs(projectId, workflowId, verificationScope, startedAt)');
     },
   },
 ];

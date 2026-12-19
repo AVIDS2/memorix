@@ -475,6 +475,7 @@ export async function buildAutoProjectContext(input: {
     now,
   });
   const workset = await buildTaskWorkset({
+    conditions: input.conditions,
     projectId: input.project.id,
     dataDir: input.dataDir,
     ...(task ? { task } : {}),

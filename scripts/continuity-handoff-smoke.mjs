@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -22,8 +22,8 @@ for (const key of ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC']) {
 const options = { cwd, env, encoding: 'utf8', windowsHide: true, timeout: 45_000 };
 const run = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--json'], options));
 
-async function withMcpClient(test) {
-  const child = spawn(process.execPath, [cli, 'serve', '--cwd', cwd, '--mode', 'lite'], {
+async function withMcpClient(test, mode = 'lite') {
+  const child = spawn(process.execPath, [cli, 'serve', '--cwd', cwd, '--mode', mode], {
     ...options, timeout: 90_000, stdio: ['pipe', 'pipe', 'inherit'],
   });
   const closed = once(child, 'close');
@@ -55,6 +55,52 @@ async function withMcpClient(test) {
     child.stdin.end();
     assert.equal((await closed)[0], 0);
   }
+}
+
+async function workflowReplay(conditions) {
+  const task = 'Verify handoffmanifest';
+  const workflowId = 'handoffmanifest';
+  const directory = join(cwd, '.windsurf', 'workflows');
+  mkdirSync(directory, { recursive: true });
+  const source = join(directory, 'handoffmanifest.md');
+  const body = [
+    '---', 'id: handoffmanifest', 'title: Manifest validation', 'status: active',
+    'triggers: [handoffmanifest]', 'allowedAgents: [codex]', '---',
+    '## Check', '', 'Parse the manifest before signing off.',
+  ].join('\n');
+  writeFileSync(source, body, { flag: 'wx' });
+  run('knowledge', 'init');
+  run('knowledge', 'workflow', 'import');
+  const command = (...args) => run('knowledge', 'workflow', ...args);
+  const scope = ['--task', task, '--conditions', conditions, '--snapshot', base];
+  const failure = command('run', '--id', workflowId, ...scope, '--outcome', 'failed', '--verdict', 'failed',
+    '--failure', 'Wrong runtime. api_key=private-control-value');
+  assert.doesNotMatch(JSON.stringify(failure), /private-control-value/);
+  const select = () => command('select', ...scope).selections.find(row => row.workflow.id === workflowId);
+  assert.equal(select().cautions.length, 1);
+  const target = { task, conditions, startingSnapshotId: base };
+  await withMcpClient(async call => {
+    const selectMcp = async overrides => {
+      const { selections } = await call('memorix_knowledge', { action: 'workflow_select', ...target, ...overrides });
+      return selections.find(item => item.id === workflowId).cautions;
+    };
+    assert.deepEqual(await selectMcp({ conditions: 'different' }), []);
+    assert.equal((await selectMcp({})).length, 1);
+    await call('memorix_knowledge', { action: 'workflow_run', ...target, workflowId,
+      outcome: 'passed', verificationVerdict: 'passed' });
+    assert.deepEqual(await selectMcp({}), []);
+    const preview = await call('memorix_knowledge', { action: 'workflow_preview', workflowId, agent: 'codex' });
+    assert.equal(preview.review.recentRuns.length, 2);
+    assert.equal(preview.review.exceptions[0].sourceRef, 'workflow-run:' + failure.result.id);
+    assert.doesNotMatch(JSON.stringify(preview), /private-control-value/);
+    assert.doesNotMatch(preview.content, /Wrong runtime/);
+    assert.equal(existsSync(preview.targetPath), false);
+  }, 'full');
+  assert.deepEqual(select().cautions, []);
+  const review = command('preview', '--id', workflowId, '--agent', 'codex').review;
+  assert.equal(review.recentRuns.length, 2);
+  assert.equal(review.exceptions.length, 1);
+  assert.equal(readFileSync(source, 'utf8'), body);
 }
 
 try {
@@ -130,7 +176,8 @@ try {
   writeFileSync(manifest, original);
   assert.equal(evidence('check').status, 'match');
   assert.equal(resume().continuity.outcome.verification.passed, 1);
-  console.log(JSON.stringify({ base, transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
+  await workflowReplay(conditions);
+  console.log(JSON.stringify({ base, workflow: 'reviewed', transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
     nativeHostMemory: false, privateLeak: false, duplicateEvents: 0, recovery: 'passed', sourceRollback: 'passed' }));
 } finally {
   rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });

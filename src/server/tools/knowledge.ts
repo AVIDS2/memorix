@@ -41,6 +41,7 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
         outcome: z.enum(['passed', 'failed', 'cancelled', 'in-progress']).optional().describe('Workflow run outcome'),
         verificationVerdict: z.enum(['passed', 'failed', 'not-run']).optional().describe('Workflow run verification verdict'),
         failureReason: z.string().optional().describe('Sanitized workflow failure reason'),
+        conditions: z.string().trim().min(1).max(200).optional().describe('Environment label for workflow_run and workflow_select'),
         startingSnapshotId: z.string().optional().describe('Code snapshot id present when a workflow run began'),
         evidenceIds: z.array(z.string()).max(24).optional().describe('Selected evidence ids for a workflow run'),
       },
@@ -60,6 +61,7 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
       outcome,
       verificationVerdict,
       failureReason,
+      conditions,
       startingSnapshotId,
       evidenceIds,
     }) => {
@@ -274,7 +276,7 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
       if (action === 'workflow_select') {
         const selectedTask = requireText(task, 'task');
         if (!selectedTask) return text({ error: 'task is required for workflow_select.' }, true);
-        const result = await selectWorkspaceWorkflows({ workspace, task: selectedTask });
+        const result = await selectWorkspaceWorkflows({ workspace, task: selectedTask, conditions, startingSnapshotId });
         return text({
           selections: result.selections.map(selection => ({
             id: selection.workflow.id,
@@ -306,6 +308,7 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
           status: result.status,
           targetPath: result.targetPath,
           reason: result.reason,
+          ...(action === 'workflow_preview' ? { review: workflowStore.review(ctx.project.id, workflow) } : {}),
           ...(action === 'workflow_preview' && result.content ? { content: result.content } : {}),
         });
       }
@@ -323,6 +326,7 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
             outcome,
             ...(verificationVerdict ? { verificationVerdict } : {}),
             ...(requireText(failureReason, 'failureReason') ? { failureReason: requireText(failureReason, 'failureReason') } : {}),
+            conditions,
             ...(requireText(startingSnapshotId, 'startingSnapshotId') ? { startingSnapshotId: requireText(startingSnapshotId, 'startingSnapshotId') } : {}),
             selectedEvidence: [...new Set((evidenceIds ?? []).map(item => item.trim()).filter(Boolean))],
           },

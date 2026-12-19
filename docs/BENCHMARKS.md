@@ -119,6 +119,11 @@ process resumes the task, checks source drift and checks rollback. The
 fixture includes a personal record that must stay out of the receiving
 context. See [the handoff contract](API_REFERENCE.md#handing-a-check-to-another-assistant).
 
+A second MCP process uses the full profile to inspect a workflow failure,
+record a verified recovery and preview the adapter. The script checks that
+both transports agree, the preview retains the historical exception, and
+no adapter is written.
+
 This exercises two transports and a scripted retry. No assistant model or
 host-native memory participates. It cannot measure independent discovery,
 steps saved or success rate across assistants.

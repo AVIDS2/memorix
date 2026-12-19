@@ -460,6 +460,8 @@ function taskScore(workflow: WorkflowSpec, task: string): { score: number; reaso
 export function selectWorkflows(input: {
   workflows: WorkflowSpec[];
   task: string;
+  conditions?: string;
+  startingSnapshotId?: string;
   /** Only select workflows that explicitly support the target agent. */
   agent?: AgentTarget;
   projectId?: string;
@@ -471,20 +473,20 @@ export function selectWorkflows(input: {
       && (!input.agent || workflow.compatibleAgents.includes(input.agent)))
     .map(workflow => {
       const match = taskScore(workflow, input.task);
-      const cautions = input.store && input.projectId
-        ? input.store.recentFailureCautions(input.projectId, workflow.id)
-        : [];
       return {
         workflow,
         score: match.score,
         reasons: match.reasons,
         firstPhase: workflow.phases[0],
-        cautions,
       };
     })
     .filter(item => item.score > 0)
     .sort((left, right) => right.score - left.score || left.workflow.title.localeCompare(right.workflow.title));
-  return selected.slice(0, Math.max(1, Math.min(input.limit ?? 2, 2)));
+  return selected.slice(0, Math.max(1, Math.min(input.limit ?? 2, 2))).map(item => ({
+    ...item,
+    cautions: input.store && input.projectId
+      ? input.store.recentFailureCautions(input.projectId, item.workflow, input) : [],
+  }));
 }
 
 function importedWorkflowSpec(input: {
@@ -796,6 +798,8 @@ export async function recordWorkflowRun(input: {
 }
 
 export async function selectWorkspaceWorkflows(input: {
+  conditions?: string;
+  startingSnapshotId?: string;
   workspace: KnowledgeWorkspace;
   task: string;
   limit?: number;
@@ -805,6 +809,8 @@ export async function selectWorkspaceWorkflows(input: {
   return {
     selections: selectWorkflows({
       workflows: synced.workflows,
+      conditions: input.conditions,
+      startingSnapshotId: input.startingSnapshotId,
       task: input.task,
       projectId: input.workspace.projectId,
       store,

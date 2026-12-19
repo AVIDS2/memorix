@@ -4,11 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-19
+
 ### Changed
 - MemCode now scopes automatic recall to one turn, rechecks SQLite records and
   delivers bounded evidence through Pi context events. Both engines support
   `--memory-mode auto|recall|capture|manual`. Native capture now identifies
   MemCode separately, queues writes and saves compaction checkpoints.
+- Automatic evidence is limited to five records and 600 tokens. Memory tools
+  remain available in all modes. Use `/memory hooks` to check the current mode.
+
+### Fixed
+- Removed cross-project and prefix cache reuse. The installed agent now
+  shares a compiled memory runtime across its tools, recall and hooks.
+- Resolved, private and provisional observations are excluded from automatic
+  recall. A completed run no longer submits a second session summary.
 
 ## [2.1.0] - 2026-12-18
 

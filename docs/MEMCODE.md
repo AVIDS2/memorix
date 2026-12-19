@@ -133,11 +133,11 @@ That means:
 
 - memcode can use memories captured by Claude Code, Codex, Cursor, Windsurf, and other Memorix-connected agents
 - those agents can use memories captured by memcode
-- the native bridge identifies automatic capture as `memcode` in development builds after v2.1.0
+- the native bridge identifies automatic capture as `memcode` starting in v2.2.0
 
 ### Automatic memory modes
 
-The following behavior applies to the development branch after v2.1.0.
+The following modes are available starting in v2.2.0.
 The same Pi extension runs in both engines. Choose a mode at startup.
 
 | Mode | Automatic recall | Automatic capture and checkpoints |

@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-19
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -13,7 +13,27 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
-## v2.1.0 release candidate (2026-12-17)
+## v2.2.0 release scope (2026-12-19)
+
+- [MemCode memory](docs/MEMCODE.md#automatic-memory-modes) uses one Pi
+  extension for both engines, turn-scoped evidence and independent controls
+  for automatic recall and capture. See the [changelog](CHANGELOG.md).
+- The offline model test covers both engines, four modes, personal candidate
+  capture and resolution. It validates delivery and isolation, not the quality
+  of generated code. The test also passed with forced SQLite lazy reads.
+
+## v2.1.0 released (2026-12-18)
+
+- [Release v2.1.0](https://github.com/AVIDS2/memorix/releases/tag/v2.1.0)
+  points to `972d170`. The [integration run](https://github.com/AVIDS2/memorix/actions/runs/50273424960)
+  passed all eight jobs. Local verification passed 3,540 root tests and
+  1,164 workspace tests with three skips across both suites.
+- Verified npm latest `memorix@2.1.0` with SLSA provenance and SHA-1
+  `1a4c64d39d597dc67d370387f6cc863418398d2c`. Registry processing exceeded
+  the initial visibility timeout. The [registry-only retry](https://github.com/AVIDS2/memorix/actions/runs/50277487897)
+  succeeded and the official MCP Registry returned 2.1.0.
+- #453 merged the five contributor PRs and closed #443, #445, #447, #449,
+  #450 and #451. Evaluate extension boundaries for #49 and #313 separately.
 
 **Release baseline** — v2.0.2 (`34592bb`) restored the four Pi-derived
 workspaces and the default interactive memcode. The v2.0.0 removal entry

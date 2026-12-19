@@ -1229,6 +1229,13 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
         WHERE kind = 'source-policy'`);
     },
   },
+  {
+    id: '1.18-durable-observation-receipts',
+    apply: (db) => {
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_durable_observation_source
+        ON long_term_memory_evidence(referenceId, memoryId) WHERE kind = 'observation'`);
+    },
+  },
 ];
 
 function applySchemaMigrations(db: any): void {

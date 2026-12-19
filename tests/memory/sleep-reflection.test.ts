@@ -319,12 +319,13 @@ describe('Sleep-Time Memory Reflection & Non-Destructive Consolidation', () => {
 
   it('supports LLM synthesis injection and falls back cleanly on LLM errors', async () => {
     const store = getObservationStore();
-    await store.insert(makeObs({ id: 1, projectId, title: 'Retry busy SQLite 1', filesModified: ['src/db.ts'] }));
-    await store.insert(makeObs({ id: 2, projectId, title: 'Retry busy SQLite 2', filesModified: ['src/db.ts'] }));
+    await store.insert(makeObs({ id: 1, projectId, title: 'Concurrent SQLite writers hit a busy database', filesModified: ['src/db.ts'] }));
+    await store.insert(makeObs({ id: 2, projectId, title: 'Use bounded backoff when retrying transient writes', filesModified: ['src/db.ts'] }));
 
     const fallbackRun = await runSleepReflection({
       dataDir,
       projectId,
+      now: new Date('2026-12-10T00:00:00.000Z'),
       useLLM: true,
       codeStore: null,
       synthesizeWithLLM: async () => {
@@ -336,12 +337,13 @@ describe('Sleep-Time Memory Reflection & Non-Destructive Consolidation', () => {
     expect(fallbackRun.candidatesCreated).toBe(1);
 
     // Add a second distinct entity cluster and test successful LLM synthesis
-    await store.insert(makeObs({ id: 3, projectId, entityName: 'hooks', title: 'Async hook spawn 1', filesModified: ['src/hook.ts'] }));
-    await store.insert(makeObs({ id: 4, projectId, entityName: 'hooks', title: 'Async hook spawn 2', filesModified: ['src/hook.ts'] }));
+    await store.insert(makeObs({ id: 3, projectId, entityName: 'hooks', title: 'Blocking child process stalls the editor', filesModified: ['src/hook.ts'] }));
+    await store.insert(makeObs({ id: 4, projectId, entityName: 'hooks', title: 'Queue hooks asynchronously to release the main thread', filesModified: ['src/hook.ts'] }));
 
     const llmRun = await runSleepReflection({
       dataDir,
       projectId,
+      now: new Date('2026-12-10T00:00:00.000Z'),
       useLLM: true,
       codeStore: null,
       synthesizeWithLLM: async () => ({

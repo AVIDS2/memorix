@@ -1,6 +1,6 @@
 // Exercise a resident reader across external CLI checks in a disposable large store.
 import assert from 'node:assert/strict';
-import { execFileSync, fork } from 'node:child_process';
+import { execFileSync, fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,21 +16,28 @@ async function run(root) {
   const options = { cwd, encoding: 'utf8', windowsHide: true, timeout: 60_000 };
   const cli = (...args) => JSON.parse(execFileSync(process.execPath, [operator, ...args, '--json'], options));
   const file = join(cwd, 'cache.ts');
+  const retryFile = join(cwd, 'retry.ts');
   execFileSync('git', ['init', '--quiet', cwd], { windowsHide: true });
   writeFileSync(file, 'export const ttl = 1;');
+  writeFileSync(retryFile, 'export const retries = 1;');
   const { observation } = cli('memory', 'store', '--text', 'cachemonochrome recovery',
-    '--title', 'cachemonochrome restore', '--files', 'cache.ts');
+    '--title', 'cachemonochrome restore', '--files', 'cache.ts', '--type', 'gotcha', '--concepts', 'recovery,interval', '--topicKey', 'fixture/ttl/read');
+  cli('memory', 'store', '--text', 'Persist the recovery interval in seconds.',
+    '--title', 'Retry after the configured interval', '--files', 'retry.ts',
+    '--type', 'problem-solution', '--concepts', 'recovery,interval', '--topicKey', 'fixture/ttl/retry');
   const { projectId, id } = observation;
   const database = join(dataDir, 'memorix.db');
   const db = new DatabaseSync(database);
   try {
-    assert.equal(db.prepare('SELECT count(*) n FROM observations').get().n, 1);
+    assert.equal(db.prepare('SELECT count(*) n FROM observations').get().n, 2);
     // Simulate the pre-review schema in this new fixture only.
+    db.exec('DROP INDEX idx_durable_observation_source');
+    db.exec("DELETE FROM schema_migrations WHERE id='1.18-durable-observation-receipts'");
     db.exec('DROP INDEX idx_source_policy_project');
     db.exec("DELETE FROM schema_migrations WHERE id='1.17-source-refresh'");
     db.exec('DROP INDEX idx_evidence_card_events_kind');
     db.exec("DELETE FROM schema_migrations WHERE id='1.14-source-check-lookup'");
-    db.prepare(`WITH RECURSIVE counter(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM counter WHERE i<10000)
+    db.prepare(`WITH RECURSIVE counter(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM counter WHERE i<9999)
       INSERT INTO observations(entityName,type,title,narrative,projectId,createdAt)
       SELECT 'filler','decision','unrelated '||i,'unrelated',?,datetime('now') FROM counter`).run(projectId);
     assert.equal(db.prepare('SELECT count(*) n FROM observations').get().n, 10_001);
@@ -72,11 +79,50 @@ async function run(root) {
   writeFileSync(file, 'export const ttl = 3;');
   maintain();
   await recall([]);
+  // cache.ts was first bound during a change. retry.ts was bound at its baseline.
+  writeFileSync(retryFile, 'export const retries = 22;');
+  maintain();
+  writeFileSync(retryFile, 'export const retries = 1;');
   writeFileSync(file, 'export const ttl = 1;');
   maintain();
   await recall([id]);
+  // Two independent maintenance processes race on the same bounded page.
+  const reflect = async name => {
+    const job = { id: name, projectId, kind: 'sleep-reflection', payload: { limit: 2, useLLM: false } };
+    const proc = spawn(process.execPath, [worker], { ...options, stdio: ['pipe', 'pipe', 'inherit'] });
+    const closed = once(proc, 'close');
+    let output = '';
+    proc.stdout.on('data', chunk => { output += chunk; });
+    proc.stdin.end(JSON.stringify({ job, projectRoot: cwd, dataDir }));
+    assert.equal((await closed)[0], 0);
+    assert.match(output, /__MEMORIX_MAINTENANCE_RESULT__\{"action":"reschedule"/);
+  };
+  await Promise.all([reflect('one'), reflect('two')]);
+  const summaries = () => cli('memory', 'long-term', 'list', '--all').memories;
+  const [summary] = summaries();
+  assert.equal(summary?.memory.state, 'candidate');
+  assert.equal(summary.evidence.length, 2);
+  cli('memory', 'long-term', 'qualify', '--id', summary.memory.id, '--reason', 'Checked both inputs');
+  writeFileSync(file, 'export const ttl = 4;');
+  maintain();
+  await reflect('held');
+  assert.deepEqual(summaries(), []);
+  writeFileSync(file, 'export const ttl = 1;');
+  maintain();
+  await reflect('restored');
+  assert.deepEqual(summaries().map(entry => entry.memory.id), [summary.memory.id]);
+  assert.equal(runtime.getObservationCount(), 0);
   const reader = new DatabaseSync(database, { readOnly: true });
   try {
+    const bindings = reader.prepare(`SELECT path, capturedFileHash, contentHash FROM observation_code_refs r
+      JOIN code_files f ON f.id = r.fileId WHERE r.status='stale' ORDER BY path`).all();
+    assert.deepEqual(bindings.map(row => row.path), ['cache.ts', 'retry.ts']);
+    assert.notEqual(bindings[0].capturedFileHash, bindings[0].contentHash);
+    assert.equal(bindings[1].capturedFileHash, bindings[1].contentHash);
+    assert.equal(reader.prepare('SELECT count(*) n FROM long_term_memories').get().n, 1);
+    const source = reader.prepare(`EXPLAIN QUERY PLAN SELECT memoryId FROM long_term_memory_evidence
+      WHERE kind='observation' AND referenceId=?`).all('obs:' + projectId + ':' + id);
+    assert.match(source[0].detail, /idx_durable_observation_source/);
     const plan = reader.prepare(`EXPLAIN QUERY PLAN SELECT id, detail FROM evidence_card_events
       WHERE card_id = ? AND project_id = ? AND kind = ? ORDER BY rowid DESC LIMIT 1`)
       .all('test', projectId, 'source-check:' + 'a'.repeat(64));
@@ -85,7 +131,7 @@ async function run(root) {
       WHERE project_id = ? AND kind = 'source-policy' AND card_id > ? ORDER BY card_id LIMIT 64`)
       .all(projectId, '');
     assert.match(policies[0].detail, /idx_source_policy_project/);
-    console.log(JSON.stringify({ count: 10001, hydrated: 0, states: ['recalled', 'held', 'recalled', 'held', 'recalled'], plan: plan[0].detail, policies: policies[0].detail }));
+    console.log(JSON.stringify({ count: 10001, hydrated: 0, reflections: 1, source: source[0].detail, states: ['recalled', 'held', 'recalled', 'held', 'recalled'], plan: plan[0].detail, policies: policies[0].detail }));
   } finally {
     reader.close();
   }

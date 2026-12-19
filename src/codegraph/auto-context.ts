@@ -104,6 +104,7 @@ function activeProjectObservations(
  * profile 2 lines, latest session 1 line, durable facts 2 lines.
  */
 async function buildAlwaysOnBlock(input: {
+  projectRoot: string;
   dataDir: string;
   projectId: string;
   reader: ObservationReader;
@@ -144,6 +145,7 @@ async function buildAlwaysOnBlock(input: {
   const durable: string[] = [];
   try {
     const items = await listLongTermMemories({
+      projectRoot: input.projectRoot,
       dataDir: input.dataDir,
       reader: {
         projectId: input.projectId,
@@ -461,6 +463,7 @@ export async function buildAutoProjectContext(input: {
     }
   }
   const alwaysOn = await buildAlwaysOnBlock({
+    projectRoot: input.project.rootPath,
     dataDir: input.dataDir,
     projectId: input.project.id,
     reader: input.reader ?? { projectId: input.project.id },

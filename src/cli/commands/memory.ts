@@ -476,6 +476,8 @@ export default defineCommand({
             ...(reader.isTeamMember ? { isTeamMember: true } : {}),
           };
 
+          const sourceContext = { projectRoot: project.rootPath, reader: longTermReader };
+
           const memoryId = (): string => {
             const id = asStringArg(args.id)
               || asStringArg(args.fromObservation)
@@ -492,7 +494,7 @@ export default defineCommand({
             case 'list': {
               const memories = await listLongTermMemories({
                 dataDir,
-                reader: longTermReader,
+                ...sourceContext,
                 includeInactive: !!args.all,
                 limit: parsePositiveInt(args.limit as string | undefined, 50),
               });
@@ -507,7 +509,7 @@ export default defineCommand({
             }
 
             case 'show': {
-              const detail = await getLongTermMemoryDetail({ dataDir, id: memoryId(), reader: longTermReader });
+              const detail = await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
               emitResult(
                 { project, ...detail },
                 [
@@ -543,6 +545,7 @@ export default defineCommand({
               });
               // Operator-written records carry their own source evidence.
               const qualified = await maybeAutoQualifyLongTermMemory({
+                ...sourceContext,
                 dataDir,
                 id: result.memory.id,
                 source: 'manual',
@@ -571,6 +574,7 @@ export default defineCommand({
                 return;
               }
               const result = await promoteObservationToLongTermMemory({
+                projectRoot: project.rootPath,
                 dataDir,
                 observation,
                 scope: scope(),
@@ -581,34 +585,37 @@ export default defineCommand({
               });
               // An explicit promote request carries its own source evidence.
               const qualified = await maybeAutoQualifyLongTermMemory({
+                ...sourceContext,
                 dataDir,
                 id: result.memory.id,
                 sourceDetail: 'explicit',
               });
               emitResult(
                 { project, sourceObservationId: observation.id, ...result, memory: qualified ?? result.memory },
-                `Promoted observation #${observation.id} to long-term memory ${result.memory.id}.`,
+                result.created
+                  ? `Promoted observation #${observation.id} to long-term memory ${result.memory.id}.`
+                  : `Reused long-term memory ${result.memory.id} (${(qualified ?? result.memory).state}).`,
                 asJson,
               );
               return;
             }
 
             case 'qualify': {
-              await getLongTermMemoryDetail({ dataDir, id: memoryId(), reader: longTermReader });
-              const memory = await qualifyLongTermMemory({ dataDir, id: memoryId(), reason: reason() });
+              await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
+              const memory = await qualifyLongTermMemory({ dataDir, ...sourceContext, id: memoryId(), reason: reason() });
               emitResult({ project, memory }, `Qualified long-term memory ${memory.id}.`, asJson);
               return;
             }
 
             case 'approve': {
-              await getLongTermMemoryDetail({ dataDir, id: memoryId(), reader: longTermReader });
-              const memory = await approveLongTermMemory({ dataDir, id: memoryId(), reason: reason() });
+              await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
+              const memory = await approveLongTermMemory({ dataDir, ...sourceContext, id: memoryId(), reason: reason() });
               emitResult({ project, memory }, `Approved long-term memory ${memory.id}.`, asJson);
               return;
             }
 
             case 'archive': {
-              await getLongTermMemoryDetail({ dataDir, id: memoryId(), reader: longTermReader });
+              await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
               const memory = await archiveLongTermMemory({ dataDir, id: memoryId(), reason: reason() });
               emitResult({ project, memory }, `Archived long-term memory ${memory.id}.`, asJson);
               return;
@@ -621,9 +628,10 @@ export default defineCommand({
                 emitError('supersededBy is required for "memorix memory long-term supersede"', asJson);
                 return;
               }
-              await getLongTermMemoryDetail({ dataDir, id: memoryId(), reader: longTermReader });
-              await getLongTermMemoryDetail({ dataDir, id: supersededBy, reader: longTermReader });
+              await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
+              await getLongTermMemoryDetail({ dataDir, id: supersededBy, ...sourceContext });
               const memory = await supersedeLongTermMemory({
+                ...sourceContext,
                 dataDir,
                 id: memoryId(),
                 supersededBy,
@@ -650,6 +658,7 @@ export default defineCommand({
           const dryRun = Boolean(args.dryRun || args['dry-run']);
           const observations = await getObservationStore().loadByProject(project.id);
           const result = await projectMemoryToMarkdown({
+            projectRoot: project.rootPath,
             projectId: project.id,
             dataDir,
             outDir,

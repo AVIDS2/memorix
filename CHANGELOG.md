@@ -34,6 +34,9 @@ All notable changes to this project will be documented in this file.
   and paired scoring protocol for future coding experiments.
 
 ### Fixed
+- Recheck observation sources before delivering long-term memories or sending
+  text for synthesis or embedding. Concurrent reflection retries reuse the
+  same candidate, including archived records outside the recent list.
 - Keep restricted observations out of project claims. Recheck source visibility,
   corrections and worktree evidence during handoff, review and Wiki publication.
   A maintenance retry now preserves rejected claims. Existing Markdown stays on disk.

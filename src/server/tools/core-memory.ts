@@ -523,6 +523,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         try {
           const { promoteObservationToLongTermMemory, maybeAutoQualifyLongTermMemory } = await import('../../memory/long-term.js');
           const promoted = await promoteObservationToLongTermMemory({
+            projectRoot: ctx.project.rootPath,
             dataDir: ctx.projectDir,
             observation: obs,
             scope: longTerm.scope,
@@ -538,6 +539,8 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
           // An explicit store call carries its own source evidence: qualify
           // on the spot instead of waiting for a manual CLI review.
           const autoQualified = await maybeAutoQualifyLongTermMemory({
+            projectRoot: ctx.project.rootPath,
+            reader: { ...reader, projectId: ctx.project.id },
             dataDir: ctx.projectDir,
             id: promoted.memory.id,
             sourceDetail: 'explicit',
@@ -554,7 +557,9 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
               });
             } catch { /* maintenance is optional; the record already qualified */ }
           }
-          longTermNote = autoQualified
+          longTermNote = !promoted.created && !autoQualified
+            ? '\nExisting long-term memory: ' + promoted.memory.id + ' (' + promoted.memory.state + ').'
+            : autoQualified
             ? `\nLong-term memory: ${promoted.memory.id} (${promoted.memory.kind}/${promoted.memory.scope}, auto-qualified) and now enters briefs as durable context. Audit with \`memorix memory long-term list\`.`
             : `\nLong-term candidate: ${promoted.memory.id} (${promoted.memory.kind}/${promoted.memory.scope}). Review it with the CLI before it is delivered automatically.`;
         } catch (longTermError) {
@@ -963,7 +968,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
           };
           const details = await Promise.all(durableIds.slice(0, 5).map(async (id) => {
             try {
-              return await getLongTermMemoryDetail({ dataDir: ctx.projectDir, id, reader: durableReader });
+              return await getLongTermMemoryDetail({ dataDir: ctx.projectDir, projectRoot: ctx.project.rootPath, id, reader: durableReader });
             } catch (error) {
               return { error: error instanceof Error ? error.message : String(error), id };
             }

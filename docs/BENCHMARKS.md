@@ -92,13 +92,31 @@ creation, verification and retry. No comparison with prior releases was run.
 
 After building, run `node scripts/source-review-smoke.mjs` on Node 22.13+
 or 24. This creates a temporary Git checkout and a local database with
-10,001 synthetic observations. It removes the card-event and policy indexes and
-their migration markers in the fixture to exercise an upgrade. A resident reader
+10,001 synthetic observations. It removes the card-event, source policy and
+durable evidence indexes along with their migration markers in the fixture
+to exercise an upgrade. A resident reader
 with a 128 MiB V8 old-space limit uses the compiled native memory bridge
 while separate CLI processes refresh CodeGraph after an edit and a rollback.
 The test then sends a second edit and rollback through the compiled
 maintenance runner using `codegraph-refresh` jobs. It exercises the worker
 directly and does not measure queue delay or automatic trigger frequency.
+
+The extended fixture checks two different baselines. The graph first sees
+the pinned file during an edit. The second file changes after the graph
+captures its original contents. Both links retain the stale flag on rollback.
+Two maintenance processes receive the same two observations with language
+model synthesis disabled. They must commit one candidate with two source
+links. After qualification a change to the pinned file must withhold that
+entry. Rollback must restore the same ID, with exactly one row in SQLite.
+This checks duplicate writes. Concurrent processes can still start separate
+synthesis requests when an external provider is enabled.
+
+Two Windows x64 runs on 2026-12-20 used independent temporary databases.
+In each run both workers completed the page, SQLite held one derived record
+and the restored source index served the evidence lookup. The second run
+encountered SQLite write contention and succeeded after a transaction retry.
+The resident reader held zero observations in its in-memory array. These are
+local fixture results with embeddings and language model synthesis disabled.
 
 On Windows x64 on 2026-12-19 the reader withheld the pinned memory on
 both edits and returned it after both rollbacks. The in-memory observation
@@ -140,6 +158,12 @@ pending proposals, complete project context and both transports' context
 packs. Review by ID and applying the proposal with manual overwrite enabled
 must fail. Revoking the correction restores the original claim ID and context
 and permits explicit publication in the temporary workspace.
+
+The same decision also creates a long-term procedure. The CLI approves it
+and the MCP reader verifies its presence in the always-on block. While the
+correction is active, even the CLI list with inactive entries enabled and
+MCP detail by durable ID must withhold it. Revocation must restore the
+original approved record.
 
 This exercises two transports and a scripted retry. No assistant model or
 host-native memory participates. It cannot measure independent discovery,

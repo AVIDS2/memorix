@@ -1124,6 +1124,7 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   if (task) {
     try {
       const selected = await selectLongTermMemoriesForTask({
+        projectRoot: input.projectRoot,
         dataDir: input.dataDir,
         projectId: input.projectId,
         task,

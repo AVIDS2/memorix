@@ -597,16 +597,22 @@ When the current Autopilot task is read-only or explicitly says not to modify
 files, `memorix_store` returns without writing. Use `overrideReadOnly: true`
 only when the user explicitly asks to preserve a record during that task.
 
-`longTerm` is deliberately opt-in. It stores the normal Observation first, then
-creates a separate record with an evidence reference. Because an explicit
-request carries its own source evidence, the new record is auto-qualified on
-the spot and enters Task Worksets as durable context; approval remains an
-explicit operator review. Manage records with `memorix memory long-term
-list|show|approve|archive|supersede`. Source-derived entries remain
-project-bound; only a manual or user-confirmed `user + portable` record created
-through the CLI may cross local projects for the same local installation.
-Hook-captured and git-derived candidates stay in the candidate state until
-qualified.
+`longTerm` is opt-in. Memorix stores the observation first. A successful
+explicit promotion creates a project-bound record and qualifies it for
+task selection. Approval remains a separate review. An incompatible scope
+or unavailable source prevents promotion and the store response includes
+a warning. Personal and team records cannot be promoted into project
+memory. A portable user memory requires manual or user-confirmed evidence.
+An identical promotion reuses the existing durable ID and preserves any
+prior archive or supersession. Automatic reflection produces candidates
+that require qualification.
+
+Use `memorix memory long-term list|show|approve|archive|supersede` to manage
+visible records. A correction, a missing source or a failed source check
+withholds the derived record from these views, `memorix_detail`, automatic
+briefs and semantic retrieval. `list --all` includes inactive states while
+still enforcing evidence checks. Stored history and previously exported
+files remain intact. See [source validation and legacy limits](1.3-MEMORY-ARCHITECTURE.md#when-an-observation-changes).
 
 Example:
 

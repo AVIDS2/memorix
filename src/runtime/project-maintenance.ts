@@ -294,7 +294,7 @@ export function createProjectMaintenanceHandler(
 
     if (job.kind === 'long-term-maintenance') {
       const { maintainLongTermMemories } = await import('../memory/long-term.js');
-      await maintainLongTermMemories({ dataDir: projectDir, projectId });
+      await maintainLongTermMemories({ dataDir: projectDir, projectId, projectRoot });
       // Decay and supersede thresholds are measured in days: one daily pass is
       // plenty. Rescheduling the same row keeps a quiet, durable heartbeat.
       return { action: 'reschedule', delayMs: 24 * 60 * 60 * 1000, resetAttempts: true };
@@ -304,6 +304,7 @@ export function createProjectMaintenanceHandler(
       const { runSleepReflection } = await import('../memory/sleep-reflection.js');
       const limit = consolidationBatchSize(job.payload);
       const result = await runSleepReflection({
+        projectRoot,
         dataDir: projectDir,
         projectId,
         afterId: consolidationCursor(job.payload),

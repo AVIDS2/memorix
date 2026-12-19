@@ -3,7 +3,7 @@ import { isEligibleForAutomaticDelivery } from './admission.js';
 import { isValidAtTimestamp } from '../core/retrieval-policy.js';
 import { rowToObs } from '../store/sqlite-store.js';
 import { randomUUID } from 'node:crypto';
-import type { ObservationStatus } from '../types.js';
+import type { ObservationStatus, ObservationVisibility } from '../types.js';
 import { getDatabase } from '../store/sqlite-db.js';
 import { observationIdFromRef } from '../core/observation-ref.js';
 export { feedbackWeightMultiplier } from './feedback-model.js';
@@ -227,17 +227,22 @@ export class MemoryFeedbackStore {
 
   /** Recheck a project-scoped dependency against canonical state, even on a lazy corpus. */
   currentProjectObservation(projectId: string, id: string, root?: string) {
+    return this.currentObservation(projectId, id, root, 'project');
+  }
+
+  /** Additional scopes require a separate reader check before delivery. */
+  currentObservation(projectId: string, id: string, root: string | undefined, visibility: ObservationVisibility, asOfMs?: number) {
     const row = this.requireDb().prepare(`
       SELECT o.* FROM observations o
       LEFT JOIN memory_feedback_states s
         ON s.project_id = o.projectId AND s.candidate_id = ? AND s.candidate_kind = 'observation'
-      WHERE o.projectId = ? AND o.id = ? AND COALESCE(o.visibility, 'project') = 'project'
+      WHERE o.projectId = ? AND o.id = ? AND COALESCE(o.visibility, 'project') IN ('project', ?)
         AND o.status = 'active' AND o.supersededBy IS NULL
         AND COALESCE(o.admissionState, 'qualified') = 'qualified'
         AND COALESCE(o.valueCategory, '') <> 'ephemeral'
         AND COALESCE(s.lifecycle_status, 'active') <> 'archived'
-    `).get(id, projectId, id);
-    if (!row || !isValidAtTimestamp(row) || this.recallHold(projectId, id, root)) return;
+    `).get(id, projectId, id, visibility);
+    if (!row || !isValidAtTimestamp(row, asOfMs) || this.recallHold(projectId, id, root)) return;
     return rowToObs(row);
   }
 

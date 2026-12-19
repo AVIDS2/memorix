@@ -70,6 +70,7 @@ export interface PlanMarkdownProjectionInput {
 }
 
 export interface ProjectMemoryToMarkdownOptions {
+  projectRoot?: string;
   projectId: string;
   dataDir: string;
   outDir: string;
@@ -706,6 +707,7 @@ export async function projectMemoryToMarkdown(
 
   const owner = await resolveLocalMemoryOwner(options.dataDir, { create: false }).catch(() => null);
   const longTermMemories = await listLongTermMemories({
+    projectRoot: options.projectRoot,
     dataDir: options.dataDir,
     reader: {
       projectId: options.projectId,

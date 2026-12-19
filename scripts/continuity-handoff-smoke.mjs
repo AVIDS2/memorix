@@ -64,8 +64,12 @@ async function claimReplay() {
     entityName: 'release policy', type: 'decision', title,
     narrative: 'Validate the manifest before running the release pipeline.',
     filesModified: ['package.json'],
+    longTerm: { kind: 'procedural', scope: 'project', tags: ['manifest'] },
   }), 'full');
   const { id, projectId } = run('memory', 'recent').observations.find(item => item.title === title);
+  const durable = () => run('memory', 'long-term', 'list', '--all').memories.filter(item => item.memory.title === title);
+  const durableId = durable()[0].memory.id;
+  assert.equal(run('memory', 'long-term', 'approve', '--id', durableId, '--reason', 'Checked temporary manifest').memory.state, 'approved');
   const { dataDir } = run('knowledge', 'status').workspace;
   const worker = join(repo, 'dist/maintenance-runner.js');
   const job = { id: 'derive', projectId, kind: 'claim-derive', payload: { observationId: id } };
@@ -81,7 +85,11 @@ async function claimReplay() {
   await withMcpClient(async call => {
     const knowledge = (action, args = {}) => call('memorix_knowledge', { action, ...args });
     const context = () => call('memorix_project_context', { task, refresh: 'never', format: 'json' });
-    assert.match(JSON.stringify(await context()), /HANDOFF_CLAIM_SENTINEL/);
+    const detail = async () => (await call('memorix_detail', {
+      typedRefs: ['durable:' + durableId], purpose: 'Check the complete release procedure',
+    })).durableMemory[0];
+    assert.equal((await detail()).memory.id, durableId);
+    assert.match(JSON.stringify((await context()).workset.alwaysOn), /HANDOFF_CLAIM_SENTINEL/);
     assert.match(JSON.stringify(await knowledge('status')), /HANDOFF_CLAIM_SENTINEL/);
     const pack = () => call('memorix_context_pack', { task, purpose: 'Check source withdrawal in the expanded context' });
     assert.match(await pack(), /HANDOFF_CLAIM_SENTINEL/);
@@ -90,6 +98,8 @@ async function claimReplay() {
     assert.match(readFileSync(proposal.proposalPath, 'utf8'), /HANDOFF_CLAIM_SENTINEL/);
     const { event } = feedback('--signal', 'user-correction');
     assert.equal(list().length, 0);
+    assert.deepEqual(durable(), []);
+    assert.match((await detail()).error, /not found/);
     for (const action of ['status', 'claim_list']) {
       assert.doesNotMatch(JSON.stringify(await knowledge(action)), /HANDOFF_CLAIM_SENTINEL/);
     }
@@ -102,6 +112,8 @@ async function claimReplay() {
     assert.equal(existsSync(proposal.targetPath), false);
     feedback('--signal', 'revoke', '--targetEventId', event.id);
     assert.equal(list()[0].id, claimId);
+    assert.equal(durable()[0].memory.id, durableId);
+    assert.equal((await detail()).memory.state, 'approved');
     assert.equal((await knowledge('proposal_apply', { proposalId: proposal.id })).proposal.status, 'applied');
     assert.match(readFileSync(proposal.targetPath, 'utf8'), /HANDOFF_CLAIM_SENTINEL/);
     assert.match(JSON.stringify(await context()), /HANDOFF_CLAIM_SENTINEL/);
@@ -237,7 +249,7 @@ try {
   assert.equal(resume().continuity.outcome.verification.passed, 1);
   await workflowReplay(conditions, privateWrite.observation.id);
   await claimReplay();
-  console.log(JSON.stringify({ base, claims: 'withdrawn-restored', workflow: 'reviewed', transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
+  console.log(JSON.stringify({ base, claims: 'withdrawn-restored', durable: 'withdrawn-restored', workflow: 'reviewed', transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
     nativeHostMemory: false, privateLeak: false, duplicateEvents: 0, recovery: 'passed', sourceRollback: 'passed' }));
 } finally {
   rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });

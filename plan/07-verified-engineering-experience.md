@@ -86,7 +86,7 @@
 ### A. 存储与交付可靠性
 
 1. 在空进程、常驻服务、冷启动、延迟加载和另一个进程刚写入时运行同一组读写。覆盖中文与英文、同名不同 owner、分支和 worktree。CLI 近期列表按可见记录计数。
-2. 验证 `purge` 的确认、项目边界、重复执行及跨项目模式，仅使用临时数据。后续在十万条记录下测量峰值内存。当前全项目归档仍可能载入大量数据，设计分批方案前先明确并发新增、部分失败和恢复语义。
+2. 验证 `purge` 的确认、项目边界、重复执行及跨项目模式，仅使用临时数据。已在十万条记录下测量峰值内存，归档使用身份快照和分批提交。并发新增、部分失败和恢复语义见 [接口文档](../docs/API_REFERENCE.md#retire-project-memory)。
 3. 在交付路径加入反馈和过期卡检查，给出可审计的原因。工作流接收显式选中的引用，避免混淆同号的不同类型。只读查询和确认流程不应触发隐式学习。
 4. 发布时对比安装包、命令帮助、实际入口、MCP 清单、插件元数据。平台测试独立列出，CI 取消留作未验证项。
 
@@ -186,6 +186,8 @@
 | 事项 | 当前状态 | 可核查入口 |
 |---|---|---|
 | 社区懒加载与新进程归档修复 | 已在本地分支集成，未表示上游 PR 已合并 | [#454](https://github.com/AVIDS2/memorix/pull/454)、[#455](https://github.com/AVIDS2/memorix/pull/455)，[近期列表](../tests/cli/memory-command.test.ts)、[归档](../tests/cli/purge-command.test.ts) |
+| 大库归档 | 已修复长期记录 500 条截断及错误吞没。单次本机十万条验证通过，新增记录不随旧快照归档 | [压力验证](../docs/BENCHMARKS.md#archive-stress-check)、[并发和重试测试](../tests/cli/purge-command.test.ts) |
+| Git 导入 | 按项目和目标提交查询，避免 fork 共享历史被误判为已导入 | [回归测试](../tests/git/ingest-log-dedup.test.ts)、[Git Memory](../docs/GIT_MEMORY.md#duplicate-commits-and-forks) |
 | 反馈与自动注入 | 已实现显式纠正、负向验证、冲突、变化、撤销与陈旧卡保护 | [检索策略测试](../tests/search/retrieval-feedback-policy.test.ts)、[双引擎回环检查](../scripts/memcode-memory-smoke.mjs) |
 | 选中引用与任务结果 | 已实现项目校验、单次运行关联和反馈诊断。只有显式选择进入工作流 | [工作流测试](../tests/knowledge/workflows.test.ts)、[接口](../docs/API_REFERENCE.md) |
 | 公开任务集 | 已冻结元数据并实现配对评分与输入检查。真实求解器运行待完成 | [样本](../tests/fixtures/vibemem/js-ts.json)、[评分脚本](../scripts/benchmark-experience.mjs) |

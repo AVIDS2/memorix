@@ -467,6 +467,20 @@ export class SqliteBackend implements ObservationStore {
     return this.rawLoadIdCounter();
   }
 
+  async existingCommitHashes(projectId: string, hashes: readonly string[]): Promise<Set<string>> {
+    const found = new Set<string>();
+    const unique = [...new Set(hashes.filter(Boolean))];
+    for (let offset = 0; offset < unique.length; offset += 500) {
+      const batch = unique.slice(offset, offset + 500);
+      const rows = this.db.prepare(`
+        SELECT DISTINCT commitHash FROM observations
+        WHERE projectId = ? AND commitHash IN (${batch.map(() => '?').join(',')})
+      `).all(projectId, ...batch);
+      for (const row of rows) found.add(row.commitHash);
+    }
+    return found;
+  }
+
   async countAll(): Promise<number> {
     return Number(this.stmtCountAll.get()?.count ?? 0);
   }

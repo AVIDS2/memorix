@@ -14,6 +14,10 @@ All notable changes to this project will be documented in this file.
   and paired scoring protocol for future coding experiments.
 
 ### Fixed
+- Archive all eligible long-term records beyond the 500-row browse window.
+  Purge snapshots identities, commits bounded batches and propagates write errors.
+- Scope Git history deduplication to the active project. A fork can import a
+  commit already recorded in a different project.
 - Read durable observations in CLI memory commands and initialize purge in a
   fresh process, including lazy mode (Pybsama, #454 and #455). Recent results
   page past hidden observations. Syncing unchanged evidence preserves stale flags.

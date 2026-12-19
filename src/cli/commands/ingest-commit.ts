@@ -127,8 +127,8 @@ export default defineCommand({
       await initObservations(dataDir);
 
       // Dedup: skip if this commit hash was already ingested
-      const existingObs = await getStore().loadAll() as Array<{ commitHash?: string }>;
-      if (existingObs.some(o => o.commitHash === commit.hash)) {
+      const existing = await getStore().existingCommitHashes(project.id, [commit.hash]);
+      if (existing.has(commit.hash)) {
         if (!auto) p.log.warn(`Commit ${commit.shortHash} already ingested. Skipping.`);
         if (auto) process.exit(0);
         return;

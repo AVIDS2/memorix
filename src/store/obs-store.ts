@@ -105,6 +105,9 @@ export interface ObservationStore {
   /** Load the current next-ID counter value. */
   loadIdCounter(): Promise<number>;
 
+  /** Check Git ingestion within one project without fetching observation bodies. */
+  existingCommitHashes(projectId: string, hashes: readonly string[]): Promise<Set<string>>;
+
   /** Count all durable observations without materializing their bodies. */
   countAll?(): Promise<number>;
 
@@ -324,6 +327,10 @@ export class DegradedBackend implements ObservationStore {
   }
 
   async loadIdCounter(): Promise<number> {
+    throw this.unavailableRead();
+  }
+
+  async existingCommitHashes(_projectId: string, _hashes: readonly string[]): Promise<Set<string>> {
     throw this.unavailableRead();
   }
 

@@ -1,4 +1,7 @@
 import { sourceHold, type SourceHold } from '../store/source-policy.js';
+import { isEligibleForAutomaticDelivery } from './admission.js';
+import { isValidAtTimestamp } from '../core/retrieval-policy.js';
+import { rowToObs } from '../store/sqlite-store.js';
 import { randomUUID } from 'node:crypto';
 import type { ObservationStatus } from '../types.js';
 import { getDatabase } from '../store/sqlite-db.js';
@@ -194,6 +197,50 @@ export class MemoryFeedbackStore {
     return states;
   }
 
+  /** Restrict detailed event and pin checks to candidates with relevant policy state. */
+  heldObservations(projectId: string, ids: string[], root?: string): Set<string> {
+    const held = new Set<string>();
+    if (!ids.length) return held;
+    const query = this.requireDb().prepare(`
+      SELECT r.value AS id, s.lifecycle_status AS status, c.freshness
+      FROM json_each(?) r
+      LEFT JOIN memory_feedback_states s
+        ON s.project_id = ? AND s.candidate_kind = 'observation' AND s.candidate_id = r.value
+      LEFT JOIN evidence_cards c
+        ON c.project_id = ? AND c.candidate_kind = 'observation' AND c.candidate_id = r.value
+      WHERE s.candidate_id IS NOT NULL OR c.freshness = 'stale'
+        OR (c.id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM evidence_card_events e
+          WHERE e.project_id = c.project_id AND e.card_id = c.id AND e.kind = 'source-policy'
+        ))
+    `);
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      const batch = JSON.stringify(ids.slice(offset, offset + 500));
+      for (const row of query.all(batch, projectId, projectId)) {
+        if (row.status === 'archived' || row.freshness === 'stale' || this.recallHold(projectId, row.id, root)) {
+          held.add(row.id);
+        }
+      }
+    }
+    return held;
+  }
+
+  /** Recheck a project-scoped dependency against canonical state, even on a lazy corpus. */
+  currentProjectObservation(projectId: string, id: string, root?: string) {
+    const row = this.requireDb().prepare(`
+      SELECT o.* FROM observations o
+      LEFT JOIN memory_feedback_states s
+        ON s.project_id = o.projectId AND s.candidate_id = ? AND s.candidate_kind = 'observation'
+      WHERE o.projectId = ? AND o.id = ? AND COALESCE(o.visibility, 'project') = 'project'
+        AND o.status = 'active' AND o.supersededBy IS NULL
+        AND COALESCE(o.admissionState, 'qualified') = 'qualified'
+        AND COALESCE(o.valueCategory, '') <> 'ephemeral'
+        AND COALESCE(s.lifecycle_status, 'active') <> 'archived'
+    `).get(id, projectId, id);
+    if (!row || !isValidAtTimestamp(row) || this.recallHold(projectId, id, root)) return;
+    return rowToObs(row);
+  }
+
   /** Only explicit verification can clear a correction. Usage and votes are not verification. */
   recallHold(projectId: string, id: string, root?: string): MemoryFeedbackSignal | SourceHold | 'stale-source' | undefined {
     const candidateId = observationIdFromRef(projectId, id);
@@ -287,4 +334,19 @@ export class MemoryFeedbackStore {
       ORDER BY observed_at DESC, rowid DESC LIMIT ?
     `).all(projectId, candidateKind, candidateId, Math.min(200, Math.max(1, Math.floor(limit)))).map(rowToEvent);
   }
+}
+
+/** Call after reader visibility filtering, before ranking, excerpts or context assembly. */
+export async function filterContextObservations<T extends {
+  id: number; projectId: string; status?: string; admissionState?: 'ephemeral' | 'candidate' | 'qualified';
+  validFrom?: string; validUntil?: string; supersededBy?: number; valueCategory?: string;
+}>(observations: T[], project: { id: string; rootPath: string }, dataDir: string): Promise<T[]> {
+  const eligible = observations.filter(item => item.projectId === project.id && (item.status ?? 'active') === 'active'
+    && item.supersededBy == null && item.valueCategory !== 'ephemeral'
+    && isEligibleForAutomaticDelivery(item) && isValidAtTimestamp(item));
+  if (!eligible.length) return [];
+  const feedback = new MemoryFeedbackStore();
+  await feedback.init(dataDir);
+  const held = feedback.heldObservations(project.id, eligible.map(item => String(item.id)), project.rootPath);
+  return eligible.filter(item => !held.has(String(item.id)));
 }

@@ -29,7 +29,7 @@ import {
   type ProjectContextOverview,
 } from './project-context.js';
 import { CodeGraphStore } from './store.js';
-import { isEligibleForAutomaticDelivery } from '../memory/admission.js';
+import { filterContextObservations } from '../memory/feedback.js';
 import {
   getSessionResumeBrief,
   isFreshSessionForResume,
@@ -95,14 +95,6 @@ function activeProjectObservations(
   projectId: string,
 ): ProjectContextObservation[] {
   return observations.filter(obs => obs.projectId === projectId && (obs.status ?? 'active') === 'active');
-}
-
-function deliveryEligibleProjectObservations(
-  observations: ProjectContextObservation[],
-  projectId: string,
-): ProjectContextObservation[] {
-  return activeProjectObservations(observations, projectId)
-    .filter((observation) => isEligibleForAutomaticDelivery(observation));
 }
 
 /**
@@ -337,12 +329,13 @@ export async function buildAutoProjectContext(input: {
     }
   }
 
+  const eligible = await filterContextObservations(input.observations, input.project, input.dataDir);
   const explain = buildProjectContextExplain({
     project: input.project,
     store,
     // Binding sees all active evidence, but automatic delivery sees only
     // evidence that has passed the control-plane admission gate.
-    observations: deliveryEligibleProjectObservations(input.observations, input.project.id),
+    observations: eligible,
     exclude,
   });
   const overview = explain.overview;
@@ -471,10 +464,11 @@ export async function buildAutoProjectContext(input: {
     dataDir: input.dataDir,
     projectId: input.project.id,
     reader: input.reader ?? { projectId: input.project.id },
-    eligible: deliveryEligibleProjectObservations(input.observations, input.project.id),
+    eligible,
     now,
   });
   const workset = await buildTaskWorkset({
+    projectRoot: input.project.rootPath,
     conditions: input.conditions,
     projectId: input.project.id,
     dataDir: input.dataDir,

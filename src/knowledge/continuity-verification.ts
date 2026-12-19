@@ -1,5 +1,4 @@
 import { observationIdFromRef } from '../core/observation-ref.js';
-import { isValidAtTimestamp } from '../core/retrieval-policy.js';
 import type { MemoryFeedbackStore } from '../memory/feedback.js';
 import { currentSourcePin, sourceDigest } from '../store/source-policy.js';
 import type { TaskContinuityEvent, TaskContinuityVerification } from './task-continuity.js';
@@ -21,19 +20,11 @@ export function verificationBinding(
     if (!ref?.startsWith('obs:')) continue;
     const id = observationIdFromRef(projectId, ref);
     const row = db.prepare(`
-      SELECT c.id AS card, o.validFrom, o.validUntil
-      FROM observations o JOIN evidence_cards c
-        ON c.project_id = o.projectId AND c.candidate_id = ? AND c.candidate_kind = 'observation'
-      LEFT JOIN memory_feedback_states s
-        ON s.project_id = o.projectId AND s.candidate_id = ? AND s.candidate_kind = 'observation'
-      WHERE o.projectId = ? AND o.id = ? AND COALESCE(o.visibility, 'project') = 'project'
-        AND o.status = 'active' AND o.supersededBy IS NULL
-        AND COALESCE(o.admissionState, 'qualified') = 'qualified'
-        AND COALESCE(o.valueCategory, '') <> 'ephemeral'
-        AND COALESCE(s.lifecycle_status, 'active') <> 'archived'
-    `).get(id, id, projectId, id);
-    const pin = row && currentSourcePin(db, projectId, row.card);
-    if (!pin || !isValidAtTimestamp(row) || feedback.recallHold(projectId, id, root)) {
+      SELECT id FROM evidence_cards
+      WHERE project_id = ? AND candidate_id = ? AND candidate_kind = 'observation'
+    `).get(projectId, id);
+    const pin = row && currentSourcePin(db, projectId, row.id);
+    if (!pin || !feedback.currentProjectObservation(projectId, id, root)) {
       throw new Error('Referenced verification requires current, pinned, project-visible evidence.');
     }
     pins.push(pin.id);

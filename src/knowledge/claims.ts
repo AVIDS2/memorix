@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { countTextTokens } from '../compact/token-budget.js';
 import type { CodeGraphStore } from '../codegraph/store.js';
 import type { CodeStateSnapshot, ObservationCodeRef } from '../codegraph/types.js';
+import { isValidAtTimestamp } from '../core/retrieval-policy.js';
+import { isEligibleForKnowledgePromotion } from '../memory/admission.js';
 import { sanitizeCredentials } from '../memory/secret-filter.js';
 import type { Observation, ObservationType } from '../types.js';
 import { ClaimStore } from './claim-store.js';
@@ -184,10 +186,17 @@ function reconcileConflicts(
   return store.listConflicts(projectId).filter(conflict => conflict.conflictKey === conflictKey);
 }
 
-function persistEvidence(store: ClaimStore, claim: KnowledgeClaim, evidence: ClaimEvidenceInput[], now: string): void {
+function persistEvidence(
+  store: ClaimStore, claim: KnowledgeClaim, evidence: ClaimEvidenceInput[], now: string, requiresReview = false,
+): void {
   let added = false;
   for (const item of evidence) {
-    added = store.insertEvidence({ claimId: claim.id, ...item, createdAt: now }) || added;
+    if (!store.insertEvidence({ claimId: claim.id, ...item, createdAt: now })) continue;
+    added = true;
+    if (requiresReview && item.evidenceKind === 'observation' && claim.reviewState === 'approved') {
+      claim = { ...claim, reviewState: 'needs-review', updatedAt: now };
+      store.updateClaim(claim);
+    }
   }
   if (added) {
     store.touchClaim(claim.id, now);
@@ -207,7 +216,7 @@ export function writeClaim(store: ClaimStore, input: KnowledgeClaimInput): Claim
   return store.transaction(() => {
     const existing = store.findReusableClaim(normalized.claim.projectId, normalized.claim.claimKey);
     if (existing) {
-      persistEvidence(store, existing, normalized.evidence, normalized.claim.updatedAt);
+      persistEvidence(store, existing, normalized.evidence, normalized.claim.updatedAt, normalized.claim.origin === 'derived');
       return {
         claim: store.getClaim(existing.id) ?? existing,
         created: false,
@@ -251,6 +260,7 @@ export function reviewClaim(
   store: ClaimStore,
   input: {
     claimId: string;
+    projectRoot?: string;
     reviewState: Extract<KnowledgeClaimReviewState, 'approved' | 'rejected'>;
     detail: string;
   },
@@ -262,6 +272,7 @@ export function reviewClaim(
   return store.transaction(() => {
     const claim = store.getClaim(input.claimId);
     if (!claim) throw new Error('Claim was not found');
+    if (!hasCurrentClaimEvidence(store, claim, input.projectRoot)) throw new Error('Claim evidence is unavailable.');
     if (input.reviewState === 'approved' && claim.status === 'superseded') {
       throw new Error('A superseded claim cannot be approved');
     }
@@ -347,6 +358,44 @@ function hashObservation(observation: Observation): string {
   ])).digest('hex');
 }
 
+/** A merged claim depends on every bound observation. Keep detached manual labels opaque. */
+export function hasCurrentClaimEvidence(store: ClaimStore, claim: KnowledgeClaim, root?: string): boolean {
+  const generated = claim.origin === 'derived' || claim.origin === 'git';
+  const sources = new Map<string, string>();
+  for (const ref of store.listEvidence(claim.id)) {
+    if (ref.evidenceKind !== 'observation') continue;
+    if (!generated && !/^[a-f0-9]{64}$/.test(ref.capturedHash ?? '')) continue;
+    const id = /^observation:([1-9]\d*)$/.exec(ref.evidenceId)?.[1];
+    if (!id || !Number.isSafeInteger(Number(id)) || !ref.capturedHash) return false;
+    sources.set(id, ref.capturedHash);
+  }
+  if (generated && !sources.size) return false;
+  for (const [id, captured] of sources) {
+    const current = store.feedback.currentProjectObservation(claim.projectId, id, root);
+    if (!current || hashObservation(current) !== captured) return false;
+    if (generated && (PREDICATE_BY_OBSERVATION_TYPE[current.type] !== claim.predicate
+      || sanitizeCredentials(current.entityName).trim().replace(/\s+/g, ' ').toLowerCase() !== claim.subject.toLowerCase()
+      || !isClaimSource(current))) return false;
+  }
+  return true;
+}
+
+export function hasPublishableClaims(
+  store: ClaimStore, projectId: string, ids: string[], root?: string,
+): boolean {
+  return ids.length > 0 && ids.every(id => {
+    const claim = store.getClaim(id);
+    return claim?.projectId === projectId && claim.status === 'active'
+      && claim.reviewState === 'approved' && hasCurrentClaimEvidence(store, claim, root);
+  });
+}
+
+function isClaimSource(observation: Observation): boolean {
+  return observation.status === 'active' && observation.supersededBy == null
+    && isEligibleForKnowledgePromotion(observation) && isValidAtTimestamp(observation)
+    && (observation.sourceDetail === 'explicit' || observation.source === 'git' || observation.sourceDetail === 'git-ingest');
+}
+
 function evidenceFromCodeRef(ref: ObservationCodeRef): ClaimEvidenceInput {
   return {
     evidenceKind: 'code',
@@ -371,9 +420,8 @@ export function deriveLowRiskClaimsFromObservation(
   codeStore?: CodeGraphStore,
 ): KnowledgeClaim[] {
   const predicate = PREDICATE_BY_OBSERVATION_TYPE[observation.type];
-  const isExplicit = observation.sourceDetail === 'explicit';
   const isGit = observation.source === 'git' || observation.sourceDetail === 'git-ingest';
-  if (!predicate || observation.status !== 'active' || (!isExplicit && !isGit)) return [];
+  if (!predicate || !isClaimSource(observation)) return [];
 
   const evidence: ClaimEvidenceInput[] = [{
     evidenceKind: 'observation',
@@ -395,19 +443,21 @@ export function deriveLowRiskClaimsFromObservation(
   for (const ref of refs) evidence.push(evidenceFromCodeRef(ref));
 
   const confidence = Math.min(0.9, (isGit ? 0.75 : 0.7) + refs.filter(ref => ref.status === 'current').length * 0.05);
-  const result = writeClaim(store, {
-    projectId: observation.projectId,
-    subject: observation.entityName,
-    predicate,
-    objectValue: observation.title,
-    scope: 'project',
-    confidence,
-    observedAt: observation.updatedAt ?? observation.createdAt,
-    reviewState: isGit ? 'approved' : 'needs-review',
-    origin: isGit ? 'git' : 'derived',
-    evidence,
+  const identity = { subject: observation.entityName, predicate, objectValue: observation.title, scope: 'project' as const };
+  const result = store.transaction(() => {
+    const { claimKey } = buildClaimIdentity(identity);
+    if (store.hasRetiredSource(observation.projectId, claimKey, evidence[0])) return;
+    return writeClaim(store, {
+      ...identity,
+      projectId: observation.projectId,
+      confidence,
+      observedAt: observation.updatedAt ?? observation.createdAt,
+      reviewState: isGit ? 'approved' : 'needs-review',
+      origin: isGit ? 'git' : 'derived',
+      evidence,
+    });
   });
-  return [result.claim];
+  return result ? [result.claim] : [];
 }
 
 function incompleteSnapshot(snapshot: CodeStateSnapshot | undefined): boolean {
@@ -538,7 +588,7 @@ function formatClaim(claim: KnowledgeClaim): string {
  */
 export function selectClaimsForTask(
   store: ClaimStore,
-  input: { projectId: string; task: string; limit?: number; maxTokens?: number },
+  input: { projectId: string; projectRoot?: string; task: string; limit?: number; maxTokens?: number },
 ): ClaimSelection {
   const limit = Math.max(1, Math.min(12, Math.floor(input.limit ?? 4)));
   const maxTokens = Math.max(16, Math.min(1_000, Math.floor(input.maxTokens ?? 160)));
@@ -556,10 +606,15 @@ export function selectClaimsForTask(
   if (scored.length === 0) return { claims: [], cautions: [], tokenCount: 0, reasons: {} };
 
   const selected = new Map<string, KnowledgeClaim>();
-  for (const { claim } of scored.slice(0, limit)) selected.set(claim.id, claim);
+  for (const { claim } of scored) {
+    if (hasCurrentClaimEvidence(store, claim, input.projectRoot)) selected.set(claim.id, claim);
+    if (selected.size >= limit) break;
+  }
   for (const claim of [...selected.values()]) {
     for (const sibling of store.listClaimsByConflictKey(input.projectId, claim.conflictKey)) {
-      if (sibling.status === 'active' || sibling.status === 'disputed') selected.set(sibling.id, sibling);
+      if (!selected.has(sibling.id) && (sibling.status === 'active' || sibling.status === 'disputed')
+        && sibling.reviewState !== 'draft' && sibling.reviewState !== 'rejected'
+        && hasCurrentClaimEvidence(store, sibling, input.projectRoot)) selected.set(sibling.id, sibling);
     }
   }
 

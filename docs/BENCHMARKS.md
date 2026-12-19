@@ -132,6 +132,15 @@ the adapter. The script checks that
 both transports agree, the preview retains the historical exception, and
 no adapter is written.
 
+The claim replay writes an explicit decision over MCP and runs the compiled
+maintenance worker twice for the same observation. The CLI must list one
+claim. The MCP reader reviews the decision and compiles a proposal. A CLI
+correction must remove the decision from the running reader's claim list,
+pending proposals, complete project context and both transports' context
+packs. Review by ID and applying the proposal with manual overwrite enabled
+must fail. Revoking the correction restores the original claim ID and context
+and permits explicit publication in the temporary workspace.
+
 This exercises two transports and a scripted retry. No assistant model or
 host-native memory participates. It cannot measure independent discovery,
 steps saved or success rate across assistants.

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { MemoryFeedbackStore } from '../memory/feedback.js';
 import { sanitizeCredentials } from '../memory/secret-filter.js';
 import { getDatabase } from '../store/sqlite-db.js';
 import type {
@@ -81,9 +82,11 @@ function evidenceKey(input: Omit<ClaimEvidenceRef, 'id' | 'claimId' | 'createdAt
  */
 export class ClaimStore {
   private db: any = null;
+  readonly feedback = new MemoryFeedbackStore();
 
   async init(dataDir: string): Promise<void> {
     this.db = getDatabase(dataDir);
+    await this.feedback.init(dataDir);
   }
 
   transaction<T>(fn: () => T): T {
@@ -124,6 +127,17 @@ export class ClaimStore {
       LIMIT 1
     `).get(projectId, claimKey);
     return row ? rowToClaim(row) : undefined;
+  }
+
+  /** A worker retry must respect the review or supersession of this exact receipt. */
+  hasRetiredSource(projectId: string, claimKey: string, source: Parameters<typeof evidenceKey>[0]): boolean {
+    return !!this.db.prepare(`
+      SELECT 1 FROM knowledge_claims c
+      JOIN knowledge_claim_evidence e ON e.claimId = c.id
+      WHERE c.projectId = ? AND c.claimKey = ? AND e.evidenceKey = ?
+        AND (c.status IN ('unknown', 'superseded') OR c.reviewState = 'rejected')
+      LIMIT 1
+    `).get(projectId, claimKey, evidenceKey(source));
   }
 
   listClaimsByConflictKey(projectId: string, conflictKey: string): KnowledgeClaim[] {
@@ -227,7 +241,7 @@ export class ClaimStore {
     return this.db.prepare(`
       SELECT * FROM knowledge_claim_evidence
       WHERE claimId = ?
-      ORDER BY createdAt ASC, id
+      ORDER BY rowid
     `).all(claimId).map(rowToEvidence);
   }
 

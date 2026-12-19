@@ -1,8 +1,8 @@
 import { defineCommand } from 'citty';
 import { CodeGraphStore } from '../../codegraph/store.js';
 import { ClaimStore } from '../../knowledge/claim-store.js';
-import { reviewClaim } from '../../knowledge/claims.js';
-import { applyKnowledgeProposal, compileKnowledgeWorkspace, lintKnowledgeWorkspace } from '../../knowledge/wiki.js';
+import { hasCurrentClaimEvidence, reviewClaim } from '../../knowledge/claims.js';
+import { applyKnowledgeProposal, compileKnowledgeWorkspace, currentKnowledgeIndex, lintKnowledgeWorkspace } from '../../knowledge/wiki.js';
 import { initializeKnowledgeWorkspace, loadKnowledgeWorkspace } from '../../knowledge/workspace.js';
 import { KnowledgeWorkspaceStore } from '../../knowledge/workspace-store.js';
 import { WorkflowStore } from '../../knowledge/workflow-store.js';
@@ -132,7 +132,8 @@ export default defineCommand({
       await workspaceStore.init(dataDir);
 
       if (action === 'claims') {
-        const claims = claimStore.listClaims(project.id, { limit: 100 });
+        const claims = claimStore.listClaims(project.id, { limit: 100 })
+          .filter(claim => hasCurrentClaimEvidence(claimStore, claim, project.rootPath));
         emitResult(
           { project, workspace, claims },
           'Claims: ' + claims.length + ' total, ' + claims.filter(claim => claim.reviewState === 'needs-review').length + ' awaiting review.',
@@ -144,11 +145,12 @@ export default defineCommand({
       if (action === 'review') {
         const claimId = requiredText(args.id, 'claim id');
         const existing = claimStore.getClaim(claimId);
-        if (!existing || existing.projectId !== project.id) {
+        if (!existing || existing.projectId !== project.id || !hasCurrentClaimEvidence(claimStore, existing, project.rootPath)) {
           emitError('Claim was not found for this knowledge workspace.', asJson);
           return;
         }
         const claim = reviewClaim(claimStore, {
+          projectRoot: project.rootPath,
           claimId,
           reviewState: claimReviewState(args.review),
           detail: requiredText(args.detail, 'review detail'),
@@ -260,8 +262,7 @@ export default defineCommand({
 
       switch (action) {
         case 'status': {
-          const pages = workspaceStore.listPages(workspace.id);
-          const pending = workspaceStore.listProposals(workspace.id, 'pending');
+          const { pages, pending } = currentKnowledgeIndex(workspace, workspaceStore, claimStore, project.rootPath);
           emitResult(
             { project, workspace, pages, pendingProposals: pending },
             [
@@ -276,7 +277,7 @@ export default defineCommand({
           return;
         }
         case 'compile': {
-          const result = await compileKnowledgeWorkspace({ workspace, claims: claimStore });
+          const result = await compileKnowledgeWorkspace({ workspace, projectRoot: project.rootPath, claims: claimStore });
           emitResult(
             { project, workspace, result },
             'Knowledge compilation completed: ' + result.proposals.length + ' proposal(s), ' + result.published.length + ' unchanged published page(s).',
@@ -287,7 +288,7 @@ export default defineCommand({
         case 'lint': {
           const codeStore = new CodeGraphStore();
           await codeStore.init(dataDir);
-          const result = await lintKnowledgeWorkspace({ workspace, claims: claimStore, codeStore });
+          const result = await lintKnowledgeWorkspace({ workspace, projectRoot: project.rootPath, claims: claimStore, codeStore });
           emitResult(
             { project, workspace, result },
             result.valid
@@ -304,6 +305,7 @@ export default defineCommand({
             return;
           }
           const result = await applyKnowledgeProposal({
+            projectRoot: project.rootPath,
             workspace,
             proposalId,
             allowManualOverwrite: !!args.force,

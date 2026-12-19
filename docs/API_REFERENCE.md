@@ -451,6 +451,19 @@ The built-in Lite provider indexes common code files with lightweight file, symb
 
 `memorix knowledge` is the deliberate, reviewable knowledge-management path. It uses source-backed claims to compile Markdown proposals, protects manually edited pages, and can keep canonical project workflows separate from agent-specific adapters.
 
+When an observation is corrected, withdrawn, expired or made private, its
+automatically derived claims drop out of task selection and the CLI and MCP
+review lists. Project context and CodeGraph context packs also omit the
+original observation while feedback or a source check blocks recall.
+Pinned sources use the current worktree's most recent check.
+
+Run `memorix knowledge lint` to locate published pages with unavailable
+sources. Review existing files before distributing them. Applying a proposal
+rechecks its source claims even with `--force`. If the topic changed, run
+`memorix knowledge compile` again and review the new proposal. See the
+[claim ledger](1.2.0-CLAIM-LEDGER.md#source-withdrawal-and-review) for the
+scope of these checks.
+
 ```bash
 memorix knowledge init --mode local
 memorix knowledge status

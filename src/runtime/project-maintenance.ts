@@ -619,7 +619,7 @@ export function createProjectMaintenanceHandler(
       ]);
       const claims = new ClaimStore();
       await claims.init(projectDir);
-      await compileKnowledgeWorkspace({ workspace, claims });
+      await compileKnowledgeWorkspace({ workspace, claims, projectRoot });
       enqueueKnowledgeFollowups({
         projectId,
         dataDir: projectDir,
@@ -652,7 +652,7 @@ export function createProjectMaintenanceHandler(
       const claims = new ClaimStore();
       const codeStore = new CodeGraphStore();
       await Promise.all([claims.init(projectDir), codeStore.init(projectDir)]);
-      await lintKnowledgeWorkspace({ workspace, claims, codeStore });
+      await lintKnowledgeWorkspace({ workspace, projectRoot, claims, codeStore });
       return { action: 'complete' };
     }
 

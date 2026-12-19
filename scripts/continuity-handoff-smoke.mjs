@@ -49,12 +49,63 @@ async function withMcpClient(test, mode = 'lite') {
       const response = await request('tools/call', { name, arguments: args });
       const text = response.content[0].text;
       assert.ok(!response.isError, text);
-      return JSON.parse(text);
+      return ['memorix_store', 'memorix_context_pack'].includes(name) ? text : JSON.parse(text);
     });
   } finally {
     child.stdin.end();
     assert.equal((await closed)[0], 0);
   }
+}
+
+async function claimReplay() {
+  const title = 'HANDOFF_CLAIM_SENTINEL manifest validation';
+  const task = 'manifest validation';
+  await withMcpClient(call => call('memorix_store', {
+    entityName: 'release policy', type: 'decision', title,
+    narrative: 'Validate the manifest before running the release pipeline.',
+    filesModified: ['package.json'],
+  }), 'full');
+  const { id, projectId } = run('memory', 'recent').observations.find(item => item.title === title);
+  const { dataDir } = run('knowledge', 'status').workspace;
+  const worker = join(repo, 'dist/maintenance-runner.js');
+  const job = { id: 'derive', projectId, kind: 'claim-derive', payload: { observationId: id } };
+  const input = JSON.stringify({ job, projectRoot: cwd, dataDir });
+  for (let i = 0; i < 2; i++) {
+    assert.match(execFileSync(process.execPath, [worker], { ...options, input }),
+      /__MEMORIX_MAINTENANCE_RESULT__\{"action":"complete"/);
+  }
+  const list = () => run('knowledge', 'claims').claims.filter(item => item.objectValue === title);
+  assert.equal(list().length, 1);
+  const claimId = list()[0].id;
+  const feedback = (...args) => run('feedback', 'record', '--id', String(id), '--source', 'handoff', ...args).result;
+  await withMcpClient(async call => {
+    const knowledge = (action, args = {}) => call('memorix_knowledge', { action, ...args });
+    const context = () => call('memorix_project_context', { task, refresh: 'never', format: 'json' });
+    assert.match(JSON.stringify(await context()), /HANDOFF_CLAIM_SENTINEL/);
+    assert.match(JSON.stringify(await knowledge('status')), /HANDOFF_CLAIM_SENTINEL/);
+    const pack = () => call('memorix_context_pack', { task, purpose: 'Check source withdrawal in the expanded context' });
+    assert.match(await pack(), /HANDOFF_CLAIM_SENTINEL/);
+    await knowledge('claim_review', { claimId, claimReviewState: 'approved', reviewDetail: 'Verified temporary fixture' });
+    const [proposal] = (await knowledge('compile')).proposals;
+    assert.match(readFileSync(proposal.proposalPath, 'utf8'), /HANDOFF_CLAIM_SENTINEL/);
+    const { event } = feedback('--signal', 'user-correction');
+    assert.equal(list().length, 0);
+    for (const action of ['status', 'claim_list']) {
+      assert.doesNotMatch(JSON.stringify(await knowledge(action)), /HANDOFF_CLAIM_SENTINEL/);
+    }
+    await assert.rejects(knowledge('claim_review', { claimId, claimReviewState: 'approved', reviewDetail: 'test' }), /not found/);
+    assert.doesNotMatch(JSON.stringify(await context()), /HANDOFF_CLAIM_SENTINEL/);
+    assert.doesNotMatch(await pack(), /HANDOFF_CLAIM_SENTINEL/);
+    assert.doesNotMatch(JSON.stringify(run('codegraph', 'context-pack', '--task', task)), /HANDOFF_CLAIM_SENTINEL/);
+    assert.deepEqual((await knowledge('status')).workspace.pendingProposals, []);
+    await assert.rejects(knowledge('proposal_apply', { proposalId: proposal.id, allowManualOverwrite: true }), /evidence/i);
+    assert.equal(existsSync(proposal.targetPath), false);
+    feedback('--signal', 'revoke', '--targetEventId', event.id);
+    assert.equal(list()[0].id, claimId);
+    assert.equal((await knowledge('proposal_apply', { proposalId: proposal.id })).proposal.status, 'applied');
+    assert.match(readFileSync(proposal.targetPath, 'utf8'), /HANDOFF_CLAIM_SENTINEL/);
+    assert.match(JSON.stringify(await context()), /HANDOFF_CLAIM_SENTINEL/);
+  }, 'full');
 }
 
 async function workflowReplay(conditions, privateId) {
@@ -185,7 +236,8 @@ try {
   assert.equal(evidence('check').status, 'match');
   assert.equal(resume().continuity.outcome.verification.passed, 1);
   await workflowReplay(conditions, privateWrite.observation.id);
-  console.log(JSON.stringify({ base, workflow: 'reviewed', transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
+  await claimReplay();
+  console.log(JSON.stringify({ base, claims: 'withdrawn-restored', workflow: 'reviewed', transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
     nativeHostMemory: false, privateLeak: false, duplicateEvents: 0, recovery: 'passed', sourceRollback: 'passed' }));
 } finally {
   rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });

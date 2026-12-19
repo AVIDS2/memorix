@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { CodeGraphStore } from '../codegraph/store.js';
 import { withFileLock } from '../store/file-lock.js';
+import { hasCurrentClaimEvidence, hasPublishableClaims } from './claims.js';
 import { ClaimStore } from './claim-store.js';
 import { extractInternalMarkdownLinks, pageContentHash, readKnowledgePage, renderKnowledgePage, resolvePageLink, writeKnowledgePage } from './markdown.js';
 import { KnowledgeWorkspaceStore } from './workspace-store.js';
@@ -59,9 +60,9 @@ function groupClaims(claims: ReturnType<ClaimStore['listClaims']>): Map<string, 
   return groups;
 }
 
-function selectPublishableClaims(claims: ClaimStore, projectId: string) {
+function selectPublishableClaims(claims: ClaimStore, projectId: string, root?: string) {
   return claims.listClaims(projectId, { statuses: ['active'], limit: 1_000 })
-    .filter(claim => claim.reviewState === 'approved');
+    .filter(claim => claim.reviewState === 'approved' && hasCurrentClaimEvidence(claims, claim, root));
 }
 
 function evidenceRefs(claims: ReturnType<ClaimStore['listClaims']>, store: ClaimStore): string[] {
@@ -145,7 +146,7 @@ function candidatePage(
   const targetRelativePath = 'pages/' + slug + '.md';
   const proposalRelativePath = 'proposals/' + slug + '.md';
   const frontmatter: KnowledgePageFrontmatter = {
-    id: 'page:' + hash(workspace.projectId + ':' + title).slice(0, 24),
+    id: topicId(workspace, title),
     title,
     kind: 'topic',
     status: 'proposed',
@@ -187,13 +188,31 @@ async function fileHashIfPresent(filePath: string): Promise<string | undefined> 
   }
 }
 
-async function writeIndex(workspace: KnowledgeWorkspace, store: KnowledgeWorkspaceStore): Promise<void> {
-  const paths = getKnowledgeWorkspacePaths(workspace);
-  const published = store.listPages(workspace.id)
-    .filter(page => page.status === 'active')
-    .sort((left, right) => left.title.localeCompare(right.title));
+function topicId(workspace: KnowledgeWorkspace, title: string): string {
+  return 'page:' + hash(workspace.projectId + ':' + title).slice(0, 24);
+}
+
+/** Rebuild the review queue from currently publishable inputs. Old files remain on disk. */
+export function currentKnowledgeIndex(
+  workspace: KnowledgeWorkspace, store: KnowledgeWorkspaceStore, claims: ClaimStore, root = workspace.projectRoot,
+) {
+  const pages = store.listPages(workspace.id)
+    .filter(page => hasPublishableClaims(claims, workspace.projectId, page.claimIds, root));
+  const hashes = new Map<string, string>();
+  for (const [title, group] of groupClaims(selectPublishableClaims(claims, workspace.projectId, root))) {
+    hashes.set(topicId(workspace, title), sourceHashForClaims(group, claims));
+  }
   const pending = store.listProposals(workspace.id, 'pending')
-    .sort((left, right) => left.proposalPath.localeCompare(right.proposalPath));
+    .filter(proposal => hashes.get(proposal.pageId) === proposal.sourceHash);
+  return { pages, pending };
+}
+
+async function writeIndex(workspace: KnowledgeWorkspace, store: KnowledgeWorkspaceStore, claims: ClaimStore, root?: string): Promise<void> {
+  const paths = getKnowledgeWorkspacePaths(workspace);
+  const { pages, pending } = currentKnowledgeIndex(workspace, store, claims, root);
+  const published = pages.filter(page => page.status === 'active')
+    .sort((left, right) => left.title.localeCompare(right.title));
+  pending.sort((left, right) => left.proposalPath.localeCompare(right.proposalPath));
   const lines = ['# Knowledge Workspace', '', '## Published pages', ''];
   if (published.length === 0) {
     lines.push('No published pages yet.');
@@ -247,15 +266,17 @@ function toPageRecord(
 }
 
 export async function compileKnowledgeWorkspace(input: {
+  projectRoot?: string;
   workspace: KnowledgeWorkspace;
   claims: ClaimStore;
 }): Promise<CompileKnowledgeWorkspaceResult> {
   const store = await storeFor(input.workspace);
   const published: KnowledgePageRecord[] = [];
   const proposals: KnowledgeProposal[] = [];
-  const claims = selectPublishableClaims(input.claims, input.workspace.projectId);
+  const projectRoot = input.projectRoot ?? input.workspace.projectRoot;
 
   await withFileLock(getKnowledgeWorkspacePaths(input.workspace).root, async () => {
+    const claims = selectPublishableClaims(input.claims, input.workspace.projectId, projectRoot);
     for (const [title, group] of groupClaims(claims)) {
       const candidate = candidatePage(input.workspace, title, group, input.claims);
       const targetPath = resolveKnowledgeWorkspaceFile(input.workspace, candidate.targetRelativePath);
@@ -317,12 +338,13 @@ export async function compileKnowledgeWorkspace(input: {
       await appendLog(input.workspace, 'proposed ' + candidate.targetRelativePath + ' (' + reason + ').');
     }
     store.markWorkspaceCompiled(input.workspace.id);
-    await writeIndex(input.workspace, store);
+    await writeIndex(input.workspace, store, input.claims, projectRoot);
   });
   return { proposals, published };
 }
 
 export async function applyKnowledgeProposal(input: {
+  projectRoot?: string;
   workspace: KnowledgeWorkspace;
   proposalId: string;
   /** Explicit review acknowledgement before replacing a manually edited page. */
@@ -354,6 +376,17 @@ export async function applyKnowledgeProposal(input: {
       throw new Error('The target page already exists and has no known safe base revision');
     }
     const proposalPage = await readKnowledgePage(proposalPath, root);
+    const claims = new ClaimStore();
+    await claims.init(input.workspace.dataDir!);
+    const projectRoot = input.projectRoot ?? input.workspace.projectRoot;
+    const { title, id, claimIds, sourceHash } = proposalPage.frontmatter;
+    const current = selectPublishableClaims(claims, input.workspace.projectId, projectRoot)
+      .filter(claim => claim.subject === title);
+    if (id !== proposal.pageId || topicId(input.workspace, title) !== id || !current.length
+      || current.length !== claimIds.length || current.some(claim => !claimIds.includes(claim.id))
+      || sourceHash !== proposal.sourceHash || sourceHashForClaims(current, claims) !== sourceHash) {
+      throw new Error('Knowledge proposal evidence changed or is unavailable. Compile and review again.');
+    }
     const activeFrontmatter: KnowledgePageFrontmatter = {
       ...proposalPage.frontmatter,
       status: 'active',
@@ -372,7 +405,7 @@ export async function applyKnowledgeProposal(input: {
       input.workspace,
       'applied ' + record.relativePath + (input.allowManualOverwrite ? ' after explicit manual overwrite review.' : '.'),
     );
-    await writeIndex(input.workspace, store);
+    await writeIndex(input.workspace, store, claims, projectRoot);
   });
   return { proposal: store.getProposal(proposal.id)!, targetPath };
 }
@@ -397,6 +430,7 @@ async function markdownFiles(directory: string): Promise<string[]> {
 }
 
 export async function lintKnowledgeWorkspace(input: {
+  projectRoot?: string;
   workspace: KnowledgeWorkspace;
   claims: ClaimStore;
   codeStore?: CodeGraphStore;
@@ -459,7 +493,7 @@ export async function lintKnowledgeWorkspace(input: {
     }
     for (const claimId of page.frontmatter.claimIds) {
       const claim = input.claims.getClaim(claimId);
-      if (!claim) {
+      if (!claim || claim.projectId !== input.workspace.projectId) {
         issues.push({
           kind: 'missing-claim',
           severity: 'error',
@@ -469,11 +503,12 @@ export async function lintKnowledgeWorkspace(input: {
         });
         continue;
       }
-      if (input.claims.listEvidence(claim.id).length === 0) {
+      if (input.claims.listEvidence(claim.id).length === 0
+        || !hasCurrentClaimEvidence(input.claims, claim, input.projectRoot ?? input.workspace.projectRoot)) {
         issues.push({
           kind: 'missing-evidence',
           severity: 'error',
-          message: 'Page claim has no source evidence.',
+          message: 'Page claim has missing or unavailable source evidence.',
           relativePath: page.relativePath,
           claimId,
         });

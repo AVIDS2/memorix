@@ -1,5 +1,6 @@
 import { z } from 'zod/v4';
 import { withFreshIndex } from '../../memory/freshness.js';
+import { filterContextObservations } from '../../memory/feedback.js';
 import { filterReadableObservations } from '../../memory/visibility.js';
 import { buildGraphContextPacket, formatGraphContextPrompt } from '../../memory/graph-context.js';
 import { resolveAliases } from '../../project/aliases.js';
@@ -240,11 +241,11 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
       await store.init(ctx.projectDir);
       const codegraphConfig = ctx.runtimeContext.config.codegraph;
       const exclude = codegraphConfig.excludePatterns ? [...codegraphConfig.excludePatterns] : undefined;
-      const observations = filterReadableObservations(
+      const readable = filterReadableObservations(
         await getObservationStore().loadByProject(ctx.project.id, { status: 'active' }),
         getObservationReader(),
       );
-      observations.reverse();
+      const observations = (await filterContextObservations(readable, ctx.project, ctx.projectDir)).reverse();
       const basePack = assembleContextPackForTask({
         store,
         projectId: ctx.project.id,
@@ -277,6 +278,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
           + ', epoch ' + snapshot.sourceEpoch
         : '- Code state: no completed snapshot yet';
       const pack = await attachTaskWorkset({
+        projectRoot: ctx.project.rootPath,
         pack: basePack,
         projectId: ctx.project.id,
         dataDir: ctx.projectDir,

@@ -80,11 +80,11 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
 
       const [
         { ClaimStore },
-        { reviewClaim },
+        { hasCurrentClaimEvidence, reviewClaim },
         { CodeGraphStore },
         { initializeKnowledgeWorkspace, loadKnowledgeWorkspace },
         { KnowledgeWorkspaceStore },
-        { applyKnowledgeProposal, compileKnowledgeWorkspace, lintKnowledgeWorkspace },
+        { applyKnowledgeProposal, compileKnowledgeWorkspace, currentKnowledgeIndex, lintKnowledgeWorkspace },
         { WorkflowStore },
         {
           applyWorkflowAdapter,
@@ -137,8 +137,7 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
       await Promise.all([claims.init(ctx.projectDir), workspaceStore.init(ctx.projectDir)]);
 
       if (action === 'status') {
-        const pages = workspaceStore.listPages(workspace.id);
-        const pending = workspaceStore.listProposals(workspace.id, 'pending');
+        const { pages, pending } = currentKnowledgeIndex(workspace, workspaceStore, claims, ctx.project.rootPath);
         return text({
           workspace: {
             id: workspace.id,
@@ -153,7 +152,7 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
               createdAt: proposal.createdAt,
             })),
             reviewableClaims: claims.listClaims(ctx.project.id, { limit: 100 })
-              .filter(claim => claim.reviewState === 'needs-review')
+              .filter(claim => claim.reviewState === 'needs-review' && hasCurrentClaimEvidence(claims, claim, ctx.project.rootPath))
               .map(claim => ({ id: claim.id, subject: claim.subject, predicate: claim.predicate, objectValue: claim.objectValue })),
           },
         });
@@ -161,17 +160,19 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
 
       if (action === 'claim_list') {
         return text({
-          claims: claims.listClaims(ctx.project.id, { limit: 100 }).map(claim => ({
-            id: claim.id,
-            subject: claim.subject,
-            predicate: claim.predicate,
-            objectValue: claim.objectValue,
-            status: claim.status,
-            reviewState: claim.reviewState,
-            origin: claim.origin,
-            confidence: claim.confidence,
-            evidenceCount: claims.listEvidence(claim.id).length,
-          })),
+          claims: claims.listClaims(ctx.project.id, { limit: 100 })
+            .filter(claim => hasCurrentClaimEvidence(claims, claim, ctx.project.rootPath))
+            .map(claim => ({
+              id: claim.id,
+              subject: claim.subject,
+              predicate: claim.predicate,
+              objectValue: claim.objectValue,
+              status: claim.status,
+              reviewState: claim.reviewState,
+              origin: claim.origin,
+              confidence: claim.confidence,
+              evidenceCount: claims.listEvidence(claim.id).length,
+            })),
           next: 'Approve only after checking the linked evidence. Rejected claims stay out of retrieval and publication.',
         });
       }
@@ -183,10 +184,11 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
           return text({ error: 'claimId, claimReviewState, and reviewDetail are required for claim_review.' }, true);
         }
         const existing = claims.getClaim(requestedClaimId);
-        if (!existing || existing.projectId !== ctx.project.id) {
+        if (!existing || existing.projectId !== ctx.project.id || !hasCurrentClaimEvidence(claims, existing, ctx.project.rootPath)) {
           return text({ error: 'Claim was not found for the current project.' }, true);
         }
         const claim = reviewClaim(claims, {
+          projectRoot: ctx.project.rootPath,
           claimId: requestedClaimId,
           reviewState: claimReviewState,
           detail,
@@ -205,7 +207,7 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
       }
 
       if (action === 'compile') {
-        const result = await compileKnowledgeWorkspace({ workspace, claims });
+        const result = await compileKnowledgeWorkspace({ workspace, projectRoot: ctx.project.rootPath, claims });
         return text({
           proposals: result.proposals.map(proposal => ({
             id: proposal.id,
@@ -221,7 +223,7 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
       if (action === 'lint') {
         const codeStore = new CodeGraphStore();
         await codeStore.init(ctx.projectDir);
-        const result = await lintKnowledgeWorkspace({ workspace, claims, codeStore });
+        const result = await lintKnowledgeWorkspace({ workspace, projectRoot: ctx.project.rootPath, claims, codeStore });
         return text(result);
       }
 
@@ -229,6 +231,7 @@ export function registerKnowledgeTools(registrar: ToolRegistrar, ctx: ServerCont
         const proposal = requireText(proposalId, 'proposalId');
         if (!proposal) return text({ error: 'proposalId is required for proposal_apply.' }, true);
         const result = await applyKnowledgeProposal({
+          projectRoot: ctx.project.rootPath,
           workspace,
           proposalId: proposal,
           allowManualOverwrite: !!allowManualOverwrite,

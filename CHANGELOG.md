@@ -34,6 +34,9 @@ All notable changes to this project will be documented in this file.
   and paired scoring protocol for future coding experiments.
 
 ### Fixed
+- Keep restricted observations out of project claims. Recheck source visibility,
+  corrections and worktree evidence during handoff, review and Wiki publication.
+  A maintenance retry now preserves rejected claims. Existing Markdown stays on disk.
 - Archive all eligible long-term records beyond the 500-row browse window.
   Purge snapshots identities, commits bounded batches and propagates write errors.
 - Scope Git history deduplication to the active project. A fork can import a

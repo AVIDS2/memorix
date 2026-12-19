@@ -215,6 +215,29 @@ preserved. A memory without explicit feedback keeps the legacy relevance and
 retention score. The first feedback event opts that candidate into the
 feedback projection.
 
+### Retire project memory
+
+`memorix purge` archives observations and long-term records from the active
+project. `--all` extends the scope to every project in the local store.
+Interactive use asks for confirmation. Non-interactive use requires `--yes`.
+This operation retains the archive and audit trail. Use the appropriate
+uninstall or data management procedure for permanent deletion.
+
+In a source build after 2.2.0, the command snapshots eligible IDs in a
+connection-local SQLite table after confirmation. It checks the original
+project and creation time at the point of each write. Records created after
+the snapshot are outside this run. Updates to the same record with the same
+identity remain in scope. Superseded long-term records remain superseded.
+Long-term retirement covers all matching records, including those older than
+the first page returned by the browse command.
+
+The command reads at most 128 identities per page and commits observation
+and long-term changes in separate batches. A storage error fails the command.
+Earlier batches can already be committed. Check the current scope before
+retrying because a retry takes a new snapshot and can include newer records.
+Already archived records are skipped. On success, JSON reports `scope`,
+`observationsArchived` and `longTermArchived` for this invocation.
+
 ### Observation receipts
 
 After v2.2.0, `memorix feedback` and `memorix_feedback` accept a numeric

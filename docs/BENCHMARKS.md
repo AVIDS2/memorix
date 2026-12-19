@@ -71,6 +71,23 @@ Measured against a live local `memorix serve-http` daemon over Windows Named Pip
 | First run (`project-md`) | 167 written | 0 |
 | Repeat run (identical SQLite state) | **0 writes** | **167 / 167 (100% idempotent)** |
 
+## Archive stress check
+
+After a build, run `npm run benchmark:purge` with Node 22.13+ or 24. The
+script creates a disposable Git repository and private SQLite fixture,
+runs the built project-scoped CLI with an old-space limit of 128 MiB,
+verifies the archived count and a foreign control, then repeats the command
+to check idempotency. For a short run use `npm run benchmark:purge -- 260`.
+The fixture uses a one-KiB narrative for each synthetic record after the
+seed. It exercises observations only. Long-term archive coverage lives in
+[the CLI tests](../tests/cli/purge-command.test.ts).
+
+One Windows x64 run on Node 24.11.0 on 2026-12-19 retired 100,000 records
+in 93.793 s. Peak process RSS was 317,240 KiB, including native SQLite and
+other allocations outside V8 old space. The control remained active and a
+second invocation archived zero observations. Timing excludes fixture
+creation, verification and retry. No comparison with prior releases was run.
+
 ## Engineering experience protocol
 
 This is an offline **plan and scorer** for paired coding experiments. It

@@ -1252,7 +1252,11 @@ export async function updateObservationAdmission(input: {
 export async function resolveObservations(
   ids: number[],
   status: ObservationStatus = 'resolved',
-  options?: { supersededBy?: number; validUntil?: string },
+  options?: {
+    supersededBy?: number;
+    validUntil?: string;
+    purgeTargets?: ReadonlyMap<number, { projectId: string; createdAt: string }>;
+  },
 ): Promise<{ resolved: number[]; notFound: number[] }> {
   const resolved: number[] = [];
   const notFound: number[] = [];
@@ -1287,8 +1291,11 @@ export async function resolveObservations(
     const store = getObservationStore();
     await store.atomic(async (tx) => {
       for (const id of ids) {
-        const current = await tx.getById(id) ?? observations.find(o => o.id === id);
-        if (!current) {
+        const targets = options?.purgeTargets;
+        const expected = targets?.get(id);
+        const current = await tx.getById(id) ?? (targets ? undefined : observations.find(o => o.id === id));
+        if (!current || (targets && (!expected || current.status === 'archived'
+          || current.projectId !== expected.projectId || current.createdAt !== expected.createdAt))) {
           notFound.push(id);
           continue;
         }
@@ -1319,7 +1326,7 @@ export async function resolveObservations(
       observations[existingIndex] = obs;
     }
 
-    if (largeCorpusLazyMode) {
+    if (largeCorpusLazyMode || (options?.purgeTargets && !corpusLoaded)) {
       continue;
     }
 

@@ -442,18 +442,42 @@ export async function archiveLongTermMemory(input: { dataDir: string; id: string
     if (current.state === 'archived' || current.state === 'superseded') {
       throw new Error('Long-term memory is already inactive.');
     }
-    const now = new Date().toISOString();
-    const next: LongTermMemory = { ...current, state: 'archived', archivedAt: now, updatedAt: now };
-    store.update(next);
-    store.recordEvent({
-      memoryId: next.id,
-      kind: 'archived',
-      fromState: current.state,
-      toState: 'archived',
-      detail: transitionDetail(input.reason),
-      createdAt: now,
-    });
-    return next;
+    return archiveRecord(store, current, input.reason);
+  });
+}
+
+function archiveRecord(store: LongTermMemoryStore, current: LongTermMemory, reason: string): LongTermMemory {
+  const now = new Date().toISOString();
+  const next: LongTermMemory = { ...current, state: 'archived', archivedAt: now, updatedAt: now };
+  store.update(next);
+  store.recordEvent({
+    memoryId: next.id,
+    kind: 'archived',
+    fromState: current.state,
+    toState: 'archived',
+    detail: transitionDetail(reason),
+    createdAt: now,
+  });
+  return next;
+}
+
+/** Only unchanged identities from the confirmed snapshot may be archived. */
+export function archiveLongTermBatch(
+  store: LongTermMemoryStore,
+  targets: readonly import('../store/purge-targets.js').PurgeTarget[],
+  reason: string,
+): number {
+  return store.transaction(() => {
+    let count = 0;
+    for (const target of targets) {
+      if (target.memoryId === null) continue;
+      const current = store.get(target.memoryId);
+      if (!current || current.originProjectId !== target.projectId || current.createdAt !== target.createdAt
+        || current.state === 'archived' || current.state === 'superseded') continue;
+      archiveRecord(store, current, reason);
+      count++;
+    }
+    return count;
   });
 }
 

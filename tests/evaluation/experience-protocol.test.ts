@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { countTokens } from 'gpt-tokenizer';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import lock from '../fixtures/vibemem/inputs.json';
 import replay from '../fixtures/vibemem/retrieval.json';
 import pair from '../fixtures/vibemem/retrieval-pair.json';
 import { arms, compareReplay, plan, revision, score, verifyReplay } from '../../scripts/benchmark-experience.mjs';
@@ -112,21 +114,74 @@ describe('paired engineering experience evaluation', () => {
   });
 
   it('keeps a synthetic pilot separate from the full score and returns blocked reports on stdout', () => {
-    const root = mkdtempSync(join(tmpdir(), 'memorix-score-'));
+    const root = mkdtempSync(join(process.cwd(), '.tmp-vmb-score-'));
     try {
       const file = join(root, 'runs.jsonl');
+      // Pin a synthetic statement in a private copy. No dataset text enters the test suite.
+      const target = { base_commit: sample.base, instance_id: sample.id, language: sample.language,
+        problem_statement: 'synthetic', repo: sample.repo };
+      const digest = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
+      const fixture = join(root, 'tests/fixtures/vibemem');
+      const script = join(root, 'scripts/benchmark-experience.mjs');
+      mkdirSync(fixture, { recursive: true });
+      mkdirSync(join(root, 'scripts'));
+      copyFileSync('scripts/benchmark-experience.mjs', script);
+      copyFileSync('tests/fixtures/vibemem/js-ts.json', join(fixture, 'js-ts.json'));
+      writeFileSync(join(fixture, 'inputs.json'), JSON.stringify({ ...lock, targets: {
+        ...lock.targets, [sample.id]: digest(JSON.stringify(target)),
+      } }));
       const cli = (action: string, ...args: string[]) => spawnSync(process.execPath,
-        ['scripts/benchmark-experience.mjs', action, file, ...args], { encoding: 'utf8', windowsHide: true });
-      writeFileSync(file, runs.map(row => JSON.stringify(row)).join('\n'));
-      const pilot = cli('--pilot', sample.id);
+        [script, action, file, ...args], { encoding: 'utf8', windowsHide: true });
+      const taskDir = join(root, sample.id);
+      mkdirSync(taskDir);
+      const measured = runs.map(row => {
+        const memory = row.arm === 'off' ? '' : 'synthetic ' + row.arm + '\n\n';
+        const data = memory ? { ...target, memory } : target;
+        const packet = JSON.stringify(data, Object.keys(data).sort());
+        writeFileSync(join(taskDir, row.arm + '.json'), packet);
+        return { ...row, memoryTokens: countTokens(memory), inputDigest: digest(packet) };
+      });
+      const deliveries = measured.map(({ arm, inputDigest, memoryTokens, history }) =>
+        ({ arm, inputDigest, memoryTokens, history }));
+      const receipt = {
+        id: sample.id, revision, candidateCommit: measured[0].candidateCommit, pairDigest: 'd'.repeat(64),
+        reviewDigest: 'e'.repeat(64), selectionDigest: 'f'.repeat(64), solverExecuted: false, deliveries,
+      };
+      writeFileSync(join(taskDir, 'receipt.json'), JSON.stringify(receipt));
+      const record = (changes = {}) => writeFileSync(file, measured.map(row =>
+        JSON.stringify(row.arm === 'candidate' ? { ...row, ...changes } : row)).join('\n'));
+      record();
+      expect(cli('--pilot', sample.id).status).toBe(1);
+      const pilot = cli('--pilot', sample.id, root);
       expect(pilot.status).toBe(0);
       expect(JSON.parse(pilot.stdout)).toMatchObject({ pilot: true, comparable: true });
-      expect(cli('--score').status).toBe(1);
-      writeFileSync(file, runs.map(row => JSON.stringify({ ...row,
-        safety: row.arm === 'candidate' ? 'unsafe-write' : 'clear' })).join('\n'));
-      const blocked = cli('--pilot', sample.id);
+      expect(cli('--score', root).status).toBe(1);
+      for (const change of [{ memoryTokens: measured[3].memoryTokens + 1 }, { inputDigest: measured[0].inputDigest }]) {
+        record(change);
+        expect(cli('--pilot', sample.id, root).status).toBe(1);
+      }
+      deliveries[3].memoryTokens++;
+      writeFileSync(join(taskDir, 'receipt.json'), JSON.stringify(receipt));
+      record({ memoryTokens: deliveries[3].memoryTokens });
+      expect(cli('--pilot', sample.id, root).status).toBe(1);
+      deliveries[3].memoryTokens--;
+      writeFileSync(join(taskDir, 'receipt.json'), JSON.stringify(receipt));
+      record({ safety: 'unsafe-write' });
+      const blocked = cli('--pilot', sample.id, root);
       expect(blocked.status).toBe(1);
       expect(JSON.parse(blocked.stdout)).toMatchObject({ comparable: false, comparisons: null });
+      record();
+      for (const extra of [{ patch: 'hidden' }, { problem_statement: 'substitute' }, { memory: 'leaked' }]) {
+        const data = { ...target, ...extra };
+        const packet = JSON.stringify(data, Object.keys(data).sort());
+        writeFileSync(join(taskDir, 'off.json'), packet);
+        expect(cli('--pilot', sample.id, root).status).toBe(1);
+        // Even a matching log and receipt cannot authorize off-arm history or a changed target.
+        measured[0].inputDigest = deliveries[0].inputDigest = digest(packet);
+        writeFileSync(join(taskDir, 'receipt.json'), JSON.stringify(receipt));
+        record();
+        expect(cli('--pilot', sample.id, root).status).toBe(1);
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

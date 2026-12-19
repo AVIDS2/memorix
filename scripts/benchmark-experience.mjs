@@ -282,16 +282,70 @@ export function score(rows, cohort = plan()) {
   return { revision, protocol, comparable, environment, violations, totals, cases, comparisons };
 }
 
+// Match vmb_inputs.canonical for a flat object of strings, including non-BMP pairs.
+// Requiring canonical bytes also rejects duplicate keys and trailing data.
+async function verifyPacket(bytes, row, targetDigest) {
+  const packet = JSON.parse(bytes.toString('utf8'));
+  const canonical = data => JSON.stringify(data, Object.keys(data).sort())
+    .replace(/[\u007f-\uffff]/g, ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
+  assert.ok(bytes.equals(Buffer.from(canonical(packet))), 'expected canonical solver input');
+  const { memory, ...target } = packet;
+  assert.equal(createHash('sha256').update(canonical(target)).digest('hex'), targetDigest,
+    'solver target differs from locked projection');
+  if (row.memoryTokens) {
+    assert.ok(typeof memory === 'string' && memory.trim() && memory.endsWith('\n\n'), 'missing memory text');
+    const { countTokens } = await import('gpt-tokenizer');
+    assert.equal(countTokens(memory), row.memoryTokens, 'incorrect token count for delivered text');
+  } else assert.ok(!Object.hasOwn(packet, 'memory'), 'unexpected memory text');
+}
+
+// The evaluator retains private input files. Only the digest measured at dispatch
+// goes into a run row. A failed environment may never reach dispatch.
+async function verifyDispatch(rows, cohort, directory) {
+  const lock = JSON.parse(readFileSync(new URL('inputs.json', manifest), 'utf8'));
+  let pairDigest;
+  const verified = [];
+  for (const task of cohort) {
+    const started = rows.filter(row => row.id === task.id && row.solverExecuted);
+    if (!started.length) continue;
+    const folder = resolve(directory, task.id);
+    const receipt = JSON.parse(readFileSync(resolve(folder, 'receipt.json'), 'utf8'));
+    assert.equal(receipt.id, task.id);
+    assert.equal(receipt.revision, revision);
+    assert.equal(receipt.solverExecuted, false);
+    assert.equal(receipt.candidateCommit, started[0].candidateCommit);
+    for (const key of ['pairDigest', 'reviewDigest', 'selectionDigest']) assert.match(receipt[key], digestPattern);
+    pairDigest ??= receipt.pairDigest;
+    assert.equal(receipt.pairDigest, pairDigest, 'mixed replay builds');
+    assert.deepEqual(receipt.deliveries.map(d => d.arm), task.order);
+    for (const row of started) {
+      const delivery = receipt.deliveries.find(d => d.arm === row.arm);
+      const bytes = readFileSync(resolve(folder, row.arm + '.json'));
+      const digest = createHash('sha256').update(bytes).digest('hex');
+      assert.equal(delivery.inputDigest, digest, 'staged packet changed');
+      assert.equal(row.inputDigest, digest, 'dispatched packet differs from staged input');
+      assert.equal(row.memoryTokens, delivery.memoryTokens, 'memory token count differs from staged input');
+      assert.deepEqual(row.history, delivery.history, 'history differs from staged input');
+      await verifyPacket(bytes, row, lock.targets[task.id]);
+      verified.push({ id: row.id, arm: row.arm, inputDigest: digest });
+    }
+  }
+  return { pairDigest: pairDigest ?? null, verified };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [action, file, target] = process.argv.slice(2);
+  const [action, file, target, packets] = process.argv.slice(2);
   const cohort = plan();
   if ((action === '--score' || action === '--pilot') && file) {
     const pilot = action === '--pilot';
     const selected = pilot ? cohort.filter(task => task.id === target) : cohort;
-    assert.ok(pilot ? selected.length === 1 : !target, 'expected --pilot <runs.jsonl> <target> or --score <runs.jsonl>');
+    const directory = pilot ? packets : target;
+    assert.ok(directory && (pilot ? selected.length === 1 : !packets),
+      'expected --pilot <runs.jsonl> <target> <packets> or --score <runs.jsonl> <packets>');
     const rows = readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
     const report = score(rows, selected);
-    console.log(JSON.stringify({ pilot, ...report }, null, 2));
+    const dispatch = await verifyDispatch(rows, selected, directory);
+    console.log(JSON.stringify({ pilot, dispatch, ...report }, null, 2));
     if (!report.comparable) process.exitCode = 1;
   } else if (action === '--compare-replay' && file) {
     console.log(JSON.stringify(compareReplay(JSON.parse(readFileSync(file, 'utf8'))), null, 2));
@@ -300,7 +354,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else if (action === '--plan') {
     console.log(JSON.stringify({ revision, cohort }, null, 2));
   } else {
-    assert.equal(action, undefined, 'expected --plan, --pilot <runs.jsonl> <target>, --compare-replay <pair.json>, --verify-replay <report.json> or --score <runs.jsonl>');
+    assert.equal(action, undefined, 'expected --plan, --pilot <runs.jsonl> <target> <packets>, --compare-replay <pair.json>, --verify-replay <report.json> or --score <runs.jsonl> <packets>');
     console.log(JSON.stringify({ revision, tasks: cohort.length, repositories: new Set(cohort.map(t => t.repo)).size,
       eligiblePairs: cohort.reduce((n, t) => n + t.history.length, 0),
       plannedRuns: cohort.length * arms.length, executedRuns: 0 }, null, 2));

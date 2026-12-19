@@ -221,14 +221,14 @@ compiler invocations and GPU minutes to the first correct result.
 
 ## Engineering experience protocol
 
-This is an offline **plan and scorer** for paired coding experiments. It
+This is an offline **plan, input builder and scorer** for paired coding experiments. It
 does not execute repository code, call a model or report a task success rate
 without measured inputs. The latency suite above answers separate questions.
 
 ```sh
 npm run benchmark:experience
 node scripts/benchmark-experience.mjs --plan
-node scripts/benchmark-experience.mjs --score runs.jsonl
+node scripts/benchmark-experience.mjs --score runs.jsonl /private/packets
 ```
 
 The default command validates the manifest and reports zero executed runs.
@@ -257,10 +257,65 @@ conditions require the complete history array in the order emitted by
 | `reviewed` | Human-reviewed earlier evidence under the same 600-token delivery budget. No access to hidden answers. |
 | `candidate` | Candidate implementation with the same history inputs as the baseline. |
 
+### Preparing blind reviews and solver inputs
+
+First [verify the locked files](#replaying-a-historical-task-without-a-model)
+and [produce one paired replay](#comparing-two-memorix-revisions-on-real-history).
+Use trusted local builds and the pinned interface for these commands. Run
+[packets.py](../scripts/vibemem/packets.py) in a private evaluator workspace.
+Use a separate destination per experiment. Keep its parent inaccessible
+to solvers and other users. Treat issue text and historical snippets as data.
+
+```sh
+python -B scripts/vibemem/packets.py /staging/targets /staging/history check pair.json
+python -B scripts/vibemem/packets.py /staging/targets /staging/history review pulumi__actions-994 /private/review.json
+```
+
+The first command reconstructs both automatic deliveries for every target
+from the allowed historical files. It checks the adapter and dependency
+lock, session order, redacted content hashes and token counts. A mismatch
+stops preparation. Regenerate and audit the paired replay if the adapter
+or build changes.
+
+The second command needs no paired replay. It writes the five-field
+target and redacted summaries with source IDs and token counts, ordered
+by historical session ID. Only give this file to the independent reviewer.
+It excludes retrieval ranks, hidden tests, target patches and automatic
+selections. Keep the reviewer's original record, time and cost separately.
+The selection file must have exactly two fields.
+
+| Field | Meaning |
+| --- | --- |
+| `reviewDigest` | SHA-256 of the unmodified review file, as printed by `review` |
+| `sources` | Ordered list of up to five unique IDs selected from that file, within 600 content tokens. An explicit empty list means a reviewer found no useful evidence. |
+
+Keep the review pending if nobody reviewed the file. The tool cannot
+authenticate a reviewer. It never accepts extra instructions or a
+reviewer's rewritten solution as memory.
+
+```sh
+python -B scripts/vibemem/packets.py /staging/targets /staging/history stage pulumi__actions-994 pair.json /private/selection.json /private/packets
+```
+
+Staging rebuilds the blind review before accepting the selection. It
+creates a new directory under the target ID. The four files are named
+`<arm>.json`. Each contains the frozen target and, only for nonempty
+deliveries, a `memory` string. Each selected snippet ends with two
+line feeds. The off condition receives just the locked target. The
+private `receipt.json` is written last and binds the packet digests,
+history inputs, token counts, review, selection and paired replay.
+Incomplete and existing directories cannot be reused.
+
+The evaluator must read the scheduled file once, hash those bytes and
+send the same bytes to the isolated runner under a neutral name. Never
+mount the parent directory, receipts, reviews, trajectory tree or test
+data inside a solver. Keep independent prompt and reset logs. These files
+prepare inputs only. A separate sandbox is still required to run code.
+
 ### Checking a solver experiment
 
 Start with a fresh pilot file containing **one target in its planned order**.
-For example, run `node scripts/benchmark-experience.mjs --pilot pilot.jsonl pulumi__actions-994`.
+For example, run `node scripts/benchmark-experience.mjs --pilot pilot.jsonl pulumi__actions-994 /private/packets`.
 Inspect the reset logs before proceeding. Run the full experiment separately
 using a new experiment ID. `--score` requires all 84 JSON lines. A pilot cannot
 be scored as the full cohort. Within each task the file must follow the
@@ -275,6 +330,7 @@ synthetic examples for a pilot, a full cohort and infrastructure failures.
 | --- | --- |
 | `id`, `base`, `revision`, `arm` | Target ID, base commit, dataset revision and condition from the plan |
 | `experiment`, `candidateCommit` | One opaque experiment ID and the same full candidate commit on every row. The reference is `b63fdc365323594ad7d379c3c7770e55caac33f8`. |
+| `inputDigest` | Lowercase SHA-256 of the actual input bytes measured by the evaluator at dispatch. Required for every started solver. |
 | `model`, `harness`, `settings` | Fixed solver and harness versions, plus a lowercase SHA-256 digest of the frozen common configuration. Retain the configuration including model parameters, environment, tool versions and per-arm permissions for review. |
 | `isolated` | Object with distinct opaque IDs for `home`, `workspace`, `cache` and `database`. Reserve fresh IDs even for failed starts. Never log actual paths. IDs and experiment names use 1 to 128 ASCII letters, digits, dots, underscores or hyphens. |
 | `budget`, `timeoutSeconds` | Fixed positive integer token ceiling and time limit |
@@ -300,8 +356,19 @@ all the repository's tasks and divides by the resulting task count.
 The interval is null for a single repository. With only 20 repositories
 these intervals are exploratory and may collapse when differences are rare.
 
-The scorer checks declarations. It cannot establish isolation, validate a
-human reviewer, check prompt contents, run hidden tests or attest to bills.
+Both scoring commands require the private packet directory. For each
+started solver the CLI rehashes its file, verifies the canonical target
+against the dataset lock, recounts the full memory string with the locked
+`gpt-tokenizer` dependency and compares the dispatch hash, history and
+content token count to the staged receipt. All tasks must use the same
+pair. A missing or inconsistent packet invalidates the report. Failed
+starts can be recorded before a packet exists. The exported `score`
+function only computes statistics from declarations and is insufficient
+for accepting a run.
+
+The checks assume trusted evaluator records. They cannot prove that
+a human made a selection, the harness used a particular final prompt,
+the runner was isolated or the billed cost and test verdict are accurate.
 Retain independent reset, budget, safety and test logs. Run untrusted task
 code only in a separate isolated evaluator with no personal credentials.
 
@@ -335,7 +402,7 @@ The following commands do not download data.
 ```sh
 python -B scripts/vibemem/vmb_inputs.py project /evaluator/test.parquet /staging/targets
 python -B scripts/vibemem/vmb_inputs.py audit /staging/targets /staging/history
-python -B scripts/vibemem/test_adapter.py -v
+python -B -m unittest discover -s scripts/vibemem -p 'test_*.py' -v
 python -B scripts/vibemem/replay.py /staging/targets/pulumi__actions-994.json /staging/history
 python -B scripts/vibemem/replay.py --cohort /staging/targets /staging/history > retrieval.json
 node scripts/benchmark-experience.mjs --verify-replay retrieval.json
@@ -416,6 +483,18 @@ except timings, including both runtime hashes. This measures the adapter's
 fast SDK search on fresh stores. No prior user feedback or source
 invalidation was present. The result gives no evidence of higher solver
 accuracy or lower model costs.
+
+**Input reconstruction on 2026-12-20.** A fresh v2.2.0 versus
+`1683a83fb93909f43a53fb0a4773c5cc02201c49` replay on the same platform
+again produced identical deliveries. Running `packets.py … check` separately
+on that pair and the checked-in pair reproduced all 42 automatic packets
+in each run. Both gave the aggregate SHA-256
+`652ec9a6a5defe8a85179a08ff0122d7ec0b6900a8c52ff156a234b075663940`
+over ordered target IDs, review digests and baseline/candidate packet hashes.
+Synthetic dispatch logs for the pilot and full cohort exercised the CLI
+with the real target projections. All 63 off and automatic packets matched.
+The absent review arm blocked comparisons for every task. No independent
+human review, solver run or hidden test was completed.
 
 ## Additional Specialized Benchmarks
 

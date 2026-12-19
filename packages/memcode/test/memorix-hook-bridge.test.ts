@@ -1,9 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import {
-	createMemorixHookBridge,
-	getMemorixHookBridgeStatus,
-	resetMemorixHookBridgeStatus,
-} from "../src/memory/memorix-hook-bridge.ts";
+import { createMemorixHookBridge } from "../src/memory/memorix-hook-bridge.ts";
 
 function createContext(overrides: Partial<any> = {}) {
 	return {
@@ -17,7 +13,6 @@ function createContext(overrides: Partial<any> = {}) {
 
 describe("memorix native hook bridge", () => {
 	test("tracks session start and user bash lifecycle events in status", async () => {
-		resetMemorixHookBridgeStatus();
 		const bridge = createMemorixHookBridge();
 
 		await bridge.captureSessionStart(
@@ -34,7 +29,7 @@ describe("memorix native hook bridge", () => {
 			createContext(),
 		);
 
-		const status = getMemorixHookBridgeStatus();
+		const status = bridge.getStatus();
 		expect(status.active).toBe(true);
 		expect(status.counts.session_start).toBe(1);
 		expect(status.counts.post_command).toBe(1);
@@ -43,7 +38,6 @@ describe("memorix native hook bridge", () => {
 	});
 
 	test("captures user prompts as Memorix user_prompt hook events", async () => {
-		resetMemorixHookBridgeStatus();
 		const processHook = vi.fn(async () => ({ observation: null, output: { continue: true } }));
 		const bridge = createMemorixHookBridge({ processHook });
 
@@ -60,7 +54,7 @@ describe("memorix native hook bridge", () => {
 		expect(processHook).toHaveBeenCalledWith(
 			expect.objectContaining({
 				event: "user_prompt",
-				agent: "codex",
+				agent: "memcode",
 				sessionId: "sess-test",
 				cwd: "E:\\project\\memorix",
 				userPrompt: "Implement native hooks so memcode captures durable decisions.",
@@ -69,7 +63,6 @@ describe("memorix native hook bridge", () => {
 	});
 
 	test("captures tool results with tool input and text output", async () => {
-		resetMemorixHookBridgeStatus();
 		const processHook = vi.fn(async () => ({ observation: null, output: { continue: true } }));
 		const bridge = createMemorixHookBridge({ processHook });
 
@@ -98,7 +91,6 @@ describe("memorix native hook bridge", () => {
 	});
 
 	test("stores observations returned by the hook processor", async () => {
-		resetMemorixHookBridgeStatus();
 		const observation = {
 			entityName: "native-hooks",
 			type: "decision",
@@ -130,7 +122,6 @@ describe("memorix native hook bridge", () => {
 	});
 
 	test("does not capture empty assistant messages", async () => {
-		resetMemorixHookBridgeStatus();
 		const processHook = vi.fn(async () => ({ observation: null, output: { continue: true } }));
 		const bridge = createMemorixHookBridge({ processHook });
 
@@ -146,7 +137,6 @@ describe("memorix native hook bridge", () => {
 	});
 
 	test("skips Memorix internal tool results to avoid memory self-pollution", async () => {
-		resetMemorixHookBridgeStatus();
 		const processHook = vi.fn(async () => ({ observation: null, output: { continue: true } }));
 		const bridge = createMemorixHookBridge({ processHook });
 
@@ -167,7 +157,6 @@ describe("memorix native hook bridge", () => {
 	});
 
 	test("swallows hook processor failures so agent turns are not blocked", async () => {
-		resetMemorixHookBridgeStatus();
 		const processHook = vi.fn(async () => {
 			throw new Error("hook backend unavailable");
 		});
@@ -190,4 +179,43 @@ describe("memorix native hook bridge", () => {
 			expect.any(String),
 		);
 	});
+});
+
+test("serializes captures, keeps event attribution and drains shutdown", async () => {
+	const ctx = createContext();
+	let unblock!: () => void;
+	const barrier = new Promise<void>(r => { unblock = r; });
+	const events: string[] = [];
+	const bridge = createMemorixHookBridge({
+		processHook: async input => {
+			events.push(input.event);
+			await barrier;
+			const observation = input.event === "user_prompt" ?
+				{entityName:"a", type:"decision", title:"one", narrative:"decision"} : null;
+			return {observation, output:{continue:true}};
+		},
+		storeObservation: async () => {},
+	});
+	void bridge.captureUserPrompt({type:"before_agent_start", prompt:"private content"} as any,ctx);
+	void bridge.captureSessionBeforeCompact({type:"session_before_compact"} as any,ctx);
+	void bridge.captureSessionCompact({type:"session_compact", compactionEntry:{id:"c",summary:"summary"}} as any,ctx);
+	const exit = bridge.captureSessionShutdown({type:"session_shutdown",reason:"quit"},ctx);
+	await Promise.resolve();
+	expect(events).toEqual(["user_prompt"]);
+	unblock();
+	await exit;
+	expect(events).toEqual(["user_prompt","pre_compact","post_compact"]);
+	const status = bridge.getStatus();
+	expect(status.active).toBe(false);
+	expect(status.recentEvents.find(item=>item.stored)?.event).toBe("user_prompt");
+	expect(JSON.stringify(status.recentEvents)).not.toContain("private content");
+	expect(createMemorixHookBridge().getStatus().recentEvents).toEqual([]);
+});
+
+test("does not capture excluded shell commands or aborted output", async () => {
+	const processHook = vi.fn();
+	const bridge = createMemorixHookBridge({processHook});
+	await bridge.captureUserBash({command:"excluded",excludeFromContext:true} as any,createContext());
+	await bridge.captureAssistantMessage({message:{role:"assistant",stopReason:"aborted",content:"partial"}} as any,createContext());
+	expect(processHook).not.toHaveBeenCalled();
 });

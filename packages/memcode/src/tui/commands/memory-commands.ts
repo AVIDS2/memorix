@@ -100,6 +100,7 @@ async function prepareMemoryProject(cwd: string, options: { searchIndex?: boolea
 
 /** Context passed to every command handler. */
 export interface MemoryCommandContext {
+	diagnostics?: import("../../memory/memorix-runtime-context.ts").MemoryDiagnostics;
 	/** Current working directory (for project resolution). */
 	cwd: string;
 	/** Agent runtime for accessing session state and the last assistant message. */
@@ -401,7 +402,7 @@ async function handleDelete(args: string, ctx: MemoryCommandContext): Promise<Me
 // ── /memory hooks ─────────────────────────────────────────────────────────
 
 async function handleHooks(_args: string, _ctx: MemoryCommandContext): Promise<MemoryCommandResult> {
-	const status = getMemorixHookBridgeStatus();
+	const status = _ctx.diagnostics?.hooks ?? getMemorixHookBridgeStatus();
 	const counts = Object.entries(status.counts)
 		.filter(([, count]) => typeof count === "number" && count > 0)
 		.sort(([a], [b]) => a.localeCompare(b))
@@ -409,6 +410,7 @@ async function handleHooks(_args: string, _ctx: MemoryCommandContext): Promise<M
 
 	const lines: string[] = [];
 	lines.push("Memorix Native Hooks");
+	if (_ctx.diagnostics?.mode) lines.push("Memory mode: " + _ctx.diagnostics.mode);
 	lines.push("");
 	lines.push(`Active: ${status.active ? "yes" : "no"}`);
 	lines.push(`Created: ${status.createdAt}`);
@@ -454,7 +456,7 @@ async function handleHooks(_args: string, _ctx: MemoryCommandContext): Promise<M
 
 async function handleStatus(_args: string, ctx: MemoryCommandContext): Promise<MemoryCommandResult> {
 	try {
-		const status = await getMemorixRuntimeContext(ctx.cwd, { mode: "full" });
+		const status = await getMemorixRuntimeContext(ctx.cwd, { mode: "full", diagnostics: ctx.diagnostics });
 		return {
 			message: formatMemorixRuntimeStatus(status),
 			toast: { msg: "Memorix runtime status ready", type: "info" },
@@ -480,7 +482,7 @@ export async function executeDelete(id: number, ctx: MemoryCommandContext): Prom
 
 		if (result.resolved.length > 0) {
 			ctx.toast(`Memory #${id} resolved`, "success");
-			return { toast: { msg: `Deleted memory #${id}`, type: "success" } };
+			return { toast: { msg: `Resolved memory #${id}`, type: "success" } };
 		}
 		if (result.notFound.length > 0) {
 			return { toast: { msg: `Memory #${id} not found`, type: "error" } };

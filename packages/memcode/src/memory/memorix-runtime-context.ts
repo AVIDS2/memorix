@@ -19,6 +19,7 @@ export interface MemorixRuntimeContext {
 		bySourceDetail: Record<string, number>;
 		byValueCategory: Record<string, number>;
 		lastInjectedRefs: string[];
+		mode?: string;
 	};
 	search: {
 		mode: string;
@@ -59,15 +60,20 @@ export interface MemorixRuntimeContext {
 
 export type MemorixRuntimeContextMode = "full" | "footer";
 
+export interface MemoryDiagnostics {
+	mode?: string;
+	hooks: MemorixHookBridgeStatus;
+	refs: string[];
+}
+
 export interface MemorixRuntimeContextOptions {
+	diagnostics?: MemoryDiagnostics;
 	/**
 	 * full: explicit diagnostics for /memory status, may prepare/probe indexes.
 	 * footer: fast observability snapshot for TUI startup, never triggers heavy work.
 	 */
 	mode?: MemorixRuntimeContextMode;
 }
-
-let lastInjectedRefs: string[] = [];
 
 type ObservationLike = {
 	visibility?: string;
@@ -89,16 +95,6 @@ type ObservationLike = {
 	accessCount?: number;
 	lastAccessedAt?: string;
 };
-
-export function recordMemorixInjectedRefs(entries: Array<{ id: number; projectId?: string }>): void {
-	lastInjectedRefs = entries.slice(0, 8).map((entry) =>
-		entry.projectId ? `obs:${entry.id}@${entry.projectId}` : `obs:${entry.id}`,
-	);
-}
-
-export function getLastMemorixInjectedRefs(): string[] {
-	return [...lastInjectedRefs];
-}
 
 function increment(map: Record<string, number>, key: string | undefined): void {
 	const resolved = key && key.trim() ? key : "unknown";
@@ -303,7 +299,8 @@ export async function getMemorixRuntimeContext(
 			byType,
 			bySourceDetail,
 			byValueCategory,
-			lastInjectedRefs: getLastMemorixInjectedRefs(),
+			lastInjectedRefs: options.diagnostics?.refs ?? [],
+			mode: options.diagnostics?.mode,
 		},
 		search: {
 			mode: searchMode,
@@ -330,7 +327,7 @@ export async function getMemorixRuntimeContext(
 				}
 			: { enabled: false },
 		retention,
-		hooks: getMemorixHookBridgeStatus(),
+		hooks: options.diagnostics?.hooks ?? getMemorixHookBridgeStatus(),
 	};
 }
 
@@ -343,8 +340,8 @@ function formatMemoryNextHint(context: MemorixRuntimeContext): string {
 		return "semantic search is unavailable; configure embedding to unlock vector recall";
 	}
 
-	if (!context.hooks.active) {
-		return "native hooks are inactive; restart memcode or check the hook bridge";
+	if (!context.hooks.active && !["recall", "manual"].includes(context.memory.mode ?? "")) {
+		return "automatic capture is inactive; check /memory hooks";
 	}
 
 	return "memory runtime looks ready";
@@ -383,10 +380,11 @@ export function formatMemorixRuntimeStatus(context: MemorixRuntimeContext): stri
 		}`,
 		`- Retention: ${context.retention.active} active · ${context.retention.stale} stale · ${context.retention.archiveCandidates} archive candidates · ${context.retention.immune} immune`,
 		`- Hooks: ${context.hooks.active ? "active" : "inactive"}${hookCounts ? ` · ${hookCounts}` : ""}`,
-		`- Injection: ${context.memory.lastInjectedRefs.length > 0 ? context.memory.lastInjectedRefs.join(", ") : "none this process"}`,
+		`- Injection: ${context.memory.lastInjectedRefs.length > 0 ? context.memory.lastInjectedRefs.join(", ") : "none this turn"}`,
 		`- Next: ${formatMemoryNextHint(context)}`,
 	];
 
+	if (context.memory.mode) lines.push("- Memory mode: " + context.memory.mode);
 	if (context.search.probed || context.embedding.vectorMissing > 0 || context.hooks.lastError || context.embedding.lastBackfill) {
 		lines.splice(8, 0, `- Status: ${context.search.probed ? "verified" : "observed"}`);
 	}

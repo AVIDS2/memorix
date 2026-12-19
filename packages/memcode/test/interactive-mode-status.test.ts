@@ -704,7 +704,7 @@ describe("InteractiveMode.setupAutocompleteProvider", () => {
 describe("InteractiveMode.createBaseAutocompleteProvider", () => {
 	test("offers executable Memorix memory subcommands in the real interactive editor", async () => {
 		const registerCommand = vi.fn();
-		memoryExtension({ registerTool: vi.fn(), registerCommand, on: vi.fn() } as any);
+		memoryExtension({ registerFlag: vi.fn(), getFlag: vi.fn(), registerTool: vi.fn(), registerCommand, on: vi.fn() } as any);
 		const [name, command] = registerCommand.mock.calls[0];
 		const fakeThis = {
 			prefixAutocompleteDescription: (description: string) => description,

@@ -456,42 +456,46 @@ export const memorixGraphContextTool: ToolDefinition<typeof graphContextParams> 
 
 const statusParams = Type.Object({});
 
-export const memorixStatusTool: ToolDefinition<typeof statusParams> = {
-	name: "memorix_status",
-	label: "Memory Status",
-	description:
-		"Inspect memcode's native Memorix runtime: canonical project identity, shared aliases, " +
-		"memory counts, embedding/vector status, search mode, retention posture, and native hooks.",
-	promptSnippet: "Inspect native Memorix runtime status for this project",
-	promptGuidelines: [
-		"Use memorix_status only when the user asks about memory runtime, project identity, embedding, search mode, rerank, retention, hooks, or injection state.",
-	],
-	parameters: statusParams,
-	async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-		try {
-			const status = await getMemorixRuntimeContext(ctx.cwd, { mode: "footer" });
-			return {
-				content: [{ type: "text", text: formatMemorixRuntimeStatus(status) }],
-				details: {
-					projectId: status.project.canonicalId,
-					aliases: status.project.aliases,
-					searchMode: status.search.mode,
-					embeddingProvider: status.embedding.provider,
-				},
-			};
-		} catch (err) {
-			return {
-				content: [
-					{
-						type: "text",
-						text: `Status failed: ${err instanceof Error ? err.message : String(err)}`,
+export function createMemoryStatusTool(diagnostics?: (ctx: import("../core/extensions/types.ts").ExtensionContext) => import("../memory/memorix-runtime-context.ts").MemoryDiagnostics): ToolDefinition<typeof statusParams> {
+	return {
+		name: "memorix_status",
+		label: "Memory Status",
+		description:
+			"Inspect memcode's native Memorix runtime: canonical project identity, shared aliases, " +
+			"memory counts, embedding/vector status, search mode, retention posture, and native hooks.",
+		promptSnippet: "Inspect native Memorix runtime status for this project",
+		promptGuidelines: [
+			"Use memorix_status only when the user asks about memory runtime, project identity, embedding, search mode, rerank, retention, hooks, or injection state.",
+		],
+		parameters: statusParams,
+		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+			try {
+				const status = await getMemorixRuntimeContext(ctx.cwd, { mode: "footer", diagnostics: diagnostics?.(ctx) });
+				return {
+					content: [{ type: "text", text: formatMemorixRuntimeStatus(status) }],
+					details: {
+						projectId: status.project.canonicalId,
+						aliases: status.project.aliases,
+						searchMode: status.search.mode,
+						embeddingProvider: status.embedding.provider,
 					},
-				],
-				details: { error: true },
-			};
-		}
-	},
-};
+				};
+			} catch (err) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `Status failed: ${err instanceof Error ? err.message : String(err)}`,
+						},
+					],
+					details: { error: true },
+				};
+			}
+		},
+	};
+}
+
+export const memorixStatusTool = createMemoryStatusTool();
 
 // ============================================================================
 // Exports

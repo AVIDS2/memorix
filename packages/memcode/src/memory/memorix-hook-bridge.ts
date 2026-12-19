@@ -29,10 +29,11 @@ type NativeHookEvent =
 
 interface NativeHookInput {
 	event: NativeHookEvent;
-	agent: "codex";
+	agent: "memcode";
 	timestamp: string;
 	sessionId: string;
 	cwd: string;
+	compaction?: { sourceKey: string; summary: string; tokensBefore: number; firstKeptEntryId: string };
 	userPrompt?: string;
 	aiResponse?: string;
 	command?: string;
@@ -106,16 +107,12 @@ export interface MemorixHookBridge {
 	captureUserPrompt(event: BeforeAgentStartEvent, ctx: ExtensionContext): Promise<void>;
 	captureToolResult(event: ToolResultEvent, ctx: ExtensionContext): Promise<void>;
 	captureAssistantMessage(event: MessageEndEvent, ctx: ExtensionContext): Promise<void>;
-	captureSessionEnd(event: { type: "agent_end"; messages: AgentMessage[] }, ctx: ExtensionContext): Promise<void>;
 	getStatus(): MemorixHookBridgeStatus;
 }
 
-let currentStatus: MemorixHookBridgeStatus = {
-	active: false,
-	createdAt: new Date().toISOString(),
-	counts: {},
-	recentEvents: [],
-};
+export function getMemorixHookBridgeStatus(): MemorixHookBridgeStatus {
+	return { active: false, createdAt: new Date().toISOString(), counts: {}, recentEvents: [] };
+}
 
 function getSessionId(ctx: ExtensionContext): string {
 	try {
@@ -128,38 +125,12 @@ function getSessionId(ctx: ExtensionContext): string {
 function createBaseInput(event: NativeHookEvent, ctx: ExtensionContext, raw: Record<string, unknown>): NativeHookInput {
 	return {
 		event,
-		agent: "codex",
+		agent: "memcode",
 		timestamp: new Date().toISOString(),
 		sessionId: getSessionId(ctx),
 		cwd: ctx.cwd,
 		raw,
 	};
-}
-
-function pushRecentEvent(
-	event: NativeHookEvent | "user_bash",
-	detail: string,
-	opts?: { stored?: boolean; skipped?: string },
-): void {
-	currentStatus.lastEventAt = new Date().toISOString();
-	currentStatus.recentEvents.unshift({
-		event,
-		at: currentStatus.lastEventAt,
-		detail,
-		...opts,
-	});
-	currentStatus.recentEvents = currentStatus.recentEvents.slice(0, 8);
-	currentStatus.counts[event] = (currentStatus.counts[event] ?? 0) + 1;
-}
-
-function markContextFrom(cwd: string, sessionId: string): void {
-	currentStatus.active = true;
-	currentStatus.cwd = cwd;
-	currentStatus.sessionId = sessionId;
-}
-
-function markContext(ctx: ExtensionContext): void {
-	markContextFrom(ctx.cwd, getSessionId(ctx));
 }
 
 function extractTextContent(content: unknown): string {
@@ -199,24 +170,16 @@ function shouldSkipTool(toolName: string): boolean {
 	return toolName.toLowerCase().startsWith("memorix_");
 }
 
-export function getMemorixHookBridgeStatus(): MemorixHookBridgeStatus {
-	return {
-		...currentStatus,
-		counts: { ...currentStatus.counts },
-		recentEvents: currentStatus.recentEvents.map((event) => ({ ...event })),
-	};
-}
-
-export function resetMemorixHookBridgeStatus(): void {
-	currentStatus = {
-		active: false,
-		createdAt: new Date().toISOString(),
-		counts: {},
-		recentEvents: [],
-	};
-}
-
 async function defaultProcessHook(input: NativeHookInput): Promise<{ observation: HookObservation | null; output: HookOutput }> {
+	if (input.event === "pre_compact" || input.event === "post_compact") {
+		const { captureCompactionCheckpoint } = await importFromMemorix("memory/compaction.js");
+		if (input.compaction) {
+			const { sanitizeCredentials } = await importFromMemorix("memory/secret-filter.js");
+			input.compaction.summary = sanitizeCredentials(input.compaction.summary).slice(0, 4000);
+		}
+		await captureCompactionCheckpoint(input);
+		return { observation: null, output: { continue: true } };
+	}
 	const { handleHookEvent } = await importFromMemorix("hooks/handler.js");
 	return handleHookEvent(input);
 }
@@ -257,62 +220,90 @@ export function createMemorixHookBridge(options: MemorixHookBridgeOptions = {}):
 	const processHook = options.processHook ?? defaultProcessHook;
 	const storeObservation = options.storeObservation ?? defaultStoreObservation;
 	const logger = options.logger ?? console;
-	currentStatus.active = true;
+	let status = getMemorixHookBridgeStatus();
+	let tail = Promise.resolve();
+	let queued = 0;
 
-	async function capture(input: NativeHookInput): Promise<void> {
-		try {
-			markContextFrom(input.cwd, input.sessionId);
-			pushRecentEvent(input.event, input.toolName ?? input.command ?? input.userPrompt ?? input.aiResponse ?? input.event);
-			const result = await processHook(input);
-			if (result.observation) {
-				await storeObservation(result.observation, {
-					cwd: input.cwd,
-					sessionId: input.sessionId,
-				});
-				currentStatus.lastStoredObservation = {
-					title: result.observation.title,
-					type: result.observation.type,
-					entityName: result.observation.entityName,
-					at: new Date().toISOString(),
-				};
-				const last = currentStatus.recentEvents[0];
-				if (last) last.stored = true;
-			}
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			currentStatus.lastError = message;
-			const last = currentStatus.recentEvents[0];
-			if (last) last.skipped = "error";
-			logger.error("[memcode] native hook failed:", message);
+	function record(ctx: ExtensionContext, event: NativeHookEvent, detail: string) {
+		const sessionId = getSessionId(ctx);
+		if (status.cwd !== ctx.cwd || status.sessionId !== sessionId) {
+			status = { ...getMemorixHookBridgeStatus(), active: true, cwd: ctx.cwd, sessionId };
 		}
+		const at = new Date().toISOString();
+		status.lastEventAt = at;
+		const item: MemorixHookBridgeStatus["recentEvents"][number] = { event, at, detail };
+		status.recentEvents.unshift(item);
+		status.recentEvents.length = Math.min(status.recentEvents.length, 8);
+		status.counts[event] = (status.counts[event] ?? 0) + 1;
+		return item;
+	}
+
+	// FIFO per extension. Do not retain a transcript in the diagnostic ring.
+	function capture(ctx: ExtensionContext, input: NativeHookInput): Promise<void> {
+		const item = record(ctx, input.event, input.toolName ?? input.event);
+		const owner = status;
+		if (queued >= 32 && !input.event.endsWith("_compact")) {
+			item.skipped = "queue full";
+			return Promise.resolve();
+		}
+		queued++;
+		tail = tail.then(async () => {
+			try {
+				const { observation } = await processHook(input);
+				if (!observation) return;
+				await storeObservation(observation, { cwd: input.cwd, sessionId: input.sessionId });
+				owner.lastStoredObservation = {
+					title: observation.title, type: observation.type,
+					entityName: observation.entityName, at: new Date().toISOString(),
+				};
+				item.stored = true;
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				owner.lastError = message;
+				item.skipped = "error";
+				logger.error("[memcode] native hook failed:", message);
+			} finally {
+				queued--;
+			}
+		});
+		return tail;
 	}
 
 	return {
 		async captureSessionStart(event, ctx) {
-			markContext(ctx);
-			pushRecentEvent("session_start", `reason=${event.reason}`);
+			status = getMemorixHookBridgeStatus();
+			record(ctx, "session_start", event.reason);
 		},
 
 		async captureSessionBeforeCompact(event, ctx) {
-			markContext(ctx);
-			pushRecentEvent("session_before_compact", `entries=${event.branchEntries.length}`);
+			if (!event.signal?.aborted) await capture(ctx, createBaseInput("pre_compact", ctx, { type: event.type }));
 		},
 
 		async captureSessionCompact(event, ctx) {
-			markContext(ctx);
-			pushRecentEvent("session_compact", `fromExtension=${event.fromExtension}`);
+			const { id, summary, tokensBefore, firstKeptEntryId } = event.compactionEntry;
+			await capture(ctx, {
+				...createBaseInput("post_compact", ctx, { type: event.type }),
+				compaction: { sourceKey: id, summary, tokensBefore, firstKeptEntryId },
+			});
 		},
 
 		async captureSessionShutdown(event, ctx) {
-			markContext(ctx);
-			pushRecentEvent("session_shutdown", `reason=${event.reason}`);
+			const item = record(ctx, "session_shutdown", event.reason);
+			status.active = false;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				await Promise.race([tail, new Promise<void>(resolve => {
+					timer = setTimeout(() => { item.skipped = "drain timeout"; resolve(); }, 1500);
+				})]);
+			} finally {
+				clearTimeout(timer);
+			}
 		},
 
 		async captureUserBash(event, ctx) {
-			markContext(ctx);
 			const command = event.command.trim();
-			if (!command) return;
-			await capture({
+			if (!command || event.excludeFromContext) return;
+			await capture(ctx, {
 				...createBaseInput("post_command", ctx, {
 					type: event.type,
 					command,
@@ -323,10 +314,9 @@ export function createMemorixHookBridge(options: MemorixHookBridgeOptions = {}):
 		},
 
 		async captureUserPrompt(event, ctx) {
-			markContext(ctx);
 			const prompt = event.prompt.trim();
 			if (!prompt) return;
-			await capture({
+			await capture(ctx, {
 				...createBaseInput("user_prompt", ctx, {
 					type: event.type,
 					prompt: event.prompt,
@@ -336,11 +326,10 @@ export function createMemorixHookBridge(options: MemorixHookBridgeOptions = {}):
 		},
 
 		async captureToolResult(event, ctx) {
-			markContext(ctx);
 			if (shouldSkipTool(event.toolName)) return;
 			const toolResult = stringifyToolResult(event.content);
 			const command = extractCommand(event.toolName, event.input);
-			await capture({
+			await capture(ctx, {
 				...createBaseInput("post_tool", ctx, {
 					type: event.type,
 					toolName: event.toolName,
@@ -355,10 +344,10 @@ export function createMemorixHookBridge(options: MemorixHookBridgeOptions = {}):
 		},
 
 		async captureAssistantMessage(event, ctx) {
-			markContext(ctx);
+			if (event.message.role === "assistant" && ["error", "aborted", "length", "toolUse"].includes(event.message.stopReason)) return;
 			const aiResponse = extractAssistantText(event.message);
 			if (!aiResponse) return;
-			await capture({
+			await capture(ctx, {
 				...createBaseInput("post_response", ctx, {
 					type: event.type,
 					role: event.message.role,
@@ -367,21 +356,8 @@ export function createMemorixHookBridge(options: MemorixHookBridgeOptions = {}):
 			});
 		},
 
-		async captureSessionEnd(event, ctx) {
-			markContext(ctx);
-			const aiResponse = event.messages.map(extractAssistantText).filter(Boolean).join("\n\n").trim();
-			if (!aiResponse) return;
-			await capture({
-				...createBaseInput("session_end", ctx, {
-					type: event.type,
-					messageCount: event.messages.length,
-				}),
-				aiResponse,
-			});
-		},
-
 		getStatus() {
-			return getMemorixHookBridgeStatus();
+			return { ...status, counts: { ...status.counts }, recentEvents: status.recentEvents.map(item => ({ ...item })) };
 		},
 	};
 }

@@ -412,8 +412,8 @@ fork point.
    `npm run sync:pi-models` after installing a new pin or regenerating the
    original catalog. This reads the installed Pi AI data locally. Review
    any changes in API compatibility and thinking levels before committing.
-3. Run `npm run build`, `npm run lint`, `npm test`, `npm run test:memcode`
-   and `npm run test:installed`. The last step packs the working tree, installs
+3. Run `npm run build`, `npm run lint`, `npm test`, `npm run test:memcode`,
+   `npm run test:memcode-memory` and `npm run test:installed`. The last step packs the working tree, installs
    the tarball in a temporary directory with install scripts disabled, then
    exercises the actual hook launcher and both agent RPC entry points.
    It waits for the embedded agent to finish `/memory hooks` and `/memory status`.

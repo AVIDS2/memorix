@@ -34,6 +34,7 @@ export type AgentName =
   | 'cursor'
   | 'kiro'
   | 'codex'
+  | 'memcode'
   | 'codebuddy'
   | 'antigravity'
   | 'gemini-cli'
@@ -59,6 +60,7 @@ export const AGENT_SUPPORT_TIER: Record<AgentName, SupportTier> = {
   copilot: 'extended',
   kiro: 'extended',
   codex: 'extended',
+  memcode: 'core',
   codebuddy: 'community',
   'gemini-cli': 'community',
   openclaw: 'community',

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { reviewSource } from '../../src/memory/source-review.js';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { getByID } from '@orama/orama';
@@ -9,7 +11,7 @@ import { EvidenceCardStore } from '../../src/store/evidence-store.js';
 import { initObservations, resetObservationRuntime, storeObservation } from '../../src/memory/observations.js';
 import { retrievalFacade } from '../../src/search/retrieval-facade.js';
 import { resetObservationStore } from '../../src/store/obs-store.js';
-import { closeAllDatabases } from '../../src/store/sqlite-db.js';
+import { closeAllDatabases, getDatabase } from '../../src/store/sqlite-db.js';
 import { getDb, makeOramaObservationId, resetDb, searchObservations } from '../../src/store/orama-store.js';
 
 describe('retrieval feedback policy', () => {
@@ -43,6 +45,122 @@ describe('retrieval feedback policy', () => {
     else process.env.MEMORIX_EMBEDDING = originalEmbedding;
     await rm(dataDir, { recursive: true, force: true });
     await rm(defaultDir, { recursive: true, force: true });
+  });
+
+  it('ties explicit review to the exact files, worktree and pin across branches and rollback', async () => {
+    const projectId = 'org/repo';
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+      '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd: defaultDir, stdio: 'pipe' });
+    git('init', '-b', 'stable');
+    const file = path.join(defaultDir, 'lib/main.ts');
+    await mkdir(path.dirname(file));
+    const original = 'export function work(n: number) { return n; }\n';
+    await writeFile(file, original);
+    git('add', 'lib/main.ts');
+    git('commit', '-m', 'baseline');
+    const { observation } = await storeObservation({
+      projectId, entityName: 'review', type: 'decision', title: 'Reusable function',
+      narrative: 'Use work with a number.', filesModified: ['lib/main.ts'],
+    });
+    const store = new EvidenceCardStore();
+    await store.init(dataDir);
+    const feedback = new MemoryFeedbackStore();
+    await feedback.init(dataDir);
+    const id = String(observation.id);
+    const query = { projectId, query: observation.title };
+    const recall = async (root?: string) => (await compactSearch({
+      ...query, automaticRecall: true, recallRoot: root,
+    })).entries.map(e => e.id);
+    const check = (action: 'pin' | 'check' | 'unpin' = 'check', snapshot?: string, root = defaultDir) =>
+      reviewSource(store, observation, root, action, snapshot);
+    const preview = await check();
+    expect(preview.status).toBe('unpinned');
+    expect(await recall()).toEqual([observation.id]);
+    await check('pin', preview.snapshot);
+    expect(await recall(defaultDir)).toEqual([observation.id]);
+    expect(await recall()).toEqual([]);
+    expect(await recall(dataDir)).toEqual([]);
+    // A failed projection may leave the old card intact after a canonical edit.
+    const change = getDatabase(dataDir).prepare('UPDATE observations SET narrative = ? WHERE id = ?');
+    change.run('A newer instruction', observation.id);
+    expect(feedback.recallHold(projectId, id, defaultDir)).toBe('source-unchecked');
+    change.run(observation.narrative, observation.id);
+    await mkdir(path.join(dataDir, 'lib'));
+    await writeFile(path.join(dataDir, 'lib/main.ts'), original);
+    expect((await check('check', undefined, dataDir)).status).toBe('match');
+    git('switch', '-c', 'changed');
+    await writeFile(file, original.replace('number', 'string'));
+    git('commit', '-am', 'change signature');
+    await expect(check('pin', preview.snapshot)).rejects.toThrow(/snapshot/i);
+    expect(await check()).toMatchObject({ status: 'changed', files: [{ reason: 'signature' }] });
+    feedback.record({ projectId, candidateKind: 'observation', candidateId: id, signal: 'verification-success', sourceRef: 'test:old' });
+    expect(feedback.describe(projectId, 'observation', id, defaultDir)).toMatchObject({ automaticRecallHold: 'source-changed' });
+    expect(await recall(defaultDir)).toEqual([]);
+    expect(await recall(dataDir)).toEqual([observation.id]);
+    expect((await compactSearch(query)).entries).toHaveLength(1);
+    git('switch', 'stable');
+    await writeFile(path.join(defaultDir, 'main.ts'), 'unrelated');
+    expect((await check()).status).toBe('match');
+    expect(await recall(defaultDir)).toEqual([observation.id]);
+    await writeFile(file, '// comment\n' + original);
+    const commented = await check();
+    expect(commented.files[0].reason).toBe('comments-or-format');
+    expect(await recall(defaultDir)).toEqual([]);
+    await check('pin', commented.snapshot);
+    expect(await recall(dataDir)).toEqual([]);
+    await rm(file);
+    expect((await check()).status).toBe('missing');
+    expect(await recall(defaultDir)).toEqual([]);
+    const events = JSON.stringify(store.listEvents(store.get(projectId, 'observation', id)!.id));
+    expect(events).not.toContain('export function');
+    expect(events).not.toContain(JSON.stringify(defaultDir).slice(1, -1));
+    store.markStaleForPaths(projectId, ['lib/main.ts']);
+    await check('unpin');
+    expect(feedback.recallHold(projectId, id, defaultDir)).toBe('stale-source');
+  });
+
+  it('explains an unambiguous function move and invalidates a changed observation without retargeting the old pin', async () => {
+    const paths = Array.from({ length: 8 }, (_, i) => 'unit' + i + '.ts');
+    const contents = paths.map((_, i) => 'export function work' + i + '(n: number) { return n; }');
+    const write = (index: number, text: string) => writeFile(path.join(defaultDir, paths[index]), text);
+    await Promise.all(contents.map((text, i) => write(i, text)));
+    const projectId = 'org/repo';
+    const { observation } = await storeObservation({
+      projectId, entityName: 'review', type: 'decision', title: 'Function movement',
+      narrative: 'Review all modules.', filesModified: paths,
+    });
+    const store = new EvidenceCardStore();
+    await store.init(dataDir);
+    const preview = await reviewSource(store, observation, defaultDir, 'check');
+    await reviewSource(store, observation, defaultDir, 'pin', preview.snapshot);
+    await write(0, '');
+    await write(1, contents[0]);
+    const result = await reviewSource(store, observation, defaultDir, 'check');
+    expect(result.files[0].reason).toBe('possible-move');
+    expect(result.status).toBe('changed');
+    await write(2, contents[0]);
+    const ambiguous = await reviewSource(store, observation, defaultDir, 'check');
+    expect(ambiguous.files[0].reason).toBe('content');
+    const feedback = new MemoryFeedbackStore();
+    await feedback.init(dataDir);
+    store.upsertObservation({ ...observation, narrative: 'Changed premise.' });
+    expect(feedback.recallHold(projectId, String(observation.id), defaultDir)).toBe('source-unchecked');
+  });
+
+  it('does not read through unsafe paths, a junction, or oversized inputs, or pin incomplete evidence', async () => {
+    await symlink(dataDir, path.join(defaultDir, 'linked'), 'junction');
+    await writeFile(path.join(dataDir, 'secret.ts'), 'secret');
+    await writeFile(path.join(defaultDir, 'large.ts'), 'x'.repeat(1024 * 1024 + 1));
+    const { observation } = await storeObservation({
+      projectId: 'org/repo', entityName: 'review', type: 'decision', title: 'Unsafe paths',
+      narrative: 'Do not follow.', filesModified: ['../out.ts', 'linked/secret.ts', 'large.ts', '.env', 'C:/x.ts'],
+    });
+    const store = new EvidenceCardStore();
+    await store.init(dataDir);
+    const result = await reviewSource(store, observation, defaultDir, 'check');
+    expect(result.files.map(f => f.reason)).toEqual(['unsupported', 'unsupported', 'oversized', 'unsupported', 'unsupported']);
+    expect(result.snapshot).toBeUndefined();
+    await expect(reviewSource(store, observation, defaultDir, 'pin')).rejects.toThrow(/snapshot/i);
   });
 
   it('withholds corrected evidence from automatic recall until rechecked or revoked, without hiding manual history', async () => {

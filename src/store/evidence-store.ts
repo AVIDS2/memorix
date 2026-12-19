@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { currentSourcePin, observationHash } from './source-policy.js';
 import type { Observation } from '../types.js';
 import { getDatabase } from './sqlite-db.js';
 import { retrySqliteBusySync } from './sqlite-reliability.js';
@@ -71,20 +72,6 @@ function rowToCard(row: any): EvidenceCardRecord {
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
-}
-
-function observationHash(observation: Observation): string {
-  return createHash('sha256')
-    .update(JSON.stringify({
-      projectId: observation.projectId,
-      id: observation.id,
-      title: observation.title,
-      narrative: observation.narrative,
-      facts: observation.facts,
-      files: observation.filesModified,
-      relatedEntities: observation.relatedEntities,
-    }))
-    .digest('hex');
 }
 
 function sourceKind(observation: Observation): string {
@@ -274,6 +261,10 @@ export class EvidenceCardStore {
         UPDATE evidence_cards SET verification = ?, updated_at = ? WHERE project_id = ? AND id = ?
       `).run(verification, new Date().toISOString(), projectId, cardId);
     }, 'EvidenceCardStore setVerification');
+  }
+
+  sourcePin(projectId: string, cardId: string) {
+    return currentSourcePin(this.requireDb(), projectId, cardId);
   }
 
   recordEvent(projectId: string, cardId: string, kind: string, detail?: string): EvidenceCardEvent {

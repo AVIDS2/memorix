@@ -375,6 +375,7 @@ export interface SearchOptions {
   trackAccess?: boolean;
   /** Opt in to stricter evidence checks before unattended context injection. */
   automaticRecall?: boolean;
+  recallRoot?: string;
   /** Internal reader context for agent-facing visibility filtering. */
   reader?: ObservationReader;
   /**

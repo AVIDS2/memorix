@@ -202,6 +202,13 @@ the blocking event can restore eligibility. A stale evidence card or archived
 state still blocks delivery. Manual queries keep their usual filters.
 See [feedback events and workflow selections](API_REFERENCE.md#observation-receipts).
 
+For an observation tied to a specific code version, use the local CLI to
+[review and pin its linked files](API_REFERENCE.md#review-linked-source-files).
+Run `memorix evidence check --id 7` again after checkout changes. Both engines
+use the last explicit result for that workspace. An unchecked workspace or
+a changed source pauses automatic recall even after verification feedback.
+Manual search and Pi's own session history remain available.
+
 ### What gets saved
 
 The [native bridge](../packages/memcode/src/memory/memorix-hook-bridge.ts)

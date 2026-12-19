@@ -88,6 +88,22 @@ other allocations outside V8 old space. The control remained active and a
 second invocation archived zero observations. Timing excludes fixture
 creation, verification and retry. No comparison with prior releases was run.
 
+## Source review across processes
+
+After building, run `node scripts/source-review-smoke.mjs` on Node 22.13+
+or 24. This creates a temporary Git checkout and a local database with
+10,001 synthetic observations. It removes the new lookup index and its
+migration marker in the fixture to exercise an upgrade. A resident reader
+with a 128 MiB V8 old-space limit uses the compiled native memory bridge
+while separate CLI processes check an edit and a rollback.
+
+On Windows x64 on 2026-12-19 the reader returned the pinned memory, withheld
+it after the edit, then returned it after rollback. The in-memory observation
+array remained empty after each search. SQLite used the restored card and
+event kind index. These checks measure eligibility and lazy loading. They
+do not estimate task success or speedup. Run `npm run test:memcode-memory`
+separately to inspect delivery through both CLI engines with a loopback model.
+
 ## Engineering experience protocol
 
 This is an offline **plan and scorer** for paired coding experiments. It

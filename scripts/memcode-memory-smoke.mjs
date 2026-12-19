@@ -80,7 +80,7 @@ try {
   const { observation } = await client.store({
     entityName:'orchardcache', type:'decision', title:'Fix orchardcache using amber-canary',
     narrative:'The orchardcache regression requires the amber-canary invalidation policy.',
-    facts:['Use amber-canary on orchardcache misses.'], concepts:['orchardcache'],
+    facts:['Use amber-canary on orchardcache misses.'], concepts:['orchardcache'], filesModified:['cache.ts'],
   });
   await client.close();
   client = undefined;
@@ -107,6 +107,19 @@ try {
   for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', false);
   feedback('record', '--signal', 'verification-success', '--source', 'test:fixture');
   assert.equal(feedback('show').automaticRecallHold, undefined);
+  for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', true);
+  const evidence = (...args) => JSON.parse(execFileSync(process.execPath,
+    [operator, 'evidence', ...args, '--id', ref, '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).result;
+  const file = join(cwd, 'cache.ts');
+  writeFileSync(file, 'export const ttl = 10;');
+  const { snapshot } = evidence('check');
+  assert.equal(evidence('pin', '--snapshot', snapshot).status, 'pinned');
+  writeFileSync(file, 'export const ttl = 20;');
+  assert.equal(evidence('check').status, 'changed');
+  assert.equal(feedback('show').automaticRecallHold, 'source-changed');
+  for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', false);
+  writeFileSync(file, 'export const ttl = 10;');
+  assert.equal(evidence('check').status, 'match');
   for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', true);
   client = await createMemoryClient({ projectRoot: cwd, silent: true });
   assert.deepEqual((await client.resolve([observation.id])).resolved, [observation.id]);

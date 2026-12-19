@@ -3,6 +3,7 @@ import { execSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import evidenceCommand from '../../src/cli/commands/evidence.js';
 import memoryCommand from '../../src/cli/commands/memory.js';
 import { setLLMConfig } from '../../src/llm/provider.js';
 import { getAllObservations, resetObservationRuntime } from '../../src/memory/observations.js';
@@ -82,6 +83,26 @@ describe('memory store CLI argument coercion', () => {
     expect(parsed.observation.narrative).toBe(
       'opencode upgrade: run upgrade note after the quoted section',
     );
+  });
+
+  it('checks exact untracked sources, explains dependency changes and rejects foreign receipts', async () => {
+    writeFileSync(path.join(project, 'package.json'), '{"version":"1"}');
+    const saved = await runCommand(memoryCommand, {
+      _: ['store'], text: 'Use the current local package version.', files: 'package.json', json: true,
+    });
+    const { observation } = JSON.parse(saved.stdout);
+    const id = 'obs:' + observation.id + '@' + observation.projectId;
+    const check = (action: string, extra = {}) => runCommand(evidenceCommand, { action, id, json: true, ...extra });
+    const preview = await check('check');
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    const { snapshot } = JSON.parse(preview.stdout).result;
+    expect(snapshot).toMatch(/^[0-9a-f]{64}$/);
+    expect((await check('pin', { snapshot })).exitCode).toBe(0);
+    writeFileSync(path.join(project, 'package.json'), '{"version":"2"}');
+    const changed = await check('check');
+    expect(JSON.parse(changed.stdout).result).toMatchObject({ status: 'changed', files: [{ reason: 'dependency' }] });
+    expect((await check('unpin', { id: 'obs:' + observation.id + '@other/project' })).exitCode).toBe(1);
+    expect((await check('unpin')).exitCode).toBe(0);
   });
 
   it('coerces repeated scalar flags on the store path instead of throwing a TypeError', async () => {

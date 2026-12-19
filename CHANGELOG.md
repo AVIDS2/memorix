@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Added opt-in source checks for project memories. Pin reviewed file snapshots
+  and recheck each worktree before reusing evidence with either MemCode engine.
 - Both MemCode engines skip automatically injecting observations with active
   corrections, failed checks, code changes, conflicts or stale evidence cards.
   Feedback accepts project-scoped delivery references. Workflow history records

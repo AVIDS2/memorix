@@ -14,7 +14,7 @@ vi.mock("../src/core/memorix-resolve.ts", () => ({
 	}
 }));
 import { recallMemory } from "../src/memory/memory-prefetch.ts";
-const project = { canonicalId: "A", dataDir: "tmp" };
+const project = { canonicalId: "A", dataDir: "tmp", rootPath: "/workspace/A" };
 function add(id: number, overrides = {}) {
 	rows.set(id, {id,projectId:"A",title:"fix login "+id,status:"active",type:"decision",...overrides});
 	return {id,projectId:"A"};
@@ -35,7 +35,7 @@ test("only live, authoritative eligible rows supply references", async () => {
 test("limits search and final rendering including labels", async () => {
 	search.mockResolvedValue({entries:[add(1),add(2)]});
 	expect(await recallMemory(project,"fix login",{maxResults:1,maxTokens:1})).toBeUndefined();
-	expect(search).toHaveBeenCalledWith(expect.objectContaining({limit:1,maxTokens:1,automaticRecall:true}));
+	expect(search).toHaveBeenCalledWith(expect.objectContaining({limit:1,maxTokens:1,automaticRecall:true,recallRoot:project.rootPath}));
 	const one = await recallMemory(project,"fix login",{maxResults:1});
 	expect(one?.refs).toEqual(["obs:1@A"]);
 	expect((await recallMemory(project,"fix login",{maxTokens:one!.text.length}))?.refs).toEqual(one?.refs);

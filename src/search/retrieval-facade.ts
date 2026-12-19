@@ -31,7 +31,7 @@ export const retrievalFacade = createRetrievalFacade(async (plan) => {
         const projectId = plan.projectId;
         const entries = selected.entries.filter(entry =>
           entry.projectId === projectId && (!entry.documentType || entry.documentType === 'observation')
-          && entry.feedbackStatus !== 'archived' && !feedback.recallHold(projectId, String(entry.id)));
+          && entry.feedbackStatus !== 'archived' && !feedback.recallHold(projectId, String(entry.id), plan.recallRoot));
         const omitted = selected.entries.length - entries.length;
         selected = { ...selected, entries, receipt: {
           ...selected.receipt, selectedCount: entries.length,

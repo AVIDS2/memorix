@@ -1199,6 +1199,12 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       addColumnIfMissing(db, 'observations', 'executionOutcome', 'executionOutcome TEXT');
     },
   },
+  {
+    id: '1.14-source-check-lookup',
+    apply: (db) => {
+      db.exec('CREATE INDEX IF NOT EXISTS idx_evidence_card_events_kind ON evidence_card_events(card_id, kind)');
+    },
+  },
 ];
 
 function applySchemaMigrations(db: any): void {

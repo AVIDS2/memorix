@@ -31,7 +31,7 @@ export default defineCommand({
       const store = new MemoryFeedbackStore();
       await store.init(dataDir);
       if (action === 'show') {
-        const result = store.describe(project.id, kind, id);
+        const result = store.describe(project.id, kind, id, project.rootPath);
         emitResult({ project, result }, JSON.stringify(result, null, 2), asJson);
         return;
       }

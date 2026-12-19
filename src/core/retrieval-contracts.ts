@@ -17,6 +17,7 @@ export interface RetrievalPlan {
   maxTokens: number;
   trackAccess: boolean;
   automaticRecall?: boolean;
+  recallRoot?: string;
   reader?: ObservationReader;
   surfacedIds: number[];
   signal?: AbortSignal;
@@ -54,7 +55,7 @@ export function createRetrievalPlan(options: SearchOptions): RetrievalPlan {
     ...(options.until ? { until: options.until } : {}),
     maxTokens: Math.max(0, requestedTokens),
     trackAccess: !options.automaticRecall && options.trackAccess !== false,
-    ...(options.automaticRecall ? { automaticRecall: true } : {}),
+    ...(options.automaticRecall ? { automaticRecall: true, recallRoot: options.recallRoot } : {}),
     reader: options.reader,
     surfacedIds: [...(options.surfacedIds ?? [])],
     signal: options.signal,

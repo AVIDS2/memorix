@@ -1,3 +1,4 @@
+import { sourceHold, type SourceHold } from '../store/source-policy.js';
 import { randomUUID } from 'node:crypto';
 import type { ObservationStatus } from '../types.js';
 import { getDatabase } from '../store/sqlite-db.js';
@@ -145,11 +146,11 @@ export class MemoryFeedbackStore {
   }
 
   /** Human-facing diagnostics. A workflow result describes the run, not the truth of this record. */
-  describe(projectId: string, kind: FeedbackCandidateKind, id: string) {
+  describe(projectId: string, kind: FeedbackCandidateKind, id: string, root?: string) {
     const state = this.getState(projectId, kind, id);
     if (kind !== 'observation') return state;
     const candidateId = observationIdFromRef(projectId, id);
-    const hold = state.status === 'archived' ? 'archived' : this.recallHold(projectId, candidateId);
+    const hold = state.status === 'archived' ? 'archived' : this.recallHold(projectId, candidateId, root);
     const selection = this.requireDb().prepare(`
       SELECT kind, sourceRef, observedAt FROM memory_outcome_signals
       WHERE projectId = ? AND candidateKind = 'observation' AND candidateId = ?
@@ -157,6 +158,10 @@ export class MemoryFeedbackStore {
       ORDER BY observedAt DESC, rowid DESC LIMIT 1
     `).get(projectId, candidateId);
     return { ...state, ...(hold ? { automaticRecallHold: hold } : {}),
+      ...(hold?.startsWith('source-') ? {
+        sourceReview: 'Run memorix evidence check --id ' + candidateId
+          + ' in this workspace. Restore matching files or review and pin the new snapshot.',
+      } : {}),
       ...(selection ? { lastWorkflowSelection: selection } : {}) };
   }
 
@@ -190,14 +195,18 @@ export class MemoryFeedbackStore {
   }
 
   /** Only explicit verification can clear a correction. Usage and votes are not verification. */
-  recallHold(projectId: string, id: string): MemoryFeedbackSignal | 'stale-source' | undefined {
+  recallHold(projectId: string, id: string, root?: string): MemoryFeedbackSignal | SourceHold | 'stale-source' | undefined {
     const candidateId = observationIdFromRef(projectId, id);
     const db = this.requireDb();
     const card = db.prepare(`
-      SELECT freshness FROM evidence_cards
+      SELECT id, freshness, captured_hash FROM evidence_cards
       WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ?
     `).get(projectId, candidateId);
     if (card?.freshness === 'stale') return 'stale-source';
+    if (card) {
+      const hold = sourceHold(db, projectId, card.id, candidateId, card.captured_hash, root);
+      if (hold) return hold;
+    }
     const event = db.prepare(`
       SELECT signal FROM memory_feedback_events
       WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ?

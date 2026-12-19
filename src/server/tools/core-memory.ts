@@ -1187,7 +1187,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       const kind = candidateKind ?? 'observation';
       if (action === 'show' || action === 'audit') {
         try {
-          const result = action === 'show' ? feedback.describe(ctx.project.id, kind, candidateId)
+          const result = action === 'show' ? feedback.describe(ctx.project.id, kind, candidateId, ctx.project.rootPath)
             : feedback.audit(ctx.project.id, kind, candidateId, limit);
           return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
         } catch (error) {

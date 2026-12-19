@@ -215,6 +215,60 @@ preserved. A memory without explicit feedback keeps the legacy relevance and
 retention score. The first feedback event opts that candidate into the
 feedback projection.
 
+### Review linked source files
+
+Source builds after 2.2.0 support opt-in source checks from the local CLI.
+Start with a project-visible observation that has an up-to-date evidence card
+and explicit project-relative `filesModified` paths. Use a local numeric ID
+or a delivery receipt for this project.
+
+```bash
+memorix evidence check --id 42 --json
+# Review the files and the observation. Copy result.snapshot from the check.
+memorix evidence pin --id 42 --snapshot <reviewed-digest> --json
+# Check again after editing files, switching branches or restoring a checkout.
+memorix evidence check --id 42 --json
+memorix feedback show --id 42 --json
+memorix evidence events --id 42 --json
+memorix evidence unpin --id 42 --json
+```
+
+The first check previews the snapshot. A pin reads the files again and requires
+the same digest. This records a reviewed baseline for that observation across
+the local project. It does not run tests or mark the observation verified.
+A new pin replaces the baseline and invalidates earlier worktree checks.
+`unpin` removes only this requirement and retains the event history.
+
+Each check on a pinned observation records a result for the current workspace
+root. Only an exact match to the baseline can clear that workspace's source
+hold. A fresh pin counts as a match in the workspace where it was made.
+Other workspaces must check their own files. The two MemCode engines consult
+the last saved result during automatic recall. They do not watch the filesystem
+or invoke Git. **Changes since the last check are invisible until you check
+again.** Manual search remains available.
+
+| Hold from `feedback show` | Recovery |
+| --- | --- |
+| `source-unchecked` | Check the workspace. If the observation changed, review the new content and pin again. |
+| `source-changed` | Restore the original bytes and check, or review the new snapshot and pin it. |
+| `source-missing` | Restore the exact relative path and check. A namesake elsewhere cannot substitute. |
+| `source-unavailable` | Resolve access or file eligibility problems, then repeat the check. |
+
+The check covers 1–8 linked regular files of at most 1 MiB each, including
+untracked files. It accepts common source, Markdown and dependency files
+and skips hidden paths, excluded build directories, links and paths outside
+the project. Incomplete inputs cannot produce a pinnable snapshot. The event
+stores digests, a hashed workspace key and review metadata. It adds no source
+text. File reads are sequential, so review a stable checkout.
+
+For JavaScript and TypeScript, equivalent printer output without comments is
+labelled `comments-or-format`. A single named top-level function declaration
+can also yield `signature` or `possible-move` across linked files. These are
+diagnostic hints. Any byte change still requires review. Dependency manifests
+and lockfiles have a separate `dependency` reason. Neither a matching source
+check nor `unpin` clears an independent correction, archive or stale card.
+The MCP evidence tool has no file-reading or pinning actions.
+
 ### Retire project memory
 
 `memorix purge` archives observations and long-term records from the active

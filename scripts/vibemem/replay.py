@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 from subprocess import SubprocessError
@@ -9,7 +10,7 @@ from time import monotonic
 
 from memory_interface import HistorySession, MemoryScope
 from memorix import MEMORY_SYSTEM
-from vmb_inputs import LOCK, TASKS, bounded_read, history_paths, load_history, target_row
+from vmb_inputs import LOCK, TASKS, bounded_read, canonical, history_paths, load_history, target_row
 
 
 def histories(task, root):
@@ -40,6 +41,7 @@ def replay(target_file: Path, history_root: Path, expected_id=None):
         return {
             "target": task["id"], "histories": len(task["eligible"]), "stored": memory.count(),
             "sources": sources, "contentTokens": tokens,
+            "contentDigest": sha256(canonical([[hit.source_session_id, hit.content] for hit in hits])).hexdigest(),
             "buildSeconds": round(indexed - start, 3), "searchSeconds": round(monotonic() - indexed, 3),
             "revision": LOCK["revision"], "solverExecuted": False,
         }

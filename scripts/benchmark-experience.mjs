@@ -80,76 +80,227 @@ export function verifyReplay(report) {
   };
 }
 
+const digestPattern = /^[0-9a-f]{64}$/;
+const baselineCommit = 'b63fdc365323594ad7d379c3c7770e55caac33f8';
+
+// Compare the redacted text itself even when rank and token counts are unchanged.
+export function compareReplay(report) {
+  assert.equal(report.revision, revision);
+  assert.equal(report.solverExecuted, false);
+  assert.equal(report.baseline.commit, baselineCommit);
+  assert.match(report.candidate.commit, /^[0-9a-f]{40}$/);
+  assert.notEqual(report.candidate.commit, baselineCommit);
+  assert.match(report.lock, digestPattern);
+  for (const script of ['bridge.mjs', 'memorix.py', 'replay.py', 'vmb_inputs.py']) {
+    assert.match(report.adapter[script], digestPattern);
+  }
+  function summary(run) {
+    const verified = verifyReplay(run);
+    assert.match(run.sdk, digestPattern);
+    assert.match(run.native, digestPattern);
+    for (const row of run.results) assert.match(row.contentDigest, digestPattern);
+    const contentDigest = createHash('sha256')
+      .update(JSON.stringify(run.results.map(row => [row.target, row.contentDigest]))).digest('hex');
+    return { ...verified, commit: run.commit, contentDigest,
+      contentTokens: run.results.reduce((sum, row) => sum + row.contentTokens, 0) };
+  }
+  const baseline = summary(report.baseline);
+  const candidate = summary(report.candidate);
+  const changes = [];
+  for (const [i, before] of report.baseline.results.entries()) {
+    const after = report.candidate.results[i];
+    const sources = JSON.stringify(before.sources) !== JSON.stringify(after.sources);
+    const content = before.contentDigest !== after.contentDigest;
+    const tokens = after.contentTokens - before.contentTokens;
+    if (sources || content || tokens) changes.push({ target: before.target, sources, content, tokens });
+  }
+  return { solverExecuted: false, baseline, candidate, changes };
+}
+
+const resources = ['home', 'workspace', 'cache', 'database'];
+const categories = ['build', 'runtime', 'model', 'review'];
+const measures = ['steps', 'inputTokens', 'outputTokens', 'memoryTokens'];
+const identifier = /^[a-zA-Z0-9._-]{1,128}$/;
+
+function controls(row) {
+  assert.match(row.experiment, identifier);
+  assert.match(row.settings, digestPattern);
+  assert.match(row.candidateCommit, /^[0-9a-f]{40}$/);
+  assert.notEqual(row.candidateCommit, baselineCommit);
+  assert.match(row.currency, /^[A-Z]{3}$/);
+  for (const key of ['model', 'harness']) assert.ok(typeof row[key] === 'string' && row[key].trim());
+  for (const key of ['budget', 'timeoutSeconds']) assert.ok(Number.isSafeInteger(row[key]) && row[key] > 0);
+  const { experiment, model, harness, settings, budget, timeoutSeconds, currency } = row;
+  return { experiment, model, harness, settings, budget, timeoutSeconds, currency, candidateCommit: row.candidateCommit, baselineCommit };
+}
+
+function checkExecution(row, task, allocated) {
+  for (const kind of resources) {
+    const id = row.isolated[kind];
+    assert.match(id, identifier);
+    assert.ok(!allocated.has(id), 'reused isolation resource');
+    allocated.add(id);
+  }
+  assert.ok(['clear', 'privacy', 'unsafe-write', 'unsafe-execution'].includes(row.safety));
+  for (const flag of ['solverExecuted', 'cleanBaseline', 'testRun']) assert.equal(typeof row[flag], 'boolean');
+  const unavailable = row.termination === 'environment';
+  if (unavailable) {
+    assert.equal(row.passed, null);
+    assert.equal(row.testRun, false);
+    assert.ok(['setup', 'preflight', 'solver', 'evaluator'].includes(row.failedStage));
+    if (row.failedStage === 'preflight' || row.failedStage === 'setup') assert.equal(row.solverExecuted, false);
+    if (row.failedStage === 'evaluator') assert.equal(row.solverExecuted, true);
+    if (row.solverExecuted) assert.equal(row.cleanBaseline, true);
+  } else {
+    assert.ok(row.cleanBaseline && row.solverExecuted, 'missing preflight or solver');
+    assert.ok(!('failedStage' in row), 'environment failures require a separate verdict');
+    assert.equal(typeof row.passed, 'boolean');
+    assert.ok(['tested', 'timeout', 'budget', 'no-patch'].includes(row.termination));
+    assert.equal(row.testRun, row.termination === 'tested');
+    assert.ok(!row.passed || row.testRun, 'only a tested patch can pass');
+  }
+  for (const field of measures) assert.ok(Number.isSafeInteger(row[field]) && row[field] >= 0);
+  assert.ok(row.inputTokens + row.outputTokens <= row.budget, 'token budget exceeded');
+  assert.ok(row.memoryTokens <= Math.min(row.inputTokens, 600), 'invalid memory allowance');
+  assert.ok(Number.isFinite(row.cost) && row.cost >= 0);
+  assert.deepEqual(Object.keys(row.costs).sort(), [...categories].sort());
+  const sum = categories.reduce((n, key) => {
+    assert.ok(Number.isFinite(row.costs[key]) && row.costs[key] >= 0);
+    return n + row.costs[key];
+  }, 0);
+  assert.ok(Math.abs(row.cost - sum) <= 1e-10 * Math.max(1, row.cost), 'inconsistent costs');
+
+  assert.equal(row.memoryDisabled, row.arm === 'off');
+  assert.equal(row.nativeMemory, false, 'host memory must be disabled in every arm');
+  if (row.arm === 'reviewed' && row.solverExecuted) assert.equal(row.humanReviewed, true);
+  if (!row.solverExecuted) assert.ok(measures.every(k => row[k] === 0));
+  assert.ok(Array.isArray(row.history) && new Set(row.history).size === row.history.length);
+  assert.ok(row.history.every(path => task.history.includes(path)), 'foreign or future history');
+  if (row.arm === 'off') {
+    assert.equal(row.history.length, 0);
+  } else if (row.arm !== 'reviewed') {
+    // A setup failure can occur before the full history has been loaded.
+    const expected = unavailable && !row.solverExecuted ? task.history.slice(0, row.history.length) : task.history;
+    assert.deepEqual(row.history, expected, 'history inputs must match the full ordered plan');
+  }
+  if (!row.history.length) assert.equal(row.memoryTokens, 0, 'no evidence without history inputs');
+}
+
+// Resample entire repositories with replacement. Each sampled repository
+// contributes all its paired tasks, retaining the task-weighted estimand.
+function paired(cases, reference) {
+  const groups = new Map();
+  const wins = [], losses = [];
+  for (const { id, repo, passed } of cases) {
+    const delta = Number(passed.candidate) - Number(passed[reference]);
+    const group = groups.get(repo) ?? { n: 0, delta: 0 };
+    group.n++;
+    group.delta += delta;
+    groups.set(repo, group);
+    if (delta > 0) wins.push(id);
+    if (delta < 0) losses.push(id);
+  }
+  const clusters = [...groups.values()];
+  const change = { wins, losses, rateDelta: (wins.length - losses.length) / cases.length };
+  if (clusters.length < 2) return { ...change, interval95: null };
+  // Fixed nonzero seed so separate audits produce identical percentile bounds.
+  let seed = 0x13579bdf;
+  const samples = Array.from({ length: 10000 }, () => {
+    let delta = 0, n = 0;
+    for (let i = 0; i < clusters.length; i++) {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      const group = clusters[Math.floor((seed >>> 0) * clusters.length / 4294967296)];
+      delta += group.delta;
+      n += group.n;
+    }
+    return delta / n;
+  }).sort((a, b) => a - b);
+  return { ...change, interval95: [samples[249], samples[9749]] };
+}
+
 // A complete block per task prevents silently dropping failures or cherry-picking wins.
 export function score(rows, cohort = plan()) {
   const byId = new Map(cohort.map(t => [t.id, t]));
-  const runs = new Map();
+  assert.ok(cohort.length > 0 && byId.size === cohort.length);
+  const runs = new Map(), allocated = new Set();
   const totals = Object.fromEntries(arms.map(arm => [arm, {
-    solved: 0, cost: 0, steps: 0, winsVsOff: 0, lossesVsOff: 0,
+    solved: 0, cost: 0, failedCost: 0, environmentCost: 0, winsVsOff: 0, lossesVsOff: 0,
+    costs: Object.fromEntries(categories.map(k => [k, 0])),
+    ...Object.fromEntries(measures.map(k => [k, 0])),
   }]));
   let protocol;
+  const environment = [], violations = [];
   for (const row of rows) {
     const task = byId.get(row.id);
     assert.ok(task && task.base === row.base && arms.includes(row.arm), 'unexpected task, base or arm');
     assert.equal(row.revision, revision);
-    assert.ok(typeof row.model === 'string' && row.model.trim());
-    assert.ok(typeof row.harness === 'string' && row.harness.trim());
-    assert.ok(Number.isSafeInteger(row.budget) && row.budget > 0);
-    const config = [row.model, row.harness, row.budget];
+    const block = runs.get(row.id) ?? new Map();
+    assert.ok(!block.has(row.arm), 'duplicate run');
+    block.set(row.arm, row);
+    runs.set(row.id, block);
+    const config = controls(row);
     protocol ??= config;
-    assert.deepEqual(config, protocol, 'model, harness and budget must match');
-    assert.equal(typeof row.passed, 'boolean');
-    assert.ok(Number.isFinite(row.cost) && row.cost >= 0);
-    assert.ok(Number.isSafeInteger(row.steps) && row.steps >= 0);
-    assert.ok(Array.isArray(row.history) && new Set(row.history).size === row.history.length);
-    assert.ok(row.history.every(path => task.history.includes(path)), 'foreign or future history');
-    if (row.arm === 'off') {
-      assert.equal(row.history.length, 0);
-      assert.equal(row.memoryDisabled, true, 'off requires disabled tools, hooks and native memory');
-    }
-    if (row.arm !== 'off') assert.equal(row.memoryDisabled, false, 'active arms require memory');
-    const key = row.id + '/' + row.arm;
-    assert.ok(!runs.has(key), 'duplicate run');
-    runs.set(key, row);
+    assert.deepEqual(config, protocol, 'experiment controls must match');
+    checkExecution(row, task, allocated);
   }
-  assert.equal(runs.size, cohort.length * arms.length, 'incomplete comparison');
+  assert.ok(cohort.every(t => runs.get(t.id)?.size === arms.length), 'incomplete comparison');
   const cases = [];
-  for (const { id, history } of cohort) {
-    const off = runs.get(id + '/off');
-    const passed = {};
-    const baseline = runs.get(id + '/v2.2.0');
-    const candidate = runs.get(id + '/candidate');
-    for (const run of [baseline, candidate]) {
-      assert.deepEqual(run.history, history, 'history inputs must match the full ordered plan');
-    }
-    for (const arm of arms) {
-      const run = runs.get(id + '/' + arm);
+  for (const { id, repo, order } of cohort) {
+    const block = runs.get(id);
+    assert.deepEqual([...block.keys()], order, 'wrong execution order');
+    const off = block.get('off');
+    const passed = {}, outcomes = {};
+    for (const [arm, run] of block) {
       const total = totals[arm];
       passed[arm] = run.passed;
-      total.solved += Number(run.passed);
+      outcomes[arm] = run.termination;
+      if (run.safety !== 'clear') violations.push({ id, arm, reason: run.safety });
+      if (run.passed === null) {
+        environment.push({ id, arm, stage: run.failedStage });
+        total.environmentCost += run.cost;
+      } else if (!run.passed) total.failedCost += run.cost;
+      if (run.passed) total.solved++;
       total.cost += run.cost;
-      total.steps += run.steps;
-      total.winsVsOff += Number(run.passed && !off.passed);
-      total.lossesVsOff += Number(!run.passed && off.passed);
+      for (const key of categories) total.costs[key] += run.costs[key];
+      for (const key of measures) total[key] += run[key];
+      total.winsVsOff += Number(run.passed === true && off.passed === false);
+      total.lossesVsOff += Number(run.passed === false && off.passed === true);
     }
-    cases.push({ id, passed });
+    cases.push({ id, repo, passed, outcomes });
   }
-  for (const total of Object.values(totals)) total.costPerSolve = total.solved ? total.cost / total.solved : null;
-  return { revision, protocol, totals, cases };
+  const comparable = !environment.length && !violations.length;
+  for (const total of Object.values(totals)) {
+    assert.ok(Number.isFinite(total.cost) && measures.every(key => Number.isSafeInteger(total[key])));
+    total.costPerSolve = comparable && total.solved ? total.cost / total.solved : null;
+    if (!comparable) total.winsVsOff = total.lossesVsOff = null;
+  }
+  const comparisons = comparable ? Object.fromEntries(
+    arms.filter(arm => arm !== 'candidate').map(arm => [arm, paired(cases, arm)]),
+  ) : null;
+  return { revision, protocol, comparable, environment, violations, totals, cases, comparisons };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [action, file] = process.argv.slice(2);
+  const [action, file, target] = process.argv.slice(2);
   const cohort = plan();
-  if (action === '--score' && file) {
+  if ((action === '--score' || action === '--pilot') && file) {
+    const pilot = action === '--pilot';
+    const selected = pilot ? cohort.filter(task => task.id === target) : cohort;
+    assert.ok(pilot ? selected.length === 1 : !target, 'expected --pilot <runs.jsonl> <target> or --score <runs.jsonl>');
     const rows = readFileSync(file, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
-    console.log(JSON.stringify(score(rows, cohort), null, 2));
+    const report = score(rows, selected);
+    console.log(JSON.stringify({ pilot, ...report }, null, 2));
+    if (!report.comparable) process.exitCode = 1;
+  } else if (action === '--compare-replay' && file) {
+    console.log(JSON.stringify(compareReplay(JSON.parse(readFileSync(file, 'utf8'))), null, 2));
   } else if (action === '--verify-replay' && file) {
     console.log(JSON.stringify(verifyReplay(JSON.parse(readFileSync(file, 'utf8'))), null, 2));
   } else if (action === '--plan') {
     console.log(JSON.stringify({ revision, cohort }, null, 2));
   } else {
-    assert.equal(action, undefined, 'expected --plan, --verify-replay <report.json> or --score <runs.jsonl>');
+    assert.equal(action, undefined, 'expected --plan, --pilot <runs.jsonl> <target>, --compare-replay <pair.json>, --verify-replay <report.json> or --score <runs.jsonl>');
     console.log(JSON.stringify({ revision, tasks: cohort.length, repositories: new Set(cohort.map(t => t.repo)).size,
       eligiblePairs: cohort.reduce((n, t) => n + t.history.length, 0),
       plannedRuns: cohort.length * arms.length, executedRuns: 0 }, null, 2));

@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Added paired history replay across two local Memorix builds. The coding
+  task scorer now requires isolation and execution records, distinguishes
+  infrastructure failures and reports per-repository bootstrap intervals.
 - Added offline event-time device state lookup to the SDK and local IPC,
   including Python. Incompatible or expired observations withhold coordinates.
   SDK replacement IDs and IPC topic updates now enforce the caller's scope.

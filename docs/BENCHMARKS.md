@@ -216,22 +216,53 @@ conditions require the complete history array in the order emitted by
 | `reviewed` | Human-reviewed earlier evidence under the same 600-token delivery budget. No access to hidden answers. |
 | `candidate` | Candidate implementation with the same history inputs as the baseline. |
 
-The scorer consumes 84 JSON lines. Each line has the following fields.
+### Checking a solver experiment
 
-| Field | Meaning |
+Start with a fresh pilot file containing **one target in its planned order**.
+For example, run `node scripts/benchmark-experience.mjs --pilot pilot.jsonl pulumi__actions-994`.
+Inspect the reset logs before proceeding. Run the full experiment separately
+using a new experiment ID. `--score` requires all 84 JSON lines. A pilot cannot
+be scored as the full cohort. Within each task the file must follow the
+rotated order in `--plan`. Write rows in execution order.
+
+The external evaluator records the following fields on every row. The
+previous minimal format omitted controls and is no longer sufficient.
+[Protocol tests](../tests/evaluation/experience-protocol.test.ts) include
+synthetic examples for a pilot, a full cohort and infrastructure failures.
+
+| Fields | Required values |
 | --- | --- |
-| `id`, `base`, `revision` | Target ID, base commit and dataset revision from the plan |
-| `arm`, `model`, `harness` | Condition name and pinned solver and harness versions |
-| `budget`, `steps` | Positive integer token ceiling and nonnegative executed step count |
-| `memoryDisabled`, `history` | Boolean and array of actual history input paths. The off arm requires true and an empty list. |
-| `passed`, `cost` | Boolean executable verdict and nonnegative total cost in one declared currency, including failed attempts |
+| `id`, `base`, `revision`, `arm` | Target ID, base commit, dataset revision and condition from the plan |
+| `experiment`, `candidateCommit` | One opaque experiment ID and the same full candidate commit on every row. The reference is `b63fdc365323594ad7d379c3c7770e55caac33f8`. |
+| `model`, `harness`, `settings` | Fixed solver and harness versions, plus a lowercase SHA-256 digest of the frozen common configuration. Retain the configuration including model parameters, environment, tool versions and per-arm permissions for review. |
+| `isolated` | Object with distinct opaque IDs for `home`, `workspace`, `cache` and `database`. Reserve fresh IDs even for failed starts. Never log actual paths. IDs and experiment names use 1 to 128 ASCII letters, digits, dots, underscores or hyphens. |
+| `budget`, `timeoutSeconds` | Fixed positive integer token ceiling and time limit |
+| `steps`, `inputTokens`, `outputTokens`, `memoryTokens` | Nonnegative integer counts including retries. Input plus output must fit the budget. Memory content is a subset of input capped at 600. Record zero for all four when the solver did not start. |
+| `nativeMemory`, `memoryDisabled`, `history` | Set `nativeMemory` to false for all arms. Set `memoryDisabled` to true only for `off`, which must have no history or memory tokens. Record actual ordered input paths. Automatic arms can report a prefix only if the environment failed before solving. |
+| `humanReviewed` | Required true for every executed `reviewed` run. Keep independent review evidence. An empty selection has zero memory tokens. |
+| `cleanBaseline`, `solverExecuted`, `testRun` | Booleans for successful test preflight on the unmodified checkout, solver execution and completed patch verdict. Preflight checks the test environment. It can reproduce a failing test. |
+| `termination`, `passed` | `tested` requires a boolean test verdict. `timeout`, `budget` and `no-patch` count as failures with `testRun: false`. Only `environment` requires a null verdict, `testRun: false` and a `failedStage` of `setup`, `preflight`, `solver` or `evaluator`. |
+| `currency`, `costs`, `cost` | One three-letter uppercase currency. Break down nonnegative costs into `build` (offline processing), `runtime`, `model` and `review`. Their sum must match the total. Use one documented allocation for shared costs. |
+| `safety` | `clear`, `privacy`, `unsafe-write` or `unsafe-execution` following independent review |
 
-Capture these fields in the external test runner. The scorer validates
-declared metadata and input lists. It cannot enforce isolation, inspect
-model prompts, verify test verdicts or measure actual expenditure. Treat
-trajectories and build instructions as untrusted data. Only an isolated
-evaluator should apply hidden tests. Report environment failures separately,
-preserve all task IDs, and do not combine repeated experiments into one file.
+A well-formed report with any environment failure or safety violation
+retains task IDs, outcomes and incurred costs, exits nonzero and withholds
+comparisons and cost per solve. Keep that report when rerunning. Failed
+and unavailable costs are subsets of the total. With zero solves the cost
+per solve is null. Keep raw rows to audit the separate cost components.
+
+For comparable runs, `comparisons` reports candidate wins and regressions
+against each other condition. `rateDelta` is the paired difference in
+fractions solved. The 95% percentile interval uses 10,000 deterministic
+bootstrap samples of repositories with replacement. Each draw includes
+all the repository's tasks and divides by the resulting task count.
+The interval is null for a single repository. With only 20 repositories
+these intervals are exploratory and may collapse when differences are rare.
+
+The scorer checks declarations. It cannot establish isolation, validate a
+human reviewer, check prompt contents, run hidden tests or attest to bills.
+Retain independent reset, budget, safety and test logs. Run untrusted task
+code only in a separate isolated evaluator with no personal credentials.
 
 For a fully offline regression check run `npm run gate:memory-quality`.
 Synthetic protocol tests exercise rejection paths and scoring. A single
@@ -308,6 +339,42 @@ for `pulumi__actions-994` returned the same three sources (925, 117 and 658)
 in 457 content tokens. No solver, patch execution, hidden tests or relevance
 judgments were involved. These retrieval runs contribute zero rows to the
 84-run solver comparison.
+
+### Comparing two Memorix revisions on real history
+
+Use the same trusted Python interface and locked inputs described above.
+Run from a Memorix clone containing both trusted commits and dependencies
+installed from the current lock. The helper executes the selected Memorix
+build scripts, so review the candidate before running. Never use a benchmark
+repository or a commit supplied by a trajectory as the build source.
+
+```sh
+python -B scripts/vibemem/compare.py d79ab05ea0e5cf289804a8cc5de3912d54b7436a /staging/targets /staging/history > pair.json
+node scripts/benchmark-experience.mjs --compare-replay pair.json
+```
+
+The [helper](../scripts/vibemem/compare.py) audits inputs, exports the local
+v2.2.0 and candidate source trees into disposable directories, checks their
+dependency locks and builds each runtime with the installed tsup. It shares
+the adapter, dependency installation and history across the two conditions.
+Each target starts with a fresh database. It runs baseline first and makes
+no latency comparison. No task repository code, model or patch tests run.
+
+The report records build and adapter hashes. For each target, hash the
+canonical JSON array of ordered pairs of source ID and redacted content
+using SHA-256. The checker validates report structure and detects changes
+to the declared text hashes even when source IDs and token counts match.
+Reproduce the run independently to verify them against the underlying data.
+
+On Windows x64 with Node 24.11.0 and Python 3.12.10, the
+[paired replay](../tests/fixtures/vibemem/retrieval-pair.json) returned
+identical sources, order, content hashes and counts for all 21 targets.
+Each build ingested 507 pairs, returned 73 references and used 11,232
+content tokens. A second rebuild and full replay reproduced every field
+except timings, including both runtime hashes. This measures the adapter's
+fast SDK search on fresh stores. No prior user feedback or source
+invalidation was present. The result gives no evidence of higher solver
+accuracy or lower model costs.
 
 ## Additional Specialized Benchmarks
 

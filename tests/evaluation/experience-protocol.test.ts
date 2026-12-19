@@ -1,12 +1,23 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import replay from '../fixtures/vibemem/retrieval.json';
-import { arms, plan, revision, score, verifyReplay } from '../../scripts/benchmark-experience.mjs';
+import pair from '../fixtures/vibemem/retrieval-pair.json';
+import { arms, compareReplay, plan, revision, score, verifyReplay } from '../../scripts/benchmark-experience.mjs';
 
 describe('paired engineering experience evaluation', () => {
   const cohort = plan();
   const sample = cohort[0];
   const runs = arms.map((arm: string) => ({
     id: sample.id, base: sample.base, revision, arm,
+    experiment: 'fixture-01', currency: 'USD', settings: 'a'.repeat(64), timeoutSeconds: 600,
+    isolated: { home: 'home-' + arm, workspace: 'work-' + arm, cache: 'cache-' + arm, database: 'db-' + arm },
+    candidateCommit: 'c'.repeat(40), nativeMemory: false, humanReviewed: arm === 'reviewed',
+    safety: 'clear', solverExecuted: true, cleanBaseline: true, testRun: true, termination: 'tested',
+    inputTokens: 100, outputTokens: 20, memoryTokens: arm === 'off' ? 0 : 10,
+    costs: { build: 0.1, runtime: 0.2, model: 0.6, review: 0.1 },
     model: 'fixture', harness: 'fixture', budget: 1000,
     passed: arm === 'candidate', steps: 2, cost: 1,
     memoryDisabled: arm === 'off',
@@ -28,6 +39,97 @@ describe('paired engineering experience evaluation', () => {
     expect(report.totals.candidate).toMatchObject({ solved: 1, winsVsOff: 1, costPerSolve: 1 });
     expect(report.totals.off.costPerSolve).toBeNull();
     expect(report.cases).toHaveLength(1);
+  });
+
+  it('rejects unexecuted scores, reused environments and mismatched run controls', () => {
+    for (const bad of [
+      { nativeMemory: true }, { candidateCommit: 'b'.repeat(40) }, { failedStage: 'solver' },
+      { safety: undefined }, { cost: 1.1 }, { solverExecuted: false }, { cleanBaseline: false }, { termination: 'environment' },
+      { inputTokens: 1001 }, { memoryTokens: 601 }, { memoryTokens: 80, inputTokens: 75 },
+      { timeoutSeconds: 0 }, { timeoutSeconds: 5 }, { settings: 'd'.repeat(64) },
+      { isolated: { ...runs[3].isolated, home: runs[0].isolated.home } },
+      { experiment: 'another' }, { currency: 'EUR' }, { testRun: false },
+    ]) {
+      expect(() => score([...runs.slice(0, 3), { ...runs[3], ...bad }], [sample])).toThrow();
+    }
+    expect(() => score([{ ...runs[0], memoryTokens: 1 }, ...runs.slice(1)], [sample])).toThrow();
+    expect(() => score([...runs.slice(0, 2), { ...runs[2], humanReviewed: false }, runs[3]], [sample])).toThrow();
+    expect(() => score([...runs].reverse(), [sample])).toThrow(/order/);
+  });
+
+  it('retains infrastructure failures and blocks comparisons after safety violations', () => {
+    const failed = { ...runs[3], termination: 'environment', failedStage: 'preflight',
+      testRun: false, cleanBaseline: false, solverExecuted: false, passed: null,
+      history: [], inputTokens: 0, outputTokens: 0, memoryTokens: 0, steps: 0 };
+    const report = score([...runs.slice(0, 3), failed], [sample]);
+    expect(report).toMatchObject({ comparable: false, comparisons: null,
+      environment: [{ id: sample.id, arm: 'candidate', stage: 'preflight' }] });
+    expect(report.totals.candidate).toMatchObject({ environmentCost: 1, failedCost: 0, winsVsOff: null });
+    expect(report.cases[0].passed.candidate).toBeNull();
+    expect(() => score([...runs.slice(0, 3), { ...failed, passed: false }], [sample])).toThrow();
+    const unsafe = score([...runs.slice(0, 3), { ...runs[3], safety: 'privacy' }], [sample]);
+    expect(unsafe.violations).toEqual([{ id: sample.id, arm: 'candidate', reason: 'privacy' }]);
+    expect(unsafe.comparisons).toBeNull();
+    expect(unsafe.totals.candidate.costPerSolve).toBeNull();
+  });
+
+  it('charges unsuccessful attempts and resamples at the repository level', () => {
+    const rows = cohort.flatMap((task: any, index: number) => task.order.map((arm: string) => {
+      const run = runs.find(r => r.arm === arm)!;
+      const passed = arm === 'candidate' && task.repo === 'ember-cli/eslint-plugin-ember';
+      return { ...run, id: task.id, base: task.base, passed, testRun: passed,
+        termination: passed ? 'tested' : 'timeout',
+        isolated: Object.fromEntries(Object.entries(run.isolated).map(([k, v]) => [k, v + '-' + index])),
+        history: arm === 'off' ? [] : task.history };
+    }));
+    const report = score(rows);
+    expect(report.totals.candidate).toMatchObject({
+      solved: 2, failedCost: 19, cost: 21, costPerSolve: 10.5, steps: 42, inputTokens: 2100, memoryTokens: 210,
+    });
+    expect(report.comparisons.off).toMatchObject({
+      wins: ['ember-cli__eslint-plugin-ember-894', 'ember-cli__eslint-plugin-ember-973'],
+      losses: [], rateDelta: 2 / 21, interval95: [0, 6 / 23],
+    });
+    expect(report.comparisons).toEqual(score(rows).comparisons);
+    expect(() => score(rows.slice(0, -1))).toThrow(/incomplete/);
+    rows[4].isolated.database = rows[1].isolated.database;
+    expect(() => score(rows)).toThrow(/reused/);
+  });
+
+  it('detects changed text with unchanged source order and length across real SDK builds', () => {
+    const report = compareReplay(pair);
+    expect(report.changes).toEqual([]);
+    expect(report.candidate).toMatchObject({ targets: 21, stored: 507, retrieved: 73, contentTokens: 11232,
+      contentDigest: '10d514e4063fb567f1432a52fb3d1b9b0d77ca65b70dba8b9b082baf303efec0' });
+    const altered = structuredClone(pair);
+    altered.candidate.results[0].contentDigest = 'b'.repeat(64);
+    expect(compareReplay(altered).changes).toEqual([
+      { target: sample.id, content: true, sources: false, tokens: 0 },
+    ]);
+    altered.candidate.results[0].contentDigest = '';
+    expect(() => compareReplay(altered)).toThrow();
+    expect(() => compareReplay({ ...pair, candidate: pair.baseline })).toThrow();
+  });
+
+  it('keeps a synthetic pilot separate from the full score and returns blocked reports on stdout', () => {
+    const root = mkdtempSync(join(tmpdir(), 'memorix-score-'));
+    try {
+      const file = join(root, 'runs.jsonl');
+      const cli = (action: string, ...args: string[]) => spawnSync(process.execPath,
+        ['scripts/benchmark-experience.mjs', action, file, ...args], { encoding: 'utf8', windowsHide: true });
+      writeFileSync(file, runs.map(row => JSON.stringify(row)).join('\n'));
+      const pilot = cli('--pilot', sample.id);
+      expect(pilot.status).toBe(0);
+      expect(JSON.parse(pilot.stdout)).toMatchObject({ pilot: true, comparable: true });
+      expect(cli('--score').status).toBe(1);
+      writeFileSync(file, runs.map(row => JSON.stringify({ ...row,
+        safety: row.arm === 'candidate' ? 'unsafe-write' : 'clear' })).join('\n'));
+      const blocked = cli('--pilot', sample.id);
+      expect(blocked.status).toBe(1);
+      expect(JSON.parse(blocked.stdout)).toMatchObject({ comparable: false, comparisons: null });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('requires the entire approved history in upstream order for both automatic arms', () => {

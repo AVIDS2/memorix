@@ -1132,9 +1132,8 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       const cards = new EvidenceCardStore();
       await cards.init(ctx.projectDir);
       if (action === 'sync') {
-        const observations = await getObservationStore().loadByProject(ctx.project.id);
-        const synced = cards.syncObservations(observations);
-        return { content: [{ type: 'text' as const, text: JSON.stringify({ projectId: ctx.project.id, synced: synced.length, cards: synced.slice(0, limit ?? 20) }, null, 2) }] };
+        const result = await cards.syncProject(getObservationStore(), ctx.project.id, limit ?? 20);
+        return { content: [{ type: 'text' as const, text: JSON.stringify({ projectId: ctx.project.id, ...result }, null, 2) }] };
       }
       if (action === 'stale') {
         const changed = cards.markStaleForPaths(ctx.project.id, paths ?? [], reason ?? 'source file changed');

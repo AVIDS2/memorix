@@ -229,8 +229,9 @@ shared. Keep personal material out of its free-text fields.
 To tie a verification to actual files, first [pin the relevant observation](#review-linked-source-files).
 Use its `obs:42@acme/repo` receipt as `--source` or in `--evidence`
 (`sourceRef` or `evidenceRefs` over MCP). These receipts require current,
-active, project-visible pinned evidence. Run `memorix evidence check` after
-source changes and in each new workspace. A correction, stale card,
+active, project-visible pinned evidence. Check after edits using
+`memorix evidence check` or an [enrolled CodeGraph refresh](#recheck-during-codegraph-refresh).
+Run an explicit check in each new workspace. A correction, stale card,
 withdrawal, loss of visibility or unmatched snapshot withholds the
 verification in context. Replacing the pin requires a new verification.
 Plain labels such as `ci:run-42` remain caller-supplied provenance.
@@ -265,6 +266,12 @@ append-only; `revoke` points at the event being undone, so the audit history is
 preserved. A memory without explicit feedback keeps the legacy relevance and
 retention score. The first feedback event opts that candidate into the
 feedback projection.
+
+CLI, MCP and dashboard evidence lists use the current observation's project
+visibility before limiting results. Private, team-only and deleted observations
+cannot be retrieved through leftover cards or event history. Path-based stale
+updates skip those cards. Explicit CLI and MCP sync processes observation
+pages of 128 and skips personal and team records.
 
 ### Review linked source files
 
@@ -319,6 +326,42 @@ diagnostic hints. Any byte change still requires review. Dependency manifests
 and lockfiles have a separate `dependency` reason. Neither a matching source
 check nor `unpin` clears an independent correction, archive or stale card.
 The MCP evidence tool has no file-reading or pinning actions.
+
+### Recheck during CodeGraph refresh
+
+To enroll a pin, use the digest from the preview and add `--on-refresh`
+to **the pin command**. Existing pins stay manual. Replacing a pin retires
+its old verification even if the files have not changed.
+
+```bash
+memorix evidence check --id 42 --json
+memorix evidence pin --id 42 --snapshot <reviewed-digest> --on-refresh --json
+memorix codegraph refresh --json
+memorix feedback show --id 42 --json
+```
+
+The built-in CodeGraph refresh, including existing maintenance jobs, checks
+enrolled, active project observations in the original worktree. No watcher
+is installed. Disabling scheduled graph refresh leaves manual refresh and
+`evidence check` available. A different worktree still needs its own explicit
+check. To return to manual checks, review and pin again without the flag.
+Use `unpin` to remove the source requirement entirely.
+
+The checker pages through project policy events. It reads linked files
+directly, including untracked files, even if the graph reports unchanged
+timestamps or has no entry for that path. Within one check pass each distinct
+link is inspected once. CodeGraph exclusions and the smaller of its byte
+limit and 1 MiB apply. The check pass has a separate path budget equal to
+the graph's file limit. Excluded, over-budget and unreadable inputs hold
+the observation until a successful review. A manual check uses the explicit
+file rules above. Identical consecutive refresh results produce no new event.
+
+In CLI JSON, `refresh.sourceReview` counts observations inspected (`checked`),
+source mismatches or unavailable inputs (`held`) and distinct paths considered
+within budget (`paths`). Independent feedback holds are tracked separately.
+A changed observation must be synchronized and pinned again. A failed or
+unfinished refresh cannot attest to the current checkout. Use an explicit
+check before relying on the last result.
 
 ### Retire project memory
 

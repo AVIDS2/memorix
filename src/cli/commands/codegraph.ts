@@ -224,6 +224,7 @@ export default defineCommand({
               'CodeGraph Memory refreshed.',
               formatStatus(status, effectiveQuality),
               `- Files: ${refresh.changedFiles} changed, ${refresh.unchangedFiles} unchanged, ${refresh.removedFiles} removed`,
+              `- Reviewed sources: ${refresh.sourceReview.checked} checked, ${refresh.sourceReview.held} held`,
               `- Backfilled memories: ${backfill.observationsBackfilled}`,
               `- Backfilled refs: ${backfill.refsBackfilled}`,
             ].join('\n'),

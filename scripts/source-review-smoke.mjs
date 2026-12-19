@@ -26,6 +26,8 @@ async function run(root) {
   try {
     assert.equal(db.prepare('SELECT count(*) n FROM observations').get().n, 1);
     // Simulate the pre-review schema in this new fixture only.
+    db.exec('DROP INDEX idx_source_policy_project');
+    db.exec("DELETE FROM schema_migrations WHERE id='1.17-source-refresh'");
     db.exec('DROP INDEX idx_evidence_card_events_kind');
     db.exec("DELETE FROM schema_migrations WHERE id='1.14-source-check-lookup'");
     db.prepare(`WITH RECURSIVE counter(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM counter WHERE i<10000)
@@ -38,7 +40,8 @@ async function run(root) {
 
   const evidence = (action, ...args) => cli('evidence', action, '--id', String(id), ...args).result;
   const { snapshot } = evidence('check');
-  assert.equal(evidence('pin', '--snapshot', snapshot).status, 'pinned');
+  assert.equal(evidence('pin', '--snapshot', snapshot, '--on-refresh').onRefresh, true);
+  const refresh = () => cli('codegraph', 'refresh').refresh.sourceReview;
   const { modules } = await import('../dist/native-memory.js');
   const runtime = await modules['memory/observations.js']();
   const { compactSearch } = await modules['compact/engine.js']();
@@ -52,18 +55,37 @@ async function run(root) {
   };
   await recall([id]);
   writeFileSync(file, 'export const ttl = 2;');
+  assert.deepEqual(refresh(), { checked: 1, held: 1, paths: 1 });
+  await recall([]);
   assert.equal(evidence('check').status, 'changed');
+  writeFileSync(file, 'export const ttl = 1;');
+  assert.deepEqual(refresh(), { checked: 1, held: 0, paths: 1 });
+  await recall([id]);
+  assert.equal(evidence('check').status, 'match');
+  const worker = fileURLToPath(new URL('../dist/maintenance-runner.js', import.meta.url));
+  const maintain = () => {
+    const job = { id: 'source-scan', projectId, kind: 'codegraph-refresh', payload: { source: 'hook-file-mutation' } };
+    const input = JSON.stringify({ job, projectRoot: cwd, dataDir });
+    const output = execFileSync(process.execPath, [worker], { ...options, input });
+    assert.match(output, /__MEMORIX_MAINTENANCE_RESULT__\{"action":"complete"/);
+  };
+  writeFileSync(file, 'export const ttl = 3;');
+  maintain();
   await recall([]);
   writeFileSync(file, 'export const ttl = 1;');
-  assert.equal(evidence('check').status, 'match');
+  maintain();
   await recall([id]);
   const reader = new DatabaseSync(database, { readOnly: true });
   try {
     const plan = reader.prepare(`EXPLAIN QUERY PLAN SELECT id, detail FROM evidence_card_events
       WHERE card_id = ? AND project_id = ? AND kind = ? ORDER BY rowid DESC LIMIT 1`)
-      .all('test', projectId, 'source-policy');
+      .all('test', projectId, 'source-check:' + 'a'.repeat(64));
     assert.match(plan[0].detail, /idx_evidence_card_events_kind/);
-    console.log(JSON.stringify({ count: 10001, hydrated: 0, states: ['recalled', 'held', 'recalled'], plan: plan[0].detail }));
+    const policies = reader.prepare(`EXPLAIN QUERY PLAN SELECT DISTINCT card_id FROM evidence_card_events
+      WHERE project_id = ? AND kind = 'source-policy' AND card_id > ? ORDER BY card_id LIMIT 64`)
+      .all(projectId, '');
+    assert.match(policies[0].detail, /idx_source_policy_project/);
+    console.log(JSON.stringify({ count: 10001, hydrated: 0, states: ['recalled', 'held', 'recalled', 'held', 'recalled'], plan: plan[0].detail, policies: policies[0].detail }));
   } finally {
     reader.close();
   }
@@ -77,11 +99,15 @@ if (process.send) {
 } else {
   const root = mkdtempSync(join(tmpdir(), 'memorix-review-'));
   try {
+    const env = { HOME: root, USERPROFILE: root, TMP: root, TEMP: root, TMPDIR: root,
+      MEMORIX_DATA_DIR: join(root, 'data'), MEMORIX_PROJECT_ROOT: join(root, 'workspace'),
+      MEMORIX_EMBEDDING: 'off', MEMORIX_ORAMA_HYDRATION_THRESHOLD: '10000', __MEMORIX_HEAP: '1' };
+    for (const key of ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC']) {
+      if (process.env[key]) env[key] = process.env[key];
+    }
     const child = fork(fileURLToPath(import.meta.url), [], {
       windowsHide: true, timeout: 240_000, execArgv: ['--max-old-space-size=128'],
-      env: { ...process.env, HOME: root, USERPROFILE: root, MEMORIX_DATA_DIR: join(root, 'data'),
-        MEMORIX_PROJECT_ROOT: join(root, 'workspace'), MEMORIX_EMBEDDING: 'off',
-        MEMORIX_ORAMA_HYDRATION_THRESHOLD: '10000', __MEMORIX_HEAP: '1' },
+      env,
     });
     const closed = once(child, 'close');
     child.send(root);

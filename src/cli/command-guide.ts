@@ -120,7 +120,7 @@ const GUIDES: Record<string, CliCommandGuide> = {
       'memorix evidence stale --paths src/server.ts,tests/server.test.ts --reason "source changed"',
       'memorix evidence events --id 42',
       'memorix evidence check --id 42',
-      'memorix evidence pin --id 42 --snapshot <reviewed-digest>',
+      'memorix evidence pin --id 42 --snapshot <reviewed-digest> [--on-refresh]',
       'memorix evidence unpin --id 42',
     ],
     notes: ['Evidence cards point back to observations and source files; they are not a second memory store.'],

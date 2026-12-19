@@ -85,6 +85,31 @@ describe('memory store CLI argument coercion', () => {
     );
   });
 
+  it('restricts projected evidence and path updates to canonical project-visible observations', async () => {
+    const { observation } = JSON.parse((await runCommand(memoryCommand, {
+      _: ['store'], title: 'Initially shared', text: 'Hidden after capture.', files: 'private.ts', json: true,
+    })).stdout);
+    const store = getObservationStore();
+    const check = (action: string, args = {}) => runCommand(evidenceCommand, { action, json: true, ...args });
+    const id = String(observation.id);
+    expect((await check('get', { id })).exitCode).toBe(0);
+    await store.insert({ ...observation, visibility: 'personal', createdByAgentId: 'private-agent' });
+    await store.insert({ ...observation, id: observation.id + 1, visibility: 'team' });
+    await store.insert({ ...observation, id: observation.id + 2, title: 'Visible',
+      filesModified: ['public.ts'], narrative: 'Allowed' });
+    expect(JSON.parse((await check('list')).stdout).cards).toEqual([]);
+    for (const action of ['get', 'events']) {
+      const result = await check(action, { id });
+      expect(result.stdout).not.toContain('Hidden after capture');
+      expect(result.exitCode).toBe(1);
+    }
+    expect(JSON.parse((await check('sync')).stdout).synced).toBe(1);
+    const listed = JSON.parse((await check('list')).stdout);
+    expect(listed.cards.map((card: { title: string }) => card.title)).toEqual(['Visible']);
+    expect(JSON.parse((await check('stale', { paths: 'private.ts' })).stdout).staleMarked).toBe(0);
+    expect(JSON.parse((await check('stale', { paths: 'public.ts' })).stdout).staleMarked).toBe(1);
+  });
+
   it('checks exact untracked sources, explains dependency changes and rejects foreign receipts', async () => {
     writeFileSync(path.join(project, 'package.json'), '{"version":"1"}');
     const saved = await runCommand(memoryCommand, {

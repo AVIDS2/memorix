@@ -1,7 +1,7 @@
 import { lstat, open, realpath } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { isCodeGraphExcludedPath } from '../codegraph/exclude.js';
-import type { EvidenceCardStore } from '../store/evidence-store.js';
+import { EvidenceCardStore } from '../store/evidence-store.js';
 import { observationHash, sourceDigest, sourcePolicyKind, workspaceKey, type SourceFingerprint, type SourcePin } from '../store/source-policy.js';
 import type { Observation } from '../types.js';
 
@@ -12,9 +12,10 @@ const source = /\.(?:[cm]?[jt]sx?|py|rs|go|java|cs|c|cpp|h|hpp|rb|php|swift|kt|s
 type Problem = 'missing' | 'unsupported' | 'oversized' | 'unavailable';
 type Reason = Problem | 'unbound' | 'match' | 'dependency' | 'comments-or-format' | 'signature' | 'possible-move' | 'content';
 
-async function inspect(root: string, file: string): Promise<SourceFingerprint | Problem> {
+async function inspect(root: string, file: string, batch?: RefreshBatch): Promise<SourceFingerprint | Problem> {
   const parts = file.split('/');
   if (file.length > 512 || parts.length > 32 || isCodeGraphExcludedPath(file.toLowerCase())
+    || (batch && isCodeGraphExcludedPath(file, batch.exclude))
     || parts.some(p => !p || p.startsWith('.') || /[:\x00-\x1f]|[. ]$/.test(p) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(p))
     || (!source.test(file) && !dependency.test(basename(file)))) return 'unsupported';
   try {
@@ -28,7 +29,7 @@ async function inspect(root: string, file: string): Promise<SourceFingerprint | 
     try {
       const stat = await handle.stat();
       if (!stat.isFile() || stat.nlink !== 1 || await realpath(target) !== target) return 'unsupported';
-      if (stat.size > maxBytes) return 'oversized';
+      if (stat.size > Math.min(maxBytes, batch?.maxFileBytes ?? maxBytes)) return 'oversized';
       const bytes = Buffer.alloc(stat.size);
       let offset = 0;
       while (offset < bytes.length) {
@@ -67,6 +68,7 @@ async function inspect(root: string, file: string): Promise<SourceFingerprint | 
 export async function reviewSource(
   store: EvidenceCardStore, observation: Observation, root: string,
   action: 'check' | 'pin' | 'unpin', expected?: string,
+  options: { onRefresh?: boolean; batch?: RefreshBatch } = {},
 ) {
   const project = observation.projectId;
   const card = store.get(project, 'observation', String(observation.id));
@@ -78,13 +80,22 @@ export async function reviewSource(
     return { status: 'unpinned', files };
   }
   const current = store.sourcePin(project, card.id);
+  const previous = current && action === 'check' ? store.lastCheck(project, card.id, workspace) : undefined;
+  const { batch } = options;
   const paths = (observation.filesModified ?? []).map(file => file.replace(/\\/g, '/').replace(/^\.\//, ''));
   const fingerprints: SourceFingerprint[] = [];
   const baseline = current?.pin.observation === card.capturedHash ? current.pin.files : undefined;
   const valid = paths.length > 0 && paths.length <= maxFiles;
   const base = await realpath(root);
   for (const [i, file] of paths.slice(0, maxFiles).entries()) {
-    const found = valid ? await inspect(base, file) : 'unsupported';
+    let found = batch?.cache.get(file);
+    if (!found) {
+      if (batch && batch.cache.size >= batch.maxFiles) found = 'unavailable';
+      else {
+        found = valid ? await inspect(base, file, batch) : 'unsupported';
+        batch?.cache.set(file, found);
+      }
+    }
     const before = baseline?.[i];
     const reason = typeof found === 'string' ? found
       : !before ? 'unbound'
@@ -109,19 +120,44 @@ export async function reviewSource(
     ? sourceDigest(JSON.stringify([card.capturedHash, fingerprints.map(f => f.digest)])) : undefined;
   if (action === 'pin') {
     if (!snapshot || expected !== snapshot) throw new Error('Run evidence check and pass the current complete --snapshot before pinning.');
-    const pin: SourcePin = { action, workspace, observation: card.capturedHash, snapshot, files: fingerprints };
+    const pin: SourcePin = { action, workspace, observation: card.capturedHash, snapshot, files: fingerprints,
+      ...(options.onRefresh ? { onRefresh: true } : {}) };
     const detail = JSON.stringify(pin);
     if (detail.length > 2000) throw new Error('Source pin exceeds event size.');
     store.recordEvent(project, card.id, sourcePolicyKind, detail);
-    return { status: 'pinned', snapshot, files };
+    return { status: 'pinned', snapshot, files, onRefresh: !!pin.onRefresh };
   }
   const status = files.some(f => f.reason === 'missing') ? 'missing'
     : !snapshot ? 'unavailable' : !current ? 'unpinned'
     : snapshot === current.pin.snapshot ? 'match' : 'changed';
   if (current) {
-    store.recordEvent(project, card.id, 'source-check:' + workspace, JSON.stringify({
+    store.recordSourceCheck(project, card.id, workspace, current.id, previous?.id, JSON.stringify({
       pin: current.id, snapshot, status, reasons: files.map(f => f.reason),
-    }));
+    }), !!batch);
   }
   return { status, snapshot, files, ...(valid ? {} : { reason: 'Review requires 1 to 8 linked files.' }) };
+}
+
+type RefreshBatch = {
+  exclude: string[];
+  maxFileBytes: number;
+  maxFiles: number;
+  cache: Map<string, SourceFingerprint | Problem>;
+};
+
+/** Enrolled links may be untracked, absent from the graph or edited without
+ * changing mtime/size. Read each distinct linked path at most once per scan. */
+export async function refreshPinnedSources(dataDir: string, projectId: string, root: string,
+  limits: Omit<RefreshBatch, 'cache'>) {
+  const store = new EvidenceCardStore();
+  await store.init(dataDir);
+  const batch: RefreshBatch = { ...limits, cache: new Map() };
+  const result = { checked: 0, held: 0, paths: 0 };
+  for (const observation of store.refreshSources(projectId, workspaceKey(root))) {
+    const check = await reviewSource(store, observation, root, 'check', undefined, { batch });
+    result.checked++;
+    if (check.status !== 'match') result.held++;
+  }
+  result.paths = batch.cache.size;
+  return result;
 }

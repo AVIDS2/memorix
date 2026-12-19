@@ -113,13 +113,15 @@ try {
   const file = join(cwd, 'cache.ts');
   writeFileSync(file, 'export const ttl = 10;');
   const { snapshot } = evidence('check');
-  assert.equal(evidence('pin', '--snapshot', snapshot).status, 'pinned');
+  assert.equal(evidence('pin', '--snapshot', snapshot, '--on-refresh').onRefresh, true);
+  const refresh = () => JSON.parse(execFileSync(process.execPath,
+    [operator, 'codegraph', 'refresh', '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).refresh.sourceReview;
   writeFileSync(file, 'export const ttl = 20;');
-  assert.equal(evidence('check').status, 'changed');
+  assert.deepEqual(refresh(), { checked: 1, held: 1, paths: 1 });
   assert.equal(feedback('show').automaticRecallHold, 'source-changed');
   for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', false);
   writeFileSync(file, 'export const ttl = 10;');
-  assert.equal(evidence('check').status, 'match');
+  assert.deepEqual(refresh(), { checked: 1, held: 0, paths: 1 });
   for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', true);
   client = await createMemoryClient({ projectRoot: cwd, silent: true });
   assert.deepEqual((await client.resolve([observation.id])).resolved, [observation.id]);

@@ -57,7 +57,7 @@ async function withMcpClient(test, mode = 'lite') {
   }
 }
 
-async function workflowReplay(conditions) {
+async function workflowReplay(conditions, privateId) {
   const task = 'Verify handoffmanifest';
   const workflowId = 'handoffmanifest';
   const directory = join(cwd, '.windsurf', 'workflows');
@@ -80,6 +80,14 @@ async function workflowReplay(conditions) {
   assert.equal(select().cautions.length, 1);
   const target = { task, conditions, startingSnapshotId: base };
   await withMcpClient(async call => {
+    for (const action of ['sync', 'list']) {
+      const report = await call('memorix_evidence', { action });
+      assert.ok(report.cards.length > 0);
+      assert.doesNotMatch(JSON.stringify(report), /PRIVATE_HANDOFF_SENTINEL/);
+    }
+    for (const action of ['get', 'events']) {
+      await assert.rejects(call('memorix_evidence', { action, candidateId: String(privateId) }), /Evidence card not found/);
+    }
     const selectMcp = async overrides => {
       const { selections } = await call('memorix_knowledge', { action: 'workflow_select', ...target, ...overrides });
       return selections.find(item => item.id === workflowId).cautions;
@@ -176,7 +184,7 @@ try {
   writeFileSync(manifest, original);
   assert.equal(evidence('check').status, 'match');
   assert.equal(resume().continuity.outcome.verification.passed, 1);
-  await workflowReplay(conditions);
+  await workflowReplay(conditions, privateWrite.observation.id);
   console.log(JSON.stringify({ base, workflow: 'reviewed', transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
     nativeHostMemory: false, privateLeak: false, duplicateEvents: 0, recovery: 'passed', sourceRollback: 'passed' }));
 } finally {

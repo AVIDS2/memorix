@@ -1,3 +1,4 @@
+import { refreshPinnedSources } from '../memory/source-review.js';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -27,6 +28,7 @@ export interface LiteIndexResult {
 }
 
 export interface LiteRefreshResult {
+  sourceReview: Awaited<ReturnType<typeof refreshPinnedSources>>;
   scannedFiles: number;
   changedFiles: number;
   unchangedFiles: number;
@@ -563,7 +565,10 @@ export async function refreshProjectLite(
     indexedAt,
     completeness,
   }));
+  const sourceReview = await refreshPinnedSources(store.getDataDir(), options.projectId, options.projectRoot,
+    { exclude, maxFiles, maxFileBytes });
   return {
+    sourceReview,
     scannedFiles: paths.length,
     changedFiles: changed.length,
     unchangedFiles,

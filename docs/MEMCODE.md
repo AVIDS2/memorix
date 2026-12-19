@@ -204,9 +204,12 @@ See [feedback events and workflow selections](API_REFERENCE.md#observation-recei
 
 For an observation tied to a specific code version, use the local CLI to
 [review and pin its linked files](API_REFERENCE.md#review-linked-source-files).
-Run `memorix evidence check --id 7` again after checkout changes. Both engines
-use the last explicit result for that workspace. An unchecked workspace or
-a changed source pauses automatic recall even after verification feedback.
+After checkout changes run `memorix evidence check --id 7`. A pin created with
+[`--on-refresh`](API_REFERENCE.md#recheck-during-codegraph-refresh) also gets
+checked when the built-in CodeGraph refresh runs in its original worktree.
+Both engines read the last saved result. Changes between checks can go
+undetected. An unchecked workspace or a changed source pauses automatic
+recall even after verification feedback.
 Manual search and Pi's own session history remain available.
 
 ### What gets saved

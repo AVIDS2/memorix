@@ -92,17 +92,23 @@ creation, verification and retry. No comparison with prior releases was run.
 
 After building, run `node scripts/source-review-smoke.mjs` on Node 22.13+
 or 24. This creates a temporary Git checkout and a local database with
-10,001 synthetic observations. It removes the new lookup index and its
-migration marker in the fixture to exercise an upgrade. A resident reader
+10,001 synthetic observations. It removes the card-event and policy indexes and
+their migration markers in the fixture to exercise an upgrade. A resident reader
 with a 128 MiB V8 old-space limit uses the compiled native memory bridge
-while separate CLI processes check an edit and a rollback.
+while separate CLI processes refresh CodeGraph after an edit and a rollback.
+The test then sends a second edit and rollback through the compiled
+maintenance runner using `codegraph-refresh` jobs. It exercises the worker
+directly and does not measure queue delay or automatic trigger frequency.
 
-On Windows x64 on 2026-12-19 the reader returned the pinned memory, withheld
-it after the edit, then returned it after rollback. The in-memory observation
+On Windows x64 on 2026-12-19 the reader withheld the pinned memory on
+both edits and returned it after both rollbacks. The in-memory observation
 array remained empty after each search. SQLite used the restored card and
-event kind index. These checks measure eligibility and lazy loading. They
+event kind index for workspace checks and the project policy index for
+enrollment scans. These checks measure eligibility and lazy loading. They
 do not estimate task success or speedup. Run `npm run test:memcode-memory`
 separately to inspect delivery through both CLI engines with a loopback model.
+Both engines withheld the observation after the first graph refresh and
+restored it on the next refresh without a manual source check.
 
 ## Task handoff across processes
 
@@ -119,8 +125,10 @@ process resumes the task, checks source drift and checks rollback. The
 fixture includes a personal record that must stay out of the receiving
 context. See [the handoff contract](API_REFERENCE.md#handing-a-check-to-another-assistant).
 
-A second MCP process uses the full profile to inspect a workflow failure,
-record a verified recovery and preview the adapter. The script checks that
+A second MCP process uses the full profile to confirm that evidence sync and
+listing omit the personal record and that detail and event lookups refuse it.
+It then inspects a workflow failure, records a verified recovery and previews
+the adapter. The script checks that
 both transports agree, the preview retains the historical exception, and
 no adapter is written.
 

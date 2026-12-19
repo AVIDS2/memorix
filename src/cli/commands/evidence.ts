@@ -12,6 +12,7 @@ export default defineCommand({
     action: { type: 'positional', description: 'list, get, sync, stale, events, check, pin, or unpin', required: false },
     id: { type: 'string', description: 'Candidate id, usually an observation id' },
     snapshot: { type: 'string', description: 'Exact reviewed digest from evidence check for pin' },
+    'on-refresh': { type: 'boolean', description: 'Recheck this pin during CodeGraph refresh in this worktree' },
     paths: { type: 'string', description: 'Comma-separated changed paths for stale' },
     reason: { type: 'string', description: 'Why the source became stale' },
     query: { type: 'string', description: 'Search title/source fields' },
@@ -22,6 +23,7 @@ export default defineCommand({
     const action = (args.action as string | undefined) || 'list';
     const asJson = !!args.json;
     try {
+      if (args['on-refresh'] && action !== 'pin') throw new Error('--on-refresh requires evidence pin.');
       const context = action === 'list' || action === 'get' || action === 'events'
         ? await getCliReadContext()
         : await getCliProjectContext({ searchIndex: false });
@@ -30,8 +32,8 @@ export default defineCommand({
       await store.init(dataDir);
       const limit = Math.min(100, Math.max(1, Number(args.limit || 20)));
       if (action === 'sync') {
-        const synced = store.syncObservations(await getObservationStore().loadByProject(project.id));
-        emitResult({ project, synced: synced.length }, `Synced ${synced.length} evidence card(s).`, asJson);
+        const { synced } = await store.syncProject(getObservationStore(), project.id);
+        emitResult({ project, synced }, `Synced ${synced} evidence card(s).`, asJson);
         return;
       }
       if (action === 'stale') {
@@ -49,7 +51,7 @@ export default defineCommand({
           || !canManageObservation(row, context.reader)) {
           throw new Error('No project-visible observation available for source review.');
         }
-        const result = await reviewSource(store, row, project.rootPath, action, args.snapshot);
+        const result = await reviewSource(store, row, project.rootPath, action, args.snapshot, { onRefresh: !!args['on-refresh'] });
         emitResult({ project, result }, JSON.stringify(result, null, 2), asJson);
         return;
       }

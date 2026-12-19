@@ -34,6 +34,7 @@ The public docs are organized by user intent:
 | Local memory IPC framing and project scope | [API reference](API_REFERENCE.md#local-memory-ipc) |
 | CLI commands and MCP tools | [API_REFERENCE.md](API_REFERENCE.md) |
 | Memory Autopilot, Code State, and context packs | [API_REFERENCE.md § Memory Autopilot, Code State, and Context Packs](API_REFERENCE.md#memory-autopilot-code-state-and-context-packs), [1.2 Code State](1.2.0-CODE-STATE.md), and [1.2 Workset Retrieval](1.2.0-WORKSET-RETRIEVAL.md) |
+| Source checks and optional refresh | [Evidence review](API_REFERENCE.md#review-linked-source-files), [CodeGraph refresh](API_REFERENCE.md#recheck-during-codegraph-refresh) |
 | Requirement, decision, and verification continuity | [API_REFERENCE.md § Task Continuity](API_REFERENCE.md#task-continuity) |
 | Reviewed episodic, semantic, and procedural long-term memory | [1.3 Memory Architecture](1.3-MEMORY-ARCHITECTURE.md) |
 | Browse memory, maintenance, and read-only Coordination Status | [Dashboard](DASHBOARD.md) |

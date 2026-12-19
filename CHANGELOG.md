@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Added optional `memorix evidence pin --on-refresh` checks during CodeGraph
+  refresh. Both MemCode engines read the last workspace result.
+- Evidence lists, details, events and stale updates respect current project
+  visibility. CLI and MCP evidence sync now process bounded pages.
 - Added paired history replay across two local Memorix builds. The coding
   task scorer now requires isolation and execution records, distinguishes
   infrastructure failures and reports per-repository bootstrap intervals.

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { TaskContinuityStore } from '../../src/knowledge/task-continuity.js';
+import { CodeGraphStore } from '../../src/codegraph/store.js';
+import { refreshProjectLite } from '../../src/codegraph/lite-provider.js';
 import { reviewSource } from '../../src/memory/source-review.js';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -46,6 +48,67 @@ describe('retrieval feedback policy', () => {
     else process.env.MEMORIX_EMBEDDING = originalEmbedding;
     await rm(dataDir, { recursive: true, force: true });
     await rm(defaultDir, { recursive: true, force: true });
+  });
+
+  it('refreshes only enrolled sources in their worktree and holds stale automatic recall until rollback', async () => {
+    const projectId = 'org/repo';
+    const file = path.join(defaultDir, 'main.ts');
+    const original = 'export const value = 1;';
+    await writeFile(file, original);
+    const cards = new EvidenceCardStore();
+    const feedback = new MemoryFeedbackStore();
+    const graph = new CodeGraphStore();
+    await Promise.all([cards.init(dataDir), feedback.init(dataDir), graph.init(dataDir)]);
+    const add = async (title: string, onRefresh: boolean) => {
+      const { observation } = await storeObservation({
+        projectId, entityName: 'review', type: 'decision', title,
+        narrative: 'Check the current value.', filesModified: ['main.ts'],
+      });
+      const { snapshot } = await reviewSource(cards, observation, defaultDir, 'check');
+      await reviewSource(cards, observation, defaultDir, 'pin', snapshot, { onRefresh });
+      return observation;
+    };
+    const automatic = await add('Tracked automatically', true);
+    const manual = await add('Manual checks only', false);
+    const hidden = await add('Private after pin', true);
+    getDatabase(dataDir).prepare("UPDATE observations SET visibility='personal' WHERE id=?").run(hidden.id);
+    const hold = (id: number) => feedback.recallHold(projectId, String(id), defaultDir);
+    const refresh = (extra = {}) => refreshProjectLite(graph, { projectId, projectRoot: defaultDir, ...extra });
+    const events = () => cards.listEvents(cards.get(projectId, 'observation', String(automatic.id))!.id);
+    await writeFile(file, 'export const value = 2;');
+    expect(hold(automatic.id)).toBeUndefined();
+    const first = await refresh();
+    expect(hold(automatic.id)).toBe('source-changed');
+    expect(hold(manual.id)).toBeUndefined();
+    expect(first.sourceReview).toMatchObject({ checked: 1, held: 1 });
+    const cardId = cards.get(projectId, 'observation', String(automatic.id))!.id;
+    const policy = cards.sourcePin(projectId, cardId)!;
+    expect(() => cards.recordSourceCheck(projectId, cardId, policy.pin.workspace, policy.id,
+      undefined, JSON.stringify({ pin: policy.id, status: 'match', snapshot: policy.pin.snapshot }), true))
+      .toThrow(/Concurrent/);
+    expect(hold(automatic.id)).toBe('source-changed');
+    const count = events().length;
+    await refresh();
+    expect(events()).toHaveLength(count);
+    const other = await mkdtemp(path.join(defaultDir, 'other-'));
+    await writeFile(path.join(other, 'main.ts'), original);
+    expect((await refresh({ projectRoot: other })).sourceReview.checked).toBe(0);
+    expect(hold(automatic.id)).toBe('source-changed');
+    await writeFile(file, original);
+    await refresh({ exclude: ['main.ts'] });
+    expect(hold(automatic.id)).toBe('source-unavailable');
+    await refresh({ maxFileBytes: 1 });
+    expect(hold(automatic.id)).toBe('source-unavailable');
+    await refresh();
+    expect(hold(automatic.id)).toBeUndefined();
+    await rm(file);
+    await refresh();
+    expect(hold(automatic.id)).toBe('source-missing');
+    await reviewSource(cards, automatic, defaultDir, 'unpin');
+    expect(() => cards.recordSourceCheck(projectId, cardId, policy.pin.workspace, policy.id, undefined, '{}', true))
+      .toThrow(/pin changed/);
+    expect((await refresh()).sourceReview.checked).toBe(0);
+    expect(hold(automatic.id)).toBeUndefined();
   });
 
   it('withholds handoff claims after source drift, withdrawal, privacy changes or a replacement pin', async () => {

@@ -1222,6 +1222,13 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       db.exec('CREATE INDEX IF NOT EXISTS idx_workflow_verification_scope ON knowledge_workflow_runs(projectId, workflowId, verificationScope, startedAt)');
     },
   },
+  {
+    id: '1.17-source-refresh',
+    apply: (db) => {
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_source_policy_project ON evidence_card_events(project_id, card_id)
+        WHERE kind = 'source-policy'`);
+    },
+  },
 ];
 
 function applySchemaMigrations(db: any): void {

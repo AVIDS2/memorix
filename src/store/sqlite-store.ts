@@ -74,7 +74,7 @@ function obsToRow(obs: Observation): Record<string, unknown> {
   };
 }
 
-function rowToObs(row: any): Observation {
+export function rowToObs(row: any): Observation {
   return {
     id: row.id,
     entityName: row.entityName,

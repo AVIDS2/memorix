@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
+import { createObservationStore } from '../../src/store/obs-store.js';
 import { EvidenceCardStore } from '../../src/store/evidence-store.js';
 import { MemoryFeedbackStore } from '../../src/memory/feedback.js';
 import type { Observation } from '../../src/types.js';
@@ -40,6 +41,8 @@ describe('1.8 persisted evidence and feedback', () => {
     tempDir = await mkdtemp(path.join(os.tmpdir(), 'memorix-evidence-'));
     const first = new EvidenceCardStore();
     await first.init(tempDir);
+    const store = await createObservationStore(tempDir);
+    await store.insert(observation());
     const card = first.upsertObservation(observation());
     expect(card.sourceRef).toBe('observation:7');
     expect(card.capturedHash).toMatch(/^[a-f0-9]{64}$/);
@@ -57,6 +60,33 @@ describe('1.8 persisted evidence and feedback', () => {
     expect(unchanged.staleReason).toBe(restored?.staleReason);
     expect(reopened.upsertObservation({ ...observation(), narrative: 'Reviewed after the change.' }).freshness).toBe('current');
     expect(reopened.listEvents(card.id)).toHaveLength(1);
+  });
+
+  it('pages through private records and checks visibility again before returning a sync preview', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'memorix-evidence-'));
+    const store = await createObservationStore(tempDir);
+    const cards = new EvidenceCardStore();
+    await cards.init(tempDir);
+    const obs = observation();
+    for (let id = 1; id <= 130; id++) {
+      await store.insert({ ...obs, id, visibility: id === 129 ? 'team' : 'project' });
+    }
+    const load = store.loadByProject.bind(store);
+    const cursors: number[] = [];
+    store.loadByProject = async (projectId, options) => {
+      expect(options?.limit).toBe(128);
+      cursors.push(options!.afterId!);
+      if (options?.afterId === 128) await store.insert({ ...obs, id: 1, visibility: 'personal' });
+      return load(projectId, options);
+    };
+    const result = await cards.syncProject(store, obs.projectId, 2);
+    expect(cursors).toEqual([0, 128]);
+    expect(result.cards.map(c => c.candidateId)).toEqual(['2']);
+    expect(cards.get(obs.projectId, 'observation', '1')).toBeUndefined();
+    expect(cards.get(obs.projectId, 'observation', '129')).toBeUndefined();
+    expect(cards.get(obs.projectId, 'observation', '130')).toBeDefined();
+    expect(cards.markStaleForPaths(obs.projectId, obs.filesModified)).toBe(128);
+    expect(cards.markStaleForPaths(obs.projectId, obs.filesModified)).toBe(0);
   });
 
   it('strengthens, weakens, and revokes feedback without deleting audit history', async () => {

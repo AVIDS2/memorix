@@ -21,6 +21,7 @@ export type SourceHold = 'source-unchecked' | 'source-changed' | 'source-missing
 export type SourceFingerprint = { digest: string; printed?: string; symbol?: string; signature?: string };
 export type SourcePin = {
   action: 'pin';
+  onRefresh?: true;
   workspace: string;
   observation: string;
   snapshot: string;
@@ -35,7 +36,7 @@ export function workspaceKey(root: string): string {
   return sourceDigest(resolve(root));
 }
 
-function latest(db: any, project: string, card: string, kind: string) {
+export function latestSourceEvent(db: any, project: string, card: string, kind: string): { id: string; detail: string } | undefined {
   return db.prepare(`
     SELECT id, detail FROM evidence_card_events
     WHERE card_id = ? AND project_id = ? AND kind = ?
@@ -44,7 +45,7 @@ function latest(db: any, project: string, card: string, kind: string) {
 }
 
 export function currentSourcePin(db: any, project: string, card: string) {
-  const event = latest(db, project, card, sourcePolicyKind);
+  const event = latestSourceEvent(db, project, card, sourcePolicyKind);
   if (!event) return;
   const pin = JSON.parse(event.detail);
   if (pin.action === 'unpin') return;
@@ -67,7 +68,7 @@ export function sourceHold(db: any, project: string, card: string, candidate: st
     relatedEntities: row.relatedEntities ? JSON.parse(row.relatedEntities) : undefined,
   }) !== captured) return 'source-unchecked';
   const workspace = workspaceKey(root);
-  const event = latest(db, project, card, 'source-check:' + workspace);
+  const event = latestSourceEvent(db, project, card, 'source-check:' + workspace);
   const check = event && JSON.parse(event.detail);
   if (check?.pin !== current.id) return current.pin.workspace === workspace ? undefined : 'source-unchecked';
   if (check.status === 'match' && check.snapshot === current.pin.snapshot) return;

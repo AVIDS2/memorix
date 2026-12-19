@@ -235,6 +235,72 @@ describe('task continuity', () => {
     })).toMatchObject({ state: 'validated-with-risks', score: 0.8 });
   });
 
+  it('retries the entire start exactly once, including its requirements', async () => {
+    const store = new TaskContinuityStore();
+    await store.init(tempDir());
+    const input = { projectId: 'org/repo', task: 'Ship', requirements: ['Review', 'Check'], idempotencyKey: 'run-1' };
+    const first = store.start(input);
+    expect(store.start(input)).toEqual(first);
+    expect(store.start({ ...input, requirements: ['unexpected'] })).toEqual(first);
+  });
+
+  it('separates verification conditions, resolves only the matching failure and preserves history', async () => {
+    const store = new TaskContinuityStore();
+    const root = tempDir();
+    await store.init(root);
+    const projectId = 'org/repo';
+    const { taskId } = store.start({ projectId, task: 'Ship' });
+    const verify = { projectId, taskId, kind: 'verification' as const, verificationId: 'test', root };
+    const view = (conditions?: string) => store.forContext(projectId, taskId, { root, conditions })!;
+    const fail = { ...verify, conditions: 'windows-node24', verificationStatus: 'failed' as const,
+      idempotencyKey: 'try-1', content: 'WINDOWS_FAILURE' };
+    const first = store.record(fail);
+    expect(store.record(fail).event.id).toBe(first.event.id);
+    expect(() => store.record({ ...fail, conditions: 'linux' })).toThrow(/idempotency/i);
+    const linux = store.record({ ...verify, conditions: 'linux', verificationStatus: 'environment-blocked',
+      content: 'LINUX_NEEDS_RUNTIME' });
+    expect(linux.event.supersedesId).toBeUndefined();
+    expect(view('linux').outcome.verification).toMatchObject({ failed: 0, environmentBlocked: 1 });
+    expect(view('linux').outcome.state).toBe('in-progress');
+    expect(JSON.stringify(view('linux'))).not.toContain('WINDOWS_FAILURE');
+    expect(view('windows-node24').outcome.verification.failed).toBe(1);
+    expect(view('windows-node24').verification[0].eventId).toBe(first.event.id);
+    for (const scope of [undefined, 'mac']) {
+      expect(JSON.stringify(view(scope))).not.toMatch(/WINDOWS_FAILURE|LINUX_NEEDS_RUNTIME/);
+      expect(view(scope).outcome.verification.pending).toBe(1);
+    }
+    const retry = store.record({ ...verify, conditions: 'windows-node24', verificationStatus: 'attempted',
+      content: 'Explicit retry' });
+    expect(retry.event.supersedesId).toBe(first.event.id);
+    expect(view('windows-node24').outcome.verification).toMatchObject({ attempted: 1, failed: 0 });
+    const passed = store.record({ ...verify, conditions: 'windows-node24', verificationStatus: 'passed',
+      content: 'Rerun passed' });
+    expect(passed.event.supersedesId).toBe(retry.event.id);
+    store.close({ projectId, taskId, status: 'completed', content: 'Done' });
+    expect(view('windows-node24').outcome.state).toBe('validated');
+    expect(view('windows-node24').verification[0]).toMatchObject({ status: 'passed', recoveredFrom: first.event.id });
+    expect(JSON.stringify(view('windows-node24'))).not.toMatch(/WINDOWS_FAILURE|LINUX_NEEDS_RUNTIME/);
+    expect(view('linux').outcome.state).toBe('unverified');
+    expect(view('mac').outcome.state).toBe('unverified');
+    const audit = store.get(projectId, taskId)!;
+    expect(audit.events).toHaveLength(6);
+    expect(JSON.stringify(audit)).not.toContain('windows-node24');
+    expect(audit.verification).toHaveLength(2);
+    expect(audit.outcome.state).toBe('unverified');
+    expect(store.forContext('other/project', taskId, { root })).toBeUndefined();
+  });
+
+  it('keeps unscoped failure details in explicit history only', async () => {
+    const store = new TaskContinuityStore();
+    const root = tempDir();
+    await store.init(root);
+    const projectId = 'org/repo';
+    const { taskId } = store.start({ projectId, task: 'Ship' });
+    store.record({ projectId, taskId, kind: 'verification', content: 'LEGACY_FAILURE', verificationStatus: 'failed' });
+    expect(store.get(projectId, taskId)!.outcome.state).toBe('at-risk');
+    expect(JSON.stringify(store.forContext(projectId, taskId, { root }))).not.toContain('LEGACY_FAILURE');
+  });
+
   it('enforces the event cap inside the write transaction', async () => {
     const dataDir = tempDir();
     const store = new TaskContinuityStore();

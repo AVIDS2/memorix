@@ -182,14 +182,65 @@ The ledger also exposes a deterministic outcome projection:
 block, or abandonment is present, `in-progress` means the task is still open, and
 `unverified` means it closed without enough passing verification. The numeric score is
 diagnostic-only; it is not used to silently reorder or rewrite memories.
-Use a stable `verificationId` when a verification obligation moves from `pending`
-to `passed`, `failed`, or `skipped`; without one, entries are treated as separate
-evidence. A completed task with passing checks and unresolved risks is reported as
-`validated-with-risks`. `idempotencyKey` makes retries return the original event
-instead of appending a duplicate. Event caps are enforced inside an immediate
-SQLite transaction.
-Continuity does not automatically promote anything to durable memory; verification
-and outcome signals remain explicit.
+Use a stable `verificationId` for one obligation. A new report for the same
+ID and conditions supersedes its predecessor in the current view. Both events
+remain available through `continuity show`. Without an ID each check stands
+alone. A completed task with passing checks and unresolved risks is reported
+as `validated-with-risks`.
+
+| Verification status | Meaning |
+| --- | --- |
+| `pending` | The check is still needed. |
+| `attempted` | Someone tried it without establishing a verdict. |
+| `environment-blocked` | A prerequisite was unavailable. The attempt cannot establish a defect. |
+| `failed` | The check ran and failed. An explicit retry is always allowed. |
+| `passed` | The check succeeded. After a failure, `recoveredFrom` links to the prior failure event. |
+| `skipped` | The check was intentionally omitted. |
+
+A completed task needs at least one check and all current checks must pass
+for validation. The ledger counts attempts and unavailable environments
+separately. The audit view spans all reported conditions.
+
+#### Handing a check to another assistant
+
+The writing host supplies a non-secret `conditions` label identifying the
+relevant runtime, platform and source revision. Share this label and the
+task ID with the receiving host. Memorix compares the trimmed, case-sensitive
+label by digest. Hosts are responsible for accurately describing their
+environment. Conditions require a stable verification ID.
+
+```sh
+memorix continuity start --task-id release --idempotency-key release-start --task "Validate manifest"
+memorix continuity record --task-id release --kind verification --verification-id manifest --conditions linux-node24-revA --source ci:run-42 --verification-status failed --content "Wrong parser for package.json"
+memorix context --task-id release --conditions linux-node24-revA --brief-json
+memorix continuity record --task-id release --kind verification --verification-id manifest --conditions linux-node24-revA --source ci:run-43 --verification-status passed --content "JSON.parse validated the release manifest"
+memorix resume "Check release" --task-id release --conditions linux-node24-revA --brief-json
+```
+
+Supply `conditions` to
+`memorix_continuity` when recording through MCP and to
+`memorix_project_context` when retrieving. A missing or different label
+leaves unmatched checks pending in the handoff. Failure and environment
+details without a label stay in explicit history. A matching result for
+the same obligation in another environment remains independent. Context
+omits the raw event log even in diagnostic JSON. The ledger is project
+shared. Keep personal material out of its free-text fields.
+
+To tie a verification to actual files, first [pin the relevant observation](#review-linked-source-files).
+Use its `obs:42@acme/repo` receipt as `--source` or in `--evidence`
+(`sourceRef` or `evidenceRefs` over MCP). These receipts require current,
+active, project-visible pinned evidence. Run `memorix evidence check` after
+source changes and in each new workspace. A correction, stale card,
+withdrawal, loss of visibility or unmatched snapshot withholds the
+verification in context. Replacing the pin requires a new verification.
+Plain labels such as `ci:run-42` remain caller-supplied provenance.
+
+A stable `idempotencyKey` prevents duplicate writes, including requirements
+on a retried start. Use a fresh key for a new attempt. Without an explicit
+key, consecutive reports for the same verification ID, conditions, source,
+status, text and evidence reuse the original event, including when a
+second host reports it. Event limits are enforced inside an immediate
+SQLite transaction. No new durable memory or skill is created.
 
 ### Evidence Cards and Feedback
 

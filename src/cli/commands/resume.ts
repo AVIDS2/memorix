@@ -11,7 +11,9 @@ export default defineCommand({
     description: 'Resume prior project work with one bounded Memory Autopilot brief',
   },
   args: {
+    taskId: { type: 'string', description: 'Task continuity ledger id to include' },
     task: { type: 'positional', description: 'Current continuation task', required: false },
+    conditions: { type: 'string', description: 'Match verification conditions for the requested continuity task' },
     refresh: { type: 'string', description: 'Project scan policy: auto, always, or never' },
     agent: { type: 'string', description: 'Optional target agent for compatible workflow selection' },
     json: { type: 'boolean', description: 'Emit machine-readable JSON output' },
@@ -23,6 +25,8 @@ export default defineCommand({
       args: {
         _: [],
         input: args.task,
+        taskId: args.taskId,
+        conditions: args.conditions,
         refresh: args.refresh,
         agent: args.agent,
         json: args.json,

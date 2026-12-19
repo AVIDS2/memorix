@@ -1,6 +1,7 @@
 import { defineCommand } from 'citty';
 import {
   TaskContinuityStore,
+  VERIFICATION_STATUSES,
   type TaskContinuityEventKind,
   type TaskContinuityOutcomeStatus,
   type TaskContinuityVerificationStatus,
@@ -30,7 +31,8 @@ export default defineCommand({
     requirements: { type: 'string', description: 'Comma-separated requirements for start' },
     kind: { type: 'string', description: 'requirement, decision, verification, or risk' },
     content: { type: 'string', description: 'Entry or outcome text' },
-    verificationStatus: { type: 'string', description: 'pending, passed, failed, or skipped' },
+    verificationStatus: { type: 'string', description: VERIFICATION_STATUSES.join(', ') },
+    conditions: { type: 'string', description: 'Exact non-secret environment and revision label for verification' },
     verificationId: { type: 'string', description: 'Stable verification obligation id for status transitions' },
     idempotencyKey: { type: 'string', description: 'Stable retry key for idempotent writes' },
     status: { type: 'string', description: 'completed, blocked, or abandoned for close' },
@@ -99,8 +101,8 @@ export default defineCommand({
         const verificationStatus = args.verificationStatus
           ? String(args.verificationStatus).trim() as TaskContinuityVerificationStatus
           : undefined;
-        if (verificationStatus && !['pending', 'passed', 'failed', 'skipped'].includes(verificationStatus)) {
-          emitError('verificationStatus must be pending, passed, failed, or skipped.', asJson);
+        if (verificationStatus && !VERIFICATION_STATUSES.includes(verificationStatus)) {
+          emitError('Expected verificationStatus in ' + VERIFICATION_STATUSES.join(', '), asJson);
           return;
         }
         const result = store.record({
@@ -108,6 +110,8 @@ export default defineCommand({
           taskId,
           kind,
           content,
+          root: project.rootPath,
+          ...(args.conditions !== undefined ? { conditions: String(args.conditions) } : {}),
           ...(verificationStatus ? { verificationStatus } : {}),
           ...(args.source ? { sourceRef: String(args.source) } : {}),
           evidenceRefs: parseCsvList(args.evidence as string | undefined),

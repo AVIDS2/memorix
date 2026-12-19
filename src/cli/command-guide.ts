@@ -60,6 +60,8 @@ const GUIDES: Record<string, CliCommandGuide> = {
       'memorix continuity start --task "Harden the release path" [--requirements "a,b"]',
       'memorix continuity record --task-id <id> --kind decision --content "..."',
       'memorix continuity record --task-id <id> --kind verification --verification-status passed --content "..."',
+      'memorix continuity record --task-id <id> --kind verification --verification-id smoke --conditions node24-linux --verification-status failed --content "..."',
+      'memorix context --task-id <id> --conditions node24-linux --brief-json',
       'memorix continuity show --task-id <id>',
       'memorix continuity close --task-id <id> --status completed --content "..."',
       'memorix continuity list',

@@ -104,6 +104,25 @@ event kind index. These checks measure eligibility and lazy loading. They
 do not estimate task success or speedup. Run `npm run test:memcode-memory`
 separately to inspect delivery through both CLI engines with a loopback model.
 
+## Task handoff across processes
+
+After building, run `node scripts/continuity-handoff-smoke.mjs` from a local
+clone containing the [v2.2.0 commit](https://github.com/AVIDS2/memorix/commit/b63fdc365323594ad7d379c3c7770e55caac33f8).
+The script checks out that commit into a temporary repository using local
+Git objects. It isolates HOME, the project and the store. It never installs
+dependencies or runs scripts from that checkout.
+
+The CLI records a failed attempt to parse the package manifest as JavaScript.
+A separate MCP stdio process checks a mismatched environment and the matching
+one, repeats the same report and records a successful JSON parse. A fresh CLI
+process resumes the task, checks source drift and checks rollback. The
+fixture includes a personal record that must stay out of the receiving
+context. See [the handoff contract](API_REFERENCE.md#handing-a-check-to-another-assistant).
+
+This exercises two transports and a scripted retry. No assistant model or
+host-native memory participates. It cannot measure independent discovery,
+steps saved or success rate across assistants.
+
 ## Engineering experience protocol
 
 This is an offline **plan and scorer** for paired coding experiments. It

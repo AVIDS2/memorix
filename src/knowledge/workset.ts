@@ -587,7 +587,8 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     for (const verification of continuity.verification.slice(-3)) {
       appendLine(
         lines,
-        '- Verify [' + verification.status + ']: ' + short(verification.content, 22),
+        '- Verify [' + verification.status + (verification.recoveredFrom ? ' after failure' : '')
+          + ']: ' + short(verification.content, 22),
         maxTokens,
         omitted,
         'continuity-verification',
@@ -595,7 +596,7 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
         {
           kind: 'continuity',
           id: 'continuity:' + continuity.taskId,
-          reason: 'task verification state',
+          reason: verification.eventId ? 'task verification ' + verification.eventId : 'task verification state',
           trust: 'source-backed',
         },
       );

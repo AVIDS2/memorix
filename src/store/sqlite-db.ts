@@ -847,7 +847,9 @@ CREATE TABLE IF NOT EXISTS task_continuity_events (
   created_at      TEXT NOT NULL,
   event_key       TEXT,
   item_key        TEXT,
-  supersedes_id   TEXT
+  supersedes_id   TEXT,
+  condition_hash  TEXT,
+  source_binding  TEXT
 );
 `;
 
@@ -1203,6 +1205,13 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
     id: '1.14-source-check-lookup',
     apply: (db) => {
       db.exec('CREATE INDEX IF NOT EXISTS idx_evidence_card_events_kind ON evidence_card_events(card_id, kind)');
+    },
+  },
+  {
+    id: '1.15-continuity-verification-scope',
+    apply: (db) => {
+      addColumnIfMissing(db, 'task_continuity_events', 'condition_hash', 'condition_hash TEXT');
+      addColumnIfMissing(db, 'task_continuity_events', 'source_binding', 'source_binding TEXT');
     },
   },
 ];

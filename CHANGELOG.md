@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Scoped task verification by environment and reviewed source. CLI and MCP
+  handoffs distinguish attempts, unavailable environments and recovered failures.
+  Retried task starts now preserve a single copy of each requirement.
 - Verified the frozen JS/TS benchmark inputs and added full-cohort offline
   retrieval replay. Paired scoring requires the complete ordered history in
   both automatic conditions.

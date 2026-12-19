@@ -74,6 +74,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         'reliable code-bound memories, stale/suspect cautions, and verification hints. Use this at the start of a new coding turn or after switching tasks.',
       inputSchema: {
         task: z.string().optional().describe('Current coding task or question'),
+        conditions: z.string().trim().min(1).max(200).optional().describe('Exact environment and revision label for task verification'),
         taskId: z.string().max(120).optional().describe('Optional task continuity ledger id to include in the brief'),
         refresh: z.enum(['auto', 'always', 'never']).optional().describe(
           'Code Memory refresh policy. auto refreshes only when missing or stale.',
@@ -88,7 +89,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         limit: z.number().optional().describe('Reserved for future source limits; current prompt stays compact by default.'),
       },
     },
-    async ({ task, taskId, refresh, format, agent }) => {
+    async ({ task, taskId, conditions, refresh, format, agent }) => {
       const unresolved = requireResolvedProject('build project context for the current project');
       if (unresolved) return unresolved;
 
@@ -120,6 +121,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         observations,
         task,
         taskId,
+        conditions,
         agent,
         ...(refresh ? { refresh } : {}),
         reader: getObservationReader(),

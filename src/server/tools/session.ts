@@ -487,7 +487,8 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
         requirements: z.array(z.string().max(2_000)).max(8).optional().describe('Requirements for start'),
         kind: z.enum(['requirement', 'decision', 'verification', 'risk']).optional().describe('Entry kind for record'),
         content: z.string().max(2_000).optional().describe('Requirement, decision, verification, risk, or outcome text'),
-        verificationStatus: z.enum(['pending', 'passed', 'failed', 'skipped']).optional(),
+        verificationStatus: z.enum(['pending', 'attempted', 'passed', 'failed', 'skipped', 'environment-blocked']).optional(),
+        conditions: z.string().trim().min(1).max(200).optional().describe('Non-secret environment and revision label. Match in project context with the same taskId.'),
         verificationId: z.string().max(120).optional().describe('Stable verification obligation id; reuse it to move pending to passed/failed'),
         idempotencyKey: z.string().max(200).optional().describe('Stable retry key; repeating the same operation returns the original event'),
         status: z.enum(['completed', 'blocked', 'abandoned']).optional().describe('Outcome status for close'),
@@ -497,7 +498,7 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
         limit: z.number().int().positive().max(100).optional().default(20),
       },
     },
-    async ({ action, taskId, task, requirements, kind, content, verificationStatus, verificationId, idempotencyKey, status, sourceRef, evidenceRefs, actor, limit }) => {
+    async ({ action, taskId, task, requirements, kind, content, verificationStatus, verificationId, conditions, idempotencyKey, status, sourceRef, evidenceRefs, actor, limit }) => {
       const unresolved = requireResolvedProject('manage task continuity for the current project');
       if (unresolved) return unresolved;
       const { TaskContinuityStore } = await import('../../knowledge/task-continuity.js');
@@ -535,6 +536,8 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
             taskId,
             kind,
             content,
+            root: ctx.project.rootPath,
+            conditions,
             ...(verificationStatus ? { verificationStatus } : {}),
             ...(sourceRef ? { sourceRef } : {}),
             ...(evidenceRefs ? { evidenceRefs } : {}),

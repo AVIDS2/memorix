@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sanitizeCredentials } from '../memory/secret-filter.js';
+import { MemoryFeedbackStore } from '../memory/feedback.js';
+import { applicableVerifications, conditionDigest, latestVerifications, verificationBinding } from './continuity-verification.js';
 import { getDatabase } from '../store/sqlite-db.js';
 
 export const TASK_CONTINUITY_EVENT_KINDS = [
@@ -12,7 +14,8 @@ export const TASK_CONTINUITY_EVENT_KINDS = [
 ] as const;
 
 export type TaskContinuityEventKind = typeof TASK_CONTINUITY_EVENT_KINDS[number];
-export type TaskContinuityVerificationStatus = 'pending' | 'passed' | 'failed' | 'skipped';
+export const VERIFICATION_STATUSES = ['pending', 'attempted', 'passed', 'failed', 'skipped', 'environment-blocked'] as const;
+export type TaskContinuityVerificationStatus = typeof VERIFICATION_STATUSES[number];
 export type TaskContinuityOutcomeStatus = 'completed' | 'blocked' | 'abandoned';
 export type TaskContinuityStatus = 'open' | TaskContinuityOutcomeStatus;
 export type TaskContinuityOutcomeState = 'validated' | 'validated-with-risks' | 'at-risk' | 'in-progress' | 'unverified';
@@ -32,10 +35,16 @@ export interface TaskContinuityEvent {
   eventKey?: string;
   itemKey?: string;
   supersedesId?: string;
+  conditionHash?: string;
+  sourceBinding?: string;
 }
 
 export interface TaskContinuityVerification {
   id?: string;
+  eventId?: string;
+  conditionHash?: string;
+  sourceBinding?: string;
+  recoveredFrom?: string;
   content: string;
   status: TaskContinuityVerificationStatus;
   sourceRef?: string;
@@ -65,6 +74,8 @@ export interface TaskContinuityOutcomeProjection {
     failed: number;
     pending: number;
     skipped: number;
+    attempted: number;
+    environmentBlocked: number;
   };
   reasons: string[];
 }
@@ -103,11 +114,15 @@ export function evaluateTaskContinuity(ledger: Pick<
     passed: ledger.verification.filter(item => item.status === 'passed').length,
     failed: ledger.verification.filter(item => item.status === 'failed').length,
     pending: ledger.verification.filter(item => item.status === 'pending').length,
+    attempted: ledger.verification.filter(item => item.status === 'attempted').length,
+    environmentBlocked: ledger.verification.filter(item => item.status === 'environment-blocked').length,
     skipped: ledger.verification.filter(item => item.status === 'skipped').length,
   };
   const reasons: string[] = [];
   if (verification.failed > 0) reasons.push('verification-failed');
   if (verification.pending > 0) reasons.push('verification-pending');
+  if (verification.attempted > 0) reasons.push('verification-attempted');
+  if (verification.environmentBlocked > 0) reasons.push('environment-blocked');
   if (ledger.risks.length > 0) reasons.push('open-risks');
   if (ledger.status === 'blocked') reasons.push('task-blocked');
   if (ledger.status === 'abandoned') reasons.push('task-abandoned');
@@ -120,8 +135,9 @@ export function evaluateTaskContinuity(ledger: Pick<
       reasons,
     };
   }
+  const allPassed = verification.passed > 0 && verification.passed === ledger.verification.length;
   if (ledger.status === 'completed') {
-    if (verification.passed > 0 && verification.pending === 0 && verification.skipped === 0) {
+    if (allPassed) {
       return {
         state: ledger.risks.length > 0 ? 'validated-with-risks' : 'validated',
         score: ledger.risks.length > 0 ? 0.8 : 1,
@@ -138,7 +154,7 @@ export function evaluateTaskContinuity(ledger: Pick<
   }
   return {
     state: 'in-progress',
-    score: verification.passed > 0 && verification.pending === 0 ? 0.75 : 0.5,
+    score: allPassed ? 0.75 : 0.5,
     verification,
     reasons: reasons.length > 0 ? reasons : ['task-open'],
   };
@@ -160,15 +176,19 @@ function rowToEvent(row: any): TaskContinuityEvent {
     at: String(row.created_at),
     ...(row.event_key ? { eventKey: clean(String(row.event_key), 200) } : {}),
     ...(row.item_key ? { itemKey: clean(String(row.item_key), 120) } : {}),
+    ...(row.condition_hash ? { conditionHash: String(row.condition_hash) } : {}),
+    ...(row.source_binding ? { sourceBinding: String(row.source_binding) } : {}),
     ...(row.supersedes_id ? { supersedesId: clean(String(row.supersedes_id), 120) } : {}),
   };
 }
 
 export class TaskContinuityStore {
   private db: any = null;
+  private readonly feedback = new MemoryFeedbackStore();
 
   async init(dataDir: string): Promise<void> {
     this.db = getDatabase(dataDir);
+    await this.feedback.init(dataDir);
   }
 
   private requireDb(): any {
@@ -189,24 +209,31 @@ export class TaskContinuityStore {
     at?: string;
     eventKey?: string;
     itemKey?: string;
-    supersedesId?: string;
+    conditionHash?: string;
+    root?: string;
   }): TaskContinuityEvent {
     const db = this.requireDb();
     const projectId = clean(input.projectId, 500);
     const taskId = clean(input.taskId, 120);
     const eventKey = input.eventKey ? clean(input.eventKey, 200) : undefined;
+    const itemKey = input.itemKey ? clean(input.itemKey, 120) || undefined : undefined;
     if (eventKey) {
       const existing = db.prepare(
         'SELECT * FROM task_continuity_events WHERE project_id = ? AND task_id = ? AND event_key = ?',
       ).get(projectId, taskId, eventKey);
-      if (existing) return rowToEvent(existing);
+      if (existing) {
+        const prior = rowToEvent(existing);
+        if (prior.kind !== input.kind || prior.itemKey !== itemKey || prior.conditionHash !== input.conditionHash) {
+          throw new Error('Idempotency key is already bound to a different operation or conditions.');
+        }
+        return prior;
+      }
     }
-    const existingCount = db.prepare(
-      'SELECT COUNT(*) AS count FROM task_continuity_events WHERE project_id = ? AND task_id = ?',
-    ).get(projectId, taskId) as { count?: number };
-    if (Number(existingCount?.count ?? 0) >= MAX_EVENTS_PER_TASK) {
-      throw new Error('Task continuity ledger reached its 200-event limit.');
-    }
+    const previous = input.kind === 'verification' && itemKey && db.prepare(`
+      SELECT * FROM task_continuity_events WHERE project_id = ? AND task_id = ?
+        AND kind = 'verification' AND item_key = ? AND condition_hash IS ?
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    `).get(projectId, taskId, itemKey, input.conditionHash ?? null);
     const event: TaskContinuityEvent = {
       id: randomUUID(),
       projectId,
@@ -220,14 +247,33 @@ export class TaskContinuityStore {
       ...(input.actor ? { actor: clean(input.actor, 200) } : {}),
       at: input.at ?? new Date().toISOString(),
       ...(eventKey ? { eventKey } : {}),
-      ...(input.itemKey ? { itemKey: clean(input.itemKey, 120) } : {}),
-      ...(input.supersedesId ? { supersedesId: clean(input.supersedesId, 120) } : {}),
+      ...(itemKey ? { itemKey } : {}),
+      ...(previous ? { supersedesId: String(previous.id) } : {}),
+      ...(input.conditionHash ? { conditionHash: input.conditionHash } : {}),
     };
+    if (event.kind === 'verification') {
+      const binding = verificationBinding(db, this.feedback, projectId, input.root, [event.sourceRef, ...event.evidenceRefs]);
+      if (binding) event.sourceBinding = binding;
+      // Two hosts may report the same source. Explicit attempts retain their own retry keys.
+      if (previous && event.sourceRef && !eventKey && !input.at) {
+        const prior = rowToEvent(previous);
+        if (prior.sourceRef === event.sourceRef && prior.sourceBinding === event.sourceBinding
+          && prior.status === event.status && prior.content === event.content
+          && JSON.stringify(prior.evidenceRefs) === JSON.stringify(event.evidenceRefs)) return prior;
+      }
+    }
+    const existingCount = db.prepare(
+      'SELECT COUNT(*) AS count FROM task_continuity_events WHERE project_id = ? AND task_id = ?',
+    ).get(projectId, taskId) as { count?: number };
+    if (Number(existingCount?.count ?? 0) >= MAX_EVENTS_PER_TASK) {
+      throw new Error('Task continuity ledger reached its 200-event limit.');
+    }
     db.prepare(`
       INSERT INTO task_continuity_events (
         id, project_id, task_id, task, kind, content, item_status,
-        source_ref, evidence_json, actor, created_at, event_key, item_key, supersedes_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        source_ref, evidence_json, actor, created_at, event_key, item_key, supersedes_id,
+        condition_hash, source_binding
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       event.id,
       event.projectId,
@@ -243,6 +289,8 @@ export class TaskContinuityStore {
       event.eventKey ?? null,
       event.itemKey ?? null,
       event.supersedesId ?? null,
+      event.conditionHash ?? null,
+      event.sourceBinding ?? null,
     );
     return event;
   }
@@ -260,7 +308,13 @@ export class TaskContinuityStore {
     const idempotencyKey = input.idempotencyKey ? clean(input.idempotencyKey, 200) : undefined;
     const taskId = clean(input.taskId ?? idempotencyKey ?? '', 120) || randomUUID();
     const requirements = cleanList(input.requirements);
-    const transaction = this.requireDb().transaction(() => {
+    const eventKey = idempotencyKey ? clean('start:' + idempotencyKey, 200) : undefined;
+    const db = this.requireDb();
+    const transaction = db.transaction(() => {
+      if (eventKey && db.prepare(`
+        SELECT 1 FROM task_continuity_events
+        WHERE project_id = ? AND task_id = ? AND event_key = ? AND kind = 'task'
+      `).get(clean(input.projectId, 500), taskId, eventKey)) return;
       this.insert({
         projectId: input.projectId,
         taskId,
@@ -269,7 +323,7 @@ export class TaskContinuityStore {
         content: task,
         status: 'open',
         actor: input.actor,
-        ...(idempotencyKey ? { eventKey: `start:${idempotencyKey}` } : {}),
+        ...(eventKey ? { eventKey } : {}),
       });
       for (const requirement of requirements) {
         this.insert({
@@ -297,10 +351,15 @@ export class TaskContinuityStore {
     actor?: string;
     at?: string;
     verificationId?: string;
+    conditions?: string;
+    root?: string;
     idempotencyKey?: string;
   }): { event: TaskContinuityEvent; ledger: TaskContinuityLedger } {
     const projectId = clean(input.projectId, 500);
     const taskId = clean(input.taskId, 120);
+    if (input.conditions !== undefined && (input.kind !== 'verification' || !input.verificationId?.trim())) {
+      throw new Error('Conditions require a verification with a stable verificationId.');
+    }
     const existing = this.get(projectId, taskId);
     if (!existing) throw new Error('Task continuity ledger not found: ' + taskId);
     const transaction = this.requireDb().transaction(() => this.insert({
@@ -317,6 +376,8 @@ export class TaskContinuityStore {
       actor: input.actor,
       at: input.at,
       ...(input.idempotencyKey ? { eventKey: input.idempotencyKey } : {}),
+      root: input.root,
+      conditionHash: conditionDigest(input.conditions),
       ...(input.verificationId ? { itemKey: input.verificationId } : {}),
     }));
     const event = transaction.immediate();
@@ -367,6 +428,16 @@ export class TaskContinuityStore {
     return aggregate(rows.map(rowToEvent));
   }
 
+  /** Deliver only applicable checks. Full event history belongs to explicit inspection. */
+  forContext(projectId: string, taskId: string, options: { root: string; conditions?: string }) {
+    const ledger = this.get(projectId, taskId);
+    if (!ledger) return;
+    const verification = applicableVerifications(ledger.verification, options.conditions, refs =>
+      verificationBinding(this.requireDb(), this.feedback, projectId, options.root, refs));
+    const view = { ...ledger, verification, events: [] };
+    return { ...view, outcome: evaluateTaskContinuity(view) };
+  }
+
   list(projectId: string, limit = 20): TaskContinuityLedger[] {
     const rows = this.requireDb().prepare(`
       SELECT task_id
@@ -385,10 +456,6 @@ export class TaskContinuityStore {
 function aggregate(events: TaskContinuityEvent[]): TaskContinuityLedger {
   const first = events.find(event => event.kind === 'task') ?? events[0];
   const latestOutcome = [...events].reverse().find(event => event.kind === 'outcome');
-  const verificationByKey = new Map<string, TaskContinuityEvent>();
-  for (const event of events.filter(event => event.kind === 'verification')) {
-    verificationByKey.set(event.itemKey ?? `event:${event.id}`, event);
-  }
   const ledger = {
     taskId: first.taskId,
     projectId: first.projectId,
@@ -396,14 +463,7 @@ function aggregate(events: TaskContinuityEvent[]): TaskContinuityLedger {
     status: (latestOutcome?.status as TaskContinuityStatus | undefined) ?? 'open',
     requirements: events.filter(event => event.kind === 'requirement').map(event => event.content),
     decisions: events.filter(event => event.kind === 'decision').map(event => event.content),
-    verification: [...verificationByKey.values()]
-      .map(event => ({
-        id: event.itemKey ?? event.id,
-        content: event.content,
-        status: (event.status as TaskContinuityVerificationStatus | undefined) ?? 'pending',
-        ...(event.sourceRef ? { sourceRef: event.sourceRef } : {}),
-        evidenceRefs: event.evidenceRefs,
-      })),
+    verification: latestVerifications(events),
     risks: events.filter(event => event.kind === 'risk').map(event => event.content),
     outcomes: events.filter(event => event.kind === 'outcome').map(event => event.content),
     updatedAt: events[events.length - 1].at,

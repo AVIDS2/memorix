@@ -206,6 +206,7 @@ export async function buildAutoProjectContext(input: {
   observations: ProjectContextObservation[];
   task?: string;
   taskId?: string;
+  conditions?: string;
   continuity?: TaskContinuityLedger;
   /** Explicit host target for task-compatible workflow selection. */
   agent?: AgentTarget;
@@ -458,7 +459,10 @@ export async function buildAutoProjectContext(input: {
       const { TaskContinuityStore } = await import('../knowledge/task-continuity.js');
       const continuityStore = new TaskContinuityStore();
       await continuityStore.init(input.dataDir);
-      continuity = continuityStore.get(input.project.id, input.taskId);
+      continuity = continuityStore.forContext(input.project.id, input.taskId, {
+        root: input.project.rootPath,
+        conditions: input.conditions,
+      });
     } catch {
       // Continuity is optional enrichment; current source context remains usable.
     }

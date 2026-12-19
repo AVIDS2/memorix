@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
+import { TaskContinuityStore } from '../../src/knowledge/task-continuity.js';
 import { reviewSource } from '../../src/memory/source-review.js';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -45,6 +46,59 @@ describe('retrieval feedback policy', () => {
     else process.env.MEMORIX_EMBEDDING = originalEmbedding;
     await rm(dataDir, { recursive: true, force: true });
     await rm(defaultDir, { recursive: true, force: true });
+  });
+
+  it('withholds handoff claims after source drift, withdrawal, privacy changes or a replacement pin', async () => {
+    const projectId = 'org/repo';
+    const file = path.join(defaultDir, 'main.ts');
+    await writeFile(file, 'export const value = 1;');
+    const { observation } = await storeObservation({
+      projectId, entityName: 'review', type: 'decision', title: 'Pinned source',
+      narrative: 'Check the current value.', filesModified: ['main.ts'],
+    });
+    const cards = new EvidenceCardStore();
+    const tasks = new TaskContinuityStore();
+    await cards.init(dataDir);
+    await tasks.init(dataDir);
+    const { taskId } = tasks.start({ projectId, task: 'Recheck assumptions' });
+    const sourceRef = 'obs:' + observation.id + '@' + projectId;
+    const input = { projectId, taskId, kind: 'verification' as const, verificationId: 'check',
+      conditions: 'node24', root: defaultDir, sourceRef, content: 'CHECK_SUCCESS', verificationStatus: 'passed' as const };
+    const view = (root = defaultDir) => tasks.forContext(projectId, taskId, { root, conditions: 'node24' })!;
+    const check = () => reviewSource(cards, observation, defaultDir, 'check');
+    const pin = async () => reviewSource(cards, observation, defaultDir, 'pin', (await check()).snapshot);
+    expect(() => tasks.record(input)).toThrow(/pinned/);
+    await pin();
+    expect(() => tasks.record({ ...input, sourceRef: 'obs:1@other' })).toThrow(/project/);
+    const recorded = tasks.record(input);
+    expect(tasks.record({ ...input, actor: 'second host' }).event.id).toBe(recorded.event.id);
+    expect(view().verification[0].status).toBe('passed');
+    expect(JSON.stringify(view(dataDir))).not.toContain('CHECK_SUCCESS');
+    await writeFile(file, 'export const value = 2;');
+    await check();
+    expect(view().verification[0].status).toBe('pending');
+    await writeFile(file, 'export const value = 1;');
+    await check();
+    expect(view().verification[0].status).toBe('passed');
+    const update = getDatabase(dataDir).prepare('UPDATE observations SET visibility = ? WHERE id = ?');
+    update.run('personal', observation.id);
+    expect(JSON.stringify(view())).not.toContain('CHECK_SUCCESS');
+    expect(() => tasks.record(input)).toThrow(/project-visible/);
+    update.run('project', observation.id);
+    const feedback = new MemoryFeedbackStore();
+    await feedback.init(dataDir);
+    const target = { projectId, candidateKind: 'observation' as const, candidateId: sourceRef, sourceRef: 'test:user' };
+    const correction = feedback.record({ ...target, signal: 'user-correction' });
+    expect(view().verification[0].status).toBe('pending');
+    feedback.record({ ...target, signal: 'revoke', targetEventId: correction.event.id });
+    expect(view().verification[0].status).toBe('passed');
+    await pin();
+    expect(view().verification[0].status).toBe('pending');
+    expect(tasks.record(input).event.id).not.toBe(recorded.event.id);
+    expect(view().verification[0].status).toBe('passed');
+    await reviewSource(cards, observation, defaultDir, 'unpin');
+    expect(view().verification[0].status).toBe('pending');
+    expect(tasks.get(projectId, taskId)!.events).toHaveLength(3);
   });
 
   it('ties explicit review to the exact files, worktree and pin across branches and rollback', async () => {

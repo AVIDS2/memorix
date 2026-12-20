@@ -10,24 +10,57 @@ export function conditionDigest(conditions?: string): string | undefined {
   return sourceDigest(value);
 }
 
-/** Typed observation receipts opt a check into the same source and feedback policy as MemCode. */
-export function verificationBinding(
+/** History can show stale evidence, but must never disclose a private or deleted source. */
+export function hiddenContinuityEvents(db: any, projectId: string, events: TaskContinuityEvent[]): Set<string> {
+  const hidden = new Set<string>();
+  const visible = new Map<string, boolean>();
+  for (const event of events) {
+    if (event.invalidEvidence) {
+      hidden.add(event.id);
+      continue;
+    }
+    for (const ref of [event.sourceRef, ...event.evidenceRefs]) {
+      if (!ref?.startsWith('obs:')) continue;
+      if (!visible.has(ref)) {
+        try {
+          const id = observationIdFromRef(projectId, ref);
+          visible.set(ref, !!db.prepare(`
+            SELECT 1 FROM observations WHERE projectId = ? AND id = ?
+              AND COALESCE(visibility, 'project') = 'project'
+          `).get(projectId, id));
+        } catch {
+          visible.set(ref, false);
+        }
+      }
+      if (!visible.get(ref)) {
+        hidden.add(event.id);
+        break;
+      }
+    }
+  }
+  return hidden;
+}
+
+/** Typed observation receipts opt a ledger entry into the same source policy as MemCode. */
+export function continuityBinding(
   db: any, feedback: MemoryFeedbackStore, projectId: string, root: string | undefined,
-  refs: (string | undefined)[],
+  refs: (string | undefined)[], checked = new Map<string, string | null>(),
 ): string | undefined {
   const pins: string[] = [];
   for (const ref of refs) {
     if (!ref?.startsWith('obs:')) continue;
-    const id = observationIdFromRef(projectId, ref);
-    const row = db.prepare(`
-      SELECT id FROM evidence_cards
-      WHERE project_id = ? AND candidate_id = ? AND candidate_kind = 'observation'
-    `).get(projectId, id);
-    const pin = row && currentSourcePin(db, projectId, row.id);
-    if (!pin || !feedback.currentProjectObservation(projectId, id, root)) {
-      throw new Error('Referenced verification requires current, pinned, project-visible evidence.');
+    if (!checked.has(ref)) {
+      const id = observationIdFromRef(projectId, ref);
+      const row = db.prepare(`
+        SELECT id FROM evidence_cards
+        WHERE project_id = ? AND candidate_id = ? AND candidate_kind = 'observation'
+      `).get(projectId, id);
+      const pin = row && currentSourcePin(db, projectId, row.id);
+      checked.set(ref, pin && feedback.currentProjectObservation(projectId, id, root) ? pin.id : null);
     }
-    pins.push(pin.id);
+    const pinId = checked.get(ref);
+    if (!pinId) throw new Error('Referenced continuity entry requires current, pinned, project-visible evidence.');
+    pins.push(pinId);
   }
   return pins.length ? sourceDigest(JSON.stringify(pins)) : undefined;
 }
@@ -35,13 +68,14 @@ export function verificationBinding(
 /** The audit ledger retains each condition separately. Move refreshed obligations to the end. */
 export function latestVerifications(events: TaskContinuityEvent[]): TaskContinuityVerification[] {
   const latest = new Map<string, TaskContinuityVerification>();
-  const failures = new Map<string, string>();
+  const failures = new Map<string, TaskContinuityEvent>();
   for (const event of events) {
     if (event.kind !== 'verification') continue;
     const key = JSON.stringify([event.itemKey ?? null, event.itemKey ? null : event.id, event.conditionHash]);
     const status = event.status as TaskContinuityVerification['status'] | undefined;
-    const recoveredFrom = status === 'passed' ? failures.get(key) : undefined;
-    if (status === 'failed') failures.set(key, event.id);
+    const failure = failures.get(key);
+    const recoveredFrom = status === 'passed' && failure?.sourceBinding === event.sourceBinding ? failure?.id : undefined;
+    if (status === 'failed') failures.set(key, event);
     if (status === 'passed') failures.delete(key);
     latest.delete(key);
     latest.set(key, {

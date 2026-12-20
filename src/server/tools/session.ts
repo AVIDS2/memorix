@@ -551,6 +551,7 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
           return { content: [{ type: 'text' as const, text: 'close requires status and content.' }], isError: true };
         }
         const result = continuity.close({
+        root: ctx.project.rootPath,
           projectId: ctx.project.id,
           taskId,
           status,

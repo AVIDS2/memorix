@@ -184,7 +184,7 @@ block, or abandonment is present, `in-progress` means the task is still open, an
 diagnostic-only; it is not used to silently reorder or rewrite memories.
 Use a stable `verificationId` for one obligation. A new report for the same
 ID and conditions supersedes its predecessor in the current view. Both events
-remain available through `continuity show`. Without an ID each check stands
+remain in the ledger, subject to the visibility rules below. Without an ID each check stands
 alone. A completed task with passing checks and unresolved risks is reported
 as `validated-with-risks`.
 
@@ -194,7 +194,7 @@ as `validated-with-risks`.
 | `attempted` | Someone tried it without establishing a verdict. |
 | `environment-blocked` | A prerequisite was unavailable. The attempt cannot establish a defect. |
 | `failed` | The check ran and failed. An explicit retry is always allowed. |
-| `passed` | The check succeeded. After a failure, `recoveredFrom` links to the prior failure event. |
+| `passed` | The check succeeded. After a failure under the same conditions and source binding, `recoveredFrom` links to the prior failure event. |
 | `skipped` | The check was intentionally omitted. |
 
 A completed task needs at least one check and all current checks must pass
@@ -226,15 +226,34 @@ the same obligation in another environment remains independent. Context
 omits the raw event log even in diagnostic JSON. The ledger is project
 shared. Keep personal material out of its free-text fields.
 
-To tie a verification to actual files, first [pin the relevant observation](#review-linked-source-files).
+To tie an entry to actual files, first [pin the relevant observation](#review-linked-source-files).
 Use its `obs:42@acme/repo` receipt as `--source` or in `--evidence`
-(`sourceRef` or `evidenceRefs` over MCP). These receipts require current,
-active, project-visible pinned evidence. Check after edits using
-`memorix evidence check` or an [enrolled CodeGraph refresh](#recheck-during-codegraph-refresh).
+(`sourceRef` or `evidenceRefs` over MCP). This applies to requirements
+added with `record`, decisions, risks, checks and `close` outcomes.
+Each typed receipt must identify current, active, project-visible pinned
+evidence. An entry accepts at most eight evidence references in addition
+to its source. Plain labels such as `ci:run-42` remain caller-supplied
+provenance. The ledger cannot infer sources from free text.
+
+Check after edits using `memorix evidence check` or an
+[enrolled CodeGraph refresh](#recheck-during-codegraph-refresh).
 Run an explicit check in each new workspace. A correction, stale card,
-withdrawal, loss of visibility or unmatched snapshot withholds the
-verification in context. Replacing the pin requires a new verification.
-Plain labels such as `ci:run-42` remain caller-supplied provenance.
+withdrawal, loss of visibility or unmatched snapshot withholds the linked
+entry from context. The receiving assistant sees a pending verification
+or a review warning. Only the latest close can establish a current outcome.
+If it is withheld, the context shows `open` and no closing text. A previous
+completion cannot take its place. Rolling back and rechecking restores
+entries that still match the original pin. After replacing a pin, record a
+fresh result. Legacy entries with typed receipts but no recorded binding
+stay out of automatic context.
+
+Explicit history can show past project-visible results after a source
+change. When a linked observation becomes private, leaves project scope
+or is deleted, `show`, `list` and write responses, including retries, return
+a placeholder for the linked event. A damaged evidence list also withholds
+the entry. Its ID, task, kind and timestamp remain
+available. Its text, actor, evidence and retry key are withheld. These
+projections leave the original event in SQLite.
 
 A stable `idempotencyKey` prevents duplicate writes, including requirements
 on a retried start. Use a fresh key for a new attempt. Without an explicit

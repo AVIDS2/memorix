@@ -128,6 +128,40 @@ separately to inspect delivery through both CLI engines with a loopback model.
 Both engines withheld the observation after the first graph refresh and
 restored it on the next refresh without a manual source check.
 
+## TypeScript semantic edge selection
+
+A partial refresh needs edges touching either endpoint of the selected
+files, including calls from unchanged files. The provider now builds a
+set of included symbol IDs once. Previously it traversed all declarations
+for every candidate edge, even when both endpoints were files.
+
+To repeat the [controlled fixture](../tests/codegraph/semantic-provider.test.ts)
+with timing output in PowerShell, run this from the project root.
+
+```powershell
+$env:MEMORIX_BENCH_TIMINGS = '1'
+node node_modules/vitest/vitest.mjs run tests/codegraph/semantic-provider.test.ts --silent=false
+```
+
+On Windows x64 with Node 24.11.0, four runs of each implementation used
+the same generated 120-file project. Each fresh Node process ran the
+full selection first and a one-file selection second. We alternated the
+order of the old and new builds across pairs. The timing comparison used
+the provider bundled separately with esbuild against the same installed
+TypeScript. The Vitest fixture reproduces the workload and hashes.
+Other tests were running on this machine, so use these as local observations.
+
+| Selected files | Symbols | Edges | Before, ms | After, ms |
+| --- | ---: | ---: | --- | --- |
+| 120 | 12,120 | 24,000 | 4224, 4131, 4242, 4071 | 790, 773, 773, 765 |
+| 1 | 101 | 200 | 4528, 4513, 4590, 4505 | 572, 592, 552, 586 |
+
+All eight processes returned the same ordered symbol and edge digests
+within each condition, excluding only `indexedAt`. The medians changed
+from 4,177.5 to 773 ms and from 4,520.5 to 579 ms. These times cover
+the compiler-based provider. Project scans, SQLite writes, assistant
+requests and task outcomes are separate measurements.
+
 ## Task handoff across processes
 
 After building, run `node scripts/continuity-handoff-smoke.mjs` from a local
@@ -143,7 +177,33 @@ process resumes the task, checks source drift and checks rollback. The
 fixture includes a personal record that must stay out of the receiving
 context. See [the handoff contract](API_REFERENCE.md#handing-a-check-to-another-assistant).
 
-A second MCP process uses the full profile to confirm that evidence sync and
+The CLI also records a decision and closes the task against the same pin.
+Changing the manifest and checking it must hide both texts and return the
+task to `open` in context. After rollback a live MCP reader records a new
+close. The test changes the underlying observation to personal visibility
+in the disposable database, leaving the evidence card untouched. MCP
+inspection, both retry responses and the next context must all withhold
+the linked text. Restoring project visibility must recover only the latest
+outcome in context. The fixture disables npm update checks. Each MCP
+round trip has a 45-second deadline. Independent CLI probes have their own
+timeouts. The shutdown check normally allows 15 seconds. If SQLite shows
+that this server owns a live CodeGraph refresh lease at EOF, the test also
+allows the isolated runner's five-minute deadline. It checks that the job
+finished or returned to the queue with its lease released. `graphDrains`
+reports those observed jobs and the time from EOF to exit. An empty list
+means the test did not observe a refresh in progress at EOF.
+
+On 2026-12-20 the Windows fixture caught a refresh still running at
+transport shutdown. The initial short shutdown timer killed the server.
+Allowing the normal runner deadline exposed a second failure. The refresh
+had released its lease without completing or returning to pending at the
+five-minute boundary. With [indexed endpoint selection](#typescript-semantic-edge-selection)
+the same replay passed, including the visibility change, retries and
+restoration. The observed lease finished as `completed` and the server
+exited 24.691 seconds after EOF. That interval is only the remaining work
+after EOF. The server still waits for in-flight maintenance on shutdown.
+
+Another MCP process uses the full profile to confirm that evidence sync and
 listing omit the personal record and that detail and event lookups refuse it.
 It then inspects a workflow failure, records a verified recovery and previews
 the adapter. The script checks that

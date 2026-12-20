@@ -4,6 +4,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +15,7 @@ const cli = join(repo, 'dist/cli/index.js');
 const root = mkdtempSync(join(tmpdir(), 'memorix-handoff-'));
 const cwd = join(root, 'checkout');
 const env = { HOME: root, USERPROFILE: root, TEMP: root, TMP: root, TMPDIR: root,
-  MEMORIX_DATA_DIR: join(root, 'data'), MEMORIX_EMBEDDING: 'off', GIT_CONFIG_NOSYSTEM: '1',
+  MEMORIX_DATA_DIR: join(root, 'data'), MEMORIX_EMBEDDING: 'off', MEMORIX_AUTO_UPDATE: 'off', GIT_CONFIG_NOSYSTEM: '1',
   NO_COLOR: '1', __MEMORIX_HEAP: '1' };
 for (const key of ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC']) {
   if (process.env[key]) env[key] = process.env[key];
@@ -22,23 +23,56 @@ for (const key of ['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC']) {
 const options = { cwd, env, encoding: 'utf8', windowsHide: true, timeout: 45_000 };
 const run = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--json'], options));
 
+// A stdio worker stops polling on EOF but retains its current lease until the
+// isolated runner finishes. Never kill a graph writer just because stdin closed.
+const graphDrains = [];
+function graphJob(pid, id) {
+  const file = join(env.MEMORIX_DATA_DIR, 'memorix.db');
+  if (!existsSync(file)) return;
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    return id
+      ? db.prepare('SELECT status, lease_owner FROM maintenance_jobs WHERE id = ?').get(id)
+      : db.prepare(`
+        SELECT id FROM maintenance_jobs WHERE kind = 'codegraph-refresh' AND status = 'running'
+          AND lease_owner LIKE ? AND lease_expires_at > ?
+      `).get('memorix-' + pid + '-%', Date.now());
+  } finally {
+    db.close();
+  }
+}
+
 async function withMcpClient(test, mode = 'lite') {
   const child = spawn(process.execPath, [cli, 'serve', '--cwd', cwd, '--mode', mode], {
-    ...options, timeout: 90_000, stdio: ['pipe', 'pipe', 'inherit'],
+    ...options, timeout: 0, stdio: ['pipe', 'pipe', 'inherit'],
   });
   const closed = once(child, 'close');
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
+  // Bound each round trip and shutdown independently. Time spent running
+  // synchronous CLI probes between requests is already bounded by execFileSync.
+  let expired, draining;
+  let closingAt;
+  const deadline = (stage, ms) => setTimeout(() => {
+    expired = stage;
+    child.kill();
+  }, ms);
   let id = 0;
   const send = message => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
   async function request(method, params) {
-    send({ id: ++id, method, params });
-    for (;;) {
-      const { done, value } = await lines.next();
-      assert.ok(!done, 'MCP closed before response');
-      const message = JSON.parse(value);
-      if (message.id !== id) continue;
-      assert.equal(message.error, undefined, message.error?.message);
-      return message.result;
+    const stage = [params.name ?? method, params.arguments?.action].filter(Boolean).join('/');
+    const timer = deadline(stage, 45_000);
+    try {
+      send({ id: ++id, method, params });
+      for (;;) {
+        const { done, value } = await lines.next();
+        assert.ok(!done, expired ? 'MCP timeout during ' + expired : 'MCP closed during ' + stage);
+        const message = JSON.parse(value);
+        if (message.id !== id) continue;
+        assert.equal(message.error, undefined, message.error?.message);
+        return message.result;
+      }
+    } finally {
+      clearTimeout(timer);
     }
   }
   try {
@@ -52,8 +86,20 @@ async function withMcpClient(test, mode = 'lite') {
       return ['memorix_store', 'memorix_context_pack'].includes(name) ? text : JSON.parse(text);
     });
   } finally {
+    closingAt = Date.now();
     child.stdin.end();
-    assert.equal((await closed)[0], 0);
+    draining = graphJob(child.pid);
+    const timer = draining ? deadline('graph drain', 315_000) : deadline('shutdown', 15_000);
+    try { await closed; } finally { clearTimeout(timer); }
+  }
+  // Preserve the original exception if the test itself failed.
+  const [code, signal] = await closed;
+  assert.equal(code, 0, 'MCP ' + mode + ' exit, signal=' + signal + ', timeout=' + (expired ?? 'none'));
+  if (draining) {
+    const job = graphJob(child.pid, draining.id);
+    assert.equal(job?.lease_owner, null);
+    assert.ok(['completed', 'pending'].includes(job.status), 'graph refresh did not finish or requeue');
+    graphDrains.push({ status: job.status, elapsedMs: Date.now() - closingAt });
   }
 }
 
@@ -232,6 +278,12 @@ try {
     assert.equal(after.continuity.verification[0].recoveredFrom, first.event.id);
   });
 
+  const decision = ['continuity', 'record', '--task-id', taskId, '--kind', 'decision',
+    '--source', sourceRef, '--content', 'LINKED_PARSER decision', '--idempotency-key', 'manifest-parser'];
+  const parser = run(...decision).event;
+  const closed = run('continuity', 'close', '--task-id', taskId, '--status', 'completed',
+    '--evidence', sourceRef, '--content', 'LINKED_CLOSURE complete').event;
+  assert.ok(parser.sourceBinding && parser.sourceBinding === closed.sourceBinding);
   const resume = () => run('resume', 'Check package manifest syntax', '--task-id', taskId,
     '--conditions', conditions, '--refresh', 'never', '--brief-json');
   const recovered = resume();
@@ -242,15 +294,47 @@ try {
   appendFileSync(manifest, '\n');
   assert.equal(evidence('check').status, 'changed');
   const changed = resume();
-  assert.doesNotMatch(changed.brief, /JSON.parse|Wrong parser/);
+  assert.doesNotMatch(JSON.stringify(changed), /JSON.parse|Wrong parser|LINKED_PARSER|LINKED_CLOSURE/);
+  assert.equal(changed.continuity.status, 'open');
   assert.equal(changed.continuity.outcome.verification.pending, 1);
   writeFileSync(manifest, original);
   assert.equal(evidence('check').status, 'match');
   assert.equal(resume().continuity.outcome.verification.passed, 1);
+  await withMcpClient(async call => {
+    const inspect = (action = 'show') => call('memorix_continuity', { action, taskId });
+    const context = () => call('memorix_project_context', { taskId, conditions,
+      task: 'Check package manifest syntax', refresh: 'never', format: 'json' });
+    const visible = await context();
+    assert.deepEqual(visible.workset.continuity.decisions, ['LINKED_PARSER decision']);
+    assert.deepEqual(visible.workset.continuity.outcomes, ['LINKED_CLOSURE complete']);
+    const outcome = { action: 'close', taskId, status: 'completed', sourceRef,
+      content: 'LINKED_MCP_CLOSURE complete', idempotencyKey: 'mcp-confirm' };
+    const confirmed = await call('memorix_continuity', outcome);
+    assert.equal(confirmed.event.sourceBinding, closed.sourceBinding);
+    // Change the fixture row outside the live reader. Keep the evidence projection untouched.
+    const db = new DatabaseSync(join(env.MEMORIX_DATA_DIR, 'memorix.db'));
+    try {
+      const update = db.prepare('UPDATE observations SET visibility = ? WHERE projectId = ? AND id = ?');
+      assert.equal(update.run('personal', observation.projectId, observation.id).changes, 1);
+      const retry = await call('memorix_continuity', outcome);
+      assert.equal(retry.event.id, confirmed.event.id);
+      const repeated = run(...decision);
+      assert.equal(repeated.event.id, parser.id);
+      for (const response of [retry, repeated, await inspect(), await inspect('list'), await context(), resume()]) {
+        assert.doesNotMatch(JSON.stringify(response), /LINKED_|Wrong parser|JSON.parse validated/);
+      }
+      assert.equal(update.run('project', observation.projectId, observation.id).changes, 1);
+      const restored = await context();
+      assert.deepEqual(restored.workset.continuity.outcomes, [outcome.content]);
+      assert.equal(restored.workset.continuity.outcome.state, 'validated');
+    } finally {
+      db.close();
+    }
+  });
   await workflowReplay(conditions, privateWrite.observation.id);
   await claimReplay();
-  console.log(JSON.stringify({ base, claims: 'withdrawn-restored', durable: 'withdrawn-restored', workflow: 'reviewed', transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
-    nativeHostMemory: false, privateLeak: false, duplicateEvents: 0, recovery: 'passed', sourceRollback: 'passed' }));
+  console.log(JSON.stringify({ base, graphDrains, claims: 'withdrawn-restored', durable: 'withdrawn-restored', workflow: 'reviewed', transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
+    nativeHostMemory: false, privateLeak: false, linkedEntries: 'withdrawn-restored', duplicateEvents: 0, recovery: 'passed', sourceRollback: 'passed' }));
 } finally {
   rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
 }

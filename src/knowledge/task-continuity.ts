@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sanitizeCredentials } from '../memory/secret-filter.js';
 import { MemoryFeedbackStore } from '../memory/feedback.js';
-import { applicableVerifications, conditionDigest, latestVerifications, verificationBinding } from './continuity-verification.js';
+import { applicableVerifications, conditionDigest, continuityBinding, hiddenContinuityEvents, latestVerifications } from './continuity-verification.js';
 import { getDatabase } from '../store/sqlite-db.js';
 
 export const TASK_CONTINUITY_EVENT_KINDS = [
@@ -37,6 +37,8 @@ export interface TaskContinuityEvent {
   supersedesId?: string;
   conditionHash?: string;
   sourceBinding?: string;
+  /** Internal read flag. Corrupt evidence cannot be treated as an empty source list. */
+  invalidEvidence?: true;
 }
 
 export interface TaskContinuityVerification {
@@ -94,15 +96,15 @@ function cleanList(values: string[] | undefined, maxLength = MAX_TEXT_LENGTH): s
   return [...new Set((values ?? []).map(value => clean(value, maxLength)).filter(Boolean))].slice(0, MAX_LIST_ITEMS);
 }
 
-function parseRefs(value: unknown): string[] {
-  if (typeof value !== 'string') return [];
+function parseRefs(value: unknown): string[] | undefined {
+  if (typeof value !== 'string') return;
   try {
     const parsed = JSON.parse(value);
-    return Array.isArray(parsed)
-      ? cleanList(parsed.filter(item => typeof item === 'string'), 500).slice(0, MAX_EVIDENCE_REFS)
-      : [];
+    if (!Array.isArray(parsed) || parsed.length > MAX_EVIDENCE_REFS
+        || !parsed.every(item => typeof item === 'string' && item.trim() && item.length <= 500)) return;
+    return cleanList(parsed, 500);
   } catch {
-    return [];
+    return;
   }
 }
 
@@ -161,6 +163,9 @@ export function evaluateTaskContinuity(ledger: Pick<
 }
 
 function rowToEvent(row: any): TaskContinuityEvent {
+  const evidenceRefs = parseRefs(row.evidence_json);
+  const invalidEvidence = !evidenceRefs || (row.source_binding && ![row.source_ref, ...evidenceRefs]
+    .some(ref => typeof ref === 'string' && ref.startsWith('obs:')));
   const status = row.item_status ? String(row.item_status) : undefined;
   return {
     id: String(row.id),
@@ -171,7 +176,8 @@ function rowToEvent(row: any): TaskContinuityEvent {
     content: clean(String(row.content)),
     ...(status ? { status: status as TaskContinuityEvent['status'] } : {}),
     ...(row.source_ref ? { sourceRef: clean(String(row.source_ref), 500) } : {}),
-    evidenceRefs: parseRefs(row.evidence_json),
+    evidenceRefs: evidenceRefs ?? [],
+    ...(invalidEvidence ? { invalidEvidence: true as const } : {}),
     ...(row.actor ? { actor: clean(String(row.actor), 200) } : {}),
     at: String(row.created_at),
     ...(row.event_key ? { eventKey: clean(String(row.event_key), 200) } : {}),
@@ -229,6 +235,9 @@ export class TaskContinuityStore {
         return prior;
       }
     }
+    if ((input.evidenceRefs?.length ?? 0) > MAX_EVIDENCE_REFS) {
+      throw new Error('Continuity entries accept at most 8 evidence references.');
+    }
     const previous = input.kind === 'verification' && itemKey && db.prepare(`
       SELECT * FROM task_continuity_events WHERE project_id = ? AND task_id = ?
         AND kind = 'verification' AND item_key = ? AND condition_hash IS ?
@@ -251,9 +260,9 @@ export class TaskContinuityStore {
       ...(previous ? { supersedesId: String(previous.id) } : {}),
       ...(input.conditionHash ? { conditionHash: input.conditionHash } : {}),
     };
+    const binding = continuityBinding(db, this.feedback, projectId, input.root, [event.sourceRef, ...event.evidenceRefs]);
+    if (binding) event.sourceBinding = binding;
     if (event.kind === 'verification') {
-      const binding = verificationBinding(db, this.feedback, projectId, input.root, [event.sourceRef, ...event.evidenceRefs]);
-      if (binding) event.sourceBinding = binding;
       // Two hosts may report the same source. Explicit attempts retain their own retry keys.
       if (previous && event.sourceRef && !eventKey && !input.at) {
         const prior = rowToEvent(previous);
@@ -381,13 +390,14 @@ export class TaskContinuityStore {
       ...(input.verificationId ? { itemKey: input.verificationId } : {}),
     }));
     const event = transaction.immediate();
-    return { event, ledger: this.get(projectId, taskId)! };
+    return this.writeResult(event);
   }
 
   close(input: {
     projectId: string;
     taskId: string;
     status: TaskContinuityOutcomeStatus;
+    root?: string;
     content: string;
     sourceRef?: string;
     evidenceRefs?: string[];
@@ -404,6 +414,7 @@ export class TaskContinuityStore {
       taskId,
       task: existing.task,
       kind: 'outcome',
+      root: input.root,
       content: input.content,
       status: input.status,
       sourceRef: input.sourceRef,
@@ -413,10 +424,16 @@ export class TaskContinuityStore {
       ...(input.idempotencyKey ? { eventKey: input.idempotencyKey } : {}),
     }));
     const event = transaction.immediate();
-    return { event, ledger: this.get(projectId, taskId)! };
+    return this.writeResult(event);
   }
 
-  get(projectId: string, taskId: string): TaskContinuityLedger | undefined {
+  private writeResult(event: TaskContinuityEvent) {
+    // A retry can return an old event whose visibility changed since the original write.
+    const ledger = this.get(event.projectId, event.taskId)!;
+    return { event: ledger.events.find(row => row.id === event.id)!, ledger };
+  }
+
+  private readEvents(projectId: string, taskId: string): TaskContinuityEvent[] {
     const normalizedProjectId = clean(projectId, 500);
     const normalizedTaskId = clean(taskId, 120);
     const rows = this.requireDb().prepare(`
@@ -424,17 +441,46 @@ export class TaskContinuityStore {
       WHERE project_id = ? AND task_id = ?
       ORDER BY created_at ASC, rowid ASC
     `).all(normalizedProjectId, normalizedTaskId);
-    if (rows.length === 0) return undefined;
-    return aggregate(rows.map(rowToEvent));
+    return rows.map(rowToEvent);
   }
 
-  /** Deliver only applicable checks. Full event history belongs to explicit inspection. */
-  forContext(projectId: string, taskId: string, options: { root: string; conditions?: string }) {
-    const ledger = this.get(projectId, taskId);
-    if (!ledger) return;
-    const verification = applicableVerifications(ledger.verification, options.conditions, refs =>
-      verificationBinding(this.requireDb(), this.feedback, projectId, options.root, refs));
-    const view = { ...ledger, verification, events: [] };
+  get(projectId: string, taskId: string): TaskContinuityLedger | undefined {
+    const db = this.requireDb();
+    return db.transaction(() => {
+      const events = this.readEvents(projectId, taskId);
+      if (!events.length) return;
+      return aggregate(events, hiddenContinuityEvents(db, events[0].projectId, events));
+    })();
+  }
+
+  /** Check shared sources once per SQLite snapshot. Never cache visibility across handoffs. */
+  forContext(projectId: string, taskId: string, options: { root: string; conditions?: string }): TaskContinuityLedger | undefined {
+    return this.requireDb().transaction(() => this.projectContext(projectId, taskId, options))();
+  }
+
+  private projectContext(projectId: string, taskId: string, options: { root: string; conditions?: string }) {
+    const events = this.readEvents(projectId, taskId);
+    if (!events.length) return;
+    const checked = new Map<string, string | null>();
+    const binding = (refs: (string | undefined)[]) =>
+      continuityBinding(this.requireDb(), this.feedback, events[0].projectId, options.root, refs, checked);
+    const held = new Set<string>();
+    for (const event of events) {
+      if (event.invalidEvidence) {
+        held.add(event.id);
+        continue;
+      }
+      if (event.kind === 'verification') continue;
+      try {
+        if (binding([event.sourceRef, ...event.evidenceRefs]) === event.sourceBinding) continue;
+      } catch {
+        // An unavailable or withdrawn source cannot support an automatic handoff.
+      }
+      held.add(event.id);
+    }
+    const ledger = aggregate(events, held, true);
+    const verification = applicableVerifications(ledger.verification, options.conditions, binding);
+    const view = { ...ledger, verification };
     return { ...view, outcome: evaluateTaskContinuity(view) };
   }
 
@@ -453,21 +499,40 @@ export class TaskContinuityStore {
   }
 }
 
-function aggregate(events: TaskContinuityEvent[]): TaskContinuityLedger {
+function aggregate(events: TaskContinuityEvent[], held: Set<string>, context = false): TaskContinuityLedger {
   const first = events.find(event => event.kind === 'task') ?? events[0];
   const latestOutcome = [...events].reverse().find(event => event.kind === 'outcome');
+  // Resolve supersession before filtering. A hidden close or check must never revive an older pass.
+  const outcome = latestOutcome && !held.has(latestOutcome.id) ? latestOutcome : undefined;
+  const visible = events.filter(event => !held.has(event.id));
+  const risks = visible.filter(event => event.kind === 'risk').map(event => event.content);
+  if (events.some(event => held.has(event.id) && event.kind !== 'verification'
+      && (event.kind !== 'outcome' || event === latestOutcome))) {
+    risks.unshift('Review withheld task entries before relying on this handoff.');
+  }
   const ledger = {
     taskId: first.taskId,
     projectId: first.projectId,
     task: first.task,
-    status: (latestOutcome?.status as TaskContinuityStatus | undefined) ?? 'open',
-    requirements: events.filter(event => event.kind === 'requirement').map(event => event.content),
-    decisions: events.filter(event => event.kind === 'decision').map(event => event.content),
-    verification: latestVerifications(events),
-    risks: events.filter(event => event.kind === 'risk').map(event => event.content),
-    outcomes: events.filter(event => event.kind === 'outcome').map(event => event.content),
+    status: (outcome?.status as TaskContinuityStatus | undefined) ?? 'open',
+    requirements: visible.filter(event => event.kind === 'requirement').map(event => event.content),
+    decisions: visible.filter(event => event.kind === 'decision').map(event => event.content),
+    verification: latestVerifications(events).map(check => {
+      if (check.eventId && held.has(check.eventId)) {
+        return { eventId: check.eventId, status: 'pending' as const, content: 'Verification withheld.', evidenceRefs: [] };
+      }
+      if (check.recoveredFrom && held.has(check.recoveredFrom)) delete check.recoveredFrom;
+      return check;
+    }),
+    risks,
+    outcomes: context ? (outcome ? [outcome.content] : [])
+      : visible.filter(event => event.kind === 'outcome').map(event => event.content),
     updatedAt: events[events.length - 1].at,
-    events,
+    events: context ? [] : events.map(event => {
+      if (!held.has(event.id)) return event;
+      const { id, projectId, taskId, task, kind, at } = event;
+      return { id, projectId, taskId, task, kind, at, content: 'Source withheld.', evidenceRefs: [] };
+    }),
   };
   return { ...ledger, outcome: evaluateTaskContinuity(ledger) };
 }

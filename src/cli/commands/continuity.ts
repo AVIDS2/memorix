@@ -130,6 +130,7 @@ export default defineCommand({
           return;
         }
         const result = store.close({
+          root: project.rootPath,
           projectId: project.id,
           taskId,
           status,

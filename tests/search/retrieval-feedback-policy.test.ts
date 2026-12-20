@@ -164,6 +164,86 @@ describe('retrieval feedback policy', () => {
     expect(tasks.get(projectId, taskId)!.events).toHaveLength(3);
   });
 
+  it('rechecks every linked handoff entry, including the latest close, and masks private audit data', async () => {
+    const projectId = 'org/repo';
+    const file = path.join(defaultDir, 'ship.ts');
+    await writeFile(file, 'export const ready = true;');
+    const { observation } = await storeObservation({
+      projectId, entityName: 'ship', type: 'decision', title: 'Manifest source',
+      narrative: 'Check before shipping.', filesModified: ['ship.ts'],
+    });
+    const cards = new EvidenceCardStore();
+    const tasks = new TaskContinuityStore();
+    await cards.init(dataDir);
+    await tasks.init(dataDir);
+    const { taskId } = tasks.start({ projectId, task: 'Ship', requirements: ['Public requirement'] });
+    const ref = 'obs:' + observation.id + '@' + projectId;
+    const scope = { projectId, taskId, root: defaultDir };
+    const check = () => reviewSource(cards, observation, defaultDir, 'check');
+    const pin = async () => reviewSource(cards, observation, defaultDir, 'pin', (await check()).snapshot);
+    const view = (root = defaultDir) => tasks.forContext(projectId, taskId, { root })!;
+    await pin();
+    tasks.close({ ...scope, status: 'completed', content: 'Older completed result' });
+    const decision = { ...scope, kind: 'decision' as const, content: 'BOUND_DECISION', sourceRef: ref,
+      idempotencyKey: 'BOUND_KEY', actor: 'BOUND_AUTHOR' };
+    const recorded = tasks.record(decision);
+    for (const kind of ['risk', 'requirement'] as const) {
+      tasks.record({ ...scope, kind, content: 'BOUND_' + kind, evidenceRefs: ['ci:42', ref] });
+    }
+    const verification = { ...scope, kind: 'verification' as const, verificationId: 'ship',
+      verificationStatus: 'passed' as const, content: 'BOUND_PASSED', sourceRef: ref };
+    tasks.record(verification);
+    const closing = { ...scope, content: 'BOUND_OUTCOME', status: 'blocked' as const, evidenceRefs: [ref],
+      idempotencyKey: 'BOUND_CLOSE' };
+    const closed = tasks.close(closing);
+    expect(view()).toMatchObject({ status: 'blocked', decisions: ['BOUND_DECISION'], risks: ['BOUND_risk'],
+      requirements: ['Public requirement', 'BOUND_requirement'], outcomes: ['BOUND_OUTCOME'] });
+    expect(JSON.stringify(view(dataDir))).not.toMatch(/BOUND_|Older completed/);
+    await writeFile(file, 'export const ready = false;');
+    await check();
+    expect(JSON.stringify(view())).not.toMatch(/BOUND_|Older completed/);
+    expect(view()).toMatchObject({ status: 'open', requirements: ['Public requirement'], decisions: [], outcomes: [] });
+    expect(view().risks.join(' ')).toMatch(/review/i);
+    expect(tasks.get(projectId, taskId)!.decisions).toEqual(['BOUND_DECISION']);
+    await writeFile(file, 'export const ready = true;');
+    await check();
+    expect(view().status).toBe('blocked');
+    const update = getDatabase(dataDir).prepare('UPDATE observations SET visibility = ? WHERE id = ?');
+    update.run('personal', observation.id);
+    const retry = tasks.record(decision);
+    const retryClose = tasks.close(closing);
+    expect(retry.event.id).toBe(recorded.event.id);
+    expect(retryClose.event.id).toBe(closed.event.id);
+    for (const item of [view(), retry, retryClose, tasks.list(projectId), tasks.get(projectId, taskId)]) {
+      expect(JSON.stringify(item)).not.toMatch(/BOUND_|obs:/);
+    }
+    expect(retry.ledger.status).toBe('open');
+    expect(retry.ledger.verification[0].status).toBe('pending');
+    expect(retry.ledger.events).toHaveLength(closed.ledger.events.length);
+    expect(() => tasks.record({ ...decision, idempotencyKey: undefined })).toThrow(/project-visible/);
+    expect(() => tasks.close({ ...closing, idempotencyKey: undefined })).toThrow(/project-visible/);
+    update.run('project', observation.id);
+    expect(tasks.get(projectId, taskId)!.decisions).toEqual(['BOUND_DECISION']);
+    expect(view().status).toBe('blocked');
+    tasks.record({ ...verification, verificationStatus: 'failed', content: 'BOUND_FAILURE' });
+    await pin();
+    expect(JSON.stringify(view())).not.toMatch(/BOUND_/);
+    tasks.record(verification);
+    expect(view().verification[0].recoveredFrom).toBeUndefined();
+    expect(() => tasks.record({ ...decision, idempotencyKey: undefined, sourceRef: 'obs:1@other' })).toThrow(/project/);
+    expect(() => tasks.close({ ...closing, idempotencyKey: undefined, evidenceRefs: [
+      ...Array.from({ length: 8 }, (_, i) => 'ci:' + i), 'obs:1@other',
+    ] })).toThrow(/8/);
+    // A damaged evidence list must not turn into a valid empty provenance list.
+    getDatabase(dataDir).prepare('UPDATE task_continuity_events SET evidence_json = ? WHERE id = ?')
+      .run('[', closed.event.id);
+    expect(JSON.stringify(tasks.get(projectId, taskId))).not.toContain('BOUND_OUTCOME');
+    expect(tasks.get(projectId, taskId)!.status).toBe('open');
+    getDatabase(dataDir).prepare('DELETE FROM observations WHERE projectId = ? AND id = ?')
+      .run(projectId, observation.id);
+    expect(JSON.stringify(tasks.list(projectId))).not.toMatch(/BOUND_|obs:/);
+  });
+
   it('ties explicit review to the exact files, worktree and pin across branches and rollback', async () => {
     const projectId = 'org/repo';
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',

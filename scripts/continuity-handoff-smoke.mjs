@@ -352,7 +352,8 @@ async function runHandoff() {
     '--source', sourceRef, '--content', 'LINKED_PARSER decision', '--idempotency-key', 'manifest-parser'];
   const parser = run(...decision).event;
   const closed = run('continuity', 'close', '--task-id', taskId, '--status', 'completed',
-    '--evidence', sourceRef, '--content', 'LINKED_CLOSURE complete').event;
+    '--evidence', sourceRef, '--conditions', conditions, '--content', 'LINKED_CLOSURE complete').event;
+  assert.equal(closed.conditionHash, first.event.conditionHash);
   assert.ok(parser.sourceBinding && parser.sourceBinding === closed.sourceBinding);
   const resume = () => run('resume', 'Check package manifest syntax', '--task-id', taskId,
     '--conditions', conditions, '--refresh', 'never', '--brief-json');
@@ -372,15 +373,23 @@ async function runHandoff() {
   assert.equal(resume().continuity.outcome.verification.passed, 1);
   await withMcpClient(async call => {
     const inspect = (action = 'show') => call('memorix_continuity', { action, taskId });
-    const context = () => call('memorix_project_context', { taskId, conditions,
+    const context = (label = conditions) => call('memorix_project_context', { taskId, conditions: label,
       task: 'Check package manifest syntax', refresh: 'never', format: 'json' });
     const visible = await context();
     assert.deepEqual(visible.workset.continuity.decisions, ['LINKED_PARSER decision']);
     assert.deepEqual(visible.workset.continuity.outcomes, ['LINKED_CLOSURE complete']);
-    const outcome = { action: 'close', taskId, status: 'completed', sourceRef,
+    const mismatched = await context('another-environment');
+    assert.equal(mismatched.workset.continuity.status, 'open');
+    assert.deepEqual(mismatched.workset.continuity.outcomes, []);
+    const outcome = { action: 'close', taskId, status: 'completed', sourceRef, conditions,
       content: 'LINKED_MCP_CLOSURE complete', idempotencyKey: 'mcp-confirm' };
     const confirmed = await call('memorix_continuity', outcome);
     assert.equal(confirmed.event.sourceBinding, closed.sourceBinding);
+    assert.equal(confirmed.event.conditionHash, first.event.conditionHash);
+    const wrongRevision = run('resume', 'Check package manifest syntax', '--task-id', taskId,
+      '--conditions', 'other-revision', '--refresh', 'never', '--brief-json');
+    assert.equal(wrongRevision.continuity.status, 'open');
+    assert.doesNotMatch(JSON.stringify(wrongRevision), /LINKED_MCP_CLOSURE|LINKED_CLOSURE|JSON.parse validated/);
     // Change the fixture row outside the live reader. Keep the evidence projection untouched.
     const db = new DatabaseSync(join(env.MEMORIX_DATA_DIR, 'memorix.db'));
     try {
@@ -404,7 +413,7 @@ async function runHandoff() {
   await workflowReplay(conditions, privateWrite.observation.id);
   await claimReplay();
   console.log(JSON.stringify({ base, graphDrains, claims: 'withdrawn-restored', durable: 'withdrawn-restored', workflow: 'reviewed', transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
-    nativeHostMemory: false, privateLeak: false, linkedEntries: 'withdrawn-restored', duplicateEvents: 0, recovery: 'passed', sourceRollback: 'passed' }));
+    nativeHostMemory: false, privateLeak: false, linkedEntries: 'withdrawn-restored', scopedClose: 'passed', duplicateEvents: 0, recovery: 'passed', sourceRollback: 'passed' }));
 }
 
 try {

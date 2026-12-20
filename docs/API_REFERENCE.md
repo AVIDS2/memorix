@@ -207,24 +207,36 @@ The writing host supplies a non-secret `conditions` label identifying the
 relevant runtime, platform and source revision. Share this label and the
 task ID with the receiving host. Memorix compares the trimmed, case-sensitive
 label by digest. Hosts are responsible for accurately describing their
-environment. Conditions require a stable verification ID.
+environment. A conditioned verification needs a stable verification ID.
+A conditioned close uses the task ID.
 
 ```sh
 memorix continuity start --task-id release --idempotency-key release-start --task "Validate manifest"
 memorix continuity record --task-id release --kind verification --verification-id manifest --conditions linux-node24-revA --source ci:run-42 --verification-status failed --content "Wrong parser for package.json"
 memorix context --task-id release --conditions linux-node24-revA --brief-json
 memorix continuity record --task-id release --kind verification --verification-id manifest --conditions linux-node24-revA --source ci:run-43 --verification-status passed --content "JSON.parse validated the release manifest"
+memorix continuity close --task-id release --conditions linux-node24-revA --status completed --content "Release manifest checked on Linux"
 memorix resume "Check release" --task-id release --conditions linux-node24-revA --brief-json
 ```
 
 Supply `conditions` to
-`memorix_continuity` when recording through MCP and to
+`memorix_continuity` when recording a verification or closing through MCP and to
 `memorix_project_context` when retrieving. A missing or different label
 leaves unmatched checks pending in the handoff. Failure and environment
 details without a label stay in explicit history. A matching result for
-the same obligation in another environment remains independent. Context
+the same obligation in another environment remains independent. Once a
+verification ID has any conditioned result, omitting the label cannot
+revive a generic pass for that ID. Unrelated unscoped checks still work. Context
 omits the raw event log even in diagnostic JSON. The ledger is project
 shared. Keep personal material out of its free-text fields.
+
+A close with conditions applies only to that label. A different or
+missing label leaves the task open in automatic context, with no closing
+text or fallback to a previous close. This applies to completed, blocked
+and abandoned outcomes. Retrying a close under different conditions
+requires a new idempotency key. Unscoped closes remain project-wide,
+including older closes written before this option was honored. Record
+a new conditioned close to narrow one. Explicit history keeps all outcomes.
 
 To tie an entry to actual files, first [pin the relevant observation](#review-linked-source-files).
 Use its `obs:42@acme/repo` receipt as `--source` or in `--evidence`

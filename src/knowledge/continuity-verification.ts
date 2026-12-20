@@ -91,10 +91,12 @@ export function latestVerifications(events: TaskContinuityEvent[]): TaskContinui
 }
 
 export function applicableVerifications(
-  checks: TaskContinuityVerification[], conditions: string | undefined,
+  checks: TaskContinuityVerification[], hash: string | undefined,
   binding: (refs: (string | undefined)[]) => string | undefined,
 ): TaskContinuityVerification[] {
-  const hash = conditionDigest(conditions);
+  // Once an obligation distinguishes environments, no generic legacy entry
+  // for that ID can answer an unscoped request.
+  const scoped = new Set(checks.filter(check => check.conditionHash).map(check => check.id));
   const matched = new Set(checks.filter(check => check.conditionHash === hash).map(check => check.id));
   const omitted = new Set<string | undefined>();
   const result: TaskContinuityVerification[] = [];
@@ -103,7 +105,7 @@ export function applicableVerifications(
       if (!matched.has(check.id)) omitted.add(check.id);
       continue;
     }
-    if (!hash && (check.status === 'failed' || check.status === 'environment-blocked')) {
+    if (!hash && (scoped.has(check.id) || check.status === 'failed' || check.status === 'environment-blocked')) {
       omitted.add(check.id);
       continue;
     }

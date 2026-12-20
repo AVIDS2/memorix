@@ -63,10 +63,14 @@ const GUIDES: Record<string, CliCommandGuide> = {
       'memorix continuity record --task-id <id> --kind verification --verification-id smoke --conditions node24-linux --verification-status failed --content "..."',
       'memorix context --task-id <id> --conditions node24-linux --brief-json',
       'memorix continuity show --task-id <id>',
-      'memorix continuity close --task-id <id> --status completed --content "..."',
+      'memorix continuity close --task-id <id> --conditions node24-linux --status completed --content "..."',
       'memorix continuity list',
     ],
-    notes: ['Pass the returned task id to memorix context --task-id so the bounded brief includes the ledger.'],
+    notes: [
+      'Pass the returned task id to memorix context --task-id so the bounded brief includes the ledger.',
+      'Use the same non-secret environment and revision label for verification, close and resume.',
+      'A close without --conditions applies project-wide. A mismatched close leaves the handoff open.',
+    ],
   },
   explain: {
     summary: 'Show why a task context contains its current facts and memory evidence.',

@@ -290,6 +290,51 @@ describe('task continuity', () => {
     expect(store.forContext('other/project', taskId, { root })).toBeUndefined();
   });
 
+  it('does not revive a generic pass once that obligation has environment-specific results', async () => {
+    const store = new TaskContinuityStore();
+    const root = tempDir();
+    await store.init(root);
+    const projectId = 'org/repo';
+    const { taskId } = store.start({ projectId, task: 'Validate the release' });
+    const input = { projectId, taskId, kind: 'verification' as const, verificationId: 'build' };
+    const view = (conditions?: string) => store.forContext(projectId, taskId, { root, conditions })!;
+    store.record({ ...input, verificationStatus: 'passed', content: 'OLD_PASS' });
+    store.close({ projectId, taskId, status: 'completed', content: 'Release' });
+    expect(view().outcome.state).toBe('validated');
+    store.record({ ...input, conditions: 'linux', verificationStatus: 'failed', content: 'LINUX_FAILED' });
+    store.record({ ...input, conditions: 'windows', verificationStatus: 'passed', content: 'WINDOWS_PASS' });
+    for (const label of [undefined, 'mac']) {
+      expect(view(label).outcome.verification).toMatchObject({ pending: 1, passed: 0, failed: 0 });
+      expect(JSON.stringify(view(label))).not.toMatch(/OLD_PASS|WINDOWS_PASS|LINUX_FAILED/);
+    }
+    expect(view('linux').outcome.state).toBe('at-risk');
+    expect(view('windows').outcome.state).toBe('validated');
+    expect(store.get(projectId, taskId)?.verification).toHaveLength(3);
+  });
+
+  it.each(['completed', 'blocked', 'abandoned'] as const)('scopes a %s close without falling back to an older outcome', async status => {
+    const store = new TaskContinuityStore();
+    const root = tempDir();
+    await store.init(root);
+    const projectId = 'org/repo';
+    const { taskId } = store.start({ projectId, task: 'Release' });
+    const view = (conditions?: string) => store.forContext(projectId, taskId, { root, conditions })!;
+    store.close({ projectId, taskId, status: 'completed', content: 'OLD_CLOSE' });
+    const input = { projectId, taskId, status, content: 'SCOPED_CLOSE', conditions: ' node24-buildA ', idempotencyKey: 'close' };
+    const { event } = store.close(input);
+    expect(event.conditionHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(store.get(projectId, taskId))).not.toContain('node24-buildA');
+    expect(view('node24-buildA')).toMatchObject({ status, outcomes: ['SCOPED_CLOSE'] });
+    for (const conditions of [undefined, 'node24-buildB', 'node24-builda']) {
+      expect(view(conditions)).toMatchObject({ status: 'open', outcomes: [] });
+      expect(JSON.stringify(view(conditions))).not.toMatch(/OLD_CLOSE|SCOPED_CLOSE/);
+      expect(() => store.close({ ...input, conditions })).toThrow(/idempotency/i);
+    }
+    expect(store.close({ ...input, conditions: 'node24-buildA' }).event.id).toBe(event.id);
+    expect(() => store.close({ ...input, conditions: '  ' })).toThrow(/nonempty/i);
+    expect(store.get(projectId, taskId)?.outcomes).toEqual(['OLD_CLOSE', 'SCOPED_CLOSE']);
+  });
+
   it('keeps unscoped failure details in explicit history only', async () => {
     const store = new TaskContinuityStore();
     const root = tempDir();

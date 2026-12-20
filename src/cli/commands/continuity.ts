@@ -32,7 +32,7 @@ export default defineCommand({
     kind: { type: 'string', description: 'requirement, decision, verification, or risk' },
     content: { type: 'string', description: 'Entry or outcome text' },
     verificationStatus: { type: 'string', description: VERIFICATION_STATUSES.join(', ') },
-    conditions: { type: 'string', description: 'Exact non-secret environment and revision label for verification' },
+    conditions: { type: 'string', description: 'Exact non-secret environment and revision label for verification or close' },
     verificationId: { type: 'string', description: 'Stable verification obligation id for status transitions' },
     idempotencyKey: { type: 'string', description: 'Stable retry key for idempotent writes' },
     status: { type: 'string', description: 'completed, blocked, or abandoned for close' },
@@ -131,6 +131,7 @@ export default defineCommand({
         }
         const result = store.close({
           root: project.rootPath,
+          ...(args.conditions !== undefined ? { conditions: String(args.conditions) } : {}),
           projectId: project.id,
           taskId,
           status,
@@ -152,7 +153,7 @@ export default defineCommand({
       console.log('    Use --verificationId <id> to transition an existing verification obligation.');
       console.log('  memorix continuity show --taskId <id>');
       console.log('  memorix continuity list [--limit 20]');
-      console.log('  memorix continuity close --taskId <id> --status completed --content "..."');
+      console.log('  memorix continuity close --taskId <id> --status completed --content "..." [--conditions <label>]');
     } catch (error) {
       emitError(error instanceof Error ? error.message : String(error), asJson);
     }

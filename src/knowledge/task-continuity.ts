@@ -397,6 +397,7 @@ export class TaskContinuityStore {
     projectId: string;
     taskId: string;
     status: TaskContinuityOutcomeStatus;
+    conditions?: string;
     root?: string;
     content: string;
     sourceRef?: string;
@@ -415,6 +416,7 @@ export class TaskContinuityStore {
       task: existing.task,
       kind: 'outcome',
       root: input.root,
+      conditionHash: conditionDigest(input.conditions),
       content: input.content,
       status: input.status,
       sourceRef: input.sourceRef,
@@ -465,8 +467,9 @@ export class TaskContinuityStore {
     const binding = (refs: (string | undefined)[]) =>
       continuityBinding(this.requireDb(), this.feedback, events[0].projectId, options.root, refs, checked);
     const held = new Set<string>();
+    const hash = conditionDigest(options.conditions);
     for (const event of events) {
-      if (event.invalidEvidence) {
+      if (event.invalidEvidence || (event.kind === 'outcome' && event.conditionHash && event.conditionHash !== hash)) {
         held.add(event.id);
         continue;
       }
@@ -479,7 +482,7 @@ export class TaskContinuityStore {
       held.add(event.id);
     }
     const ledger = aggregate(events, held, true);
-    const verification = applicableVerifications(ledger.verification, options.conditions, binding);
+    const verification = applicableVerifications(ledger.verification, hash, binding);
     const view = { ...ledger, verification };
     return { ...view, outcome: evaluateTaskContinuity(view) };
   }

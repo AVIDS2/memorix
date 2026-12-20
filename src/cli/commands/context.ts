@@ -41,7 +41,7 @@ export default defineCommand({
       required: false,
     },
     resume: { type: 'boolean', description: 'Always include the bounded prior-work projection' },
-    conditions: { type: 'string', description: 'Match verification conditions for the requested continuity task' },
+    conditions: { type: 'string', description: 'Match verification and outcome conditions for the requested continuity task' },
     refresh: { type: 'string', description: 'Project scan policy: auto, always, or never' },
     agent: { type: 'string', description: 'Optional target agent for compatible workflow selection' },
     json: { type: 'boolean', description: 'Emit machine-readable JSON output' },

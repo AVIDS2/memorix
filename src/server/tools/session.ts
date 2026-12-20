@@ -488,7 +488,7 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
         kind: z.enum(['requirement', 'decision', 'verification', 'risk']).optional().describe('Entry kind for record'),
         content: z.string().max(2_000).optional().describe('Requirement, decision, verification, risk, or outcome text'),
         verificationStatus: z.enum(['pending', 'attempted', 'passed', 'failed', 'skipped', 'environment-blocked']).optional(),
-        conditions: z.string().trim().min(1).max(200).optional().describe('Non-secret environment and revision label. Match in project context with the same taskId.'),
+        conditions: z.string().trim().min(1).max(200).optional().describe('Non-secret environment and revision label for verification or close. Match in project context with the same taskId.'),
         verificationId: z.string().max(120).optional().describe('Stable verification obligation id; reuse it to move pending to passed/failed'),
         idempotencyKey: z.string().max(200).optional().describe('Stable retry key; repeating the same operation returns the original event'),
         status: z.enum(['completed', 'blocked', 'abandoned']).optional().describe('Outcome status for close'),
@@ -551,7 +551,8 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
           return { content: [{ type: 'text' as const, text: 'close requires status and content.' }], isError: true };
         }
         const result = continuity.close({
-        root: ctx.project.rootPath,
+          root: ctx.project.rootPath,
+          conditions,
           projectId: ctx.project.id,
           taskId,
           status,

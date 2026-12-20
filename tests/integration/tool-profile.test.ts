@@ -206,6 +206,14 @@ describe('Tool profile registration', () => {
       status: 'open',
       outcome: { state: 'in-progress', score: 0.5 },
     });
+    const close = { action: 'close', taskId, status: 'blocked', content: 'WINDOWS_ONLY', conditions: 'windows' };
+    const recorded = JSON.parse(getText(await continuity(close)));
+    expect(recorded.event.conditionHash).toBeTruthy();
+    const read = async (conditions: string) => JSON.parse(getText(await context({
+      task: 'continue the release path', taskId, format: 'json', conditions, refresh: 'never',
+    }))).workset.continuity;
+    expect(await read('windows')).toMatchObject({ status: 'blocked', outcomes: ['WINDOWS_ONLY'] });
+    expect(await read('linux')).toMatchObject({ status: 'open', outcomes: [] });
   }, 30000);
 
   it('keeps compact checkpoint inspection full-profile only and supports preview plus archive', async () => {

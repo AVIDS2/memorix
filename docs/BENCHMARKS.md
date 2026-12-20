@@ -187,10 +187,14 @@ process resumes the task, checks source drift and checks rollback. The
 fixture includes a personal record that must stay out of the receiving
 context. See [the handoff contract](API_REFERENCE.md#handing-a-check-to-another-assistant).
 
-The CLI also records a decision and closes the task against the same pin.
-Changing the manifest and checking it must hide both texts and return the
-task to `open` in context. After rollback a live MCP reader records a new
-close. The test changes the underlying observation to personal visibility
+The CLI also records a decision and closes the task against the same pin
+and environment label. MCP must show an open task and no closing text
+when the environment differs. The reverse check records a close through
+MCP and resumes from a CLI with another revision label.
+Before that second close, changing the manifest and rechecking it must
+hide both linked texts and return the task to `open` even with the matching
+label. Rollback and a fresh check restore the entries. The test changes
+the underlying observation to personal visibility
 in the disposable database, leaving the evidence card untouched. MCP
 inspection, both retry responses and the next context must all withhold
 the linked text. Restoring project visibility must recover only the latest

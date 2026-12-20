@@ -135,6 +135,20 @@ That means:
 - those agents can use memories captured by memcode
 - the native bridge identifies automatic capture as `memcode` starting in v2.2.0
 
+### Reading a project overview
+
+Use `memorix_graph_context` with a topic to see relevant project memories
+and direct links. Broad searches such as `我们有哪些记忆` use the same
+reader in both engines. They skip search index preparation. A focused
+search still uses the search index.
+
+An overview uses project-visible observations and the last source review
+for the current workspace. A correction or changed pin removes affected
+entries from subsequent overviews, including related evidence and risk
+titles. Previously delivered replies can remain in the conversation.
+For a large project the summary shows how many eligible observations
+contributed to the quality audit. See [the graph overview checks](BENCHMARKS.md#project-graph-overview).
+
 ### Reading a task handoff
 
 When another assistant gives you a task ID and an environment label, pass

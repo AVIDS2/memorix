@@ -1,4 +1,4 @@
-import { auditMemoryQuality, type MemoryQualityAuditReport } from './quality-audit.js';
+import { auditMemoryQuality, isGraphNoise, type MemoryQualityAuditReport } from './quality-audit.js';
 import type { Observation } from '../types.js';
 import { getRetentionZone } from './retention.js';
 import { isEligibleForAutomaticDelivery } from './admission.js';
@@ -206,7 +206,8 @@ function evidenceScore(obs: Observation): number {
   return score;
 }
 
-function scoreForPacket(obs: Observation, queryTokens: string[], referenceTime: Date, broadMemoryQuery: boolean): number {
+function scoreForPacket(obs: Observation, queryTokens: string[], referenceTime: Date, broadMemoryQuery: boolean,
+  stale = freshnessForGraphEvidence(obs, referenceTime) === 'stale'): number {
   let score = 0;
   const text = normalizeText([
     obs.title,
@@ -237,31 +238,7 @@ function scoreForPacket(obs: Observation, queryTokens: string[], referenceTime: 
   const ageDays = Math.max(0, (referenceTime.getTime() - new Date(obs.createdAt).getTime()) / (1000 * 60 * 60 * 24));
   score += Math.max(0, 4 - Math.min(ageDays, 60) * 0.05);
 
-  if (getRetentionZone({
-    id: `obs-${obs.id}`,
-    observationId: obs.id,
-    entityName: obs.entityName,
-    type: obs.type,
-    title: obs.title,
-    narrative: obs.narrative,
-    facts: obs.facts.join('\n'),
-    filesModified: obs.filesModified.join('\n'),
-    concepts: obs.concepts.join(', '),
-    tokens: obs.tokens,
-    createdAt: obs.createdAt,
-    projectId: obs.projectId,
-    accessCount: 0,
-    lastAccessedAt: '',
-    status: obs.status ?? 'active',
-    source: obs.source ?? 'agent',
-    sourceDetail: obs.sourceDetail ?? '',
-    valueCategory: obs.valueCategory ?? '',
-    admissionState: obs.admissionState ?? '',
-    admissionReason: obs.admissionReason ?? '',
-  }, referenceTime) !== 'active') {
-    score -= 2;
-  }
-
+  if (stale) score -= 2;
   return score;
 }
 
@@ -276,18 +253,7 @@ function pickMemories(observations: Observation[], projectId: string, query: str
       return new Date(b.obs.createdAt).getTime() - new Date(a.obs.createdAt).getTime();
     });
 
-  const top = scored.slice(0, Math.max(1, limit)).map(({ obs }) => obs);
-  const selectedEntities = new Set(top.map((obs) => obs.entityName).filter((value) => value.trim().length > 0));
-
-  for (const { obs } of scored) {
-    if (top.includes(obs)) continue;
-    if (selectedEntities.has(obs.entityName)) {
-      top.push(obs);
-    }
-    if (top.length >= limit) break;
-  }
-
-  return top;
+  return scored.slice(0, Math.max(1, limit)).map(({ obs }) => obs);
 }
 
 function buildEntities(memories: Observation[]): GraphContextEntity[] {
@@ -380,15 +346,9 @@ function directGraphEdges(seed: Observation, candidate: Observation): GraphConte
   return [...types];
 }
 
-function graphEvidenceCandidates(
-  observations: Observation[],
-  seeds: Observation[],
-  referenceTime: Date,
-  limit: number,
-  tokenBudget: number,
-): { evidence: GraphContextEvidence[]; governance: GovernancePlan; selected: Observation[] } {
+function rankNeighbors(observations: Observation[], seeds: Observation[], limit: number) {
   const seedIds = new Set(seeds.map(item => item.id));
-  const candidates = observations
+  return observations
     .filter(observation => !seedIds.has(observation.id))
     .map(observation => {
       const relatedSeeds = seeds
@@ -406,6 +366,16 @@ function graphEvidenceCandidates(
     .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== undefined)
     .sort((left, right) => right.confidence - left.confidence || right.observation.id - left.observation.id)
     .slice(0, Math.max(0, limit));
+}
+
+function graphEvidenceCandidates(
+  observations: Observation[],
+  seeds: Observation[],
+  referenceTime: Date,
+  limit: number,
+  tokenBudget: number,
+): { evidence: GraphContextEvidence[]; governance: GovernancePlan; selected: Observation[] } {
+  const candidates = rankNeighbors(observations, seeds, limit);
   const governance = governContextCandidates(candidates.map(candidate => ({
     kind: 'graph-evidence' as const,
     id: `observation:${candidate.observation.id}`,
@@ -467,6 +437,63 @@ function buildRisks(
     }));
 }
 
+function packetRiskIds(audit: MemoryQualityAuditReport) {
+  return new Set([
+    ...audit.issues.hookNoise.map((entry) => entry.id),
+    ...audit.issues.retentionCandidates.map((entry) => entry.id),
+  ]);
+}
+
+/**
+ * Keep the best lexical candidates across the whole project. Once the seeds are known,
+ * revisit the same snapshot for incoming links, including low-scoring distant matches.
+ * Pages have already passed reader, feedback, source and validity checks.
+ */
+export function buildPagedGraphContextPacket(
+  pages: () => Iterable<Observation[]>,
+  options: GraphContextPacketOptions,
+): GraphContextPacket {
+  const referenceTime = options.referenceTime ?? new Date();
+  const limit = Math.max(1, Math.min(256, Math.floor(options.limit ?? 5)));
+  const graphLimit = Math.max(0, Math.min(3, Math.floor(options.graphEvidenceLimit ?? 3)));
+  const settings = { ...options, referenceTime, limit, graphEvidenceLimit: graphLimit };
+  const tokens = tokenizeQuery(options.query);
+  const broad = isBroadMemoryQuery(options.query);
+  let total = 0;
+  let hasLinks = false;
+  const shortlist: { obs: Observation; risk: boolean; score: number }[] = [];
+  for (const page of pages()) {
+    total += page.length;
+    for (const obs of page) {
+      if (obs.relatedEntities?.length || obs.relatedCommits?.length) hasLinks = true;
+      const stale = freshnessForGraphEvidence(obs, referenceTime) === 'stale';
+      shortlist.push({ obs, risk: stale || isGraphNoise(obs), score: scoreForPacket(obs, tokens, referenceTime, broad, stale) });
+    }
+    if (shortlist.length > 256) {
+      shortlist.sort((a, b) => Number(a.risk) - Number(b.risk) || b.score - a.score
+        || Date.parse(b.obs.createdAt) - Date.parse(a.obs.createdAt) || a.obs.id - b.obs.id);
+      shortlist.length = 256;
+    }
+  }
+  const selected = shortlist.map(item => item.obs);
+  if (total <= 256) return buildGraphContextPacket(selected, settings);
+
+  const clean = shortlist.filter(item => !item.risk).map(item => item.obs);
+  const seeds = (clean.length ? clean : selected).slice(0, limit);
+  let neighbors: Observation[] = [];
+  if (graphLimit && hasLinks) {
+    for (const page of pages()) {
+      const available = clean.length ? page.filter(item =>
+        !isGraphNoise(item) && freshnessForGraphEvidence(item, referenceTime) === 'current') : page;
+      neighbors = rankNeighbors([...neighbors, ...available], seeds, graphLimit).map(item => item.observation);
+    }
+  }
+  const retained = new Map([...selected, ...neighbors].map(item => [item.id, item]));
+  const packet = buildGraphContextPacket([...retained.values()].sort((a, b) => a.id - b.id), settings);
+  packet.summary += ` · quality audit covers ${retained.size} of ${total} eligible memories`;
+  return packet;
+}
+
 export function buildGraphContextPacket(
   observations: Observation[],
   options: GraphContextPacketOptions,
@@ -476,10 +503,7 @@ export function buildGraphContextPacket(
     projectId: options.projectId,
     referenceTime,
   });
-  const riskIds = new Set([
-    ...audit.issues.hookNoise.map((entry) => entry.id),
-    ...audit.issues.retentionCandidates.map((entry) => entry.id),
-  ]);
+  const riskIds = packetRiskIds(audit);
   const deliveryEligible = observations.filter(
     (obs) => obs.projectId === options.projectId && isEligibleForAutomaticDelivery(obs),
   );

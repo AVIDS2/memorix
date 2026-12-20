@@ -342,16 +342,27 @@ export class MemoryFeedbackStore {
 }
 
 /** Call after reader visibility filtering, before ranking, excerpts or context assembly. */
-export async function filterContextObservations<T extends {
+interface ContextObservation {
   id: number; projectId: string; status?: string; admissionState?: 'ephemeral' | 'candidate' | 'qualified';
   validFrom?: string; validUntil?: string; supersededBy?: number; valueCategory?: string;
-}>(observations: T[], project: { id: string; rootPath: string }, dataDir: string): Promise<T[]> {
-  const eligible = observations.filter(item => item.projectId === project.id && (item.status ?? 'active') === 'active'
-    && item.supersededBy == null && item.valueCategory !== 'ephemeral'
-    && isEligibleForAutomaticDelivery(item) && isValidAtTimestamp(item));
-  if (!eligible.length) return [];
+}
+
+export async function filterContextObservations<T extends ContextObservation>(
+  observations: T[], project: { id: string; rootPath: string }, dataDir: string,
+): Promise<T[]> {
+  if (!observations.length) return [];
   const feedback = new MemoryFeedbackStore();
   await feedback.init(dataDir);
+  return filterContextPage(observations, project, feedback);
+}
+
+export function filterContextPage<T extends ContextObservation>(
+  observations: T[], project: { id: string; rootPath: string }, feedback: MemoryFeedbackStore, asOfMs = Date.now(),
+): T[] {
+  const eligible = observations.filter(item => item.projectId === project.id && (item.status ?? 'active') === 'active'
+    && item.supersededBy == null && item.valueCategory !== 'ephemeral'
+    && isEligibleForAutomaticDelivery(item) && isValidAtTimestamp(item, asOfMs));
+  if (!eligible.length) return [];
   const held = feedback.heldObservations(project.id, eligible.map(item => String(item.id)), project.rootPath);
   return eligible.filter(item => !held.has(String(item.id)));
 }

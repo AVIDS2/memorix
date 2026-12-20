@@ -3,7 +3,8 @@ import type { Observation } from '../../types.js';
 import { defineCommand } from 'citty';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
 import { resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
-import { buildGraphContextPacket, formatGraphContextPrompt } from '../../memory/graph-context.js';
+import { formatGraphContextPrompt } from '../../memory/graph-context.js';
+import { readProjectGraphContext } from '../../memory/project-graph-context.js';
 import { applyDeduplicationPlan, planMemoryDeduplication } from '../../memory/deduplication.js';
 import { canManageObservation, filterReadableObservations, resolveObservationVisibility } from '../../memory/visibility.js';
 import { getObservationStore } from '../../store/obs-store.js';
@@ -117,12 +118,9 @@ export default defineCommand({
             emitError('query is required for "memorix memory graph-context"', asJson);
             return;
           }
-          const observations = filterReadableObservations(
-            await getObservationStore().loadByProject(project.id),
-            reader,
-          );
-          const packet = buildGraphContextPacket(observations, {
-            projectId: project.id,
+          const packet = await readProjectGraphContext({
+            projectId: project.id, rootPath: project.rootPath,
+            dataDir, reader,
             query,
             limit: parsePositiveInt(args.graphLimit as string | undefined, 5),
           });

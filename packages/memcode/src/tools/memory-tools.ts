@@ -117,18 +117,14 @@ function isBroadMemoryBrowseQuery(query: string): boolean {
 	);
 }
 
-async function buildGraphContextToolResult(projectId: string, query: string, limit?: number): Promise<AgentToolResult<unknown>> {
-	const [{ getObservationStore }, graphContextMod] = await Promise.all([
-		importFromMemorix("store/obs-store.js"),
+async function buildGraphContextToolResult(cwd: string, query: string, limit?: number): Promise<AgentToolResult<unknown>> {
+	const [project, { readProjectGraphContext }, graphContextMod] = await Promise.all([
+		resolveMemorixProjectContext(cwd),
+		importFromMemorix("memory/project-graph-context.js"),
 		getGraphContextModule(),
 	]);
-	const rows = await getObservationStore().loadByProject(projectId);
-	const observations = rows.filter((row: { visibility?: string }) => (row.visibility ?? "project") === "project");
-	const packet = graphContextMod.buildGraphContextPacket(observations, {
-		projectId,
-		query,
-		limit,
-	});
+	const { canonicalId: projectId, rootPath, dataDir } = project;
+	const packet = await readProjectGraphContext({ projectId, rootPath, dataDir, query, limit });
 	const formatted = graphContextMod.formatGraphContextPrompt
 		? graphContextMod.formatGraphContextPrompt(packet)
 		: `## Memory Context Packet\n\n${packet.summary}`;
@@ -192,14 +188,14 @@ export const memorixSearchTool: ToolDefinition<typeof searchParams> = {
 	parameters: searchParams,
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 		try {
+			if (isBroadMemoryBrowseQuery(params.query)) {
+				return await buildGraphContextToolResult(ctx.cwd, params.query, params.limit);
+			}
 			const [compactSearch, normalizeMemoryBrowseQuery] = await Promise.all([
 				getCompactSearch(),
 				getNormalizeMemoryBrowseQuery(),
 			]);
 			const { projectId } = await prepareMemoryProject(ctx.cwd, { searchIndex: true });
-			if (isBroadMemoryBrowseQuery(params.query)) {
-				return await buildGraphContextToolResult(projectId, params.query, params.limit);
-			}
 			const result = await compactSearch({
 				query: normalizeMemoryBrowseQuery(params.query),
 				projectId,
@@ -458,8 +454,7 @@ export const memorixGraphContextTool: ToolDefinition<typeof graphContextParams> 
 			}
 		}
 		try {
-			const { projectId } = await prepareMemoryProject(ctx.cwd);
-			return await buildGraphContextToolResult(projectId, params.query, params.limit);
+			return await buildGraphContextToolResult(ctx.cwd, params.query, params.limit);
 		} catch (err) {
 			return {
 				content: [

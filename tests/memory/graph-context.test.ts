@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildGraphContextPacket, formatGraphContextPrompt } from '../../src/memory/graph-context.js';
+import { buildGraphContextPacket, buildPagedGraphContextPacket, formatGraphContextPrompt } from '../../src/memory/graph-context.js';
 import { normalizeMemoryBrowseQuery } from '../../src/compact/engine.js';
 import type { Observation } from '../../src/types.js';
 
@@ -31,6 +31,33 @@ describe('buildGraphContextPacket', () => {
       expect(normalizeMemoryBrowseQuery(query)).toBe('');
     },
   );
+
+  it('keeps the lexical limit even when the next observation shares an entity', () => {
+    const packet = buildGraphContextPacket([obs({ id: 1 }), obs({ id: 2 })], {
+      projectId: 'AVIDS2/memorix', query: 'runtime', limit: 1,
+    });
+    expect(packet.memories.map(item => item.id)).toEqual([1]);
+  });
+
+  it.each([true, false])('matches the full graph across page boundaries including noise fallback (%s)', allNoise => {
+    const options = { projectId: 'AVIDS2/memorix', query: 'orchardcache', limit: 2,
+      referenceTime: new Date('2026-06-02T00:00:00Z') };
+    const rows = Array.from({ length: 789 }, (_, i) => obs({
+      id: i + 1, entityName: 'node' + i,
+      title: [0, 321].includes(i) ? 'orchardcache' : 'item ' + i,
+      relatedEntities: i === 788 ? ['node0'] : undefined,
+      relatedCommits: i === 321 || i === 701 ? ['abcdef0123'] : undefined,
+      sourceDetail: allNoise || (i > 0 && i < 300) ? 'hook' : 'explicit',
+    }));
+    const full = buildGraphContextPacket(rows, options);
+    const split = buildPagedGraphContextPacket(function* () {
+      for (let i = 0; i < rows.length; i += 91) yield rows.slice(i, i + 91);
+    }, options);
+    expect(split.memories).toEqual(full.memories);
+    expect(split.evidence).toEqual(full.evidence);
+    expect(split.governance).toEqual(full.governance);
+    expect(split.audit.summary.total).toBeLessThanOrEqual(259);
+  });
 
   it('turns flat memories into an entity-centered context packet', () => {
     const packet = buildGraphContextPacket([

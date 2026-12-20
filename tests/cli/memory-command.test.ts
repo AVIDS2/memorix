@@ -3,12 +3,13 @@ import { execSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { MemoryFeedbackStore } from '../../src/memory/feedback.js';
 import evidenceCommand from '../../src/cli/commands/evidence.js';
 import memoryCommand from '../../src/cli/commands/memory.js';
 import { setLLMConfig } from '../../src/llm/provider.js';
 import { getAllObservations, resetObservationRuntime } from '../../src/memory/observations.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
-import { getObservationStore, resetObservationStore } from '../../src/store/obs-store.js';
+import { getObservationStore, getObservationStoreDataDir, resetObservationStore } from '../../src/store/obs-store.js';
 import { resetMiniSkillStore } from '../../src/store/mini-skill-store.js';
 import { resetSessionStore } from '../../src/store/session-store.js';
 import { resetTeamStore } from '../../src/team/team-store.js';
@@ -185,6 +186,47 @@ describe('memory store CLI argument coercion', () => {
         else process.env[key] = value;
       }
     }
+  });
+
+  it('ranks across graph pages and suppresses withheld observations from all packet fields', async () => {
+    const { observation: seed } = JSON.parse((await runCommand(memoryCommand, {
+      _: ['store'], title: 'Orchardcache deployment', text: 'Use the orchardcache deployment checks.',
+      entity: 'release', facts: 'Validate caches', json: true,
+    })).stdout);
+    const store = getObservationStore();
+    const feedback = new MemoryFeedbackStore();
+    await feedback.init(getObservationStoreDataDir());
+    for (let i = 1; i <= 530; i++) {
+      await store.insert({ ...seed, id: seed.id + i, entityName: 'unrelated-' + i,
+        title: 'Ordinary entry ' + i, narrative: 'Other decisions.', facts: ['Other facts'] });
+    }
+    const neighbor = { ...seed, id: seed.id + 531, entityName: 'sidecar', title: 'Adjacent detail',
+      narrative: 'Check the logs.', relatedEntities: ['release'], facts: [], concepts: [], filesModified: [] };
+    await store.insert(neighbor);
+    for (const [i, change] of [
+      { visibility: 'personal', createdByAgentId: 'another' }, { status: 'archived' },
+      { validUntil: '2000-01-01T00:00:00Z' }, { supersededBy: seed.id }, { admissionState: 'candidate' },
+      { valueCategory: 'ephemeral' }, { projectId: 'other/owner' }, {},
+    ].entries()) {
+      await store.insert({ ...seed, id: seed.id + 532 + i, title: 'WITHHELD orchardcache ' + i, ...change });
+    }
+    feedback.record({ projectId: seed.projectId, candidateKind: 'observation',
+      candidateId: String(seed.id + 539), signal: 'user-correction', sourceRef: 'fixture' });
+    const read = async () => JSON.parse((await runCommand(memoryCommand, {
+      _: ['graph-context'], query: 'orchardcache deployment', graphLimit: '1', json: true,
+    })).stdout).packet;
+    const packet = await read();
+    expect(JSON.stringify(packet).includes('WITHHELD')).toBe(false);
+    expect(packet.memories.map((item: any) => item.id)).toEqual([seed.id, neighbor.id]);
+    expect(packet.evidence[0].sourceObservationIds).toEqual([seed.id]);
+    expect(packet.audit.summary.total).toBeLessThanOrEqual(259);
+    expect(packet.summary).toContain('532');
+    const event = { projectId: seed.projectId, candidateKind: 'observation' as const,
+      candidateId: String(neighbor.id), sourceRef: 'fixture' };
+    feedback.record({ ...event, signal: 'code-conflict' });
+    expect(JSON.stringify(await read())).not.toContain('Adjacent detail');
+    feedback.record({ ...event, signal: 'verification-success' });
+    expect((await read()).evidence[0].id).toBe(neighbor.id);
   });
 
   it('reads newest visible rows beyond a page of private observations', async () => {

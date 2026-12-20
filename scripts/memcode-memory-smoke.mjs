@@ -21,6 +21,7 @@ Object.assign(process.env, {
 });
 const requests = [];
 let handoff;
+let lookupTool = 'memorix_graph_context';
 let withdraw;
 let withdrawalError;
 const server = createServer(async (req, res) => {
@@ -39,7 +40,7 @@ const server = createServer(async (req, res) => {
   const reply = read || lookup ? { role: 'assistant', tool_calls: [{
     index: 0, id: 'call_' + requests.length, type: 'function',
     function: lookup
-      ? { name: 'memorix_graph_context', arguments: JSON.stringify(handoff) }
+      ? { name: lookupTool, arguments: JSON.stringify(handoff) }
       : { name: 'read', arguments: JSON.stringify({ path: 'probe.txt' }) },
   }] } : { role: 'assistant', content: 'ok' };
   for (const [delta, finish_reason] of [[reply, null], [{}, read || lookup ? 'tool_calls' : 'stop']]) {
@@ -82,6 +83,28 @@ async function check(engine, prompt, expected, mode = "recall", onSecondRequest)
     }
   }
   console.log(engine.length ? 'upstream' : 'native', prompt, pattern.map(p => p ? 'recalled' : 'skipped').join(' -> '));
+}
+
+async function checkGraph(feedback) {
+  for (const signal of ['user-correction', 'verification-success']) {
+    feedback('record', '--signal', signal, '--source', 'test:graph');
+    for (const engine of [[], ['--upstream']]) {
+      for (const name of ['memorix_graph_context', 'memorix_search']) {
+        lookupTool = name;
+        handoff = { query: name === 'memorix_search' ? '我们有哪些记忆' : 'orchardcache' };
+        await request(engine, 'Check the memory overview', 'manual');
+        assert.equal(requests.length, 2);
+        const tools = requests[1].filter(m => m.role === 'tool');
+        assert.equal(tools.length, 1);
+        const text = JSON.stringify(tools[0].content);
+        assert.match(text, /Memory Context Packet/);
+        assert.equal(text.includes('amber-canary'), signal === 'verification-success', name);
+      }
+    }
+  }
+  assert.equal(captured().length, 0);
+  console.log(JSON.stringify({ engines: ['native', 'upstream'], model: 'loopback', graphReads: 8,
+    correction: 'withheld', verified: 'restored', captures: 0 }));
 }
 
 // A separate CLI writes the verification. The only handoff to Pi is its task ID
@@ -182,6 +205,7 @@ async function run() {
   if (process.argv.includes('--handoff')) return checkHandoff(ref);
   const feedback = (...args) => JSON.parse(execFileSync(process.execPath,
     [operator, 'feedback', ...args, '--id', ref, '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).result;
+  if (process.argv.includes('--graph')) return checkGraph(feedback);
   writeFileSync(join(cwd, 'probe.txt'), 'probe-read-ok');
   for (const engine of [[], ['--upstream']]) {
     let event;

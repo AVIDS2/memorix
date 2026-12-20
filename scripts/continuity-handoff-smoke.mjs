@@ -84,7 +84,7 @@ async function withMcpClient(test, mode = 'lite') {
       const text = response.content[0].text;
       assert.ok(!response.isError, text);
       if (name === 'memorix_session_start') return response.structuredContent?.binding;
-      return ['memorix_store', 'memorix_context_pack'].includes(name) ? text : JSON.parse(text);
+      return ['memorix_store', 'memorix_context_pack', 'memorix_graph_context'].includes(name) ? text : JSON.parse(text);
     }, child.pid);
   } finally {
     closingAt = Date.now();
@@ -288,7 +288,55 @@ async function checkGraphStop(switchProject) {
   console.log(JSON.stringify({ base, graphDrains, switchProject, resumed: true, ...result, model: null }));
 }
 
+async function checkGraphPolicy() {
+  execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
+  const query = 'orchardcache deployment';
+  const { observation } = run('memory', 'store', '--type', 'decision', '--title', 'ORCHARD_SENTINEL ' + query,
+    '--text', 'Check orchardcache deployment first.', '--entity', 'release', '--facts', 'Validate caches');
+  const { id, projectId } = observation;
+  const db = new DatabaseSync(join(env.MEMORIX_DATA_DIR, 'memorix.db'));
+  try {
+    // Distinct entities keep startup consolidation from merging the synthetic rows.
+    db.prepare(`WITH RECURSIVE counter(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM counter WHERE i<9999)
+      INSERT INTO observations(entityName,type,title,narrative,projectId,createdAt)
+      SELECT 'filler-'||i,'decision','unrelated '||i,'other deployment decision',?,datetime('now') FROM counter`).run(projectId);
+    db.prepare(`INSERT INTO observations(entityName,type,title,narrative,projectId,createdAt,relatedEntities)
+      VALUES ('sidecar','decision','NEIGHBOR_SENTINEL','Check logs',?,datetime('now'),'["release"]')`).run(projectId);
+  } finally {
+    db.close();
+  }
+  const feedback = signal => run('feedback', 'record', '--id', String(id), '--signal', signal, '--source', 'fixture');
+  const measurements = [];
+  for (const mode of ['whole', 'paged']) {
+    const sample = JSON.parse(execFileSync(process.execPath,
+      [join(repo, 'scripts/graph-context-measure.mjs'), mode, projectId, query], options));
+    assert.deepEqual(sample.ids, [id, id + 10000]);
+    measurements.push(sample);
+  }
+  await withMcpClient(async call => {
+    for (const signal of [null, 'user-correction', 'verification-success']) {
+      if (signal) feedback(signal);
+      const held = signal === 'user-correction';
+      const prompt = await call('memorix_graph_context', { query, limit: 1 });
+      const { packet } = run('memory', 'graph-context', '--query', query, '--graphLimit', '1');
+      assert.ok(packet.audit.summary.total <= 259);
+      assert.ok(prompt.includes(packet.summary));
+      assert.ok(prompt.includes(held ? 'of 10000 eligible' : 'of 10001 eligible'), JSON.stringify({
+        signal, summary: packet.summary, ids: packet.memories.map(m => m.id), measurements,
+      }));
+      assert.deepEqual(packet.evidence.map(e => e.id), held ? [] : [id + 10000]);
+      for (const text of [prompt, JSON.stringify(packet.memories)]) {
+        assert.equal(text.includes('ORCHARD_SENTINEL'), !held);
+        assert.equal(text.includes('NEIGHBOR_SENTINEL'), !held);
+      }
+    }
+  });
+  console.log(JSON.stringify({ rows: 10001, transports: ['CLI', 'MCP stdio'], correction: 'withheld',
+    verification: 'restored', neighbor: 'last page', measurements, model: null }));
+}
+
 async function runHandoff() {
+  if (process.argv.includes('--graph-policy')) return checkGraphPolicy();
   // Borrow only committed objects. Keep refs, configuration and changes in the temporary checkout.
   env.GIT_ALTERNATE_OBJECT_DIRECTORIES = execFileSync('git', [
     'rev-parse', '--path-format=absolute', '--git-path', 'objects',

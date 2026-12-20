@@ -172,6 +172,44 @@ from 4,177.5 to 773 ms and from 4,520.5 to 579 ms. These times cover
 the compiler-based provider. Project scans, SQLite writes, assistant
 requests and task outcomes are separate measurements.
 
+## Project graph overview
+
+After building, run `node scripts/continuity-handoff-smoke.mjs --graph-policy`.
+It creates a disposable SQLite database with 10,001 observations. The
+highest-ranked observation is first. Its only incoming relation is on
+the last page. Distinct filler entities prevent startup consolidation
+from merging similar records. A CLI writes a correction and later a
+successful verification. A running MCP server and fresh CLI processes
+must agree on the overview at each step, including the suppression and
+restoration of the linked evidence.
+
+Before writing feedback, the [measurement child](../scripts/graph-context-measure.mjs)
+runs once per strategy in fresh Node processes with empty in-memory
+observation caches. The control loads all project rows and audits them
+without feedback filtering. The paged reader checks eligibility, scans
+for direct relations and audits 257 selected rows in this fixture.
+Both return IDs 1 and 10001. Elapsed time covers the overview call after
+initialization. Peak RSS includes process startup and runtime modules.
+
+| Windows, Node 24.11.0, 2026-12-20 | Whole project | Paged |
+| --- | ---: | ---: |
+| First run, peak RSS (KiB) | 220508 | 160780 |
+| Repeat, peak RSS (KiB) | 221768 | 162508 |
+| First run, elapsed (ms) | 109.5 | 110.9 |
+| Repeat, elapsed (ms) | 131.5 | 117.0 |
+
+The two samples demonstrate lower peak memory on this fixture. They
+cannot establish a speedup. Page size bounds the number of rows kept
+at once. Large individual observations, many links or many feedback
+events can still increase cost. The query scans the project and may
+make a second pass in the same SQLite snapshot.
+
+Run `node scripts/memcode-memory-smoke.mjs --graph` for the bundled Pi
+engines. A loopback provider requests the graph directly and through
+a Chinese overview search in manual mode. Both engines must withhold
+the corrected title and restore it after verification without capturing
+the queries. This tests tool delivery only.
+
 ## Task handoff across processes
 
 After building, run `node scripts/continuity-handoff-smoke.mjs` from a local

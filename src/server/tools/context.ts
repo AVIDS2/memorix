@@ -2,7 +2,8 @@ import { z } from 'zod/v4';
 import { withFreshIndex } from '../../memory/freshness.js';
 import { filterContextObservations } from '../../memory/feedback.js';
 import { filterReadableObservations } from '../../memory/visibility.js';
-import { buildGraphContextPacket, formatGraphContextPrompt } from '../../memory/graph-context.js';
+import { formatGraphContextPrompt } from '../../memory/graph-context.js';
+import { readProjectGraphContext } from '../../memory/project-graph-context.js';
 import { resolveAliases } from '../../project/aliases.js';
 import type { ServerContext, ToolRegistrar } from '../server-context.js';
 import { coerceNumber, READ_ONLY_TASK_PATTERN } from './coercion.js';
@@ -40,13 +41,9 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
       const unresolved = requireResolvedProject('build graph context for the current project');
       if (unresolved) return unresolved;
 
-      const { getObservationStore } = await import('../../store/obs-store.js');
-      const observations = filterReadableObservations(
-        await getObservationStore().loadByProject(ctx.project.id),
-        getObservationReader(),
-      );
-      const packet = buildGraphContextPacket(observations, {
-        projectId: ctx.project.id,
+      const packet = await readProjectGraphContext({
+        projectId: ctx.project.id, rootPath: ctx.project.rootPath,
+        dataDir: ctx.projectDir, reader: getObservationReader(),
         query,
         limit: limit != null ? coerceNumber(limit, 5) : undefined,
       });

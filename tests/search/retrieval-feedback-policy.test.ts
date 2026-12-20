@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { getByID } from '@orama/orama';
 import { compactSearch } from '../../src/compact/engine.js';
+import { readProjectGraphContext } from '../../src/memory/project-graph-context.js';
 import { MemoryFeedbackStore } from '../../src/memory/feedback.js';
 import { EvidenceCardStore } from '../../src/store/evidence-store.js';
 import { initObservations, resetObservationRuntime, storeObservation } from '../../src/memory/observations.js';
@@ -68,6 +69,9 @@ describe('retrieval feedback policy', () => {
       await reviewSource(cards, observation, defaultDir, 'pin', snapshot, { onRefresh });
       return observation;
     };
+    const overview = async (rootPath = defaultDir) => JSON.stringify(await readProjectGraphContext({
+      dataDir, rootPath, projectId, query: 'tracked automatically',
+    }));
     const automatic = await add('Tracked automatically', true);
     const manual = await add('Manual checks only', false);
     const hidden = await add('Private after pin', true);
@@ -81,6 +85,9 @@ describe('retrieval feedback policy', () => {
     expect(hold(automatic.id)).toBe('source-changed');
     expect(hold(manual.id)).toBeUndefined();
     expect(first.sourceReview).toMatchObject({ checked: 1, held: 1 });
+    expect(await overview()).not.toMatch(/Tracked automatically|Private after pin/);
+    expect(await overview()).toContain('Manual checks only');
+    expect(await overview(dataDir)).not.toMatch(/Tracked automatically|Manual checks only|Private after pin/);
     const cardId = cards.get(projectId, 'observation', String(automatic.id))!.id;
     const policy = cards.sourcePin(projectId, cardId)!;
     expect(() => cards.recordSourceCheck(projectId, cardId, policy.pin.workspace, policy.id,
@@ -101,6 +108,7 @@ describe('retrieval feedback policy', () => {
     expect(hold(automatic.id)).toBe('source-unavailable');
     await refresh();
     expect(hold(automatic.id)).toBeUndefined();
+    expect(await overview()).toContain('Tracked automatically');
     await rm(file);
     await refresh();
     expect(hold(automatic.id)).toBe('source-missing');

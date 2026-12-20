@@ -1315,16 +1315,19 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
 
   mark('preSearch');
   let results: SearchResultLike | Awaited<ReturnType<typeof search>>;
-  const retrieval = getResolvedConfig().retrieval;
-  const wantLanceOrder = (isCjkHeavyQuery(originalQuery ?? '') ? retrieval.cjk : retrieval.ascii) === 'vector';
   let lanceOrderUsed = false;
   let persistent: SearchResultLike | null = null;
-  if (wantLanceOrder && queryVector && embeddingProviderForSearch) {
-    persistent = await searchLanceInVectorOrder(options, projectIds, requestLimit, queryVector, embeddingProviderForSearch);
-    if (persistent) lanceOrderUsed = true;
-    else {
-      fallbackUsed = true;
-      fallbackReason = fallbackReason ?? 'lance vector index empty; hybrid search used';
+  if (queryVector && embeddingProviderForSearch) {
+    const retrieval = getResolvedConfig().retrieval;
+    mark('resolveRetrievalConfig');
+    const wantLanceOrder = (isCjkHeavyQuery(originalQuery ?? '') ? retrieval.cjk : retrieval.ascii) === 'vector';
+    if (wantLanceOrder) {
+      persistent = await searchLanceInVectorOrder(options, projectIds, requestLimit, queryVector, embeddingProviderForSearch);
+      if (persistent) lanceOrderUsed = true;
+      else {
+        fallbackUsed = true;
+        fallbackReason = fallbackReason ?? 'lance vector index empty; hybrid search used';
+      }
     }
   }
   const persistentCorpusEligible = await shouldUsePersistentSearch(projectIds, options.projectId);

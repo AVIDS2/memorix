@@ -147,6 +147,10 @@ export function getMaintenanceRetryDelayMs(attempts: number): number {
   return Math.min(60_000, 1_000 * (2 ** Math.max(0, attempts - 1)));
 }
 
+export class GraphRefreshPaused extends Error {
+  constructor() { super('Graph refresh paused before publication.'); }
+}
+
 /**
  * Persistent queue for work that must never run inside an MCP tool handler.
  * SQLite leases make recovery deterministic when a process exits mid-job.
@@ -342,7 +346,7 @@ export class MaintenanceJobStore {
           run_after = CASE WHEN attempts >= max_attempts AND rerun_requested = 0 THEN run_after ELSE ? END,
           attempts = CASE WHEN rerun_requested = 1 AND attempts >= max_attempts THEN 0 ELSE attempts END,
           rerun_requested = 0,
-          lease_owner = NULL,
+          graph_stop_requested = 0, lease_owner = NULL,
           lease_expires_at = NULL,
           last_error = COALESCE(last_error, 'worker lease expired'),
           updated_at = ?
@@ -384,7 +388,7 @@ export class MaintenanceJobStore {
       const leaseExpiresAt = now + leaseMs;
       this.db.prepare(`
         UPDATE maintenance_jobs
-        SET status = 'running', attempts = attempts + 1, lease_owner = ?,
+        SET status = 'running', attempts = attempts + 1, lease_owner = ?, graph_stop_requested = 0,
             lease_expires_at = ?, updated_at = ?
         WHERE id = ?
       `).run(options.workerId, leaseExpiresAt, now, candidate.id);
@@ -395,6 +399,28 @@ export class MaintenanceJobStore {
       this.rollback();
       throw error;
     }
+  }
+
+  /** Ask the isolated graph reader to yield. It still owns its lease until it exits. */
+  requestGraphStop(id: string, workerId: string): boolean {
+    const result = this.db.prepare(`
+      UPDATE maintenance_jobs SET graph_stop_requested = 1
+      WHERE id = ? AND lease_owner = ? AND kind = 'codegraph-refresh' AND status = 'running'
+    `).run(id, workerId);
+    return result.changes === 1;
+  }
+
+  graphCheckpoint(job: MaintenanceJob): () => void {
+    const read = this.db.prepare(`
+      SELECT graph_stop_requested FROM maintenance_jobs
+      WHERE id = ? AND project_id = ? AND kind = 'codegraph-refresh'
+        AND status = 'running' AND lease_owner = ?
+    `);
+    return () => {
+      const row = read.get(job.id, job.projectId, job.leaseOwner);
+      if (!row) throw new Error('Graph refresh lease no longer belongs to this worker.');
+      if (row.graph_stop_requested) throw new GraphRefreshPaused();
+    };
   }
 
   /**
@@ -427,7 +453,7 @@ export class MaintenanceJobStore {
         this.db.prepare(`
           UPDATE maintenance_jobs
           SET status = 'pending', attempts = 0, run_after = ?,
-              rerun_requested = 0, lease_owner = NULL, lease_expires_at = NULL,
+              rerun_requested = 0, graph_stop_requested = 0, lease_owner = NULL, lease_expires_at = NULL,
               attempted = 0, succeeded = 0, failed = 0, remaining = 0,
               progress_recorded = 0, last_error = NULL, completed_at = NULL,
               updated_at = ?
@@ -436,7 +462,7 @@ export class MaintenanceJobStore {
       } else {
         this.db.prepare(`
           UPDATE maintenance_jobs
-          SET status = 'completed', lease_owner = NULL, lease_expires_at = NULL,
+          SET status = 'completed', graph_stop_requested = 0, lease_owner = NULL, lease_expires_at = NULL,
               attempted = COALESCE(?, attempted), succeeded = COALESCE(?, succeeded),
               failed = COALESCE(?, failed), remaining = COALESCE(?, remaining),
               progress_recorded = CASE WHEN ? THEN 1 ELSE progress_recorded END,
@@ -488,7 +514,12 @@ export class MaintenanceJobStore {
       UPDATE maintenance_jobs
       SET status = ?,
           run_after = CASE WHEN rerun_requested = 1 AND ? = 0 THEN ? ELSE ? END,
-          attempts = CASE WHEN rerun_requested = 1 AND ? = 0 THEN 0 WHEN ? THEN 0 ELSE attempts END,
+          attempts = CASE
+            WHEN rerun_requested = 1 AND ? = 0 THEN 0
+            WHEN ? THEN 0
+            WHEN graph_stop_requested = 1 AND kind = 'codegraph-refresh' THEN MAX(0, attempts - 1)
+            ELSE attempts END,
+          graph_stop_requested = 0,
           payload_json = CASE WHEN rerun_requested = 1 THEN payload_json ELSE COALESCE(?, payload_json) END,
           attempted = COALESCE(?, attempted), succeeded = COALESCE(?, succeeded),
           failed = COALESCE(?, failed), remaining = COALESCE(?, remaining),
@@ -568,7 +599,7 @@ export class MaintenanceJobStore {
       this.db.prepare(`
         UPDATE maintenance_jobs
         SET status = ?, run_after = ?, attempts = ?, rerun_requested = 0,
-            lease_owner = NULL, lease_expires_at = NULL,
+            graph_stop_requested = 0, lease_owner = NULL, lease_expires_at = NULL,
             last_error = ?, updated_at = ?
         WHERE id = ?
       `).run(status, runAfter, nextAttempts, errorText(error), now, id);
@@ -606,6 +637,7 @@ export class MaintenanceJobWorker {
   private readonly kinds?: readonly MaintenanceJobKind[];
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  private activeGraphId?: string;
 
   constructor(
     private readonly store: MaintenanceJobStore,
@@ -638,6 +670,7 @@ export class MaintenanceJobWorker {
       });
       if (!job) return { state: 'idle' };
 
+      if (job.kind === 'codegraph-refresh') this.activeGraphId = job.id;
       const heartbeatMs = Math.max(10, Math.floor(this.leaseMs / 3));
       let leaseLost = false;
       const heartbeat = setInterval(() => {
@@ -680,6 +713,7 @@ export class MaintenanceJobWorker {
         clearInterval(heartbeat);
       }
     } finally {
+      this.activeGraphId = undefined;
       this.running = false;
     }
   }
@@ -691,9 +725,15 @@ export class MaintenanceJobWorker {
     this.timer.unref?.();
   }
 
-  stop(): void {
-    if (!this.timer) return;
-    clearInterval(this.timer);
+  stop(options: { pauseGraph?: boolean } = {}): void {
+    if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (options.pauseGraph && this.activeGraphId) {
+      try {
+        this.store.requestGraphStop(this.activeGraphId, this.workerId);
+      } catch {
+        // A busy or closed store falls back to draining the job with its original lease.
+      }
+    }
   }
 }

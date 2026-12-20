@@ -201,7 +201,29 @@ five-minute boundary. With [indexed endpoint selection](#typescript-semantic-edg
 the same replay passed, including the visibility change, retries and
 restoration. The observed lease finished as `completed` and the server
 exited 24.691 seconds after EOF. That interval is only the remaining work
-after EOF. The server still waits for in-flight maintenance on shutdown.
+after EOF, measured before cooperative pauses were added.
+
+Run `node scripts/continuity-handoff-smoke.mjs --graph-stop` to exercise
+[cooperative shutdown](1.2.0-DYNAMIC-LIFECYCLE.md#recovery-and-visibility)
+on the same checkout. The fixture waits for the first server to claim an
+automatic refresh, waits one second and closes stdin. It requires a pending
+job with no lease, no consumed attempt, no graph files and no snapshots.
+A second server must claim the same row and finish once. In two Windows
+runs on 2026-12-20 the first process exited 76 ms and 87 ms after EOF.
+Both retries indexed 1,621 files with one snapshot. The earlier replay closed stdin
+at a different point, so these timings cannot establish a speedup ratio.
+Once writes have started the server can still wait for completion. The
+[provider tests](../tests/codegraph/lite-provider.test.ts) cover that boundary
+and check that a pause retains the last published graph.
+
+Use `node scripts/continuity-handoff-smoke.mjs --graph-switch` to switch
+to a second temporary Git project while the original refresh is running.
+The original lease must return to pending **before** the connection closes.
+The fixture checks the new session binding, makes a further MCP call and
+then uses a fresh server for the original checkout. On the same Windows
+host the original job resumed and indexed 1,621 files with one snapshot.
+Here `graphDrains` measures any job active at EOF in the second project,
+so it cannot be used to time the switch.
 
 Another MCP process uses the full profile to confirm that evidence sync and
 listing omit the personal record and that detail and event lookups refuse it.

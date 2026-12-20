@@ -67,6 +67,84 @@ describe('CodeGraph Lite provider', () => {
     expect(store.findSymbols('org/repo', 'after')).toHaveLength(1);
   });
 
+  it('leaves the last complete graph intact if a background scan pauses during compilation', async () => {
+    const dir = makeRoot();
+    const store = new CodeGraphStore();
+    await store.init(dir);
+    const options = { projectId: 'org/repo', projectRoot: dir };
+    const file = join(dir, 'feature.ts');
+    writeFileSync(file, 'export function previous() { return 1; }');
+    await refreshProjectLite(store, options);
+    const before = store.status(options.projectId);
+    const files = store.listFiles(options.projectId);
+    writeFileSync(file, 'export function replacement() { return 100; }');
+    writeFileSync(join(dir, 'extra.ts'), 'export const extra = true;');
+    let interrupted = false;
+    await expect(refreshProjectLite(store, {
+      ...options,
+      checkpoint: () => {
+        if (!interrupted) return;
+        interrupted = false;
+        throw new Error('Graph refresh paused');
+      },
+      semanticIndexer: input => {
+        interrupted = true;
+        input.checkpoint!();
+        throw new Error('Missed interruption');
+      },
+    })).rejects.toThrow(/graph refresh paused/i);
+    expect(store.status(options.projectId)).toEqual(before);
+    expect(store.listFiles(options.projectId)).toEqual(files);
+    expect(store.findSymbols(options.projectId, 'previous')).toHaveLength(1);
+    const retry = await refreshProjectLite(store, options);
+    expect(retry.changedFiles).toBe(2);
+    expect(store.findSymbols(options.projectId, 'replacement')).toHaveLength(1);
+    expect(store.findSymbols(options.projectId, 'previous')).toHaveLength(0);
+  });
+
+  it('finishes publishing when a stop arrives after file deltas have been written', async () => {
+    const dir = makeRoot();
+    const store = new CodeGraphStore();
+    await store.init(dir);
+    const projectId = 'org/repo';
+    writeFileSync(join(dir, 'feature.ts'), 'export const finish = true;');
+    let stop = false;
+    const apply = store.applyFileDeltas.bind(store);
+    vi.spyOn(store, 'applyFileDeltas').mockImplementation((...args) => {
+      apply(...args);
+      stop = true;
+    });
+    const result = await refreshProjectLite(store, {
+      projectId, projectRoot: dir,
+      checkpoint: () => { if (stop) throw new Error('Too late to pause'); },
+    });
+    expect(stop).toBe(true);
+    expect(result.semantic?.state).toBe('ready');
+    expect(store.latestSnapshot(projectId)?.id).toBe(result.snapshot.id);
+    expect(result.sourceReview).toBeDefined();
+  });
+
+  it('discards a scan if another refresh has already published a newer snapshot', async () => {
+    const dir = makeRoot();
+    const store = new CodeGraphStore();
+    await store.init(dir);
+    const options = { projectId: 'org/repo', projectRoot: dir };
+    const file = join(dir, 'feature.ts');
+    writeFileSync(file, 'export const baseline = true;');
+    const first = await refreshProjectLite(store, options);
+    writeFileSync(file, 'export const outdated = false;');
+    await expect(refreshProjectLite(store, {
+      ...options,
+      semanticIndexer: () => {
+        store.recordCodeStateSnapshot(first.snapshot);
+        throw new Error('Compiler error in superseded scan');
+      },
+    })).rejects.toThrow(/snapshot changed/i);
+    expect(store.listSnapshots(options.projectId)).toHaveLength(2);
+    expect(store.findSymbols(options.projectId, 'baseline')).toHaveLength(1);
+    expect(store.findSymbols(options.projectId, 'outdated')).toHaveLength(0);
+  });
+
   it('reindexes local import dependents when a callee changes', async () => {
     const dir = makeRoot();
     mkdirSync(join(dir, 'src'), { recursive: true });

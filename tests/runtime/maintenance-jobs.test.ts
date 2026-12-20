@@ -43,7 +43,8 @@ describe('MaintenanceJobStore', () => {
     expect(store.get('legacy-job')).toMatchObject({ status: 'pending', attempts: 0 });
     const db = getDatabase(dataDir);
     expect(db.prepare('PRAGMA table_info(maintenance_jobs)').all().map((column: any) => column.name))
-      .toContain('rerun_requested');
+      .toEqual(expect.arrayContaining(['rerun_requested', 'graph_stop_requested']));
+    expect(db.prepare('SELECT graph_stop_requested FROM maintenance_jobs').get().graph_stop_requested).toBe(0);
     expect(store.claimNext({ workerId: 'worker-a', now: 1_000 })?.id).toBe('legacy-job');
   });
 
@@ -422,6 +423,60 @@ describe('MaintenanceJobWorker', () => {
 
     expect(competingClaim).toBeUndefined();
     expect(store.get(job.id)?.status).toBe('completed');
+  });
+
+  it('pauses only the owned graph lease, refunds the interrupted attempt and keeps newer work', async () => {
+    const store = new MaintenanceJobStore(dataDir);
+    const projectId = 'project-a';
+    const input = { projectId, kind: 'codegraph-refresh' as const, payload: { source: 'startup' }, maxAttempts: 2 };
+    const job = store.enqueue(input);
+    const owner = 'mcp-graph';
+    const worker = new MaintenanceJobWorker(store, async current => {
+      const checkpoint = store.graphCheckpoint(current);
+      checkpoint();
+      expect(store.requestGraphStop(current.id, 'other-owner')).toBe(false);
+      checkpoint();
+      worker.stop({ pauseGraph: true });
+      expect(store.get(job.id)?.status).toBe('running');
+      expect(store.claimNext({ workerId: 'other-owner' })).toBeUndefined();
+      expect(checkpoint).toThrow(/graph refresh paused/i);
+      return { action: 'reschedule', delayMs: 0 };
+    }, { workerId: owner });
+    const first = await worker.runOnce();
+    expect(first.job).toMatchObject({ id: job.id, status: 'pending', attempts: 0 });
+    expect(first.job?.leaseOwner).toBeUndefined();
+    const next = store.claimNext({ workerId: 'next-owner' })!;
+    expect(() => store.graphCheckpoint(next)()).not.toThrow();
+    expect(store.requestGraphStop(next.id, owner)).toBe(false);
+    store.requestGraphStop(next.id, 'next-owner');
+    store.enqueue({ ...input, payload: { source: 'hook-file-mutation', maxFiles: 300 } });
+    const updated = store.reschedule(next.id, 'next-owner', { delayMs: 0 });
+    expect(updated).toMatchObject({ id: job.id, status: 'pending', attempts: 0,
+      payload: { source: 'hook-file-mutation', maxFiles: 300 } });
+    const resumed = store.claimNext({ workerId: 'third-owner' })!;
+    expect(store.graphCheckpoint(next)).toThrow(/lease/i);
+    expect(store.graphCheckpoint(resumed)).not.toThrow();
+    expect(store.complete(resumed.id, 'third-owner')?.status).toBe('completed');
+  });
+
+  it('preserves previous failures when interrupted on the final attempt and drains a late stop', () => {
+    const store = new MaintenanceJobStore(dataDir);
+    const job = store.enqueue({ projectId: 'a', kind: 'codegraph-refresh', maxAttempts: 2 });
+    const workerId = 'first';
+    store.claimNext({ workerId });
+    const failed = store.fail(job.id, workerId, new Error('scan failed'))!;
+    const now = failed.runAfter;
+    expect(store.claimNext({ workerId, now })?.attempts).toBe(2);
+    store.requestGraphStop(job.id, workerId);
+    expect(store.reschedule(job.id, workerId, { delayMs: 0, now })?.attempts).toBe(1);
+    const next = store.claimNext({ workerId: 'second', now })!;
+    expect(next.attempts).toBe(2);
+    expect(store.graphCheckpoint(next)).not.toThrow();
+    store.requestGraphStop(job.id, 'second');
+    expect(store.complete(job.id, 'second', now)).toMatchObject({ attempts: 2, status: 'completed' });
+    const row = getDatabase(dataDir).prepare('SELECT graph_stop_requested FROM maintenance_jobs WHERE id = ?').get(job.id);
+    expect(row.graph_stop_requested).toBe(0);
+    expect(store.claimNext({ workerId: 'third', now })).toBeUndefined();
   });
 
   it('claims ready work immediately when the worker starts', async () => {

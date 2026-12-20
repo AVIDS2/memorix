@@ -32,7 +32,7 @@ function graphJob(pid, id) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     return id
-      ? db.prepare('SELECT status, lease_owner FROM maintenance_jobs WHERE id = ?').get(id)
+      ? db.prepare('SELECT status, lease_owner, attempts, graph_stop_requested FROM maintenance_jobs WHERE id = ?').get(id)
       : db.prepare(`
         SELECT id FROM maintenance_jobs WHERE kind = 'codegraph-refresh' AND status = 'running'
           AND lease_owner LIKE ? AND lease_expires_at > ?
@@ -83,8 +83,9 @@ async function withMcpClient(test, mode = 'lite') {
       const response = await request('tools/call', { name, arguments: args });
       const text = response.content[0].text;
       assert.ok(!response.isError, text);
+      if (name === 'memorix_session_start') return response.structuredContent?.binding;
       return ['memorix_store', 'memorix_context_pack'].includes(name) ? text : JSON.parse(text);
-    });
+    }, child.pid);
   } finally {
     closingAt = Date.now();
     child.stdin.end();
@@ -220,7 +221,74 @@ async function workflowReplay(conditions, privateId) {
   assert.equal(readFileSync(source, 'utf8'), body);
 }
 
-try {
+async function checkGraphStop(switchProject) {
+  const alternate = join(root, 'other');
+  if (switchProject) {
+    execFileSync('git', ['init', '--quiet', alternate], { ...options, cwd: root });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/AVIDS2/graph-switch-fixture.git'],
+      { ...options, cwd: alternate });
+    writeFileSync(join(alternate, 'other.ts'), 'export const other = true;');
+  }
+  const waitFor = async (read, timeout) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) {
+      const result = read();
+      if (result) return result;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error('Timed out waiting for graph lease transition');
+  };
+  const counts = () => {
+    const db = new DatabaseSync(join(env.MEMORIX_DATA_DIR, 'memorix.db'), { readOnly: true });
+    try {
+      const { files, snapshots } = db.prepare(`
+        SELECT (SELECT COUNT(*) FROM code_files WHERE projectId = 'AVIDS2/memorix') AS files,
+               (SELECT COUNT(*) FROM code_state_snapshots WHERE projectId = 'AVIDS2/memorix') AS snapshots
+      `).get();
+      return { files, snapshots };
+    } finally { db.close(); }
+  };
+  let id;
+  await withMcpClient(async (call, pid) => {
+    await call('memorix_continuity', { action: 'list' });
+    id = (await waitFor(() => graphJob(pid), 60_000)).id;
+    // Leave time for the isolated process to enter the scan.
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    assert.equal(graphJob(pid, id).status, 'running');
+    if (switchProject) {
+      const binding = await call('memorix_session_start', { projectRoot: alternate, agent: 'codex' });
+      assert.equal(binding?.projectId, 'AVIDS2/graph-switch-fixture');
+      // Require the original job to yield while this transport is still open.
+      await waitFor(() => graphJob(null, id).status === 'pending', 15_000);
+      await call('memorix_continuity', { action: 'list' });
+    }
+  });
+  const paused = graphJob(null, id);
+  assert.equal(paused.status, 'pending');
+  assert.equal(paused.attempts, 0);
+  assert.equal(paused.lease_owner, null);
+  assert.equal(paused.graph_stop_requested, 0);
+  assert.deepEqual(counts(), { files: 0, snapshots: 0 });
+  // Another real server must reclaim the same row without an explicit refresh.
+  await withMcpClient(async (call, pid) => {
+    await call('memorix_continuity', { action: 'list' });
+    const next = await waitFor(() => graphJob(pid), 60_000);
+    assert.equal(next.id, id);
+    await waitFor(() => {
+      const job = graphJob(pid, id);
+      assert.ok(['running', 'completed'].includes(job.status), job.status);
+      return job.status === 'completed';
+    }, 315_000);
+  });
+  const done = graphJob(null, id);
+  assert.equal(done.lease_owner, null);
+  assert.equal(done.attempts, 1);
+  const result = counts();
+  assert.ok(result.files > 0 && result.snapshots === 1);
+  console.log(JSON.stringify({ base, graphDrains, switchProject, resumed: true, ...result, model: null }));
+}
+
+async function runHandoff() {
   // Borrow only committed objects. Keep refs, configuration and changes in the temporary checkout.
   env.GIT_ALTERNATE_OBJECT_DIRECTORIES = execFileSync('git', [
     'rev-parse', '--path-format=absolute', '--git-path', 'objects',
@@ -228,6 +296,8 @@ try {
   execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
   execFileSync('git', ['checkout', '--quiet', '--detach', base], options);
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/AVIDS2/memorix.git'], options);
+  if (process.argv.includes('--graph-switch')) return checkGraphStop(true);
+  if (process.argv.includes('--graph-stop')) return checkGraphStop(false);
   const conditions = process.platform + '-' + process.arch + '-' + process.version + '-' + base;
   run('identity', 'join', '--agent-type', 'codex');
   const privateWrite = run('memory', 'store', '--text', 'PRIVATE_HANDOFF_SENTINEL package validation', '--visibility', 'personal');
@@ -335,6 +405,10 @@ try {
   await claimReplay();
   console.log(JSON.stringify({ base, graphDrains, claims: 'withdrawn-restored', durable: 'withdrawn-restored', workflow: 'reviewed', transports: ['CLI', 'MCP stdio', 'CLI'], model: null,
     nativeHostMemory: false, privateLeak: false, linkedEntries: 'withdrawn-restored', duplicateEvents: 0, recovery: 'passed', sourceRollback: 'passed' }));
+}
+
+try {
+  await runHandoff();
 } finally {
   rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
 }

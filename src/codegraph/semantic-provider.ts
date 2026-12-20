@@ -16,6 +16,7 @@ export interface SemanticIndexOptions {
   exclude?: string[];
   /** Paths whose symbols/edges should be emitted; all files remain available to the checker. */
   includePaths?: string[];
+  checkpoint?: () => void;
 }
 
 export interface SemanticIndexResult {
@@ -180,6 +181,10 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
   const rootNames = semanticFiles.map(file => resolve(projectRoot, file.path));
   const baseHost = ts.createCompilerHost(makeCompilerOptions(projectRoot), true);
   const compilerOptions = makeCompilerOptions(projectRoot);
+  let visited = 0;
+  const checkpoint = () => {
+    if (visited++ % 32 === 0) input.checkpoint?.();
+  };
   const host: ts.CompilerHost = {
     ...baseHost,
     getCurrentDirectory: () => projectRoot,
@@ -187,6 +192,7 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
     readFile: fileName => isInside(projectRoot, fileName) ? baseHost.readFile(fileName) : undefined,
     realpath: fileName => fileName,
     getSourceFile: (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
+      checkpoint();
       if (!isInside(projectRoot, fileName)) return undefined;
       const text = baseHost.readFile(fileName);
       if (text === undefined) return undefined;
@@ -206,6 +212,7 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
   const sourceFiles = program.getSourceFiles().filter(sourceFile => filesByCanonicalPath.has(canonicalPath(sourceFile.fileName)));
 
   for (const sourceFile of sourceFiles) {
+    checkpoint();
     const file = filesByCanonicalPath.get(canonicalPath(sourceFile.fileName));
     if (!file) continue;
     const visitDeclarations = (node: ts.Node) => {
@@ -312,6 +319,7 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
 
   let unresolvedCalls = 0;
   for (const sourceFile of sourceFiles) {
+    checkpoint();
     const file = fileForSource(sourceFile);
     if (!file) continue;
     const visit = (node: ts.Node) => {

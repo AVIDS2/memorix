@@ -720,6 +720,7 @@ CREATE TABLE IF NOT EXISTS maintenance_jobs (
   remaining        INTEGER NOT NULL DEFAULT 0,
   progress_recorded INTEGER NOT NULL DEFAULT 0,
   rerun_requested INTEGER NOT NULL DEFAULT 0,
+  graph_stop_requested INTEGER NOT NULL DEFAULT 0,
   created_at       INTEGER NOT NULL,
   updated_at       INTEGER NOT NULL,
   completed_at     INTEGER
@@ -1234,6 +1235,12 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
     apply: (db) => {
       db.exec(`CREATE INDEX IF NOT EXISTS idx_durable_observation_source
         ON long_term_memory_evidence(referenceId, memoryId) WHERE kind = 'observation'`);
+    },
+  },
+  {
+    id: '1.19-graph-refresh-stop',
+    apply: (db) => {
+      addColumnIfMissing(db, 'maintenance_jobs', 'graph_stop_requested', 'graph_stop_requested INTEGER NOT NULL DEFAULT 0');
     },
   },
 ];

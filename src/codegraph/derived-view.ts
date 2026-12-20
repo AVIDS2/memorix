@@ -8,6 +8,7 @@ export interface CodeGraphRefreshInput {
   exclude?: readonly string[];
   maxFiles?: number;
   maxFileBytes?: number;
+  checkpoint?: () => void;
 }
 
 /** CodeGraph Memory lifecycle adapter over the canonical SQLite graph tables. */

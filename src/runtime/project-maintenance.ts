@@ -1,4 +1,5 @@
 import {
+  GraphRefreshPaused,
   MaintenanceJobStore,
   type MaintenanceJobHandler,
   type MaintenanceJobRunResult,
@@ -378,6 +379,7 @@ export function createProjectMaintenanceHandler(
           (job.payload?.source === 'hook-file-mutation' || job.payload?.source === 'startup')) {
         return { action: 'complete' };
       }
+      const checkpoint = job.leaseOwner ? new MaintenanceJobStore(projectDir).graphCheckpoint(job) : undefined;
       const codeGraphView = createCodeGraphDerivedView(projectDir);
       try {
         await codeGraphView.refresh({
@@ -386,8 +388,12 @@ export function createProjectMaintenanceHandler(
           exclude: codegraphConfig.excludePatterns,
           maxFiles: codeGraphMaxFiles(job.payload),
           maxFileBytes: codegraphConfig.maxFileBytes,
+          ...(checkpoint ? { checkpoint } : {}),
         });
         // The database is shared with live memory writers. Reserve VACUUM for explicit maintenance.
+      } catch (error) {
+        if (error instanceof GraphRefreshPaused) return { action: 'reschedule', delayMs: 0 };
+        throw error;
       } finally {
         await codeGraphView.close();
       }

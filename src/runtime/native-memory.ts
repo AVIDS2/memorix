@@ -7,6 +7,7 @@ export const modules: Record<string, () => Promise<unknown>> = {
   'config/resolved-config.js': () => import('../config/resolved-config.js'),
   'core/retrieval-policy.js': () => import('../core/retrieval-policy.js'),
   'hooks/handler.js': () => import('../hooks/handler.js'),
+  'knowledge/continuity-brief.js': () => import('../knowledge/continuity-brief.js'),
   'llm/provider.js': () => import('../llm/provider.js'),
   'memory/compaction.js': () => import('../memory/compaction.js'),
   'memory/feedback.js': () => import('../memory/feedback.js'),

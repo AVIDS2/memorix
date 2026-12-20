@@ -20,6 +20,7 @@ Object.assign(process.env, {
   MEMORIX_EMBEDDING: 'off', MEMORIX_MEMCODE_ENGINE: 'bundled',
 });
 const requests = [];
+let handoff;
 let withdraw;
 let withdrawalError;
 const server = createServer(async (req, res) => {
@@ -34,11 +35,14 @@ const server = createServer(async (req, res) => {
   if (read && requests.length === 2) {
     try { withdraw(); } catch (error) { withdrawalError = error; }
   }
-  const reply = read ? { role: 'assistant', tool_calls: [{
+  const lookup = handoff && requests.length === 1;
+  const reply = read || lookup ? { role: 'assistant', tool_calls: [{
     index: 0, id: 'call_' + requests.length, type: 'function',
-    function: { name: 'read', arguments: JSON.stringify({ path: 'probe.txt' }) },
+    function: lookup
+      ? { name: 'memorix_graph_context', arguments: JSON.stringify(handoff) }
+      : { name: 'read', arguments: JSON.stringify({ path: 'probe.txt' }) },
   }] } : { role: 'assistant', content: 'ok' };
-  for (const [delta, finish_reason] of [[reply, null], [{}, read ? 'tool_calls' : 'stop']]) {
+  for (const [delta, finish_reason] of [[reply, null], [{}, read || lookup ? 'tool_calls' : 'stop']]) {
     res.write('data: ' + JSON.stringify({
       id: 'test', model: request.model, object: 'chat.completion.chunk',
       choices: [{ index: 0, delta, finish_reason }],
@@ -47,8 +51,7 @@ const server = createServer(async (req, res) => {
   res.end('data: [DONE]\n\n');
 });
 
-async function check(engine, prompt, expected, mode = "recall", onSecondRequest) {
-  withdraw = onSecondRequest;
+async function request(engine, prompt, mode) {
   withdrawalError = undefined;
   requests.length = 0;
   const args = [cli, ...engine, '--offline', '--no-session', '--no-extensions', '--no-skills',
@@ -60,6 +63,11 @@ async function check(engine, prompt, expected, mode = "recall", onSecondRequest)
   const [code] = await once(child, 'close');
   assert.equal(code, 0, stderr.slice(-500));
   if (withdrawalError) throw withdrawalError;
+}
+
+async function check(engine, prompt, expected, mode = "recall", onSecondRequest) {
+  withdraw = onSecondRequest;
+  await request(engine, prompt, mode);
   const pattern = withdraw ? [true, true, false] : [expected];
   assert.equal(requests.length, pattern.length);
   const containsEvidence = message => JSON.stringify(message.content).includes('amber-canary');
@@ -74,6 +82,69 @@ async function check(engine, prompt, expected, mode = "recall", onSecondRequest)
     }
   }
   console.log(engine.length ? 'upstream' : 'native', prompt, pattern.map(p => p ? 'recalled' : 'skipped').join(' -> '));
+}
+
+// A separate CLI writes the verification. The only handoff to Pi is its task ID
+// and conditions. The loopback provider asks for one explicit, read-only tool call.
+async function checkHandoff(ref) {
+  const run = (...args) => JSON.parse(execFileSync(process.execPath, [operator, ...args, '--json'],
+    { cwd, windowsHide: true, encoding: 'utf8', timeout: 45000 }));
+  const before = captured();
+  const { taskId } = run('continuity', 'start', '--task', 'Verify orchardcache');
+  const file = join(cwd, 'cache.ts');
+  writeFileSync(file, 'export const ttl = 1;');
+  const evidence = action => run('evidence', action, '--id', ref).result;
+  run('evidence', 'pin', '--id', ref, '--snapshot', evidence('check').snapshot);
+  const conditions = 'windows-node24-fixture';
+  const record = (status, text) => run('continuity', 'record', '--task-id', taskId,
+    '--kind', 'verification', '--verification-id', 'ttl', '--conditions', conditions,
+    '--source', ref, '--verification-status', status, '--content', text);
+  const first = record('failed', 'TTL_FAILURE_SENTINEL');
+  const read = async (engine, label, status, check) => {
+    handoff = { query: 'Resume the TTL check', taskId, conditions: label };
+    await request(engine, 'Read the supplied handoff', 'manual');
+    assert.equal(requests.length, 2);
+    assert.doesNotMatch(JSON.stringify(requests[0]), /TTL_[A-Z]+_SENTINEL|amber-canary/);
+    const tools = requests[1].filter(m => m.role === 'tool');
+    assert.equal(tools.length, 1);
+    const content = tools[0].content;
+    const text = typeof content === 'string' ? content : content.map(part => part.text).join('\n');
+    assert.doesNotMatch(text, /amber-canary|eventKey|sourceBinding/);
+    const [, summary, latest] = text.split('\n');
+    const task = JSON.parse(summary);
+    assert.equal(task.status, status);
+    assert.deepEqual(task.verification, {
+      passed: 0, failed: 0, pending: 0, attempted: 0, skipped: 0, environmentBlocked: 0, [check]: 1,
+    });
+    const report = JSON.parse(latest);
+    assert.equal(report.status, check);
+    assert.equal(report.recoveredFrom, check === 'passed' ? first.event.id : undefined);
+    return text;
+  };
+  for (const engine of [[], ['--upstream']]) {
+    const other = await read(engine, 'another-environment', 'open', 'pending');
+    assert.doesNotMatch(other, /TTL_FAILURE_SENTINEL/);
+    assert.match(await read(engine, conditions, 'open', 'failed'), /TTL_FAILURE_SENTINEL/);
+  }
+  record('passed', 'TTL_PASS_SENTINEL');
+  run('continuity', 'close', '--task-id', taskId, '--conditions', conditions, '--status', 'completed',
+    '--source', ref, '--content', 'TTL_CLOSE_SENTINEL');
+  for (const engine of [[], ['--upstream']]) {
+    const recovered = await read(engine, conditions, 'completed', 'passed');
+    assert.match(recovered, /TTL_PASS_SENTINEL/);
+    assert.match(recovered, /TTL_CLOSE_SENTINEL/);
+    assert.doesNotMatch(recovered, /TTL_FAILURE_SENTINEL/);
+  }
+  writeFileSync(file, 'export const ttl = 2;');
+  assert.equal(evidence('check').status, 'changed');
+  for (const engine of [[], ['--upstream']]) {
+    const expired = await read(engine, conditions, 'open', 'pending');
+    assert.doesNotMatch(expired, /TTL_[A-Z]+_SENTINEL/);
+  }
+  assert.equal(run('continuity', 'show', '--task-id', taskId).ledger.events.length, 4);
+  assert.deepEqual(captured(), before);
+  console.log(JSON.stringify({ engines: ['native', 'upstream'], model: 'loopback', handoffReads: 8,
+    mismatched: 'pending', recovery: 'passed', changed: 'pending', extraEvents: 0, extraCaptures: 0 }));
 }
 
 function captured() {
@@ -108,6 +179,7 @@ async function run() {
   await client.close();
   client = undefined;
   const ref = 'obs:' + observation.id + '@' + observation.projectId;
+  if (process.argv.includes('--handoff')) return checkHandoff(ref);
   const feedback = (...args) => JSON.parse(execFileSync(process.execPath,
     [operator, 'feedback', ...args, '--id', ref, '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).result;
   writeFileSync(join(cwd, 'probe.txt'), 'probe-read-ok');

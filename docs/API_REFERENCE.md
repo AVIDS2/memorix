@@ -203,6 +203,10 @@ separately. The audit view spans all reported conditions.
 
 #### Handing a check to another assistant
 
+Memcode's [Pi extension](MEMCODE.md#reading-a-task-handoff) reads this
+same project-scoped view through its local `memorix_graph_context` tool.
+MCP clients use `memorix_project_context` for task handoffs.
+
 The writing host supplies a non-secret `conditions` label identifying the
 relevant runtime, platform and source revision. Share this label and the
 task ID with the receiving host. Memorix compares the trimmed, case-sensitive

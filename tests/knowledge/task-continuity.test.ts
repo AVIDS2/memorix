@@ -4,6 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeDatabase } from '../../src/store/sqlite-db.js';
 import { evaluateTaskContinuity, TaskContinuityStore } from '../../src/knowledge/task-continuity.js';
+import { readContinuityBrief } from '../../src/knowledge/continuity-brief.js';
+import { countTextTokens } from '../../src/compact/token-budget.js';
 import { buildTaskWorkset } from '../../src/knowledge/workset.js';
 
 const roots: string[] = [];
@@ -333,6 +335,35 @@ describe('task continuity', () => {
     expect(store.close({ ...input, conditions: 'node24-buildA' }).event.id).toBe(event.id);
     expect(() => store.close({ ...input, conditions: '  ' })).toThrow(/nonempty/i);
     expect(store.get(projectId, taskId)?.outcomes).toEqual(['OLD_CLOSE', 'SCOPED_CLOSE']);
+  });
+
+  it('bounds a native handoff and keeps audit-only fields, foreign projects and mismatched results out', async () => {
+    const store = new TaskContinuityStore();
+    const root = tempDir();
+    await store.init(root);
+    const projectId = 'org/repo';
+    const { taskId } = store.start({ projectId, task: 'Release', requirements: ['Keep the fixture offline'] });
+    const scope = { projectId, taskId, root, dataDir: root };
+    expect(await readContinuityBrief({ ...scope, projectId: 'org/other' })).toBeUndefined();
+    const verify = { ...scope, kind: 'verification' as const, verificationId: 'test', conditions: 'linux' };
+    const failed = store.record({ ...verify, content: 'OLD_ERROR', verificationStatus: 'failed' });
+    store.record({ ...verify, content: 'RECOVERY', verificationStatus: 'passed',
+      sourceRef: 'ci:PRIVATE_SOURCE', actor: 'PRIVATE_ACTOR', idempotencyKey: 'PRIVATE_KEY' });
+    store.close({ ...scope, status: 'completed', conditions: 'linux', content: 'RELEASED' });
+    const other = await readContinuityBrief({ ...scope, conditions: 'windows' });
+    expect(other).toContain('pending');
+    expect(other).not.toMatch(/OLD_ERROR|RECOVERY|RELEASED/);
+    for (let i = 0; i < 12; i++) {
+      store.record({ ...scope, kind: 'risk', content: '注意 '.repeat(300) });
+    }
+    const brief = (await readContinuityBrief({ ...scope, conditions: 'linux' }))!;
+    expect(countTextTokens(brief)).toBeLessThanOrEqual(600);
+    expect(brief).toContain(failed.event.id);
+    expect(brief).toContain('RECOVERY');
+    expect(brief).toContain('RELEASED');
+    expect(brief).toContain('omitted');
+    expect(brief).not.toMatch(/OLD_ERROR|PRIVATE_|conditionHash|sourceBinding/);
+    expect(store.get(projectId, taskId)?.events).toHaveLength(17);
   });
 
   it('keeps unscoped failure details in explicit history only', async () => {

@@ -52,6 +52,10 @@ jobs:
         run: npm run test:memcode-memory
         env:
           MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"
+      - name: Verify scoped CLI handoffs across both Pi engines
+        run: node scripts/memcode-memory-smoke.mjs --handoff
+        env:
+          MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"
       - run: npm run test:installed
 
   typecheck:

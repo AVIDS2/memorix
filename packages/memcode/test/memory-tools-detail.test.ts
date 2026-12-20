@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+const readContinuityBrief = vi.hoisted(() => vi.fn());
 const compactDetail = vi.hoisted(() => vi.fn());
 const compactSearch = vi.hoisted(() => vi.fn());
 const compactGraphContext = vi.hoisted(() => vi.fn());
@@ -14,6 +15,7 @@ const getAllObservations = vi.hoisted(() => vi.fn(() => []));
 
 vi.mock("../src/core/memorix-resolve.ts", () => ({
 	importFromMemorix: async (specifier: string) => {
+		if (specifier === "knowledge/continuity-brief.js") return { readContinuityBrief };
 		if (specifier === "store/obs-store.js") {
 			return { getObservationStore: () => ({ loadByProject: getAllObservations }) };
 		}
@@ -225,6 +227,29 @@ describe("memorix_detail native tool", () => {
 });
 
 describe("memorix_graph_context native tool", () => {
+	test("reads only a supplied task from the resolved root and never falls back to graph browsing", async () => {
+		const project = { canonicalId: "org/repo", rootPath: "/checkout", dataDir: "/isolated" };
+		const invoke = (args: { taskId?: string; conditions?: string }) =>
+			memorixGraphContextTool.execute("read-task", { query: "resume", ...args }, undefined, undefined, { cwd: "/checkout/src" } as any);
+		const input = { taskId: "task-01", conditions: "linux" };
+		resolveMemorixProjectContext.mockResolvedValue(project);
+		readContinuityBrief.mockResolvedValueOnce("bounded handoff");
+		expect((await invoke(input)).content[0]).toMatchObject({ text: "bounded handoff" });
+		expect(readContinuityBrief).toHaveBeenCalledWith({ ...input, root: project.rootPath,
+			projectId: project.canonicalId, dataDir: project.dataDir });
+		for (const args of [{ conditions: "linux" }, { taskId: " " }, { taskId: "missing" }]) {
+			expect((await invoke(args)).details).toEqual({ error: true });
+		}
+		resolveMemorixProjectContext.mockRejectedValueOnce(Error("PRIVATE_PATH"));
+		expect(JSON.stringify(await invoke(input))).not.toContain("PRIVATE_PATH");
+		resolveMemorixProjectContext.mockResolvedValueOnce({ ...project, rootPath: undefined });
+		expect((await invoke(input)).details).toEqual({ error: true });
+		expect(readContinuityBrief).toHaveBeenCalledTimes(2);
+		expect(getAllObservations).not.toHaveBeenCalled();
+		expect(compactGraphContext).not.toHaveBeenCalled();
+		expect(initObservations).not.toHaveBeenCalled();
+	});
+
 	test("builds a graph context packet from project memories", async () => {
 		resolveMemorixProjectContext.mockResolvedValue({
 			canonicalId: "AVIDS2/memorix",

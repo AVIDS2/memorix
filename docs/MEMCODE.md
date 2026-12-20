@@ -135,6 +135,33 @@ That means:
 - those agents can use memories captured by memcode
 - the native bridge identifies automatic capture as `memcode` starting in v2.2.0
 
+### Reading a task handoff
+
+When another assistant gives you a task ID and an environment label, pass
+both to Memcode's existing `memorix_graph_context` tool. For example, the
+[manifest check](API_REFERENCE.md#handing-a-check-to-another-assistant)
+can be resumed in either Pi engine with these arguments.
+
+```json
+{"query":"Resume the manifest check","taskId":"release","conditions":"linux-node24-revA"}
+```
+
+The tool still requires `query`. With a task ID it uses only the current
+project and that ID for lookup. Neither the query nor `limit` expands the
+result. Supplying only a label, an unknown task or an unavailable project
+returns an error without browsing the graph. Omit both optional fields for
+normal graph lookup.
+
+The report fits within 600 estimated tokens. It includes the task state,
+verification counts and up to three recent checks with available event IDs.
+A recovered check can point to the earlier failure. Treat these reports as
+historical evidence and verify the current files. A mismatched label or
+invalid source withholds the affected results on the next read. For pinned
+files, run an [evidence check](API_REFERENCE.md#review-linked-source-files)
+after edits. The tool reads the last review and does not scan the checkout.
+Earlier replies may still be in the conversation. Use `--memory-mode manual`
+to request a handoff without automatic recall or capture.
+
 ### Automatic memory modes
 
 The following modes are available starting in v2.2.0.

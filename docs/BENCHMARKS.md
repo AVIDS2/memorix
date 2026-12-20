@@ -265,6 +265,24 @@ This exercises two transports and a scripted retry. No assistant model or
 host-native memory participates. It cannot measure independent discovery,
 steps saved or success rate across assistants.
 
+### Reading a CLI handoff in both Pi engines
+
+After building, run `node scripts/memcode-memory-smoke.mjs --handoff`.
+A separate CLI records a failed check against a pinned file in a disposable
+project. A loopback provider asks the native and upstream engines to call
+[the Pi memory tool](MEMCODE.md#reading-a-task-handoff) in manual mode.
+Each engine makes four independent reads. A different label must leave the
+check pending. The matching label must show the failure, then the pass with
+the earlier failure ID and the scoped close. Changing the file and checking
+the evidence must reopen the task and withhold both results. The fixture
+checks the exact verification counts and rejects unrelated memory text.
+Only the four CLI events may remain in the ledger. Manual reads must leave
+recorded hook captures unchanged. The Memcode CI job runs this check with
+`MEMORIX_ORAMA_HYDRATION_THRESHOLD=1`.
+
+The provider supplies the tool arguments. This tests the compiled engines
+and extension without measuring model decisions or steps saved.
+
 ## Device state replay
 
 Build first and run `node scripts/device-state-replay.mjs`. A writer and a

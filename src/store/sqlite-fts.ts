@@ -603,6 +603,72 @@ function searchObservationLexicallyCjk(db: any, options: SqliteLexicalSearchOpti
   ];
 }
 
+function buildScopedObservationFilters(
+  options: SqliteLexicalSearchOptions,
+): { clauses: string[]; params: unknown[] } | null {
+  const projectIds = options.projectId == null
+    ? undefined
+    : (Array.isArray(options.projectId) ? options.projectId : [options.projectId]);
+  if (projectIds && projectIds.length === 0) return null;
+
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (projectIds) {
+    clauses.push(`o.projectId IN (${projectIds.map(() => '?').join(', ')})`);
+    params.push(...projectIds);
+  }
+  if (options.status && options.status !== 'all') {
+    clauses.push('o.status = ?');
+    params.push(options.status);
+  }
+  if (options.type) {
+    clauses.push('o.type = ?');
+    params.push(options.type);
+  }
+  if (options.source) {
+    clauses.push('o.source = ?');
+    params.push(options.source);
+  }
+  return { clauses, params };
+}
+
+/**
+ * Supplement a non-CJK query with documents whose ASCII terms are adjacent to
+ * CJK characters in the primary index tokenizer. Only synced shadow rows are
+ * read, without draining the lazy CJK queue; pending dirty rows are excluded
+ * so stale shadow entries never surface (and are not recalled until synced).
+ */
+function searchObservationLexicallySupplement(
+  db: any,
+  options: SqliteLexicalSearchOptions,
+  match: string,
+  excludeIds: Set<number>,
+  maxResults: number,
+): SqliteLexicalHit[] {
+  if (maxResults <= 0) return [];
+  const filters = buildScopedObservationFilters(options);
+  if (!filters) return [];
+  const filterSql = filters.clauses.length > 0 ? ` AND ${filters.clauses.join(' AND ')}` : '';
+  const results: SqliteLexicalHit[] = [];
+  const shadowRows = db.prepare(`
+    SELECT o.*, -bm25(${CJK_FTS_TABLE}, 2.0, 4.0, 1.0, 0.7, 0.5, 1.5, 0.5) AS lexical_score
+    FROM ${CJK_FTS_TABLE}
+    JOIN observations AS o ON o.id = ${CJK_FTS_TABLE}.rowid
+    WHERE ${CJK_FTS_TABLE} MATCH ?
+      AND NOT EXISTS (SELECT 1 FROM ${CJK_DIRTY_TABLE} AS dirty WHERE dirty.id = o.id)${filterSql}
+    ORDER BY bm25(${CJK_FTS_TABLE}, 2.0, 4.0, 1.0, 0.7, 0.5, 1.5, 0.5) ASC, o.id DESC
+    LIMIT ?
+  `).all(match, ...filters.params, maxResults + excludeIds.size) as Array<Record<string, unknown>>;
+
+  for (const row of shadowRows) {
+    const id = Number(row.id);
+    if (excludeIds.has(id)) continue;
+    results.push({ row, score: Math.max(0, Number(row.lexical_score ?? 0)) });
+    if (results.length >= maxResults) return results;
+  }
+  return results;
+}
+
 /**
  * Search only the bounded lexical candidate set. The full observation body is
  * fetched from SQLite for those candidates, never by loading the corpus.
@@ -654,10 +720,25 @@ export function searchObservationLexically(db: any, options: SqliteLexicalSearch
     LIMIT ?
   `).all(...params) as Array<Record<string, unknown>>;
 
-  return rows.map((row) => ({
+  const hits = rows.map((row) => ({
     row,
     score: Math.max(0, Number(row.lexical_score ?? 0)),
   }));
+
+  if (hits.length >= limit || !isCjkLexicalIndexEnabled(db)) return hits;
+
+  try {
+    const supplement = searchObservationLexicallySupplement(
+      db,
+      options,
+      match,
+      new Set(hits.map((hit) => Number(hit.row.id))),
+      limit - hits.length,
+    );
+    return [...hits, ...supplement];
+  } catch {
+    return hits;
+  }
 }
 
 /** Keep the import visible to TypeScript consumers that build store adapters. */

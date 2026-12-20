@@ -1,7 +1,7 @@
 """Build data-only solver inputs offline from an evaluator-owned Git object cache."""
 from __future__ import annotations
 
-from hashlib import file_digest, sha1
+from hashlib import file_digest, sha1, sha256
 from io import BytesIO
 import os
 from pathlib import Path
@@ -10,6 +10,8 @@ import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 from unicodedata import normalize
+
+from vmb_inputs import canonical
 
 
 def _path(name, seen):
@@ -78,6 +80,11 @@ def snapshot(objects: Path, base: str):
         if blobs.read(1):
             raise ValueError("Unexpected trailing objects")
         return files
+
+
+def workspace_manifest(base, files):
+    entries = [[name, mode, sha256(data).hexdigest()] for name, mode, data in files]
+    return {"base": base, "files": len(files), "digest": sha256(canonical(entries)).hexdigest()}
 
 
 def write_seed(path, files, packet):

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { countTokens } from 'gpt-tokenizer';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -165,7 +165,14 @@ describe('paired engineering experience evaluation', () => {
       const seeds = measured.map(row => {
         mkdirSync(join(taskDir, row.arm));
         writeFileSync(join(taskDir, row.arm, 'input.tar'), row.arm);
-        return { ...row, seedDigest: digest(row.arm) };
+        const seedDigest = digest(row.arm);
+        const reset = JSON.stringify({
+          version: 1, id: sample.id, base: sample.base, arm: row.arm,
+          experiment: row.experiment, isolated: row.isolated, seedDigest, inputDigest: row.inputDigest,
+          workspaceDigest: digest('workspace'), files: 1, empty: ['home', 'cache', 'database'], modesChecked: true,
+        });
+        writeFileSync(join(taskDir, row.arm, 'reset.json'), reset);
+        return { ...row, seedDigest, resetDigest: digest(reset) };
       });
       const stage = (base: string) => writeFileSync(join(taskDir, 'receipt.json'), JSON.stringify({
         ...receipt, workspace: { base, files: 1, digest: digest('workspace') },
@@ -179,6 +186,20 @@ describe('paired engineering experience evaluation', () => {
       const bundled = cli('--pilot', sample.id, root);
       expect(bundled.status).toBe(0);
       expect(JSON.parse(bundled.stdout).dispatch.verified[0].seedDigest).toBe(seeds[0].seedDigest);
+      const resetPath = join(taskDir, seeds[0].arm, 'reset.json');
+      const original = readFileSync(resetPath, 'utf8');
+      for (const change of [{ empty: ['home', 'cache'] }, { modesChecked: false }, { experiment: 'another' },
+        { isolated: seeds[1].isolated }, { inputDigest: seeds[1].inputDigest }, { files: 2 }]) {
+        // A digest of an unrelated or incomplete reset cannot authorize a score.
+        const replaced = JSON.stringify({ ...JSON.parse(original), ...change });
+        writeFileSync(resetPath, replaced);
+        seeds[0].resetDigest = digest(replaced);
+        dispatch();
+        expect(cli('--pilot', sample.id, root).status).toBe(1);
+      }
+      writeFileSync(resetPath, original);
+      expect(cli('--pilot', sample.id, root).status).toBe(1);
+      seeds[0].resetDigest = digest(original);
       seeds[0].seedDigest = seeds[1].seedDigest;
       dispatch();
       expect(cli('--pilot', sample.id, root).status).toBe(1);
@@ -216,7 +237,7 @@ describe('paired engineering experience evaluation', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it('requires the entire approved history in upstream order for both automatic arms', () => {
     for (const history of [sample.history.slice(1), [...sample.history].reverse()]) {

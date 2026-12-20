@@ -26,6 +26,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Verify offline workspace resets and Git inputs
+        if: runner.os == 'Linux'
+        run: |
+          python3 -B -m unittest discover -s scripts/vibemem -p test_workspace.py
+          python3 -B -m unittest discover -s scripts/vibemem -p test_reset.py
       - name: Verify installed package entry points on Windows and macOS
         if: runner.os != 'Linux'
         run: npm run test:installed

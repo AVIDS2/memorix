@@ -13,7 +13,7 @@ from compare import ROOT, hash_file
 from memorix import _summarize
 from replay import histories
 from vmb_inputs import LOCK, TASKS, bounded_read, canonical, target_row
-from workspace import snapshot, write_seed
+from workspace import snapshot, workspace_manifest, write_seed
 
 
 def digest(value):
@@ -95,8 +95,7 @@ def stage(destination, plan, review, pair, selection, objects=None):
                "reviewDigest": digest(review), "selectionDigest": digest(selection), "deliveries": []}
     files = snapshot(objects, plan["base"]) if objects is not None else None
     if files:
-        receipt["workspace"] = {"base": plan["base"], "files": len(files),
-            "digest": digest([[name, mode, sha256(data).hexdigest()] for name, mode, data in files])}
+        receipt["workspace"] = workspace_manifest(plan["base"], files)
     # The private receipt is written last. A partial directory cannot be scored or reused.
     folder = destination / plan["id"]
     folder.mkdir(parents=True, exist_ok=False, mode=0o700)

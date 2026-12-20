@@ -135,6 +135,7 @@ function controls(row) {
 }
 
 function checkExecution(row, task, allocated) {
+  assert.deepEqual(Object.keys(row.isolated).sort(), [...resources].sort());
   for (const kind of resources) {
     const id = row.isolated[kind];
     assert.match(id, identifier);
@@ -299,6 +300,20 @@ async function verifyPacket(bytes, row, targetDigest) {
   } else assert.ok(!Object.hasOwn(packet, 'memory'), 'unexpected memory text');
 }
 
+// Reconcile the supervisor's pre-start filesystem measurement with this exact
+// launch. Hashes protect against mixed logs, not a dishonest supervisor.
+function verifyReset(folder, row, workspace) {
+  assert.match(row.resetDigest, digestPattern, 'expected a pre-start reset digest');
+  const bytes = readFileSync(resolve(folder, row.arm, 'reset.json'));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), row.resetDigest, 'reset record changed');
+  const { id, base, arm, experiment, isolated, seedDigest, inputDigest } = row;
+  assert.deepEqual(JSON.parse(bytes), {
+    version: 1, id, base, arm, experiment, isolated, seedDigest, inputDigest,
+    workspaceDigest: workspace.digest, files: workspace.files,
+    empty: ['home', 'cache', 'database'], modesChecked: true,
+  }, 'reset record differs from dispatch');
+}
+
 // The evaluator retains private input files. Only the digest measured at dispatch
 // goes into a run row. A failed environment may never reach dispatch.
 async function verifyDispatch(rows, cohort, directory) {
@@ -339,14 +354,16 @@ async function verifyDispatch(rows, cohort, directory) {
       assert.deepEqual(row.history, delivery.history, 'history differs from staged input');
       await verifyPacket(bytes, row, lock.targets[task.id]);
       assert.equal(Object.hasOwn(row, 'seedDigest'), seeded, 'missing or unexpected dispatched workspace');
+      assert.equal(Object.hasOwn(row, 'resetDigest'), seeded, 'missing or unexpected reset digest');
       if (seeded) {
+        verifyReset(folder, row, receipt.workspace);
         assert.equal(row.seedDigest, delivery.seedDigest, 'dispatched workspace differs from staged input');
         const hash = createHash('sha256');
         for await (const chunk of createReadStream(resolve(folder, row.arm, 'input.tar'))) hash.update(chunk);
         assert.equal(hash.digest('hex'), row.seedDigest, 'staged workspace changed');
       }
       verified.push({ id: row.id, arm: row.arm, inputDigest: digest,
-        ...(seeded ? { seedDigest: row.seedDigest, workspaceDigest: receipt.workspace.digest } : {}) });
+        ...(seeded ? { seedDigest: row.seedDigest, resetDigest: row.resetDigest, workspaceDigest: receipt.workspace.digest } : {}) });
     }
   }
   return { pairDigest: pairDigest ?? null, verified };

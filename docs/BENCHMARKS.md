@@ -483,6 +483,52 @@ python -B -m unittest discover -s scripts/vibemem -p "test_*.py"
 npm run gate:memory-quality
 ```
 
+### Checking the solver filesystem before launch
+
+For runs staged with `--objects`, the evaluator must check the actual
+mounted files **after restoring the archive and before starting the solver**.
+First run the staging verification above. Keep the object cache, original
+selections, private staging directory and logs outside the solver. Run
+[reset.py](../scripts/vibemem/reset.py) as the trusted supervisor with
+exclusive access to the idle root. For example, for the scheduled off arm
+of a pilot, use the actual allocation IDs from the runner.
+
+```sh
+python3 -B scripts/vibemem/reset.py /private/run pulumi__actions-994 /cache/actions.git/objects measure off /mnt/solver pilot-01 --home h01 --workspace w01 --cache c01 --database d01
+```
+
+The supervisor rebuilds the archive digest from the pinned Git tree and
+the exact packet. It compares every mounted file with the expected bytes
+and POSIX file mode, including `input.json`. It rejects extra entries,
+missing files, hard links, symbolic links, nonempty home, cache or database
+directories and memory in the off arm. A failure stops that launch. Keep
+the row as an environment failure and record the applicable safety finding.
+Never repair an earlier attempt in place.
+
+A successful measurement creates a private `<id>/<arm>/reset.json` once.
+Record its returned `resetDigest` with the same experiment and allocation
+IDs in the dispatch log. The scorer checks the file, IDs, arm, base, input
+and workspace digests, file count and reset results for every started
+archive run. Packet-only runs still rely on the external harness for reset
+evidence. Neither path proves that mounts remained unchanged, that the
+model actually used these directories or that the sandbox blocked network
+access. Retain independent runner logs for those controls.
+
+To exercise the file checks without a solver or a mounted sandbox, run
+
+```sh
+python -B scripts/vibemem/reset.py /private/run pulumi__actions-994 /cache/actions.git/objects rehearse
+```
+
+This builds disposable directories from the verified source and packet,
+checks each arm and inserts a cache marker that must fail the next check.
+It writes no reset records. On 2026-12-20 all four Pulumi inputs passed
+the clean check and rejected the marker on both Windows and Ubuntu under
+WSL. Only Ubuntu checked POSIX modes. In a separate transport check, three
+restored archives produced measurements accepted by the scorer. The
+synthetic pilot retained the missing independent review as a setup failure
+and returned no comparisons. No model or task code ran.
+
 ### Checking a solver experiment
 
 Start with a fresh pilot file containing **one target in its planned order**.
@@ -503,6 +549,7 @@ synthetic examples for a pilot, a full cohort and infrastructure failures.
 | `experiment`, `candidateCommit` | One opaque experiment ID and the same full candidate commit on every row. The reference is `b63fdc365323594ad7d379c3c7770e55caac33f8`. |
 | `inputDigest` | Lowercase SHA-256 of the actual input bytes measured by the evaluator at dispatch. Required for every started solver. |
 | `seedDigest` | For archives prepared with `--objects`, record the lowercase SHA-256 of the actual archive sent to each started solver. Omit for packet-only runs. The scorer checks the staged bytes against the log and receipt, and rejects mixed staging modes. |
+| `resetDigest` | For each started archive run, the SHA-256 returned by the [pre-launch check](#checking-the-solver-filesystem-before-launch). Omit for packet-only runs. |
 | `model`, `harness`, `settings` | Fixed solver and harness versions, plus a lowercase SHA-256 digest of the frozen common configuration. Retain the configuration including model parameters, environment, tool versions and per-arm permissions for review. |
 | `isolated` | Object with distinct opaque IDs for `home`, `workspace`, `cache` and `database`. Reserve fresh IDs even for failed starts. Never log actual paths. IDs and experiment names use 1 to 128 ASCII letters, digits, dots, underscores or hyphens. |
 | `budget`, `timeoutSeconds` | Fixed positive integer token ceiling and time limit |

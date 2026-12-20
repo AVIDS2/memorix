@@ -2,7 +2,7 @@
 // Only allowlisted metadata crosses this boundary. Never evaluate dataset commands.
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createReadStream, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -303,7 +303,7 @@ async function verifyPacket(bytes, row, targetDigest) {
 // goes into a run row. A failed environment may never reach dispatch.
 async function verifyDispatch(rows, cohort, directory) {
   const lock = JSON.parse(readFileSync(new URL('inputs.json', manifest), 'utf8'));
-  let pairDigest;
+  let pairDigest, seeded;
   const verified = [];
   for (const task of cohort) {
     const started = rows.filter(row => row.id === task.id && row.solverExecuted);
@@ -318,6 +318,17 @@ async function verifyDispatch(rows, cohort, directory) {
     pairDigest ??= receipt.pairDigest;
     assert.equal(receipt.pairDigest, pairDigest, 'mixed replay builds');
     assert.deepEqual(receipt.deliveries.map(d => d.arm), task.order);
+    seeded ??= Object.hasOwn(receipt, 'workspace');
+    assert.equal(Object.hasOwn(receipt, 'workspace'), seeded, 'mixed workspace staging modes');
+    if (seeded) {
+      assert.equal(receipt.workspace.base, task.base, 'wrong workspace base');
+      assert.match(receipt.workspace.digest, digestPattern);
+      assert.ok(Number.isSafeInteger(receipt.workspace.files) && receipt.workspace.files > 0);
+    }
+    for (const delivery of receipt.deliveries) {
+      assert.equal(Object.hasOwn(delivery, 'seedDigest'), seeded, 'inconsistent workspace receipt');
+      if (seeded) assert.match(delivery.seedDigest, digestPattern);
+    }
     for (const row of started) {
       const delivery = receipt.deliveries.find(d => d.arm === row.arm);
       const bytes = readFileSync(resolve(folder, row.arm + '.json'));
@@ -327,7 +338,15 @@ async function verifyDispatch(rows, cohort, directory) {
       assert.equal(row.memoryTokens, delivery.memoryTokens, 'memory token count differs from staged input');
       assert.deepEqual(row.history, delivery.history, 'history differs from staged input');
       await verifyPacket(bytes, row, lock.targets[task.id]);
-      verified.push({ id: row.id, arm: row.arm, inputDigest: digest });
+      assert.equal(Object.hasOwn(row, 'seedDigest'), seeded, 'missing or unexpected dispatched workspace');
+      if (seeded) {
+        assert.equal(row.seedDigest, delivery.seedDigest, 'dispatched workspace differs from staged input');
+        const hash = createHash('sha256');
+        for await (const chunk of createReadStream(resolve(folder, row.arm, 'input.tar'))) hash.update(chunk);
+        assert.equal(hash.digest('hex'), row.seedDigest, 'staged workspace changed');
+      }
+      verified.push({ id: row.id, arm: row.arm, inputDigest: digest,
+        ...(seeded ? { seedDigest: row.seedDigest, workspaceDigest: receipt.workspace.digest } : {}) });
     }
   }
   return { pairDigest: pairDigest ?? null, verified };

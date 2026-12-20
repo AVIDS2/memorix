@@ -160,6 +160,37 @@ describe('paired engineering experience evaluation', () => {
         record(change);
         expect(cli('--pilot', sample.id, root).status).toBe(1);
       }
+      // Synthetic transport bytes test the dispatch binding only. Python
+      // separately checks the archive structure against a pinned Git tree.
+      const seeds = measured.map(row => {
+        mkdirSync(join(taskDir, row.arm));
+        writeFileSync(join(taskDir, row.arm, 'input.tar'), row.arm);
+        return { ...row, seedDigest: digest(row.arm) };
+      });
+      const stage = (base: string) => writeFileSync(join(taskDir, 'receipt.json'), JSON.stringify({
+        ...receipt, workspace: { base, files: 1, digest: digest('workspace') },
+        deliveries: deliveries.map(d => ({ ...d, seedDigest: digest(d.arm) })),
+      }));
+      const dispatch = () => writeFileSync(file, seeds.map(row => JSON.stringify(row)).join('\n'));
+      stage(sample.base);
+      record();
+      expect(cli('--pilot', sample.id, root).status).toBe(1);
+      dispatch();
+      const bundled = cli('--pilot', sample.id, root);
+      expect(bundled.status).toBe(0);
+      expect(JSON.parse(bundled.stdout).dispatch.verified[0].seedDigest).toBe(seeds[0].seedDigest);
+      seeds[0].seedDigest = seeds[1].seedDigest;
+      dispatch();
+      expect(cli('--pilot', sample.id, root).status).toBe(1);
+      seeds[0].seedDigest = digest(seeds[0].arm);
+      dispatch();
+      stage('0'.repeat(40));
+      expect(cli('--pilot', sample.id, root).status).toBe(1);
+      stage(sample.base);
+      writeFileSync(join(taskDir, seeds[0].arm, 'input.tar'), 'changed');
+      expect(cli('--pilot', sample.id, root).status).toBe(1);
+      writeFileSync(join(taskDir, 'receipt.json'), JSON.stringify(receipt));
+      expect(cli('--pilot', sample.id, root).status).toBe(1);
       deliveries[3].memoryTokens++;
       writeFileSync(join(taskDir, 'receipt.json'), JSON.stringify(receipt));
       record({ memoryTokens: deliveries[3].memoryTokens });

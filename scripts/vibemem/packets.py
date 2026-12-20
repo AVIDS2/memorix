@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -13,6 +13,7 @@ from compare import ROOT, hash_file
 from memorix import _summarize
 from replay import histories
 from vmb_inputs import LOCK, TASKS, bounded_read, canonical, target_row
+from workspace import snapshot, write_seed
 
 
 def digest(value):
@@ -79,7 +80,7 @@ def automatic(plan, review, pair):
     return result
 
 
-def stage(destination, plan, review, pair, selection):
+def stage(destination, plan, review, pair, selection, objects=None):
     if (not isinstance(selection, dict) or set(selection) != {"reviewDigest", "sources"}
             or selection["reviewDigest"] != digest(review)):
         raise ValueError("Selection must match the blind review and contain only source IDs")
@@ -92,6 +93,10 @@ def stage(destination, plan, review, pair, selection):
     receipt = {"id": plan["id"], "revision": LOCK["revision"], "solverExecuted": False,
                "candidateCommit": pair["candidate"]["commit"], "pairDigest": digest(pair),
                "reviewDigest": digest(review), "selectionDigest": digest(selection), "deliveries": []}
+    files = snapshot(objects, plan["base"]) if objects is not None else None
+    if files:
+        receipt["workspace"] = {"base": plan["base"], "files": len(files),
+            "digest": digest([[name, mode, sha256(data).hexdigest()] for name, mode, data in files])}
     # The private receipt is written last. A partial directory cannot be scored or reused.
     folder = destination / plan["id"]
     folder.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -99,11 +104,33 @@ def stage(destination, plan, review, pair, selection):
         body, tokens, history = inputs[arm]
         with (folder / (arm + ".json")).open("xb") as stream:
             stream.write(body)
-        receipt["deliveries"].append({"arm": arm, "history": history, "memoryTokens": tokens,
-                                      "inputDigest": sha256(body).hexdigest()})
+        delivery = {"arm": arm, "history": history, "memoryTokens": tokens,
+                    "inputDigest": sha256(body).hexdigest()}
+        if files:
+            (folder / arm).mkdir(mode=0o700)
+            delivery["seedDigest"] = write_seed(folder / arm / "input.tar", files, body)
+        receipt["deliveries"].append(delivery)
     with (folder / "receipt.json").open("xb") as stream:
         stream.write(canonical(receipt))
     return receipt
+
+
+def verify(destination, plan, review, pair, selection, objects=None):
+    """Reconstruct from independent evaluator inputs. Never trust a file and its adjacent receipt alone."""
+    with TemporaryDirectory(prefix="vmb-verify-") as tmp:
+        expected = stage(Path(tmp), plan, review, pair, selection, objects)
+    folder = destination / plan["id"]
+    if bounded_read(folder / "receipt.json", 2_000_000) != canonical(expected):
+        raise ValueError("Staged receipt differs from reconstructed evidence")
+    for delivery in expected["deliveries"]:
+        arm = delivery["arm"]
+        if sha256(bounded_read(folder / (arm + ".json"), 200_000)).hexdigest() != delivery["inputDigest"]:
+            raise ValueError("Staged input differs from reconstructed evidence")
+        if "seedDigest" in delivery:
+            with (folder / arm / "input.tar").open("rb") as stream:
+                if file_digest(stream, "sha256").hexdigest() != delivery["seedDigest"]:
+                    raise ValueError("Workspace differs from the pinned tree and input")
+    return expected
 
 
 if __name__ == "__main__":
@@ -121,6 +148,8 @@ if __name__ == "__main__":
     write.add_argument("pair", type=Path)
     write.add_argument("selection", type=Path)
     write.add_argument("destination", type=Path)
+    write.add_argument("--objects", type=Path, help="Local Git objects directory for a solver workspace seed")
+    write.add_argument("--verify", action="store_true", help="Rebuild privately and verify an existing staging directory")
     args = parser.parse_args()
     if args.action == "review":
         _, review = prepare(args.targets, args.history, args.id)
@@ -131,7 +160,8 @@ if __name__ == "__main__":
         pair = load_pair(args.pair)
         plan, review = prepare(args.targets, args.history, args.id, pair)
         selection = json.loads(bounded_read(args.selection, 4096))
-        print(json.dumps(stage(args.destination, plan, review, pair, selection)))
+        operation = verify if args.verify else stage
+        print(json.dumps(operation(args.destination, plan, review, pair, selection, args.objects)))
     else:
         pair = load_pair(args.pair)
         checked = []

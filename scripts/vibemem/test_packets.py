@@ -1,12 +1,13 @@
 """Offline fixtures only. Run with the pinned memory_interface module on PYTHONPATH."""
 from copy import deepcopy
+from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from packets import automatic, digest, packet, prepare, stage
+from packets import automatic, digest, packet, prepare, stage, verify
 from vmb_inputs import LOCK, TASKS, canonical, history_paths
 
 
@@ -66,6 +67,22 @@ class PacketTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 automatic(self.plan, self.review, pair)
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_rebuild_detects_changed_archive_and_matching_rewritten_receipt(self):
+        self.plan["base"] = self.target["base_commit"]
+        args = (self.root, self.plan, self.review, self.pair, self.selection, self.root)
+        with patch("packets.snapshot", return_value=[("main.ts", 0o644, b"const a = 1")]):
+            receipt = stage(*args)
+            self.assertEqual(verify(*args), receipt)
+            folder = self.root / self.key
+            path = folder / "candidate" / "input.tar"
+            path.write_bytes(b"unexpected workspace")
+            with self.assertRaisesRegex(ValueError, "Workspace differs"):
+                verify(*args)
+            receipt["deliveries"][0]["seedDigest"] = sha256(path.read_bytes()).hexdigest()
+            (folder / "receipt.json").write_bytes(canonical(receipt))
+            with self.assertRaisesRegex(ValueError, "receipt differs"):
+                verify(*args)
 
     def test_only_the_requested_sources_cross_the_boundary(self):
         receipt = stage(self.root, self.plan, self.review, self.pair, self.selection)

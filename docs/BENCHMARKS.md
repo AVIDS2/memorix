@@ -404,6 +404,63 @@ mount the parent directory, receipts, reviews, trajectory tree or test
 data inside a solver. Keep independent prompt and reset logs. These files
 prepare inputs only. A separate sandbox is still required to run code.
 
+### Staging a pinned workspace
+
+When the evaluator supplies the source, add `--objects` to `stage`. Use a
+trusted, local Git object cache containing the manifest's base commit.
+For a bare repository pass its `objects` directory. For a regular clone
+use the path reported by `git rev-parse --path-format=absolute --git-path objects`.
+The following example assumes the same locked inputs and independent
+selection as above, with a fresh destination.
+
+```sh
+python -B scripts/vibemem/packets.py /staging/targets /staging/history stage pulumi__actions-994 pair.json /private/selection.json /private/run --objects /cache/actions.git/objects
+python -B scripts/vibemem/packets.py /staging/targets /staging/history stage pulumi__actions-994 pair.json /private/selection.json /private/run --objects /cache/actions.git/objects --verify
+```
+
+[Workspace preparation](../scripts/vibemem/workspace.py) reads the pinned
+commit through an empty Git repository with network transports disabled.
+It preserves ordinary blob bytes and executable modes, skipping checkout
+filters and export rules. It rejects links, submodules, ambiguous portable
+paths and trees over 50,000 files, 32 MiB per file or 128 MiB total. Record
+an unsupported tree as a setup failure. Keep all four conditions in the
+report. The private receipt records the base, file count and SHA-256 of
+the canonical ordered list of path, permission bits and content digest.
+
+`--verify` rebuilds the four inputs in a separate temporary directory
+from the locked data, paired report, original selection and optional
+object cache. Use the same Python and Git versions for reconstruction.
+It compares the receipt and every file, catching even a changed input
+with a matching rewritten receipt. Keep the originals independently.
+
+Send only the scheduled `<arm>/input.tar` bytes under a neutral name.
+Each archive contains `input.json`, `workspace/` and empty `home/`,
+`database/` and `cache/` directories. It carries no Git database,
+review, other arm or private receipt. The supervisor must measure the
+archive digest at dispatch and the embedded input digest at delivery.
+Use a fresh isolated environment for each archive, map the directories
+to their respective resources and keep credentials, network access,
+native memory and hidden tests unavailable to the solver. Keep untrusted
+code inside that environment. Test patches in a separate evaluator.
+The archive alone cannot enforce isolation or prove resources were reset.
+
+**Offline check on 2026-12-20.** The v2.2.0 and `0386945` builds returned
+identical ordered content for all 21 targets. All 42 automatic deliveries
+were reconstructed. For [pulumi/actions at the locked base](https://github.com/pulumi/actions/commit/153a127fa909031180bd3c8ff03762c31921be09),
+a separate reader compared 73 files per archive with Git blobs and modes,
+including binary data. All four archives matched the same workspace digest
+`b5d0e6e50a6676e0942d5d1294a58bb4f731465c556b8fcc9a389354f37b4601`.
+An empty synthetic selection exercised packaging only. A synthetic log
+with a missing human review yielded three verified deliveries and no
+comparison. No solver, repository build, hidden test or actual sandbox
+reset ran. Reproduce the offline tests with the pinned Python interface
+on `PYTHONPATH` and a built checkout.
+
+```sh
+python -B -m unittest discover -s scripts/vibemem -p "test_*.py"
+npm run gate:memory-quality
+```
+
 ### Checking a solver experiment
 
 Start with a fresh pilot file containing **one target in its planned order**.
@@ -423,6 +480,7 @@ synthetic examples for a pilot, a full cohort and infrastructure failures.
 | `id`, `base`, `revision`, `arm` | Target ID, base commit, dataset revision and condition from the plan |
 | `experiment`, `candidateCommit` | One opaque experiment ID and the same full candidate commit on every row. The reference is `b63fdc365323594ad7d379c3c7770e55caac33f8`. |
 | `inputDigest` | Lowercase SHA-256 of the actual input bytes measured by the evaluator at dispatch. Required for every started solver. |
+| `seedDigest` | For archives prepared with `--objects`, record the lowercase SHA-256 of the actual archive sent to each started solver. Omit for packet-only runs. The scorer checks the staged bytes against the log and receipt, and rejects mixed staging modes. |
 | `model`, `harness`, `settings` | Fixed solver and harness versions, plus a lowercase SHA-256 digest of the frozen common configuration. Retain the configuration including model parameters, environment, tool versions and per-arm permissions for review. |
 | `isolated` | Object with distinct opaque IDs for `home`, `workspace`, `cache` and `database`. Reserve fresh IDs even for failed starts. Never log actual paths. IDs and experiment names use 1 to 128 ASCII letters, digits, dots, underscores or hyphens. |
 | `budget`, `timeoutSeconds` | Fixed positive integer token ceiling and time limit |

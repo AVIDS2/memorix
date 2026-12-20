@@ -9,6 +9,7 @@ export const modules: Record<string, () => Promise<unknown>> = {
   'hooks/handler.js': () => import('../hooks/handler.js'),
   'llm/provider.js': () => import('../llm/provider.js'),
   'memory/compaction.js': () => import('../memory/compaction.js'),
+  'memory/feedback.js': () => import('../memory/feedback.js'),
   'memory/graph-context.js': () => import('../memory/graph-context.js'),
   'memory/observations.js': () => import('../memory/observations.js'),
   'memory/retention.js': () => import('../memory/retention.js'),

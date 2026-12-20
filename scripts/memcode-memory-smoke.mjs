@@ -20,13 +20,25 @@ Object.assign(process.env, {
   MEMORIX_EMBEDDING: 'off', MEMORIX_MEMCODE_ENGINE: 'bundled',
 });
 const requests = [];
+let withdraw;
+let withdrawalError;
 const server = createServer(async (req, res) => {
   let body = '';
   for await (const chunk of req) body += chunk;
   const request = JSON.parse(body);
   requests.push(request.messages);
   res.writeHead(200, { 'content-type': 'text/event-stream' });
-  for (const [delta, finish_reason] of [[{ role: 'assistant', content: 'ok' }, null], [{}, 'stop']]) {
+  // Execute two real Pi reads. Withdraw the observation from a separate CLI
+  // after the first read, while the same turn and session are still active.
+  const read = withdraw && requests.length <= 2;
+  if (read && requests.length === 2) {
+    try { withdraw(); } catch (error) { withdrawalError = error; }
+  }
+  const reply = read ? { role: 'assistant', tool_calls: [{
+    index: 0, id: 'call_' + requests.length, type: 'function',
+    function: { name: 'read', arguments: JSON.stringify({ path: 'probe.txt' }) },
+  }] } : { role: 'assistant', content: 'ok' };
+  for (const [delta, finish_reason] of [[reply, null], [{}, read ? 'tool_calls' : 'stop']]) {
     res.write('data: ' + JSON.stringify({
       id: 'test', model: request.model, object: 'chat.completion.chunk',
       choices: [{ index: 0, delta, finish_reason }],
@@ -35,7 +47,9 @@ const server = createServer(async (req, res) => {
   res.end('data: [DONE]\n\n');
 });
 
-async function check(engine, prompt, expected, mode = "recall") {
+async function check(engine, prompt, expected, mode = "recall", onSecondRequest) {
+  withdraw = onSecondRequest;
+  withdrawalError = undefined;
   requests.length = 0;
   const args = [cli, ...engine, '--offline', '--no-session', '--no-extensions', '--no-skills',
     '--provider', 'fixture', '--model', 'local', '--memory-mode', mode, '-p', prompt];
@@ -45,12 +59,21 @@ async function check(engine, prompt, expected, mode = "recall") {
   child.stdout.resume();
   const [code] = await once(child, 'close');
   assert.equal(code, 0, stderr.slice(-500));
-  assert.equal(requests.length, 1);
-  const messages = requests[0];
+  if (withdrawalError) throw withdrawalError;
+  const pattern = withdraw ? [true, true, false] : [expected];
+  assert.equal(requests.length, pattern.length);
   const containsEvidence = message => JSON.stringify(message.content).includes('amber-canary');
-  assert.equal(messages.some(m => m.role !== 'user' && containsEvidence(m)), false);
-  assert.equal(messages.filter(containsEvidence).length, Number(expected), engine.join(' ') + ' ' + prompt);
-  console.log(engine.length ? 'upstream' : 'native', prompt, expected ? 'recalled' : 'skipped');
+  for (const [i, messages] of requests.entries()) {
+    assert.equal(messages.some(m => m.role !== 'user' && containsEvidence(m)), false);
+    assert.equal(messages.filter(containsEvidence).length, Number(pattern[i]),
+      (engine.length ? 'upstream' : 'native') + ' request ' + (i + 1) + ' ' + prompt);
+    if (i) {
+      const results = messages.filter(m => m.role === 'tool');
+      assert.equal(results.length, i);
+      assert.ok(results.every(m => JSON.stringify(m.content).includes('probe-read-ok')));
+    }
+  }
+  console.log(engine.length ? 'upstream' : 'native', prompt, pattern.map(p => p ? 'recalled' : 'skipped').join(' -> '));
 }
 
 function captured() {
@@ -63,7 +86,7 @@ function captured() {
 }
 
 let client;
-try {
+async function run() {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const fixture = {
@@ -84,6 +107,19 @@ try {
   });
   await client.close();
   client = undefined;
+  const ref = 'obs:' + observation.id + '@' + observation.projectId;
+  const feedback = (...args) => JSON.parse(execFileSync(process.execPath,
+    [operator, 'feedback', ...args, '--id', ref, '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).result;
+  writeFileSync(join(cwd, 'probe.txt'), 'probe-read-ok');
+  for (const engine of [[], ['--upstream']]) {
+    let event;
+    await check(engine, 'Fix orchardcache', true, 'recall', () => {
+      ({ event } = feedback('record', '--signal', 'user-correction', '--source', 'user:mid-turn'));
+      assert.equal(feedback('show').automaticRecallHold, 'user-correction');
+    });
+    feedback('record', '--signal', 'revoke', '--targetEventId', event.id, '--source', 'test:mid-turn');
+  }
+  if (process.argv.includes('--mid-turn')) return;
   for (const engine of [[], ['--upstream']]) {
     const before = captured().length;
     await check(engine, 'Fix orchardcache', true);
@@ -99,9 +135,6 @@ try {
       && JSON.parse(row.facts).includes('Agent: memcode')));
     await check(engine, 'Fix orchardcache', true, 'auto');
   }
-  const ref = 'obs:' + observation.id + '@' + observation.projectId;
-  const feedback = (...args) => JSON.parse(execFileSync(process.execPath,
-    [operator, 'feedback', ...args, '--id', ref, '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).result;
   feedback('record', '--signal', 'user-correction', '--source', 'user:fixture');
   assert.equal(feedback('show').automaticRecallHold, 'user-correction');
   for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', false);
@@ -116,13 +149,17 @@ try {
   assert.equal(evidence('pin', '--snapshot', snapshot, '--on-refresh').onRefresh, true);
   const refresh = () => JSON.parse(execFileSync(process.execPath,
     [operator, 'codegraph', 'refresh', '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).refresh.sourceReview;
-  writeFileSync(file, 'export const ttl = 20;');
-  assert.deepEqual(refresh(), { checked: 1, held: 1, paths: 1 });
-  assert.equal(feedback('show').automaticRecallHold, 'source-changed');
-  for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', false);
-  writeFileSync(file, 'export const ttl = 10;');
-  assert.deepEqual(refresh(), { checked: 1, held: 0, paths: 1 });
-  for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', true);
+  for (const engine of [[], ['--upstream']]) {
+    await check(engine, 'Fix orchardcache', true, 'recall', () => {
+      writeFileSync(file, 'export const ttl = 20;');
+      assert.deepEqual(refresh(), { checked: 1, held: 1, paths: 1 });
+      assert.equal(feedback('show').automaticRecallHold, 'source-changed');
+    });
+    await check(engine, 'Fix orchardcache', false);
+    writeFileSync(file, 'export const ttl = 10;');
+    assert.deepEqual(refresh(), { checked: 1, held: 0, paths: 1 });
+    await check(engine, 'Fix orchardcache', true);
+  }
   client = await createMemoryClient({ projectRoot: cwd, silent: true });
   assert.deepEqual((await client.resolve([observation.id])).resolved, [observation.id]);
   await client.close();
@@ -130,6 +167,10 @@ try {
   for (const engine of [[], ['--upstream']]) {
     await check(engine, 'Fix orchardcache', false);
   }
+}
+
+try {
+  await run();
 } finally {
   await client?.close();
   server.close();

@@ -53,11 +53,29 @@ async function run(root) {
   const runtime = await modules['memory/observations.js']();
   const { compactSearch } = await modules['compact/engine.js']();
   await runtime.initObservations(dataDir);
+  // Exercise the same project-scoped lookup used by Memcode on tool iterations.
+  // One pinned observation and four ordinary rows, with no index hydration.
+  const { MemoryFeedbackStore } = await modules['memory/feedback.js']();
+  const feedback = new MemoryFeedbackStore();
+  await feedback.init(dataDir);
+  const selected = Array.from({ length: 5 }, (_, i) => String(id + i));
+  const checkSelected = () => selected.filter(key => feedback.currentProjectObservation(projectId, key, cwd));
+  assert.deepEqual(checkSelected(), selected);
+  const samples = [];
+  for (let i = 0; i < 100; i++) {
+    const start = performance.now();
+    const live = checkSelected();
+    samples.push(performance.now() - start);
+    assert.deepEqual(live, selected);
+  }
+  samples.sort((a, b) => a - b);
+  const lookupMs = { ids: selected.length, samples: samples.length, median: samples[49], p95: samples[94] };
   const recall = async (expected) => {
     const { entries } = await compactSearch({
       query: 'cachemonochrome', automaticRecall: true, recallRoot: cwd, projectId, limit: 5,
     });
     assert.deepEqual(entries.map(e => e.id), expected);
+    assert.deepEqual(checkSelected(), expected.length ? selected : selected.slice(1));
     assert.equal(runtime.getObservationCount(), 0);
   };
   await recall([id]);
@@ -131,7 +149,7 @@ async function run(root) {
       WHERE project_id = ? AND kind = 'source-policy' AND card_id > ? ORDER BY card_id LIMIT 64`)
       .all(projectId, '');
     assert.match(policies[0].detail, /idx_source_policy_project/);
-    console.log(JSON.stringify({ count: 10001, hydrated: 0, reflections: 1, source: source[0].detail, states: ['recalled', 'held', 'recalled', 'held', 'recalled'], plan: plan[0].detail, policies: policies[0].detail }));
+    console.log(JSON.stringify({ count: 10001, hydrated: 0, lookupMs, reflections: 1, source: source[0].detail, states: ['recalled', 'held', 'recalled', 'held', 'recalled'], plan: plan[0].detail, policies: policies[0].detail }));
   } finally {
     reader.close();
   }

@@ -5,7 +5,13 @@ vi.mock("../src/core/memorix-resolve.ts", () => ({
 		switch(name) {
 			case "memory/observations.js": return { initObservations: vi.fn(), prepareSearchIndex: vi.fn() };
 			case "compact/engine.js": return { compactSearch: search };
-			case "store/obs-store.js": return { getObservationStore: () => ({ getById: async (id: number) => rows.get(id) }) };
+			case "memory/feedback.js": return { MemoryFeedbackStore: class {
+				async init() {}
+				currentProjectObservation(project: string, id: string, root: string) {
+					const row = rows.get(Number(id));
+					return row?.held || root !== "/workspace/A" || row?.projectId !== project ? undefined : row;
+				}
+			} };
 			case "compact/token-budget.js": return { countTextTokens: (s: string) => s.length };
 			case "memory/secret-filter.js": return { redactCredentials: (s: string) => s.replace("sensitive", "[redacted]") };
 			case "core/retrieval-policy.js": return { isValidAtTimestamp: (r: any) => !r.validUntil };
@@ -63,4 +69,31 @@ test("redacts legacy evidence and includes useful detail when it fits", async ()
 	const packet = await recallMemory(project,"fix login");
 	expect(packet?.text).toContain("Use SQLite with [redacted] settings");
 	expect(packet?.text).not.toContain("sensitive");
+});
+
+test("a correction between tool calls removes just that entry without another search", async () => {
+	search.mockResolvedValueOnce({entries:[add(1), add(2), add(3)]});
+	const initial = (await recallMemory(project,"fix login"))!;
+	expect(initial.refs).toEqual(["obs:1@A", "obs:2@A", "obs:3@A"]);
+	rows.get(1).held = true;
+	rows.get(2).title = "replacement text";
+	const live = initial.revalidate()!;
+	expect(live.refs).toEqual(["obs:3@A"]);
+	expect(live.text).not.toMatch(/fix login [12]|replacement text/);
+	expect(live.text).toContain("fix login 3");
+	rows.get(1).held = false;
+	expect(live.revalidate()?.refs).toEqual(["obs:3@A"]);
+	rows.get(3).visibility = "personal";
+	expect(live.revalidate()).toBeUndefined();
+	expect(search).toHaveBeenCalledTimes(1);
+});
+
+test("a selected row cannot change identity, eligibility or revision before delivery", async () => {
+	for (const change of [{status:"resolved"}, {validUntil:"2025-01-01"}, {projectId:"B"},
+		{revisionCount:2}, {narrative:"changed"}, {admissionState:"candidate"}, {supersededBy:99}]) {
+		search.mockResolvedValueOnce({entries:[add(1)]});
+		const packet = (await recallMemory(project,"fix login"))!;
+		Object.assign(rows.get(1), change);
+		expect(packet.revalidate()).toBeUndefined();
+	}
 });

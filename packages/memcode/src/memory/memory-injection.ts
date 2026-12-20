@@ -81,13 +81,28 @@ export function createTurnMemory() {
 			reset();
 			return;
 		}
+		const delivered = current.userTimestamp !== undefined;
 		current.userTimestamp = user.timestamp;
-		const prefix = current.packet.text;
+		const previous = current.packet;
+		let live: MemoryPacket | undefined;
+		try {
+			live = previous.revalidate();
+		} catch {
+			// If the original database cannot be checked, continue without evidence.
+		}
 		const content = typeof user.content === "string" ? [{ type: "text" as const, text: user.content }] : user.content;
-		if (content.some(part => part.type === "text" && part.text === prefix)) return;
+		const prefixed = delivered && content[0]?.type === "text" && content[0].text === previous.text;
+		if (live) {
+			current.packet = live;
+			receipt = { owner: current.owner, refs: live.refs };
+			if (prefixed && live.text === previous.text) return;
+		} else {
+			reset();
+			if (!prefixed) return;
+		}
+		const original = prefixed ? content.slice(1) : content;
 		const result = messages.slice();
-		result[index] = { ...user, content: [{ type: "text", text: prefix }, ...content] };
-		receipt = { owner: current.owner, refs: current.packet.refs };
+		result[index] = { ...user, content: live ? [{ type: "text", text: live.text }, ...original] : original };
 		return { messages: result };
 	}
 	function finish() {

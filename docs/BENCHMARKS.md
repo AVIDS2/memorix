@@ -101,6 +101,16 @@ The test then sends a second edit and rollback through the compiled
 maintenance runner using `codegraph-refresh` jobs. It exercises the worker
 directly and does not measure queue delay or automatic trigger frequency.
 
+The same script reports `lookupMs` for the five project-scoped SQLite
+lookups used to recheck Memcode evidence. One record has a pinned source.
+After a warmup it times 100 batches of five, then checks that only the
+pinned ID drops out on each edit and returns on rollback. On Windows x64
+on 2026-12-20, the 10,001-row fixture measured a batch median of 0.74 ms
+and p95 of 1.54 ms. These are sorted samples 50 and 95, counting from one.
+They exclude search, rendering, Pi and model time. This single local run
+sets no latency guarantee. The [dual-engine test](MEMCODE.md#verification-and-limits)
+checks the actual requests sent during a turn.
+
 The extended fixture checks two different baselines. The graph first sees
 the pinned file during an edit. The second file changes after the graph
 captures its original contents. Both links retain the stale flag on rollback.

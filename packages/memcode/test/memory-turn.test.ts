@@ -7,7 +7,7 @@ vi.mock("../src/memory/memorix-runtime-context.ts", () => ({resolveMemorixProjec
 import { createTurnMemory } from "../src/memory/memory-injection.ts";
 
 const ctx = (id: string) => ({cwd: "/A", sessionManager: {getSessionId: () => id}} as any);
-const packet = {text:"decision", refs:["obs:7@A"]};
+const packet = {text:"decision", refs:["obs:7@A"], revalidate() { return this; }};
 const messages = [{role:"user", content:"fix login", timestamp:0},
 	{role:"assistant", content:[]}, {role:"toolResult", content:[]}] as any;
 
@@ -59,4 +59,30 @@ test("no unscoped fallback when binding fails", async () => {
 	const turn = createTurnMemory();
 	await turn.prepare("fix login",ctx("1"));
 	expect(recall).not.toHaveBeenCalled();
+});
+
+test("a failed first delivery check sends no evidence or receipt", async () => {
+	const turn = createTurnMemory();
+	recall.mockResolvedValueOnce({...packet, revalidate() { throw Error("closed store"); }});
+	await turn.prepare("fix login",ctx("1"));
+	expect(turn.context(messages,ctx("1"))).toBeUndefined();
+	expect(turn.refs(ctx("1"))).toEqual([]);
+});
+
+test("a second pass on the same model copy replaces or removes the old prefix", async () => {
+	const turn = createTurnMemory();
+	const next = { text: "kept", refs: ["obs:8@A"], revalidate: () => undefined };
+	const first = vi.fn().mockReturnValueOnce({...packet, revalidate: () => next});
+	recall.mockResolvedValueOnce({...packet, revalidate: first});
+	await turn.prepare("fix login",ctx("1"));
+	const initial = turn.context(messages,ctx("1"))!;
+	const reduced = turn.context(initial.messages,ctx("1"))!;
+	expect(JSON.stringify(reduced.messages)).not.toContain("decision");
+	expect(JSON.stringify(reduced.messages)).toContain("kept");
+	expect(turn.refs(ctx("1"))).toEqual(next.refs);
+	const clear = turn.context(reduced.messages,ctx("1"))!;
+	expect(clear.messages[0]).toMatchObject({content: [{type:"text", text:"fix login"}]});
+	expect(clear.messages.slice(1)).toEqual(messages.slice(1));
+	expect(turn.refs(ctx("1"))).toEqual([]);
+	expect(messages[0].content).toBe("fix login");
 });

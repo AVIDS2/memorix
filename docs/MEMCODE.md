@@ -179,10 +179,17 @@ paths and produces a warning. Check the active mode with `/memory hooks`.
    later. Its result is discarded.
 4. Pi's `context` callback places the evidence before the user's text in the
    model-facing copy. The stored transcript and system instructions do not
-   receive the packet. Tool iterations reuse that packet. A new turn, branch
-   change, compaction or shutdown invalidates it. After a run, only its
-   delivered references remain available to `/memory status` until the next
-   submission or reset.
+   receive the packet. Before each model request, including tool iterations,
+   the extension rechecks the selected IDs against the original project's
+   SQLite store and the saved source checks for this workspace. It removes
+   corrected, unavailable or revised entries without searching again or
+   filling the empty slots. A failed read drops the packet. A later recovery
+   can be picked up on a new turn. Already sent messages and explicit tool
+   results cannot be recalled.
+5. A new turn, branch change, compaction or shutdown invalidates the packet.
+   After a run, `/memory status` retains only the references from the latest
+   delivery until the next submission or reset. If all entries were dropped,
+   the receipt is cleared.
 
 ### Correcting a delivered observation
 
@@ -244,8 +251,13 @@ checks SQLite for capture and attribution. Set
 `MEMORIX_ORAMA_HYDRATION_THRESHOLD=1` in the test process to exercise lazy
 reads on the same small fixture.
 
-The loopback test also checks suppression after a correction and recovery
-after explicit verification. Use the [paired coding protocol](BENCHMARKS.md#engineering-experience-protocol)
+For the mid-turn correction case alone, run
+`node scripts/memcode-memory-smoke.mjs --mid-turn`. Each engine reads a
+temporary file twice. A separate CLI process corrects the observation before
+the second read. The first two requests must contain the evidence and the
+third must omit it. The full test also changes a pinned file and refreshes
+CodeGraph during a turn, then checks recall after rollback in a new turn.
+Use the [paired coding protocol](BENCHMARKS.md#engineering-experience-protocol)
 for task outcomes. A mock provider cannot measure coding quality.
 
 Design references include [Pi's extension model](https://pi.dev/docs/sdk),

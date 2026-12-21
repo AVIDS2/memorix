@@ -32,6 +32,8 @@ export interface RetrievalReceipt {
   selectedCount: number;
   omittedCount: number;
   omittedByTokenBudget: number;
+  omittedByRelevance?: number;
+  omittedByLimit?: number;
   omittedByFeedback?: number;
   omittedByValidity?: number;
   degradedReasons?: string[];

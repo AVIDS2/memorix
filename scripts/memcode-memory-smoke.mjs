@@ -219,6 +219,9 @@ async function run() {
   for (const engine of [[], ['--upstream']]) {
     const before = captured().length;
     await check(engine, 'Fix orchardcache', true);
+    await check(engine, 'Fix lunarqueue regression', false);
+    await check(engine, 'Fix orchardcache in billing.ts', false);
+    await check(engine, 'Fix orchardcache in cache.ts', true);
     await check(engine, 'Fix orchardcache', false, 'manual');
     await check(engine, '你好', false);
     assert.equal(captured().length, before);

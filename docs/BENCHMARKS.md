@@ -172,6 +172,36 @@ from 4,177.5 to 773 ms and from 4,520.5 to 579 ms. These times cover
 the compiler-based provider. Project scans, SQLite writes, assistant
 requests and task outcomes are separate measurements.
 
+## Automatic recall accuracy
+
+Run `npm run gate:memory-quality`. The [automatic recall cases](../tests/search/automatic-recall.test.ts)
+use disposable projects with embeddings disabled. Each case runs once
+with the in-memory index and once with SQLite full-text search on a
+cold corpus. The same questions appear in both runs.
+
+The table covers 22 prompts from the five tests for paths and error codes,
+generic overlap, numeric references, list lengths and multilingual paths.
+An answer counts only if the ordered IDs match exactly. Any result on an
+unanswerable prompt is a false positive.
+
+| Retrieval policy | Correct on 10 answerable prompts | False positives on 12 prompts requiring silence |
+| --- | ---: | ---: |
+| `1061f25` | 9 | 12 |
+| Bounded candidates and local evidence checks | 10 | 0 |
+
+Both index modes gave these counts. For the control, run the same fixtures
+with `src/search/retrieval-facade.ts` from `1061f25` in a separate checkout.
+The other tests cover slot recovery after a correction, budget and count
+limits, and canonical visibility changes. They are excluded from the table.
+These are targeted regression fixtures selected while debugging. They cannot
+estimate accuracy on new projects, vector recall or coding success.
+
+The comparison follows [LongMemEval's distinction between knowledge updates and abstention](https://github.com/xiaowu0162/LongMemEval/tree/9e0b455f4ef0e2ab8f2e582289761153549043fc).
+[Mem0's wider candidate pool](https://github.com/mem0ai/mem0/blob/01e71093f862b7a76d83384433f7be3a955da06e/mem0/memory/main.py#L1654-L1663)
+informed candidate selection. [Graphiti's validity filters](https://github.com/getzep/graphiti/blob/2019b9229f3a7a32ffe1d760da53235dc66ad4f4/graphiti_core/search/search_filters.py#L162-L166)
+are a useful comparison for Memorix's existing time and source checks.
+No external dataset or model is required for this test.
+
 ## Automatic consolidation
 
 After building, run `node scripts/continuity-handoff-smoke.mjs --consolidation`.

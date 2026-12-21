@@ -208,11 +208,21 @@ paths and produces a warning. Check the active mode with `/memory hooks`.
    within the last 40 entries on the active branch. It stops at a compaction
    or branch summary. Pi already retains summaries in its conversation.
 2. [Recall](../packages/memcode/src/memory/memory-prefetch.ts) makes one scoped
-   compact search of up to five hits. It checks the selected observation IDs
-   against SQLite, discarding foreign, personal, provisional, ephemeral,
-   resolved, expired and superseded records. It accepts qualified observations
-   and eligible older records without admission metadata. No graph rescan or
-   cross-turn result cache is involved. The explicit graph tool remains available.
+   compact search. With five delivery slots it considers up to 20 ranked
+   candidates. It checks the current SQLite records, discarding foreign,
+   personal, provisional, ephemeral, resolved, expired, superseded and
+   corrected memories before filling those slots. Eligible older records
+   without admission metadata remain available. No graph rescan or
+   cross-turn result cache is involved.
+
+   [Automatic selection](../src/search/automatic-recall.ts) looks for
+   supporting words in the current record. A generic verb such as “fix”
+   alone carries no evidence. A recognized path, error code, issue number
+   or version constrains the match. For example, `src/web/retry.ts` and
+   `src/jobs/retry.ts` are distinct, while a bare `retry.ts` can match either.
+   These local checks can miss paraphrases and candidates outside the search
+   window. Use explicit search to explore related history or browse the project.
+   See the [offline checks](BENCHMARKS.md#automatic-recall-accuracy).
 3. The rendered packet has a 600-token budget including labels and references.
    Redacted narrative excerpts are optional. An oversized entry is skipped.
    Recall has a 300 ms wait timer. A timeout or missing binding yields no packet.

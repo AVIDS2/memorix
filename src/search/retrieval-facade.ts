@@ -1,12 +1,17 @@
 import { createRetrievalFacade } from '../core/retrieval-facade.js';
-import { applyBiTemporalValidity, applyRetrievalFeedback } from '../core/retrieval-policy.js';
+import { applyBiTemporalValidity, applyRetrievalFeedback, applyTokenBudget } from '../core/retrieval-policy.js';
+import { automaticRecallMatcher } from './automatic-recall.js';
 import { MemoryFeedbackStore } from '../memory/feedback.js';
 import { getObservationStoreDataDir } from '../store/obs-store.js';
 import { searchObservationsDetailed } from '../store/orama-store.js';
 
 export const retrievalFacade = createRetrievalFacade(async (plan) => {
   if (plan.automaticRecall && !plan.projectId) throw new Error('Automatic recall requires a project.');
-  const result = await searchObservationsDetailed(plan);
+  // Reserve a bounded set of alternatives before feedback and scope checks.
+  // Charge the delivery budget only to rows that may actually be shown.
+  const result = await searchObservationsDetailed(plan.automaticRecall ? {
+    ...plan, limit: Math.max(plan.limit, Math.min(32, Math.max(12, plan.limit * 4))), maxTokens: 0,
+  } : plan);
   const baseExecution = {
     entries: result.entries,
     receipt: result.diagnostics,
@@ -29,14 +34,32 @@ export const retrievalFacade = createRetrievalFacade(async (plan) => {
       selected = applyRetrievalFeedback(validExecution, weights, plan.status);
       if (plan.automaticRecall) {
         const projectId = plan.projectId;
-        const entries = selected.entries.filter(entry =>
-          entry.projectId === projectId && (!entry.documentType || entry.documentType === 'observation')
-          && entry.feedbackStatus !== 'archived' && !feedback.recallHold(projectId, String(entry.id), plan.recallRoot));
-        const omitted = selected.entries.length - entries.length;
+        const matches = automaticRecallMatcher(plan.query);
+        let held = 0;
+        let irrelevant = 0;
+        const eligible = selected.entries.filter(entry => {
+          plan.signal?.throwIfAborted();
+          const row = entry.projectId === projectId && (!entry.documentType || entry.documentType === 'observation')
+            && feedback.currentProjectObservation(projectId, String(entry.id), plan.recallRoot);
+          if (!row || row.title !== entry.title) {
+            held++;
+            return false;
+          }
+          if (!matches(row)) {
+            irrelevant++;
+            return false;
+          }
+          return true;
+        });
+        const limited = eligible.slice(0, plan.limit);
+        const entries = plan.maxTokens > 0 ? applyTokenBudget(limited, plan.maxTokens) : limited;
         selected = { ...selected, entries, receipt: {
           ...selected.receipt, selectedCount: entries.length,
-          omittedCount: selected.receipt.omittedCount + omitted,
-          omittedByFeedback: (selected.receipt.omittedByFeedback ?? 0) + omitted,
+          omittedCount: selected.receipt.candidateCount - entries.length,
+          omittedByFeedback: (selected.receipt.omittedByFeedback ?? 0) + held,
+          omittedByRelevance: irrelevant,
+          omittedByLimit: eligible.length - limited.length,
+          omittedByTokenBudget: limited.length - entries.length,
         } };
       }
     } catch (error) {

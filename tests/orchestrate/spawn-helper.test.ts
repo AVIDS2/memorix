@@ -5,8 +5,12 @@
  * the orchestrator process does NOT crash from an unhandled EPIPE/stream error.
  */
 
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, it, expect } from 'vitest';
-import { spawnAgent } from '../../src/orchestrate/adapters/spawn-helper.js';
+import { spawnAgent, spawnAgentWithStream } from '../../src/orchestrate/adapters/spawn-helper.js';
 
 describe('spawnAgent', () => {
   it('should not crash when child exits before stdin is consumed (EPIPE)', async () => {
@@ -51,4 +55,48 @@ describe('spawnAgent', () => {
     // verify the process completed without crashing.
     expect(typeof result.tailOutput).toBe('string');
   });
+});
+
+// A CLI streaming JSONL (e.g. an Arabic or emoji reply) can have a pipe read end in
+// the middle of a multi-byte character. The child writes the same line once per byte
+// offset, split in two writes at that offset, so every offset of the payload is hit.
+describe('spawnAgentWithStream multi-byte boundaries', () => {
+  const payload = 'مرحبا 🙂 你好';
+
+  it('keeps Arabic/CJK/emoji intact when a read splits the character at any byte offset', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'memorix-split-'));
+    const script = join(dir, 'child.cjs');
+    writeFileSync(script, `
+      const line = Buffer.from(JSON.stringify(${JSON.stringify(payload)}) + '\\n');
+      let i = 1;
+      (function next() {
+        if (i >= line.length) return;
+        process.stdout.write(line.subarray(0, i));
+        setTimeout(() => {
+          process.stdout.write(line.subarray(i));
+          i++;
+          setTimeout(next, 5);
+        }, 5);
+      })();
+    `);
+    try {
+      const lines: string[] = [];
+      const proc = spawnAgentWithStream(
+        'node',
+        [script],
+        { cwd: process.cwd(), timeoutMs: 30_000 },
+        undefined,
+        (line) => { lines.push(line); return []; },
+      );
+      const result = await proc.completion;
+
+      expect(lines.length).toBeGreaterThan(20);
+      for (const line of lines) {
+        expect(JSON.parse(line)).toBe(payload);
+      }
+      expect(result.tailOutput).not.toContain('\uFFFD');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

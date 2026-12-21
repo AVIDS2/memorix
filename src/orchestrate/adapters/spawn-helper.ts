@@ -63,8 +63,12 @@ export function spawnAgent(
   }
 
   const ring = new RingBuffer(opts.tailLines ?? DEFAULT_TAIL_LINES);
-  child.stdout?.on('data', (chunk: Buffer) => ring.push(chunk.toString()));
-  child.stderr?.on('data', (chunk: Buffer) => ring.push(chunk.toString()));
+  // A stateful decoder keeps a multi-byte character that straddles two pipe
+  // reads intact; per-chunk Buffer.toString() would turn it into U+FFFD.
+  child.stdout?.setEncoding('utf8');
+  child.stderr?.setEncoding('utf8');
+  child.stdout?.on('data', (chunk: string) => ring.push(chunk));
+  child.stderr?.on('data', (chunk: string) => ring.push(chunk));
 
   let killed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -149,7 +153,10 @@ export function spawnAgentWithStream(
   }
 
   const ring = new RingBuffer(opts.tailLines ?? DEFAULT_TAIL_LINES);
-  child.stderr?.on('data', (chunk: Buffer) => ring.push(chunk.toString()));
+  // See spawnAgent: decode statefully so split multi-byte characters survive.
+  child.stdout?.setEncoding('utf8');
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data', (chunk: string) => ring.push(chunk));
 
   // ── Message queue for AsyncIterable ──
   type Waiter = { resolve: (v: IteratorResult<AgentMessage>) => void };
@@ -199,8 +206,7 @@ export function spawnAgentWithStream(
 
   // ── Stdout line parsing ──
   let stdoutPartial = '';
-  child.stdout?.on('data', (chunk: Buffer) => {
-    const text = chunk.toString();
+  child.stdout?.on('data', (text: string) => {
     ring.push(text);
     stdoutPartial += text;
     const lines = stdoutPartial.split('\n');

@@ -414,9 +414,10 @@ https://docs.hopscotchlabs.ai/integrations/overview.
 `HOPSCOTCH_API_KEY` is used only when this memory preset is selected, and the
 preset does not borrow OpenAI, Anthropic, OpenRouter, Requesty, API Route,
 Cheaper Inference, Runcrate, Morse, Atlas Cloud, or Atlara keys. Setting the
-key alone does not enable paid background memory processing. Hopscotch has no
-embeddings endpoint, so embeddings need another provider; memcode's model
-registry is unchanged. The default model is text-only, so image analysis needs
+key alone does not enable paid background memory processing. This preset
+covers chat models. Hopscotch also serves embeddings at `/v1/embeddings` (for
+example `cohere/embed-english-v3.0`), but this preset does not configure
+embeddings; memcode's model registry is unchanged. The default model is text-only, so image analysis needs
 an explicitly selected vision model (for example
 `google-aistudio/gemini-4-neon`).
 

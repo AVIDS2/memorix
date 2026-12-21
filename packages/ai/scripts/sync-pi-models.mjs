@@ -8,7 +8,7 @@ import { MODELS } from "../src/models.generated.ts";
 const dist = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-ai")));
 const version = JSON.parse(readFileSync(join(dist, "../package.json"), "utf8")).version;
 const pin = JSON.parse(readFileSync(new URL("../../memcode/pi-upstream.json", import.meta.url))).upstream;
-if (version !== pin.embeddedSdk) throw new Error("Pi AI and the audited SDK pin differ");
+if (version !== pin.reviewedVersion) throw new Error("Pi AI and the audited source pin differ");
 
 const transports = {
 	openai: "openai-responses",

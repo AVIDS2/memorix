@@ -56,7 +56,7 @@ The rules require no model, extra service or change to the Pi core.
 
 Run `npm run gate:memory-quality` for the offline cases. After building,
 run `node scripts/memcode-memory-smoke.mjs --formation`. A loopback model
-exercises both real CLI engines in a disposable repository. The check
+exercises the built Memcode fork in a disposable repository. The check
 requires a current code reference for every captured question and decision,
 then verifies the scan kept those conversations private. This measures
 capture and qualification behavior. It does not measure general model

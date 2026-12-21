@@ -294,6 +294,7 @@ async function checkGraphPolicy() {
   const { observation } = run('memory', 'store', '--type', 'decision', '--title', 'ORCHARD_SENTINEL ' + query,
     '--text', 'Check orchardcache deployment first.', '--entity', 'release', '--facts', 'Validate caches');
   const { id, projectId } = observation;
+  run('evidence', 'sync');
   const db = new DatabaseSync(join(env.MEMORIX_DATA_DIR, 'memorix.db'));
   try {
     // Distinct entities keep startup consolidation from merging the synthetic rows.
@@ -330,9 +331,24 @@ async function checkGraphPolicy() {
         assert.equal(text.includes('NEIGHBOR_SENTINEL'), !held);
       }
     }
+    const candidateId = String(id);
+    const record = (signal, sourceRef, targetEventId) =>
+      call('memorix_feedback', { action: 'record', candidateId, signal, sourceRef, targetEventId });
+    const verdict = async () => (await call('memorix_evidence', { action: 'get', candidateId })).card.verification;
+    assert.equal(await verdict(), 'verified');
+    await record('verification-failure', 'test:failed');
+    await record('strengthen', 'user:vote');
+    await record('verification-success', 'test:failed');
+    assert.equal(await verdict(), 'conflicted');
+    assert.equal(run('feedback', 'show', '--id', candidateId).result.automaticRecallHold, 'verification-failure');
+    const passed = await record('verification-success', 'test:rerun');
+    assert.equal(await verdict(), 'verified');
+    await record('revoke', 'user:undo', passed.event.id);
+    assert.equal(await verdict(), 'conflicted');
+    assert.equal((await call('memorix_graph_context', { query, limit: 1 })).includes('ORCHARD_SENTINEL'), false);
   });
   console.log(JSON.stringify({ rows: 10001, transports: ['CLI', 'MCP stdio'], correction: 'withheld',
-    verification: 'restored', neighbor: 'last page', measurements, model: null }));
+    verification: 'restored', mcpUndo: 'held', neighbor: 'last page', measurements, model: null }));
 }
 
 function checkConsolidation() {

@@ -26,11 +26,8 @@ export async function runCli(args: string[] = process.argv.slice(2)): Promise<vo
 	// Runtime settings are applied once SettingsManager has loaded global/project settings.
 	configureHttpDispatcher();
 
-	// Keep the native TUI and all its integrations as the default. Only an
-	// explicit leading selector enters the pinned, in-process Pi SDK.
 	if (args[0] === "--upstream") {
-		const { runUpstream } = await import("./cli/upstream.ts");
-		return runUpstream(args.slice(1));
+		throw new Error("--upstream was retired. Run memcode without this flag. Existing Pi sessions remain separate.");
 	}
 	const parsed = applyAgentDirArg(args);
 	if (parsed.kind === "error") throw new Error(parsed.message);

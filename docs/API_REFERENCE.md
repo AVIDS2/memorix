@@ -309,6 +309,35 @@ cannot be retrieved through leftover cards or event history. Path-based stale
 updates skip those cards. Explicit CLI and MCP sync processes observation
 pages of 128 and skips personal and team records.
 
+### Experience review
+
+`memorix feedback show` and `memorix_feedback` return `experience`.
+Stage is `unverified`, `verified` after one distinct successful check,
+`reinforced` after at least two, or `held` after a contradiction. The
+`checks` count starts over after a correction, failure, code change or
+conflict. `automaticRecallHold` also accounts for archive and source policy.
+An otherwise verified record may still be ineligible for delivery.
+
+Use a distinct source reference per check. Repeated reports of the same
+verification signal and trimmed reference within a candidate remain in
+the audit and increase `ignoredReports`. They cannot increase trust or
+clear a later hold, even after undo. A failure takes precedence over a pass
+from the same run. References are caller assertions.
+Distinct strings alone cannot establish that tests actually ran.
+
+A contradiction removes excess positive weight. Use and positive votes
+cannot lift a hold. A fresh success restarts automatic feedback at 1.25.
+Manual archival, observation lifecycle, visibility and stale sources still
+apply. The audit retains the original nominal signal deltas. Replaying it
+with duplicate suppression, revocations and weight limits determines rank.
+
+A change to verified advice in SQLite (including title, text, facts, entity,
+type, linked files or execution outcome) records a `code-change` with a
+`revision:` digest. This automatic hold requires a fresh check. It cannot be
+undone as a mistaken vote. Legacy feedback is replayed at migration against
+the then-current content. Earlier versions did not store historical digests.
+Workflow selections alone never verify individual records.
+
 ### Review linked source files
 
 Source builds after 2.2.0 support opt-in source checks from the local CLI.
@@ -336,8 +365,8 @@ A new pin replaces the baseline and invalidates earlier worktree checks.
 Each check on a pinned observation records a result for the current workspace
 root. Only an exact match to the baseline can clear that workspace's source
 hold. A fresh pin counts as a match in the workspace where it was made.
-Other workspaces must check their own files. The two MemCode engines consult
-the last saved result during automatic recall. They do not watch the filesystem
+Other workspaces must check their own files. Memcode consults
+the last saved result during automatic recall. It does not watch the filesystem
 or invoke Git. **Changes since the last check are invisible until you check
 again.** Manual search remains available.
 
@@ -438,9 +467,9 @@ memorix feedback show --id "obs:7@acme/editor" --json
 The audit retains revoked events. `show` can include `automaticRecallHold`
 and `lastWorkflowSelection`. A missing hold only means that the feedback and
 source checks found no block. Normal visibility, lifecycle and budget rules
-still apply. The latest non-revoked correction, verification, code change or
-conflict decides the feedback hold. A verification success clears that hold.
-An archived feedback state still needs review or revocation of its cause.
+still apply. A [fresh verification](#experience-review) can lift an automatic feedback
+hold. Undoing the last fresh check restores the earlier hold. A manual
+archive still needs review or revocation of its cause.
 A source marked stale stays stale across a sync of identical content.
 Review the affected record and update its content or supersede it with a
 current observation. The source check relies on recorded evidence changes,

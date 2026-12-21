@@ -15,6 +15,7 @@
  * mini-skills, and sessions all share one connection and one DB file.
  */
 
+import { reviewEditedObservation } from '../memory/feedback-replay.js';
 import { randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
 import type { ObservationStore, PersistentBrowseOptions, StoreTransaction } from './obs-store.js';
@@ -132,7 +133,7 @@ export class SqliteBackend implements ObservationStore {
 
   // Prepared statements (lazy-initialized after db open)
   private stmtInsert: any = null;
-  private stmtUpdate: any = null;
+  private stmtVerifiedHash: any = null;
   private stmtSetStatus: any = null;
   private stmtSetStatusIfCurrent: any = null;
   private stmtDelete: any = null;
@@ -212,7 +213,10 @@ export class SqliteBackend implements ObservationStore {
         spatialContext = excluded.spatialContext,
         executionOutcome = excluded.executionOutcome
     `);
-    this.stmtUpdate = this.stmtInsert;
+    this.stmtVerifiedHash = this.db.prepare(`
+      SELECT verified_hash FROM memory_feedback_states
+      WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ? AND verified_hash IS NOT NULL
+    `);
     this.stmtSetStatus = this.db.prepare(`
       UPDATE observations
       SET status = ?,
@@ -347,7 +351,7 @@ export class SqliteBackend implements ObservationStore {
       // source remains intact until an operator explicitly removes it.
       const insertMany = this.db.transaction((obsList: Observation[]) => {
         for (const obs of obsList) {
-          this.stmtInsert.run(obsToRow(obs));
+          this.writeObservation(obs);
         }
 
         const counterPath = path.join(this.dataDir, 'counter.json');
@@ -574,10 +578,17 @@ export class SqliteBackend implements ObservationStore {
 
   // ── Public write (each bumps generation) ─────────────────────────
 
+  private writeObservation(obs: Observation) {
+    this.stmtInsert.run(obsToRow(obs));
+    const id = String(obs.id);
+    const previous = this.stmtVerifiedHash.get(obs.projectId, id);
+    if (previous) reviewEditedObservation(this.db, obs.projectId, id, previous.verified_hash);
+  }
+
   async insert(obs: Observation): Promise<void> {
     await retrySqliteBusy(async () => {
       this.db.transaction(() => {
-        this.stmtInsert.run(obsToRow(obs));
+        this.writeObservation(obs);
         this.bumpGeneration();
       })();
     }, 'Observation insert');
@@ -586,7 +597,7 @@ export class SqliteBackend implements ObservationStore {
   async update(obs: Observation): Promise<void> {
     await retrySqliteBusy(async () => {
       this.db.transaction(() => {
-        this.stmtUpdate.run(obsToRow(obs));
+        this.writeObservation(obs);
         this.bumpGeneration();
       })();
     }, 'Observation update');
@@ -606,7 +617,7 @@ export class SqliteBackend implements ObservationStore {
       const run = this.db.transaction((obsList: Observation[]) => {
         this.db.prepare(`DELETE FROM observations`).run();
         for (const o of obsList) {
-          this.stmtInsert.run(obsToRow(o));
+          this.writeObservation(o);
         }
         this.bumpGeneration();
       });
@@ -708,8 +719,8 @@ export class SqliteBackend implements ObservationStore {
             getById: async (id) => this.rawGetById(id),
             findByTopicKey: async (projectId, topicKey) => this.rawFindByTopicKey(projectId, topicKey),
             loadIdCounter: async () => this.rawLoadIdCounter(),
-            insert: async (obs) => { this.stmtInsert.run(obsToRow(obs)); },
-            update: async (obs) => { this.stmtUpdate.run(obsToRow(obs)); },
+            insert: async (obs) => { this.writeObservation(obs); },
+            update: async (obs) => { this.writeObservation(obs); },
             setStatus: async (id, status, expectedStatus) => {
               const nowIso = new Date().toISOString();
               const result = expectedStatus === undefined
@@ -721,7 +732,7 @@ export class SqliteBackend implements ObservationStore {
             saveAll: async (obs) => {
               this.db.prepare(`DELETE FROM observations`).run();
               for (const o of obs) {
-                this.stmtInsert.run(obsToRow(o));
+                this.writeObservation(o);
               }
             },
             saveIdCounter: async (nextId) => this.rawSaveIdCounter(nextId),

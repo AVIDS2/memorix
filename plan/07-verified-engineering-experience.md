@@ -20,6 +20,7 @@
 
 | 可核查依据 | 设计判断 | 需要反证的地方 |
 |---|---|---|
+| [ACE](https://github.com/ace-agent/ace/tree/82709de050e1db6e6ef2f07bcb0393560b94992a) 将生成、反思与经验整理分工，[LangMem](https://github.com/langchain-ai/langmem/blob/fe6d15e70d8bb0747683be4ac251f7841d8fafad/src/langmem/knowledge/extraction.py#L187-L198) 支持更新已有记忆 | 保留原始经验，把复核结果与使用次数分开，由可重放的反馈事件决定排序与暂停。无额外模型调用 | 独立来源编号由报告者提供，不能据此证明测试真实运行或因果关系 |
 | [Claude Code](https://code.claude.com/docs/en/memory) 和 [Codex](https://developers.openai.com/codex/memories) 都有本地记忆 | 原生控制必须保留。跨助手与跨分支是优先验证的差异 | 若单工具原生记忆已解决相同问题，减少额外自动注入 |
 | [projectmem](https://github.com/riponcm/projectmem) 记录失败，[Kage](https://github.com/kage-core/Kage) 关联代码来源 | 以可复现失败、来源位置和验证步骤作为最小经验 | 若过期提醒打断工作，退回用户主动查询 |
 | [Mem0](https://docs.mem0.ai/changelog/platform.md) 管理纠正后的事实，[Graphiti](https://github.com/getzep/graphiti/releases/tag/v1.0.1) 管理时间变化 | 让当前任务与历史审计走不同策略 | 用撤销、乱序事件、同毫秒记录检查结果确定性 |
@@ -31,7 +32,7 @@
 
 ## 3. 产品与实现边界
 
-- **MemCode 是第一套宿主。** 保留 Pi 原生工作区与可选上游 SDK。用户按轮提交，扩展通过已有事件装入有界证据。不得让输入框变成检索触发器。上游同步逐项审查，历史拆仓方案已经由 [06 的更正](06-v2-roadmap-and-embodied-extension.md) 取代。
+- **MemCode 是第一套宿主。** 只运行自己的 Pi fork，按特性同步上游，记忆通过扩展接入。用户按轮提交，扩展通过已有事件装入有界证据。不得让输入框变成检索触发器。上游同步逐项审查，历史拆仓方案已经由 [06 的更正](06-v2-roadmap-and-embodied-extension.md) 取代。
 - **Memorix 是共享实现。** CLI、MCP、SDK、Pi 复用项目解析、可见性、有效期和反馈规则。每个接入层只负责输入转换与展示。不要给每个客户端再建一套记忆数据库。
 - **默认最少。** 五条和 600 token 是现有自动证据上限，包含引用与标签。增加一个候选必须说明挤掉了什么。没有适用证据可以直接返回空，后续工具查询仍可使用。
 - **持久化可信边界。** SQLite 先提交，派生视图可重建。按需加载时内存数组可能为空。按项目、ID 和页读取。一次热检索不得枚举一个项目的全部反馈审计。数据库不可用时让会话继续，自动证据应当缺席。
@@ -66,7 +67,7 @@
 | 层 | 用什么跑 | 验收问题 | 能得出的结论 |
 |---|---|---|---|
 | 单条规则 | 临时 SQLite、小型受控数据、强制懒加载 | 取代、跨项目、反馈撤销、同一毫秒、陈旧来源、不可读页 | 约束是否按定义生效 |
-| 宿主回放 | 两套 Pi 引擎、回环模型、真实 CLI、独立进程 | 模型收到哪些引用？是否写回原消息？用户纠正后能否立即停用？ | 交付是否可靠，不能推断模型能力 |
+| 宿主回放 | Memcode、回环模型、真实 CLI、独立进程 | 模型收到哪些引用？是否写回原消息？用户纠正后能否立即停用？ | 交付是否可靠，不能推断模型能力 |
 | 代码任务 | 隔离的仓库快照、固定求解器、隐藏测试、配对实验 | 解决了哪些额外任务？有无回退？额外开销多大？ | 限于该任务集、预算、模型与运行环境的观察结果 |
 
 第三层先执行 [评测协议](../docs/BENCHMARKS.md#engineering-experience-protocol)。题集清单只存元数据，禁止将参考答案、评测测试或目标 PR 讨论写入记忆。每个任务从相同源码提交开始，四个条件独立还原 HOME、仓库、缓存和数据库。固定工具版本与模型参数，轮换执行顺序，记录终止原因、超时和失败。关闭组必须禁用宿主原生记忆、自动接入及手动记忆工具。录入分数之前先确认测试在未打补丁的仓库中可以正常运行。
@@ -189,9 +190,10 @@
 | 大库归档 | 已修复长期记录 500 条截断及错误吞没。单次本机十万条验证通过，新增记录不随旧快照归档 | [压力验证](../docs/BENCHMARKS.md#archive-stress-check)、[并发和重试测试](../tests/cli/purge-command.test.ts) |
 | Git 导入 | 按项目和目标提交查询，避免 fork 共享历史被误判为已导入 | [回归测试](../tests/git/ingest-log-dedup.test.ts)、[Git Memory](../docs/GIT_MEMORY.md#duplicate-commits-and-forks) |
 | 记忆形成与纠正 | 自动对话按来源区分提问、决定和助手报告。编辑须命中原文件，编排修复须先过检查。提议不覆盖既有主题，明确纠正先于去重。中英文规则和本地模拟模型已覆盖，真实任务的误判率仍待评估 | [形成规则与复现](../docs/MEMORY_FORMATION_PIPELINE.md#current-behavior)、[审核测试](../tests/runtime/observation-qualification.integration.test.ts) |
-| 反馈与自动注入 | 在截取结果前复查纠正、时效和当前记录。自动提示核对路径、错误码、版本和主题，手动检索仍可浏览。两种索引模式分别验证了 10 个正例和 12 个负例，尚缺独立真实任务衡量误报和漏报 | [测试范围](../docs/BENCHMARKS.md#automatic-recall-accuracy)、[检索策略测试](../tests/search/retrieval-feedback-policy.test.ts)、[双引擎回环检查](../scripts/memcode-memory-smoke.mjs) |
+| 经验进化与自我纠错 | 已支持跨入口复核、同一检查去重、出现矛盾时暂停、正文变化自动复查、新验证恢复、撤销后重算。保留明确的人为归档。旧库按升级时的内容建立基线 | [规则](../docs/API_REFERENCE.md#experience-review)、[命令](../docs/MEMCODE.md#review-an-experience-in-memcode)、[升级与回放](../tests/memory/evidence-feedback-store.test.ts)、[回环](../docs/BENCHMARKS.md#replaying-corrections-in-memcode) |
+| 反馈与自动注入 | 在截取结果前复查纠正、时效和当前记录。自动提示核对路径、错误码、版本和主题，手动检索仍可浏览。两种索引模式分别验证了 10 个正例和 12 个负例，尚缺独立真实任务衡量误报和漏报 | [测试范围](../docs/BENCHMARKS.md#automatic-recall-accuracy)、[检索策略测试](../tests/search/retrieval-feedback-policy.test.ts)、[Memcode 回环检查](../scripts/memcode-memory-smoke.mjs) |
 | 自动整理保留原文 | 后台仅在同一页内比较完全相同的普通项目记忆，保留全部编号和原文，旧副本标为已解决。手动合并仍会删除次要记录，控制台预览后内容变化须重新确认。已用独立进程验证数字差异与重复执行 | [接口](../docs/API_REFERENCE.md#memorix_consolidate)、[验证方法](../docs/BENCHMARKS.md#automatic-consolidation) |
-| 项目记忆图谱 | CLI、MCP 和两套 Pi 引擎按页读取同一 SQLite 快照，先核对读者、反馈和来源。纠正后撤下相关记忆，复核通过后可恢复。全项目参与排序，质量审计仅覆盖保留的候选和直接邻居。已验证万条库的首尾关联与跨进程纠正 | [接口](../docs/API_REFERENCE.md#memory-autopilot-code-state-and-context-packs)、[测量与边界](../docs/BENCHMARKS.md#project-graph-overview)、[读取实现](../src/memory/project-graph-context.ts) |
+| 项目记忆图谱 | CLI、MCP 和 Memcode 按页读取同一 SQLite 快照，先核对读者、反馈和来源。纠正后撤下相关记忆，复核通过后可恢复。全项目参与排序，质量审计仅覆盖保留的候选和直接邻居。已验证万条库的首尾关联与跨进程纠正 | [接口](../docs/API_REFERENCE.md#memory-autopilot-code-state-and-context-packs)、[测量与边界](../docs/BENCHMARKS.md#project-graph-overview)、[读取实现](../src/memory/project-graph-context.ts) |
 | Memcode 轮内复核 | 两个 Pi 引擎在每次构造模型请求时复核原项目中已选记录，丢弃被纠正、不可见或已修订的条目，不补搜。普通与懒加载回环均覆盖两次读取间的外部纠正和源码复核，第三次请求不再携带旧文。无法撤回已发送的内容 | [行为和复现](../docs/MEMCODE.md#verification-and-limits)、[真实工具回环](../scripts/memcode-memory-smoke.mjs)、[万条库查询测量](../docs/BENCHMARKS.md#source-review-across-processes)、[选择与撤回](../packages/memcode/test/memory-injection-graph-context.test.ts) |
 | 选中引用与任务结果 | 已实现项目校验、单次运行关联和反馈诊断。只有显式选择进入工作流 | [工作流测试](../tests/knowledge/workflows.test.ts)、[接口](../docs/API_REFERENCE.md) |
 | 公开任务集 | 已冻结题面和历史文件摘要，核对输入差异。评分器检查运行顺序、隔离资源标识、预算、成本分项与执行状态，按仓库成组抽样。单题及全组只通过合成计分验收。已启动的求解器必须提供调度时输入摘要，命令行评分前按冻结题面和交付文件核对。隔离求解器、人工筛选和隐藏测试仍待独立执行 | [样本](../tests/fixtures/vibemem/js-ts.json)、[评分协议](../docs/BENCHMARKS.md#checking-a-solver-experiment)、[回归测试](../tests/evaluation/experience-protocol.test.ts) |
@@ -199,18 +201,18 @@
 | 固定源码交付 | 已支持从本地 Git 对象制备四份独立工作区包，按原始输入重新构建并核对调度摘要。Pulumi 单题在 Windows 和 Ubuntu 上通过四组文件回放，能拒绝残留缓存。归档模式计分须核对启动前文件、权限和空目录检查记录。合成日志保留了人工组缺失，未产出成绩。独立评审、沙箱隔离、求解与隐藏测试仍待验证 | [制备与边界](../docs/BENCHMARKS.md#staging-a-pinned-workspace)、[启动前检查](../docs/BENCHMARKS.md#checking-the-solver-filesystem-before-launch)、[重置回归](../scripts/vibemem/test_reset.py)、[源码读取](../scripts/vibemem/workspace.py)、[隔离输入测试](../scripts/vibemem/test_workspace.py) |
 | 真实历史回放 | 已用 VibeMemBench 全部 JS/TS 目标独立回放两轮，引用顺序和内容令牌数一致。仅验证离线检索，未执行求解器和隐藏测试 | [回放脚本](../scripts/vibemem/replay.py)、[逐题结果](../tests/fixtures/vibemem/retrieval.json)、[实验边界与复现](../docs/BENCHMARKS.md#replaying-a-historical-task-without-a-model) |
 | 版本间检索对照 | 从本地 v2.2.0 和 d79ab05 独立构建，全部 JS/TS 题目返回的来源、顺序、正文摘要及令牌数一致。该路径未触发反馈、源码失效和模型求解 | [双版本回放](../scripts/vibemem/compare.py)、[配对记录](../tests/fixtures/vibemem/retrieval-pair.json)、[适用范围](../docs/BENCHMARKS.md#comparing-two-memorix-revisions-on-real-history) |
-| 显式源码复核 | 本地 CLI 已支持按关联文件固定基线、按工作区复核和撤销。覆盖分支、回滚、同名、删除、未跟踪文件、依赖、注释和部分函数签名及移动提示。两种引擎只读上次检查结果。已支持自选随图刷新，真实任务收益待测 | [接口](../docs/API_REFERENCE.md#review-linked-source-files)、[检索回归](../tests/search/retrieval-feedback-policy.test.ts)、[命令回归](../tests/cli/memory-command.test.ts)、[跨进程与懒加载](../docs/BENCHMARKS.md#source-review-across-processes)、[双引擎回环](../scripts/memcode-memory-smoke.mjs) |
+| 显式源码复核 | 本地 CLI 已支持按关联文件固定基线、按工作区复核和撤销。覆盖分支、回滚、同名、删除、未跟踪文件、依赖、注释和部分函数签名及移动提示。Memcode 只读上次检查结果。已支持自选随图刷新，真实任务收益待测 | [接口](../docs/API_REFERENCE.md#review-linked-source-files)、[检索回归](../tests/search/retrieval-feedback-policy.test.ts)、[命令回归](../tests/cli/memory-command.test.ts)、[跨进程与懒加载](../docs/BENCHMARKS.md#source-review-across-processes)、[Memcode 回环](../scripts/memcode-memory-smoke.mjs) |
 | 交接与失败复用 | 在公开的 v2.2.0 检出上验证 CLI 与 MCP stdio 双向交接。按条件和来源区分尝试、环境受阻、失败与恢复，保留事件链。模型、宿主原生记忆及实际节省步骤尚未验证 | [任务交接](../docs/API_REFERENCE.md#handing-a-check-to-another-assistant)、[回放脚本](../scripts/continuity-handoff-smoke.mjs)、[验证边界](../docs/BENCHMARKS.md#task-handoff-across-processes) |
 | 交接条目的来源复核 | 需求、决策、风险和结案也可绑定已审核来源。按当前工作区检查来源，失效的最新结案不会让旧结论重新生效。历史查询和重试保留事件编号，屏蔽私有、已删除或证据列表损坏的条目正文。自由文本仍需调用方控制 | [任务交接契约](../docs/API_REFERENCE.md#handing-a-check-to-another-assistant)、[真实 SQLite 回归](../tests/search/retrieval-feedback-policy.test.ts)、[CLI 与常驻 MCP 验收](../scripts/continuity-handoff-smoke.mjs) |
 | 交接结案条件 | CLI 和 MCP 结案均可限定环境和源码版本。自动上下文缺少匹配条件时显示未结案，不回退到旧结案。同一验证项已有分环境记录时，不传条件也不能恢复旧的通用通过记录。旧版无条件结案仍需重新记录才能限定范围 | [交接协议](../docs/API_REFERENCE.md#handing-a-check-to-another-assistant)、[分类回归](../tests/knowledge/task-continuity.test.ts)、[双向验证](../scripts/continuity-handoff-smoke.mjs) |
 | 工作流复核 | 自动提示仅匹配相同项目、流程定义、任务、条件与快照。验证通过后解除提示，人工预览保留历史例外。已验证预览不写入适配器 | [操作说明](../docs/API_REFERENCE.md#reviewing-past-workflow-failures)、[工作流测试](../tests/knowledge/workflows.test.ts)、[交接验收](../scripts/continuity-handoff-smoke.mjs) |
 | 语义索引刷新 | 修复逐条关系扫描所有符号的问题，按符号 ID 判断两端是否属于更新范围。实测全选与单文件选择的有序输出摘要均与原版相同 | [可复现实验与限制](../docs/BENCHMARKS.md#typescript-semantic-edge-selection)、[跨文件及规模回归](../tests/codegraph/semantic-provider.test.ts) |
 | 后台索引关停与恢复 | 连接关闭或切换项目时，后台扫描可在写入前让出任务，保留旧图和先前失败次数。写入后继续完成。两个独立 stdio 进程已验证同一任务重新领取并生成一份快照。连续短会话仍可能推迟刷新 | [运行语义](../docs/1.2.0-DYNAMIC-LIFECYCLE.md#recovery-and-visibility)、[关停复现](../docs/BENCHMARKS.md#task-handoff-across-processes)、[队列测试](../tests/runtime/maintenance-jobs.test.ts)、[图刷新测试](../tests/codegraph/lite-provider.test.ts) |
-| 随 CodeGraph 复核源码 | 新增可选 `pin --on-refresh`，仅原工作区刷新时复核已选来源，按路径复用读取，重复结果不追加事件。两套 Pi 引擎经回环验证均能暂停和恢复注入。两次检查之间仍可能过期 | [操作与边界](../docs/API_REFERENCE.md#recheck-during-codegraph-refresh)、[大库跨进程](../scripts/source-review-smoke.mjs)、[双引擎](../scripts/memcode-memory-smoke.mjs) |
+| 随 CodeGraph 复核源码 | 新增可选 `pin --on-refresh`，仅原工作区刷新时复核已选来源，按路径复用读取，重复结果不追加事件。Memcode 经回环验证能暂停和恢复注入。两次检查之间仍可能过期 | [操作与边界](../docs/API_REFERENCE.md#recheck-during-codegraph-refresh)、[大库跨进程](../scripts/source-review-smoke.mjs)、[Memcode 回环](../scripts/memcode-memory-smoke.mjs) |
 | 证据卡可见性 | 读取卡片和事件、按路径标记失效时核对原记录的当前项目可见性。CLI 和 MCP 分页同步，临时项目验证私有记录不进入交接 | [命令回归](../tests/cli/memory-command.test.ts)、[跨页复查](../tests/memory/evidence-feedback-store.test.ts)、[MCP 验收](../scripts/continuity-handoff-smoke.mjs) |
 | 派生结论与来源撤回 | 自动生成仅接受可交付的项目记录。结论合并后逐个核对来源，纠正会同时阻止原文、派生结论和混合页面进入交接，Wiki 发布前重新核验。已验证同一 MCP 进程观察到 CLI 纠正和撤销。保留已有 Markdown，长期记忆与离线反思见下行 | [结论契约](../docs/1.2.0-CLAIM-LEDGER.md#source-withdrawal-and-review)、[SQLite 回归](../tests/knowledge/claim-lifecycle.integration.test.ts)、[跨进程验收](../scripts/continuity-handoff-smoke.mjs) |
 | 长期记忆与离线反思 | 按当前读者、项目、工作区和每条原始记录复核来源。生成或向量计算期间来源失效时丢弃结果。并发写入同一批来源只保留一份候选，已归档记录在浏览窗口之外仍可去重。已验证人工指纹早于代码绑定和普通文件回滚两种情况。旧版摘要只核对当时保存的字段，尚未验证外部模型收益 | [来源规则](../docs/1.3-MEMORY-ARCHITECTURE.md#when-an-observation-changes)、[回归测试](../tests/memory/long-term-sources.test.ts)、[懒加载与并发回放](../scripts/source-review-smoke.mjs)、[跨进程验收](../scripts/continuity-handoff-smoke.mjs) |
-| 跨助手实际收益 | CLI 写入后，Memcode 的两套 Pi 引擎可按任务与条件显式读取交接。默认配置和低懒加载阈值下各完成 8 次回环读取，核对条件不符、失败、恢复和源码变更，无额外任务事件。尚未验证独立模型与宿主的实际节省和成功率 | [工具入口](../docs/MEMCODE.md#reading-a-task-handoff)、[回放方法与局限](../docs/BENCHMARKS.md#reading-a-cli-handoff-in-both-pi-engines) |
+| 跨助手实际收益 | CLI 写入后，Memcode 可按任务与条件显式读取交接。单次脚本执行 4 次回环读取，核对条件不符、失败、恢复和源码变更，无额外任务事件。尚未验证独立模型与宿主的实际节省和成功率 | [工具入口](../docs/MEMCODE.md#reading-a-task-handoff)、[回放方法与局限](../docs/BENCHMARKS.md#reading-a-cli-handoff-in-memcode) |
 | 具身离线回放 | SDK 和本地 IPC 已按事件时间查询设备状态，支持纠正来源、过期与前提不符时拒答。合成回放和跨进程恢复通过。缺少真实轨迹、硬件与现场合作条件，暂停仿真及设备接入 | [使用说明](../docs/API_REFERENCE.md#device-state-at-an-event-time)、[回放](../scripts/device-state-replay.mjs)、[结果与局限](../docs/BENCHMARKS.md#device-state-replay)、[设备测试](../tests/memory/embodiment-memory.test.ts)、[IPC 测试](../tests/runtime/memory-ipc.test.ts) |
 | 可复用操作 | SDK 与 IPC v1 复用同一个只读状态选择函数，按设备、环境和实体分页，显式区分拒答与输入错误。仅开放具体设备查询，暂不新增通用算子层 | [实现](../src/memory/device-state.ts)、[预算与接口](../docs/API_REFERENCE.md#device-state-at-an-event-time) |
 | GPU 可行性 | 已核对选定论文、固定上游依赖及本机硬件。环境不匹配，按停止条件结束本机评估。未编译内核、未跑 GPU 计时 | [准入检查与重启条件](../docs/BENCHMARKS.md#gpu-experiment-admission) |

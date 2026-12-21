@@ -133,8 +133,9 @@ Historical/deep-reference documents may describe older designs. If they conflict
 
 ## Current Product Line
 
-The released baseline is **2.2.0**. Both [MemCode engines](MEMCODE.md)
-share a turn-scoped Pi memory extension. SQLite remains the canonical local
+The released baseline is **2.2.0**. The current [Memcode fork](MEMCODE.md)
+loads one turn-scoped Pi memory extension. [Experience review](API_REFERENCE.md#experience-review)
+uses the shared feedback log for verification, corrections and undo. SQLite remains the canonical local
 store. Multi-device sync requires explicit relay configuration. See the
 [changelog](../CHANGELOG.md) for changes after this baseline and the
 [1.8.0 specification](1.8.0-RELEASE-CANDIDATE-SPEC.md) for historical criteria.

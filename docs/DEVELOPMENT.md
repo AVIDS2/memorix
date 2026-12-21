@@ -389,7 +389,7 @@ Memorix is strongest when its engineering truth layer, reasoning layer, and loca
 
 ## Pi synchronization and package checks
 
-The native fork and the embedded SDK have separate version records in
+The fork point and the last reviewed upstream release are recorded in
 [`pi-upstream.json`](../packages/memcode/pi-upstream.json). Preserve the four
 private workspaces and the native default. Advance the native baseline only
 after reconciling every package and the listed overlay paths. Record a package-level `sourceBaseline` only after checking the entire
@@ -403,11 +403,11 @@ fork point.
 | `agent-core` | Selected 1.10.0 loop and proxy changes | Check truncated responses, tool allowlists, event ordering and the existing harness. |
 | `memcode` | Selected 1.10.0 CLI and interactive changes | Register [memory](../packages/memcode/src/extensions/memory-extension.ts) once via the extension factory. Keep memory guidance, commands and footer status out of the generic Pi services. |
 
-1. Run `npm run check:pi-sdk` to verify the pinned tag's commit and compare
+1. Run `npm run check:pi-source` to verify the pinned tag's commit and compare
    it to the latest upstream release. A version difference returns a nonzero
    exit code. Use `npm run audit:pi-upstream` to inspect the broader fork gap.
 2. Review release notes, engines, extensions, schemas and session compatibility.
-   Pin the exact SDK version and update its commit and lockfile together.
+   Pin the reviewed commit, `pi-tui` native binaries and `pi-ai` development catalog together. Keep the coding agent out of the runtime dependencies.
    Retain the MIT notice for upstream source ports. Run
    `npm run sync:pi-models` after installing a new pin or regenerating the
    original catalog. This reads the installed Pi AI data locally. Review
@@ -415,7 +415,6 @@ fork point.
 3. Run `npm run build`, `npm run lint`, `npm test`, `npm run test:memcode`,
    `npm run test:memcode-memory` and `npm run test:installed`. The last step packs the working tree, installs
    the tarball in a temporary directory with install scripts disabled, then
-   exercises the actual hook launcher and both agent RPC entry points.
-   It waits for the embedded agent to finish `/memory hooks` and `/memory status`.
-   Dependency installation may require npm registry access. Neither agent
-   needs a paid model call for this check.
+   exercises the actual hook launcher and the Memcode RPC entry point.
+   It waits for the fork to finish `/memory hooks` and `/memory status`.
+   Dependency installation may require npm registry access. This check does not require a paid model call.

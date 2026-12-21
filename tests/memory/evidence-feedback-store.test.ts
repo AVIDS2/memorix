@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
-import { closeAllDatabases } from '../../src/store/sqlite-db.js';
+import { closeAllDatabases, getDatabase } from '../../src/store/sqlite-db.js';
 import { createObservationStore } from '../../src/store/obs-store.js';
 import { EvidenceCardStore } from '../../src/store/evidence-store.js';
 import { MemoryFeedbackStore } from '../../src/memory/feedback.js';
@@ -87,6 +87,110 @@ describe('1.8 persisted evidence and feedback', () => {
     expect(cards.get(obs.projectId, 'observation', '130')).toBeDefined();
     expect(cards.markStaleForPaths(obs.projectId, obs.filesModified)).toBe(128);
     expect(cards.markStaleForPaths(obs.projectId, obs.filesModified)).toBe(0);
+  });
+
+  it('replays legacy feedback on upgrade without duplicating history or trusting stale weights', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'memorix-upgrade-'));
+    const db = getDatabase(tempDir);
+    db.exec(`
+      DELETE FROM schema_migrations WHERE id = '1.20-feedback-experience';
+      ALTER TABLE memory_feedback_states DROP COLUMN recall_hold;
+      ALTER TABLE memory_feedback_states DROP COLUMN verified_hash;
+      INSERT INTO memory_feedback_states VALUES ('p', 'observation', '7', 1.5, 'active', '2026-08-01');
+      INSERT INTO memory_feedback_events (id, project_id, candidate_kind, candidate_id, signal, source_ref, observed_at)
+      VALUES ('a','p','observation','7','verification-success','run:one','2026-08-01'),
+             ('b','p','observation','7','verification-failure','run:two','2026-08-02'),
+             ('c','p','observation','7','verification-success','run:one','2026-08-03');
+    `);
+    closeAllDatabases();
+    const store = new MemoryFeedbackStore();
+    await store.init(tempDir);
+    expect(store.observationWeights('p', ['7']).get('7')?.weight).toBe(0.75);
+    expect(store.recallHold('p', '7')).toBe('verification-failure');
+    expect(store.audit('p', 'observation', '7')).toHaveLength(3);
+    const other = store.record({ projectId: 'other', candidateId: '7', candidateKind: 'observation',
+      signal: 'verification-success', sourceRef: 'run:one' });
+    expect(other.state.experience.checks).toBe(1);
+    expect(store.recallHold('p', '7')).toBe('verification-failure');
+  });
+
+  it('requires a new check after failure even when the same run also reports a pass', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'memorix-conflicted-run-'));
+    const store = new MemoryFeedbackStore();
+    await store.init(tempDir);
+    const target = { projectId: 'p', candidateKind: 'observation' as const, candidateId: '7', sourceRef: 'run:one' };
+    store.record({ ...target, signal: 'verification-failure' });
+    store.record({ ...target, signal: 'verification-success' });
+    expect(store.recallHold('p', '7')).toBe('verification-failure');
+    store.record({ ...target, signal: 'verification-success', sourceRef: 'run:two' });
+    expect(store.recallHold('p', '7')).toBeUndefined();
+    for (let i = 0; i < 5; i++) store.record({ ...target, signal: 'weaken' });
+    store.record({ ...target, signal: 'user-correction' });
+    const result = store.record({ ...target, signal: 'verification-success', sourceRef: 'run:three' });
+    expect(result.state.status).toBe('archived');
+  });
+
+  it('automatically suspends verified advice on content changes including atomic and bulk writes', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'memorix-recheck-'));
+    const store = new MemoryFeedbackStore();
+    const obs = await createObservationStore(tempDir);
+    await store.init(tempDir);
+    await obs.insert(observation());
+    const verify = (sourceRef: string) => store.record({ projectId: 'org/project', candidateKind: 'observation',
+      candidateId: '7', signal: 'verification-success', sourceRef });
+    const check = () => store.recallHold('org/project', '7');
+    verify('run:1');
+    const cards = new EvidenceCardStore();
+    await cards.init(tempDir);
+    expect(cards.upsertObservation(observation()).verification).toBe('verified');
+    await obs.update({ ...observation(), updatedAt: new Date().toISOString() });
+    expect(check()).toBeUndefined();
+    await obs.atomic(async tx => { await tx.update({ ...observation(), facts: ['Revised advice'] }); });
+    expect(check()).toBe('code-change');
+    verify('run:1');
+    expect(check()).toBe('code-change');
+    expect(verify('run:2').state.weight).toBe(1.25);
+    await obs.bulkReplace([observation()]);
+    expect(check()).toBe('code-change');
+    expect(cards.get('org/project', 'observation', '7')?.verification).toBe('conflicted');
+  });
+
+  it('counts distinct checks, holds contradictions and replays recovery and undo across adapters', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'memorix-evolve-'));
+    const store = new MemoryFeedbackStore();
+    const cards = new EvidenceCardStore();
+    await store.init(tempDir);
+    await cards.init(tempDir);
+    await (await createObservationStore(tempDir)).insert(observation());
+    cards.upsertObservation(observation());
+    const target = { projectId: 'org/project', candidateKind: 'observation' as const, candidateId: '7' };
+    const send = (signal: Parameters<typeof store.record>[0]['signal'], sourceRef: string, targetEventId?: string) =>
+      store.record({ ...target, signal, sourceRef, targetEventId, at: '2026-08-23T00:00:00.000Z' });
+    const show = () => store.describe('org/project', 'observation', '7');
+    const card = () => cards.get('org/project', 'observation', '7')?.verification;
+    send('strengthen', 'vote');
+    expect(card()).toBe('unverified');
+    const first = send('verification-success', 'run:a');
+    expect(send('verification-success', ' run:a ').state.weight).toBe(first.state.weight);
+    send('verification-success', 'run:b');
+    expect(show()).toMatchObject({ experience: { stage: 'reinforced', checks: 2 } });
+    expect(card()).toBe('verified');
+    send('verification-failure', 'run:c');
+    send('used', 'read');
+    send('strengthen', 'vote');
+    send('verification-success', 'run:a');
+    expect(show()).toMatchObject({ automaticRecallHold: 'verification-failure', weight: 0.75,
+      experience: { stage: 'held', checks: 0 } });
+    expect(card()).toBe('conflicted');
+    send('user-correction', 'user:1');
+    expect(show().status).toBe('archived');
+    const recovery = send('verification-success', 'run:d');
+    expect(show()).toMatchObject({ status: 'active', weight: 1.25, experience: { stage: 'verified', checks: 1 } });
+    expect(store.recallHold('org/project', '7')).toBeUndefined();
+    send('revoke', 'undo', recovery.event.id);
+    expect(card()).toBe('conflicted');
+    expect(store.recallHold('org/project', '7')).toBe('user-correction');
+    expect(show().audit).toHaveLength(11);
   });
 
   it('strengthens, weakens, and revokes feedback without deleting audit history', async () => {

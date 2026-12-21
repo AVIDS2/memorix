@@ -50,7 +50,7 @@ Memorix lets coding agents share project decisions, failed attempts and fixes ac
 
 Suppose a teammate finds a workaround for a Windows build failure in Claude Code. When you open the same project in Codex, you can retrieve the workaround and its source. If the next release fixes the underlying bug, record the correction so MemCode stops suggesting the old workaround.
 
-**Try the handoff locally from this checkout.** After `npm ci` and `npm run build`, run `npm run test:memcode-memory`. It creates a temporary project, corrects a decision through the CLI, and checks what both Pi engines send to a loopback model. No model key is required. [How corrections work](docs/MEMCODE.md#correcting-a-delivered-observation) · [What the tests measure](docs/BENCHMARKS.md#engineering-experience-protocol)
+**Try the handoff locally from this checkout.** After `npm ci` and `npm run build`, run `npm run test:memcode-memory`. It creates a temporary project, corrects a decision through the CLI, and checks what the Memcode fork sends to a loopback model. No model key is required. [How corrections work](docs/MEMCODE.md#correcting-a-delivered-observation) · [What the tests measure](docs/BENCHMARKS.md#engineering-experience-protocol)
 
 <h3 id="architecture">Architecture at a Glance</h3>
 
@@ -426,12 +426,12 @@ npm uninstall -g memorix
 
 <h2 id="memcode-bundled-terminal-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memcode.svg"><img src="assets/tags/section-memcode.svg" alt="memcode" height="32" /></picture></h2>
 
-`memcode` is Memorix's bundled, Pi-derived terminal Coding Agent — ready to use without installing a separate Pi CLI, backed by the exact same project memory pool as your MCP-connected agents, and built on the Pi 1.10.0 terminal renderer. Use `/thinking` to select a supported reasoning level and `/memory` to inspect the memory extension. Set `MEMORIX_MEMCODE_ENGINE=pi` if you prefer delegating to a globally installed official `pi` CLI.
+`memcode` is Memorix's bundled, Pi-derived terminal Coding Agent — ready to use without installing a separate Pi CLI, backed by the exact same project memory pool as your MCP-connected agents, and built on the Pi 1.10.0 terminal renderer. Use `/thinking` to select a supported reasoning level and `/memory` to inspect the memory extension. Use `/memory review 7` to see why a memory is trusted or paused. The [migration guide](docs/MEMCODE.md#one-memcode-runtime) covers the retired Pi selectors.
 
 ```bash
 memorix          # interactive terminals open built-in memcode
 memcode          # direct command
-memcode --upstream  # embedded Pi SDK with native project memory
+memcode --memory-mode manual  # use /memory commands without automatic recall or capture
 memcode -p "summarize this repo"
 ```
 

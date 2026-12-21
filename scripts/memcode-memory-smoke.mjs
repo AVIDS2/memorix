@@ -1,7 +1,8 @@
-// Offline end-to-end recall through both real CLI engines, using a loopback model.
+// Offline end-to-end recall through the Memcode fork, using a loopback model.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
+import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -52,10 +53,10 @@ const server = createServer(async (req, res) => {
   res.end('data: [DONE]\n\n');
 });
 
-async function request(engine, prompt, mode) {
+async function request(prompt, mode) {
   withdrawalError = undefined;
   requests.length = 0;
-  const args = [cli, ...engine, '--offline', '--no-session', '--no-extensions', '--no-skills',
+  const args = [cli, '--offline', '--no-session', '--no-extensions', '--no-skills',
     '--provider', 'fixture', '--model', 'local', '--memory-mode', mode, '-p', prompt];
   const child = spawn(process.execPath, args, { cwd, windowsHide: true, timeout: 60000, stdio: ['ignore','pipe','pipe'] });
   let stderr = '';
@@ -66,33 +67,87 @@ async function request(engine, prompt, mode) {
   if (withdrawalError) throw withdrawalError;
 }
 
-async function check(engine, prompt, expected, mode = "recall", onSecondRequest) {
+async function check(prompt, expected, mode = "recall", onSecondRequest) {
   withdraw = onSecondRequest;
-  await request(engine, prompt, mode);
+  await request(prompt, mode);
   const pattern = withdraw ? [true, true, false] : [expected];
   assert.equal(requests.length, pattern.length);
   const containsEvidence = message => JSON.stringify(message.content).includes('amber-canary');
   for (const [i, messages] of requests.entries()) {
     assert.equal(messages.some(m => m.role !== 'user' && containsEvidence(m)), false);
     assert.equal(messages.filter(containsEvidence).length, Number(pattern[i]),
-      (engine.length ? 'upstream' : 'native') + ' request ' + (i + 1) + ' ' + prompt);
+      'native' + ' request ' + (i + 1) + ' ' + prompt);
     if (i) {
       const results = messages.filter(m => m.role === 'tool');
       assert.equal(results.length, i);
       assert.ok(results.every(m => JSON.stringify(m.content).includes('probe-read-ok')));
     }
   }
-  console.log(engine.length ? 'upstream' : 'native', prompt, pattern.map(p => p ? 'recalled' : 'skipped').join(' -> '));
+  console.log('native', prompt, pattern.map(p => p ? 'recalled' : 'skipped').join(' -> '));
+}
+
+async function checkExperience(ref, feedback) {
+  const child = spawn(process.execPath, [cli, '--offline', '--mode', 'rpc', '--memory-mode', 'manual',
+    '--no-session', '--no-extensions', '--no-skills', '--provider', 'fixture', '--model', 'local'],
+    { cwd, windowsHide: true, timeout: 90000, stdio: ['pipe', 'pipe', 'inherit'] });
+  const closed = once(child, 'close');
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const responses = lines[Symbol.asyncIterator]();
+  let serial = 0;
+  async function review(command, expected) {
+    const id = String(++serial);
+    child.stdin.write(JSON.stringify({ id, type: 'prompt', message: '/memory review ' + ref + ' ' + command }) + '\n');
+    let notified = false;
+    let acknowledged = false;
+    while (!notified || !acknowledged) {
+      const { value, done } = await responses.next();
+      assert.ok(!done, 'RPC stopped during ' + command);
+      const event = JSON.parse(value);
+      if (event.method === 'notify') {
+        if (event.notifyType === 'error') assert.fail(event.message);
+        if (event.message?.includes('Memory #')) {
+          assert.match(event.message, expected);
+          notified = true;
+        }
+      }
+      if (event.id === id) {
+        assert.equal(event.success, true, event.error);
+        acknowledged = true;
+      }
+    }
+  }
+  try {
+    await review('pass test:a', /verified .*distinct checks: 1/);
+    await review('pass test:a', /Ignored repeat reports: 1/);
+    await review('pass test:b', /reinforced .*distinct checks: 2/);
+    assert.equal(feedback('show').weight, 1.5);
+    await review('fail test:c', /Recall paused: verification-failure/);
+    await review('pass test:a', /Recall paused: verification-failure/);
+    await check('Fix orchardcache', false);
+    await review('pass test:d', /verified .*distinct checks: 1/);
+    const recovered = feedback('show');
+    assert.equal(recovered.weight, 1.25);
+    await check('Fix orchardcache', true);
+    await review('undo ' + recovered.audit.at(-1).id, /Recall paused: verification-failure/);
+    await check('Fix orchardcache', false);
+    assert.equal(captured().length, 0);
+    console.log('Memcode review: duplicate ignored, reinforced, held, rechecked, undone; no automatic writes');
+  } finally {
+    child.stdin.end();
+    await closed;
+    lines.close();
+  }
+  assert.equal(child.exitCode, 0);
 }
 
 async function checkGraph(feedback) {
   for (const signal of ['user-correction', 'verification-success']) {
     feedback('record', '--signal', signal, '--source', 'test:graph');
-    for (const engine of [[], ['--upstream']]) {
+    {
       for (const name of ['memorix_graph_context', 'memorix_search']) {
         lookupTool = name;
         handoff = { query: name === 'memorix_search' ? '我们有哪些记忆' : 'orchardcache' };
-        await request(engine, 'Check the memory overview', 'manual');
+        await request('Check the memory overview', 'manual');
         assert.equal(requests.length, 2);
         const tools = requests[1].filter(m => m.role === 'tool');
         assert.equal(tools.length, 1);
@@ -103,7 +158,7 @@ async function checkGraph(feedback) {
     }
   }
   assert.equal(captured().length, 0);
-  console.log(JSON.stringify({ engines: ['native', 'upstream'], model: 'loopback', graphReads: 8,
+  console.log(JSON.stringify({ engine: 'memcode', model: 'loopback', graphReads: 4,
     correction: 'withheld', verified: 'restored', captures: 0 }));
 }
 
@@ -123,9 +178,9 @@ async function checkHandoff(ref) {
     '--kind', 'verification', '--verification-id', 'ttl', '--conditions', conditions,
     '--source', ref, '--verification-status', status, '--content', text);
   const first = record('failed', 'TTL_FAILURE_SENTINEL');
-  const read = async (engine, label, status, check) => {
+  const read = async (label, status, check) => {
     handoff = { query: 'Resume the TTL check', taskId, conditions: label };
-    await request(engine, 'Read the supplied handoff', 'manual');
+    await request('Read the supplied handoff', 'manual');
     assert.equal(requests.length, 2);
     assert.doesNotMatch(JSON.stringify(requests[0]), /TTL_[A-Z]+_SENTINEL|amber-canary/);
     const tools = requests[1].filter(m => m.role === 'tool');
@@ -144,29 +199,29 @@ async function checkHandoff(ref) {
     assert.equal(report.recoveredFrom, check === 'passed' ? first.event.id : undefined);
     return text;
   };
-  for (const engine of [[], ['--upstream']]) {
-    const other = await read(engine, 'another-environment', 'open', 'pending');
+  {
+    const other = await read('another-environment', 'open', 'pending');
     assert.doesNotMatch(other, /TTL_FAILURE_SENTINEL/);
-    assert.match(await read(engine, conditions, 'open', 'failed'), /TTL_FAILURE_SENTINEL/);
+    assert.match(await read(conditions, 'open', 'failed'), /TTL_FAILURE_SENTINEL/);
   }
   record('passed', 'TTL_PASS_SENTINEL');
   run('continuity', 'close', '--task-id', taskId, '--conditions', conditions, '--status', 'completed',
     '--source', ref, '--content', 'TTL_CLOSE_SENTINEL');
-  for (const engine of [[], ['--upstream']]) {
-    const recovered = await read(engine, conditions, 'completed', 'passed');
+  {
+    const recovered = await read(conditions, 'completed', 'passed');
     assert.match(recovered, /TTL_PASS_SENTINEL/);
     assert.match(recovered, /TTL_CLOSE_SENTINEL/);
     assert.doesNotMatch(recovered, /TTL_FAILURE_SENTINEL/);
   }
   writeFileSync(file, 'export const ttl = 2;');
   assert.equal(evidence('check').status, 'changed');
-  for (const engine of [[], ['--upstream']]) {
-    const expired = await read(engine, conditions, 'open', 'pending');
+  {
+    const expired = await read(conditions, 'open', 'pending');
     assert.doesNotMatch(expired, /TTL_[A-Z]+_SENTINEL/);
   }
   assert.equal(run('continuity', 'show', '--task-id', taskId).ledger.events.length, 4);
   assert.deepEqual(captured(), before);
-  console.log(JSON.stringify({ engines: ['native', 'upstream'], model: 'loopback', handoffReads: 8,
+  console.log(JSON.stringify({ engine: 'memcode', model: 'loopback', handoffReads: 4,
     mismatched: 'pending', recovery: 'passed', changed: 'pending', extraEvents: 0, extraCaptures: 0 }));
 }
 
@@ -187,7 +242,8 @@ async function run() {
     baseUrl: 'http://127.0.0.1:' + server.address().port + '/v1',
     api: 'openai-completions', apiKey: 'local', models: [{ id: 'local' }],
   };
-  for (const dir of [agent, join(agent, 'upstream')]) {
+  {
+    const dir = agent;
     mkdirSync(dir, {recursive:true});
     writeFileSync(join(dir,'models.json'),JSON.stringify({providers:{fixture}}));
   }
@@ -205,14 +261,15 @@ async function run() {
   if (process.argv.includes('--handoff')) return checkHandoff(ref);
   const feedback = (...args) => JSON.parse(execFileSync(process.execPath,
     [operator, 'feedback', ...args, '--id', ref, '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).result;
+  if (process.argv.includes('--experience')) return checkExperience(ref, feedback);
   if (process.argv.includes('--graph')) return checkGraph(feedback);
   if (process.argv.includes('--formation')) {
     const src = join(cwd, 'cache.ts');
     writeFileSync(src, 'export function verifyOrchardCache() { return true; }');
-    for (const engine of [[], ['--upstream']]) {
-      const label = engine.length ? 'upstream' : 'native';
-      await check(engine, 'Should we remove verifyOrchardCache from cache.ts in ' + label + ' because it might be slow?', false, 'capture');
-      await check(engine, 'We decided to keep verifyOrchardCache in cache.ts for ' + label + ' because it validates the cache.', false, 'capture');
+    {
+      const label = 'native';
+      await check('Should we remove verifyOrchardCache from cache.ts in ' + label + ' because it might be slow?', false, 'capture');
+      await check('We decided to keep verifyOrchardCache in cache.ts for ' + label + ' because it validates the cache.', false, 'capture');
     }
     execFileSync(process.execPath, [operator, 'codegraph', 'refresh', '--json'], { cwd, windowsHide: true });
     const result = execFileSync(process.execPath, [fileURLToPath(new URL('../dist/maintenance-runner.js', import.meta.url))], {
@@ -223,7 +280,7 @@ async function run() {
     });
     assert.ok(result.includes('__MEMORIX_MAINTENANCE_RESULT__{"action":"complete"}'), result);
     const rows = captured();
-    assert.equal(rows.length, 4);
+    assert.equal(rows.length, 2);
     const db = new DatabaseSync(join(root, 'data', 'memorix.db'), { readOnly: true });
     try {
       // A missing binding would make this a trivial pass even on the old policy.
@@ -234,47 +291,47 @@ async function run() {
     } finally {
       db.close();
     }
-    assert.equal(rows.filter(row => row.admissionReason.includes('proposal')).length, 2);
-    assert.equal(rows.filter(row => row.admissionReason.includes('user-stated decision')).length, 2);
+    assert.equal(rows.filter(row => row.admissionReason.includes('proposal')).length, 1);
+    assert.equal(rows.filter(row => row.admissionReason.includes('user-stated decision')).length, 1);
     assert.ok(rows.every(row => row.visibility === 'personal' && row.admissionState === 'candidate'));
-    console.log(JSON.stringify({ engines: ['native', 'upstream'], model: 'loopback', proposals: 2, decisions: 2,
+    console.log(JSON.stringify({ engine: 'memcode', model: 'loopback', proposals: 1, decisions: 1,
       privateAfterScan: rows.length }));
     return;
   }
   writeFileSync(join(cwd, 'probe.txt'), 'probe-read-ok');
-  for (const engine of [[], ['--upstream']]) {
+  {
     let event;
-    await check(engine, 'Fix orchardcache', true, 'recall', () => {
+    await check('Fix orchardcache', true, 'recall', () => {
       ({ event } = feedback('record', '--signal', 'user-correction', '--source', 'user:mid-turn'));
       assert.equal(feedback('show').automaticRecallHold, 'user-correction');
     });
     feedback('record', '--signal', 'revoke', '--targetEventId', event.id, '--source', 'test:mid-turn');
   }
   if (process.argv.includes('--mid-turn')) return;
-  for (const engine of [[], ['--upstream']]) {
+  {
     const before = captured().length;
-    await check(engine, 'Fix orchardcache', true);
-    await check(engine, 'Fix lunarqueue regression', false);
-    await check(engine, 'Fix orchardcache in billing.ts', false);
-    await check(engine, 'Fix orchardcache in cache.ts', true);
-    await check(engine, 'Fix orchardcache', false, 'manual');
-    await check(engine, '你好', false);
+    await check('Fix orchardcache', true);
+    await check('Fix lunarqueue regression', false);
+    await check('Fix orchardcache in billing.ts', false);
+    await check('Fix orchardcache in cache.ts', true);
+    await check('Fix orchardcache', false, 'manual');
+    await check('你好', false);
     assert.equal(captured().length, before);
-    const task = 'Fix orchardcache regression in ' + (engine.length ? 'upstream' : 'native')
+    const task = 'Fix orchardcache regression in ' + 'native'
       + ' because we decided to pin the expiry policy in cache.ts for all future builds.';
-    await check(engine, task, false, 'capture');
+    await check(task, false, 'capture');
     const rows = captured();
     assert.equal(rows.length, before + 1);
     assert.ok(rows.every(row => row.visibility === 'personal' && row.admissionState === 'candidate'
       && JSON.parse(row.facts).includes('Agent: memcode')));
-    await check(engine, 'Fix orchardcache', true, 'auto');
+    await check('Fix orchardcache', true, 'auto');
   }
   feedback('record', '--signal', 'user-correction', '--source', 'user:fixture');
   assert.equal(feedback('show').automaticRecallHold, 'user-correction');
-  for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', false);
+  await check('Fix orchardcache', false);
   feedback('record', '--signal', 'verification-success', '--source', 'test:fixture');
   assert.equal(feedback('show').automaticRecallHold, undefined);
-  for (const engine of [[], ['--upstream']]) await check(engine, 'Fix orchardcache', true);
+  await check('Fix orchardcache', true);
   const evidence = (...args) => JSON.parse(execFileSync(process.execPath,
     [operator, 'evidence', ...args, '--id', ref, '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).result;
   const file = join(cwd, 'cache.ts');
@@ -283,23 +340,23 @@ async function run() {
   assert.equal(evidence('pin', '--snapshot', snapshot, '--on-refresh').onRefresh, true);
   const refresh = () => JSON.parse(execFileSync(process.execPath,
     [operator, 'codegraph', 'refresh', '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).refresh.sourceReview;
-  for (const engine of [[], ['--upstream']]) {
-    await check(engine, 'Fix orchardcache', true, 'recall', () => {
+  {
+    await check('Fix orchardcache', true, 'recall', () => {
       writeFileSync(file, 'export const ttl = 20;');
       assert.deepEqual(refresh(), { checked: 1, held: 1, paths: 1 });
       assert.equal(feedback('show').automaticRecallHold, 'source-changed');
     });
-    await check(engine, 'Fix orchardcache', false);
+    await check('Fix orchardcache', false);
     writeFileSync(file, 'export const ttl = 10;');
     assert.deepEqual(refresh(), { checked: 1, held: 0, paths: 1 });
-    await check(engine, 'Fix orchardcache', true);
+    await check('Fix orchardcache', true);
   }
   client = await createMemoryClient({ projectRoot: cwd, silent: true });
   assert.deepEqual((await client.resolve([observation.id])).resolved, [observation.id]);
   await client.close();
   client = undefined;
-  for (const engine of [[], ['--upstream']]) {
-    await check(engine, 'Fix orchardcache', false);
+  {
+    await check('Fix orchardcache', false);
   }
 }
 

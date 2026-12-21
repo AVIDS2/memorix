@@ -1,13 +1,13 @@
 import { describe, expect, test, vi } from "vitest";
-import { installNativeMemory } from "../src/cli/upstream.ts";
+import memoryExtension from "../src/extensions/memory-extension.ts";
 import { applyAgentDirArg } from "../src/cli/agent-dir-arg.ts";
 import { ENV_AGENT_DIR, getAgentDir } from "../src/config.ts";
 import { resolve } from "node:path";
 
-describe("Pi SDK integration", () => {
-	test("upstream exposes the native tools, memory command and capture hooks once", async () => {
+describe("Memcode fork integration", () => {
+	test("extension exposes the native tools, memory command and capture hooks once", async () => {
 		const pi = { registerFlag: vi.fn(), getFlag: vi.fn(), registerTool: vi.fn(), registerCommand: vi.fn(), on: vi.fn() };
-		installNativeMemory(pi as any);
+		memoryExtension(pi as any);
 		expect(pi.registerTool.mock.calls.map(([tool]) => tool.name).sort()).toEqual(
 			["memorix_detail", "memorix_graph_context", "memorix_search", "memorix_status", "memorix_store"]);
 		expect(pi.on.mock.calls.filter(([name]) => name === "tool_result")).toHaveLength(1);

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import chalk from "chalk";
 import { CONFIG_DIR_NAME } from "../config.ts";
 import { loadThemeFromPath, type Theme } from "../modes/interactive/theme/theme.ts";
@@ -8,6 +8,7 @@ import type { ResourceDiagnostic } from "./diagnostics.ts";
 export type { ResourceCollision, ResourceDiagnostic } from "./diagnostics.ts";
 
 import { canonicalizePath, isLocalPath, resolvePath } from "../utils/paths.ts";
+import { findGitPaths } from "./footer-data-provider.ts";
 import { createEventBus, type EventBus } from "./event-bus.ts";
 import { createExtensionRuntime, loadExtensionFromFactory, loadExtensions } from "./extensions/loader.ts";
 import type { Extension, ExtensionFactory, ExtensionRuntime, LoadExtensionsResult } from "./extensions/types.ts";
@@ -76,6 +77,25 @@ function loadContextFileFromDir(dir: string): { path: string; content: string } 
 	return null;
 }
 
+// Pi v1.10.0: identify instructions by file, even through a junction.
+function contextKey(path: string): string {
+	const real = canonicalizePath(path);
+	return process.platform === "win32" ? real.toLowerCase() : real;
+}
+
+// A linked worktree nested under its main checkout owns the matching
+// repository instructions. Unrelated ancestors and ordinary repos still inherit.
+function shadowedContext(cwd: string): string | undefined {
+	const git = findGitPaths(cwd);
+	if (!git) return;
+	const common = contextKey(git.commonGitDir);
+	const main = dirname(common);
+	const root = contextKey(git.repoDir);
+	if (common !== join(main, ".git") || !root.startsWith(main + sep)) return;
+	const own = loadContextFileFromDir(git.repoDir);
+	if (own) return join(main, basename(own.path));
+}
+
 export function loadProjectContextFiles(options: {
 	cwd: string;
 	agentDir: string;
@@ -90,20 +110,24 @@ export function loadProjectContextFiles(options: {
 	const globalContext = loadContextFileFromDir(dirname(resolvedAgentDir));
 	if (globalContext) {
 		contextFiles.push(globalContext);
-		seenPaths.add(globalContext.path);
+		seenPaths.add(contextKey(globalContext.path));
 	}
 
 	if (options.projectTrusted !== false) {
 		const ancestorContextFiles: Array<{ path: string; content: string }> = [];
 
+		const shadowed = shadowedContext(resolvedCwd);
 		let currentDir = resolvedCwd;
 		const root = resolve("/");
 
 		while (true) {
 			const contextFile = loadContextFileFromDir(currentDir);
-			if (contextFile && !seenPaths.has(contextFile.path)) {
-				ancestorContextFiles.unshift(contextFile);
-				seenPaths.add(contextFile.path);
+			if (contextFile && (!shadowed || join(contextKey(currentDir), basename(contextFile.path)) !== shadowed)) {
+				const key = contextKey(contextFile.path);
+				if (!seenPaths.has(key)) {
+					ancestorContextFiles.unshift(contextFile);
+					seenPaths.add(key);
+				}
 			}
 
 			if (currentDir === root) break;

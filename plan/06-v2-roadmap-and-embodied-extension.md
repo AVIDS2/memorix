@@ -1,6 +1,6 @@
 # 06 · v1.13 → v2.0 路线图：公开 Benchmark、Pi 官方薄封装瘦身与具身智能扩展
 
-> **2026-12-17 路线更正**　下文移除四个工作区的方案仅记录 v2.0.0 的历史决策，已由 v2.0.2 的恢复提交取代。当前保留四个私有工作区。默认 memcode 直接使用 Pi 1.10.0 终端源码，与可选的内嵌 SDK 共用记忆扩展。其余工作区按接口兼容性逐项移植。同步流程见 [开发指南](../docs/DEVELOPMENT.md#pi-synchronization-and-package-checks)。
+> **2026-12-17 路线更正**　下文移除四个工作区的方案仅记录 v2.0.0 的历史决策，已由 v2.0.2 的恢复提交取代。当前保留四个私有工作区。后续已统一为 Memcode fork，直接使用 Pi 1.10.0 终端源码并通过扩展接入记忆。下文的官方 Pi 切换入口也已退役。其余工作区按接口兼容性逐项移植。同步流程见 [开发指南](../docs/DEVELOPMENT.md#pi-synchronization-and-package-checks)。
 
 > **建立日期**：2026-12-12  
 > **基准版本**：`v1.12.0`（已全渠道上线：npm / GitHub Release / Official MCP Registry）  

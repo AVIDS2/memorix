@@ -53,21 +53,23 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:memcode
-      - name: Verify feedback across both Pi engines in lazy mode
+      - name: Check Memcode review, recovery and undo across processes
+        run: node scripts/memcode-memory-smoke.mjs --experience
+      - name: Verify Memcode feedback in lazy mode
         run: npm run test:memcode-memory
         env:
           MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"
-      - name: Verify proposals stay private after a code scan in both Pi engines
+      - name: Verify proposals stay private after a code scan in Memcode
         run: node scripts/memcode-memory-smoke.mjs --formation
       - name: Verify automatic consolidation preserves distinct decisions
         run: node scripts/continuity-handoff-smoke.mjs --consolidation
-      - name: Verify graph feedback across CLI, MCP and both Pi engines
+      - name: Verify graph feedback across CLI, MCP and Memcode
         run: |
           node scripts/continuity-handoff-smoke.mjs --graph-policy
           node scripts/memcode-memory-smoke.mjs --graph
         env:
           MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"
-      - name: Verify scoped CLI handoffs across both Pi engines
+      - name: Verify scoped CLI handoffs in Memcode
         run: node scripts/memcode-memory-smoke.mjs --handoff
         env:
           MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"

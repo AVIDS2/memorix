@@ -108,7 +108,7 @@ pinned ID drops out on each edit and returns on rollback. On Windows x64
 on 2026-12-20, the 10,001-row fixture measured a batch median of 0.74 ms
 and p95 of 1.54 ms. These are sorted samples 50 and 95, counting from one.
 They exclude search, rendering, Pi and model time. This single local run
-sets no latency guarantee. The [dual-engine test](MEMCODE.md#verification-and-limits)
+sets no latency guarantee. The [Memcode test](MEMCODE.md#verification-and-limits)
 checks the actual requests sent during a turn.
 
 The extended fixture checks two different baselines. The graph first sees
@@ -134,8 +134,8 @@ array remained empty after each search. SQLite used the restored card and
 event kind index for workspace checks and the project policy index for
 enrollment scans. These checks measure eligibility and lazy loading. They
 do not estimate task success or speedup. Run `npm run test:memcode-memory`
-separately to inspect delivery through both CLI engines with a loopback model.
-Both engines withheld the observation after the first graph refresh and
+separately to inspect delivery through Memcode with a loopback model.
+The original two-runtime experiment withheld the observation after the first graph refresh and
 restored it on the next refresh without a manual source check.
 
 ## TypeScript semantic edge selection
@@ -243,9 +243,13 @@ at once. Large individual observations, many links or many feedback
 events can still increase cost. The query scans the project and may
 make a second pass in the same SQLite snapshot.
 
-Run `node scripts/memcode-memory-smoke.mjs --graph` for the bundled Pi
-engines. A loopback provider requests the graph directly and through
-a Chinese overview search in manual mode. Both engines must withhold
+The graph policy check also submits a failed check, a vote, a conflicting
+pass on the same run, a new pass and an undo via MCP. The CLI and evidence
+card must agree on the hold. Undo must remove the advice from the graph.
+
+Run `node scripts/memcode-memory-smoke.mjs --graph` for the Memcode
+fork. A loopback provider requests the graph directly and through
+a Chinese overview search in manual mode. Memcode must withhold
 the corrected title and restore it after verification without capturing
 the queries. This tests tool delivery only.
 
@@ -342,13 +346,22 @@ This exercises two transports and a scripted retry. No assistant model or
 host-native memory participates. It cannot measure independent discovery,
 steps saved or success rate across assistants.
 
-### Reading a CLI handoff in both Pi engines
+### Replaying corrections in Memcode
+
+After building, run `node scripts/memcode-memory-smoke.mjs --experience`.
+A live RPC session reports two checks and repeats the first. The CLI checks
+the resulting weight. Three separate model requests must omit the advice
+after a failure and a replayed pass, include it after a new pass, then omit it
+after undo. Manual feedback events remain in the audit. No hook observations
+should be captured. This exercise measures delivery, not model judgment.
+
+### Reading a CLI handoff in Memcode
 
 After building, run `node scripts/memcode-memory-smoke.mjs --handoff`.
 A separate CLI records a failed check against a pinned file in a disposable
-project. A loopback provider asks the native and upstream engines to call
+project. A loopback provider asks Memcode to call
 [the Pi memory tool](MEMCODE.md#reading-a-task-handoff) in manual mode.
-Each engine makes four independent reads. A different label must leave the
+The script makes four independent reads. A different label must leave the
 check pending. The matching label must show the failure, then the pass with
 the earlier failure ID and the scoped close. Changing the file and checking
 the evidence must reopen the task and withhold both results. The fixture
@@ -357,7 +370,7 @@ Only the four CLI events may remain in the ledger. Manual reads must leave
 recorded hook captures unchanged. The Memcode CI job runs this check with
 `MEMORIX_ORAMA_HYDRATION_THRESHOLD=1`.
 
-The provider supplies the tool arguments. This tests the compiled engines
+The provider supplies the tool arguments. This tests the compiled fork
 and extension without measuring model decisions or steps saved.
 
 ## Device state replay

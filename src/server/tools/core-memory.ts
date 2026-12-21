@@ -1162,7 +1162,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         candidateKind: z.enum(['observation', 'claim', 'durable-memory', 'workflow']).optional().default('observation'),
         candidateId: z.string().describe('Candidate id or obs:<id>@<project> receipt for an observation'),
         signal: z.enum(['user-correction', 'verification-success', 'verification-failure', 'code-change', 'used', 'not-used', 'code-conflict', 'strengthen', 'weaken', 'revoke']).optional(),
-        sourceRef: z.string().max(500).optional().describe('Source of this feedback, such as test:run-42 or user:chat'),
+        sourceRef: z.string().max(500).optional().describe('Source such as user:chat or test:run-42. Use a new run ID only for a fresh check of this candidate.'),
         actor: z.string().max(200).optional(),
         note: z.string().max(2_000).optional(),
         targetEventId: z.string().optional().describe('Existing event id when action=record and signal=revoke'),
@@ -1198,20 +1198,6 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
           ...(note ? { note } : {}),
           ...(targetEventId ? { targetEventId } : {}),
         });
-        if (kind === 'observation') {
-          const cards = new EvidenceCardStore();
-          await cards.init(ctx.projectDir);
-          const card = cards.get(ctx.project.id, 'observation', result.event.candidateId);
-          if (card) {
-            const verification = signal === 'verification-success' || signal === 'strengthen' ? 'verified' : signal === 'user-correction' || signal === 'code-conflict' || signal === 'weaken' ? 'conflicted' : card.verification;
-            cards.recordEvent(ctx.project.id, card.id, `feedback:${signal}`, note);
-            if (verification !== card.verification) {
-              // Keep the card projection in sync with the feedback state while
-              // retaining the append-only feedback audit as the source of truth.
-              cards.setVerification(ctx.project.id, card.id, verification);
-            }
-          }
-        }
         return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
       } catch (error) {
         return { content: [{ type: 'text' as const, text: error instanceof Error ? error.message : String(error) }], isError: true };

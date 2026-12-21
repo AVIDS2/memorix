@@ -11,7 +11,7 @@ export default defineCommand({
     id: { type: 'string', description: 'Candidate id or obs:<id>@<project> receipt' },
     kind: { type: 'string', description: 'observation, claim, durable-memory, or workflow' },
     signal: { type: 'string', description: 'Feedback signal' },
-    source: { type: 'string', description: 'Source reference for the feedback' },
+    source: { type: 'string', description: 'Use a distinct run ID for each new verification' },
     actor: { type: 'string', description: 'Actor id or human label' },
     note: { type: 'string', description: 'Short audit note' },
     targetEventId: { type: 'string', description: 'Event id to revoke' },

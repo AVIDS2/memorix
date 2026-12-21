@@ -58,8 +58,8 @@ export function parsePiUpstreamAuditArgs(args) {
 			index += 1;
 			continue;
 		}
-		if (arg === "--sdk") {
-			options.sdk = true;
+		if (arg === "--pin") {
+			options.pin = true;
 			continue;
 		}
 		if (arg === "--json") {
@@ -271,12 +271,12 @@ async function fetchGitTree(repository, ref) {
 export async function runPiUpstreamAudit(options = {}) {
 	const manifest = await readManifest();
 	const repository = manifest.upstream.repository;
-	const base = options.base ?? (options.sdk ? `v${manifest.upstream.embeddedSdk}` : manifest.upstream.baseline);
+	const base = options.base ?? (options.pin ? `v${manifest.upstream.reviewedVersion}` : manifest.upstream.baseline);
 	const head = await resolveHeadRef(repository, options.head);
-	if (options.sdk) {
-		const tag = `v${manifest.upstream.embeddedSdk}`;
+	if (options.pin) {
+		const tag = `v${manifest.upstream.reviewedVersion}`;
 		const pin = await fetchGitHubJson(`/repos/${repository}/commits/${encodeURIComponent(tag)}`);
-		if (pin.sha !== manifest.upstream.embeddedCommit) throw new Error(`Pi ${tag} commit does not match the audited pin.`);
+		if (pin.sha !== manifest.upstream.reviewedCommit) throw new Error(`Pi ${tag} commit does not match the audited pin.`);
 		if (base === head) {
 			return buildPiUpstreamAuditReport({ ahead_by: 0, total_commits: 0, files: [] }, manifest, { base, head });
 		}
@@ -302,10 +302,10 @@ export async function runPiUpstreamAudit(options = {}) {
 }
 
 function printUsage() {
-	console.log(`Usage: npm run audit:pi-upstream -- [--base <ref>] [--head <ref>] [--sdk] [--json]
+	console.log(`Usage: npm run audit:pi-upstream -- [--base <ref>] [--head <ref>] [--pin] [--json]
 
-Compare the native fork baseline to an upstream release. Use --sdk to verify
-the pinned SDK commit and compare the SDK against the requested release. With no --head, the
+Compare the native fork baseline to an upstream release. Use --pin to verify
+the reviewed commit and compare the source pin against the requested release. With no --head, the
 official latest release is used. The command is read-only and does not merge or
 replace any source files.`);
 }
@@ -317,8 +317,8 @@ async function main() {
 		return;
 	}
 	const report = await runPiUpstreamAudit(options);
-	if (options.sdk && !options.base && report.upstream.base !== report.upstream.head) {
-		console.error("Pi SDK drift detected. Review the upstream release and native overlay before updating the pin.");
+	if (options.pin && !options.base && report.upstream.base !== report.upstream.head) {
+		console.error("Pi source drift detected. Review the upstream release and native overlay before updating the pin.");
 		process.exitCode = 1;
 	}
 	console.log(options.json ? JSON.stringify(report, null, 2) : formatPiUpstreamAuditReport(report));

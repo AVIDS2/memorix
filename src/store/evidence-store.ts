@@ -120,7 +120,12 @@ export class EvidenceCardStore {
       capturedHash: observationHash(observation),
       ...(observation.sessionId ? { sessionId: observation.sessionId } : {}),
       status: observation.status ?? 'active',
-      verification: observation.status === 'resolved' ? 'verified' : 'unverified',
+      verification: db.prepare(`
+        SELECT CASE WHEN recall_hold IS NOT NULL THEN 'conflicted'
+          WHEN verified_hash IS NOT NULL THEN 'verified' ELSE 'unverified' END AS verdict
+        FROM memory_feedback_states WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ?
+      `).get(observation.projectId, String(observation.id))?.verdict
+        ?? (observation.status === 'resolved' ? 'verified' : 'unverified'),
       freshness: 'current',
       files: observation.filesModified ?? [],
       relatedEntities: observation.relatedEntities ?? [],

@@ -50,7 +50,7 @@ Memorix 让不同的编程助手在同一个项目里共享决策、失败尝试
 
 例如，同事用 Claude Code 找到了 Windows 构建失败的临时解决办法。你在 Codex 里接手同一项目时，可以查到这个办法和出处。等上游修复了问题，给旧建议标记一次纠正，MemCode 就会停止自动推荐它。
 
-**从源码体验一次交接。** 在仓库根目录执行 `npm ci` 和 `npm run build` 后，运行 `npm run test:memcode-memory`。脚本创建临时项目，通过 CLI 纠正一条决策，再检查两套 Pi 引擎发给本机模拟模型的内容，无需模型密钥。[纠正机制](docs/MEMCODE.md#correcting-a-delivered-observation) · [评测方法](docs/BENCHMARKS.md#engineering-experience-protocol) · [后续规划](plan/07-verified-engineering-experience.md)
+**从源码体验一次交接。** 在仓库根目录执行 `npm ci` 和 `npm run build` 后，运行 `npm run test:memcode-memory`。脚本创建临时项目，通过 CLI 纠正一条决策，再检查Memcode 发给本机模拟模型的内容，无需模型密钥。[纠正机制](docs/MEMCODE.md#correcting-a-delivered-observation) · [评测方法](docs/BENCHMARKS.md#engineering-experience-protocol) · [后续规划](plan/07-verified-engineering-experience.md)
 
 <h3 id="系统架构">系统架构一览</h3>
 
@@ -426,12 +426,12 @@ npm uninstall -g memorix
 
 <h2 id="memcode内置终端-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memcode.svg"><img src="assets/tags/section-memcode.svg" alt="memcode" height="32" /></picture></h2>
 
-`memcode` 是 Memorix 内置的基于 Pi 深度定制的终端 Coding Agent：无需另装 Pi CLI，直接共享当前项目的 Memorix 记忆池，默认使用 Pi 1.10.0 的终端渲染器。输入 `/thinking` 选择推理等级，输入 `/memory` 查看记忆扩展命令。如需切换到本机全局安装的官方 `pi` CLI，可设置环境变量 `MEMORIX_MEMCODE_ENGINE=pi`。
+`memcode` 是 Memorix 内置的基于 Pi 深度定制的终端 Coding Agent：无需另装 Pi CLI，直接共享当前项目的 Memorix 记忆池，默认使用 Pi 1.10.0 的终端渲染器。输入 `/thinking` 选择推理等级，输入 `/memory` 查看记忆扩展命令。输入 `/memory review 7` 查看第 7 条记忆的验证记录和暂停原因。旧版 Pi 切换参数的处理见[迁移说明](docs/MEMCODE.md#one-memcode-runtime)。
 
 ```bash
 memorix          # 交互终端默认直接进入内置 memcode
 memcode          # 直接启动内置 memcode
-memcode --upstream  # 使用随包安装的 Pi SDK，共享原生项目记忆
+memcode --memory-mode manual  # 手动调用 /memory，关闭自动召回与采集
 memcode -p "summarize this repo"
 ```
 

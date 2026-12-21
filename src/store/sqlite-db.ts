@@ -12,6 +12,7 @@
  *   - Graceful close
  */
 
+import { projectFeedback } from '../memory/feedback-replay.js';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -1241,6 +1242,17 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
     id: '1.19-graph-refresh-stop',
     apply: (db) => {
       addColumnIfMissing(db, 'maintenance_jobs', 'graph_stop_requested', 'graph_stop_requested INTEGER NOT NULL DEFAULT 0');
+    },
+  },
+  {
+    id: '1.20-feedback-experience',
+    apply: (db) => {
+      addColumnIfMissing(db, 'memory_feedback_states', 'recall_hold', 'recall_hold TEXT');
+      addColumnIfMissing(db, 'memory_feedback_states', 'verified_hash', 'verified_hash TEXT');
+      const candidates = db.prepare(`
+        SELECT DISTINCT project_id, candidate_kind, candidate_id FROM memory_feedback_events
+      `).all();
+      for (const row of candidates) projectFeedback(db, row.project_id, row.candidate_kind, row.candidate_id);
     },
   },
 ];

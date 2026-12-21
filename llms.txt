@@ -14,7 +14,7 @@ Memorix gives coding agents persistent, project-aware memory across sessions, ID
 - `memorix memory`, `codegraph`, `knowledge`, `reasoning`, `session`, `team`, `task`, `handoff`, `poll`, `receipt`, `sync`, `media`, `ingest`, and `orchestrate` expose the CLI command set.
 - `memorix integrate --agent <agent>` and `memorix hooks install --agent <agent>` are manual/fallback generation commands.
 - `memorix` opens the built-in `memcode` terminal Coding Agent in interactive terminals (or MCP stdio when piped); `memorix workbench` opens the Terminal Workbench control plane.
-- `memorix memcode` and `memcode` launch the bundled `memcode` coding agent directly (or delegate to official `pi` when `MEMORIX_MEMCODE_ENGINE=pi` is set).
+- `memorix memcode` and `memcode` launch the bundled `memcode` coding agent directly.
 - `memorix dashboard` opens the local read-mostly dashboard.
 - `memorix setup --agent grok --global` installs Grok's native lifecycle hooks and `AGENTS.md` guidance; Grok keeps MCP configuration under its own control.
 - `memorix sync store status|push|pull` is an opt-in project-scoped event relay; it never uploads the live SQLite database or WAL files.
@@ -38,7 +38,7 @@ The built-in CodeGraph Lite index is structural and intentionally not presented 
 
 ## memcode
 
-memcode is Memorix's bundled Pi-derived terminal coding agent, upgraded with Pi v1.10.0 TUI scrollback and resize fixes, reading from and writing to the same project memory pool used by MCP-connected coding agents. Set `MEMORIX_MEMCODE_ENGINE=pi` to optionally delegate to a globally installed official `pi` CLI.
+memcode is Memorix's bundled Pi-derived terminal coding agent, upgraded with Pi v1.10.0 TUI scrollback and resize fixes, reading from and writing to the same project memory pool used by MCP-connected coding agents. The fork loads its memory extension once. `/memory review <id>` explains the current verification history.
 
 Common commands:
 

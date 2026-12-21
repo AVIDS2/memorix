@@ -80,7 +80,7 @@ export default function memoryExtension(pi: ExtensionAPI): void {
 			}
 			const lines: string[] = [];
 			let error = false;
-			if (name === "delete" || name === "promote") turn.reset();
+			if (name === "delete" || name === "promote" || (name === "review" && rest.length > 1)) turn.reset();
 			const result = await MEMORY_COMMANDS[name](rest.join(" "), {
 				cwd: ctx.cwd,
 				diagnostics: diagnostics(ctx),

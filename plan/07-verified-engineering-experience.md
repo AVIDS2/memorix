@@ -189,6 +189,7 @@
 | 大库归档 | 已修复长期记录 500 条截断及错误吞没。单次本机十万条验证通过，新增记录不随旧快照归档 | [压力验证](../docs/BENCHMARKS.md#archive-stress-check)、[并发和重试测试](../tests/cli/purge-command.test.ts) |
 | Git 导入 | 按项目和目标提交查询，避免 fork 共享历史被误判为已导入 | [回归测试](../tests/git/ingest-log-dedup.test.ts)、[Git Memory](../docs/GIT_MEMORY.md#duplicate-commits-and-forks) |
 | 反馈与自动注入 | 已实现显式纠正、负向验证、冲突、变化、撤销与陈旧卡保护 | [检索策略测试](../tests/search/retrieval-feedback-policy.test.ts)、[双引擎回环检查](../scripts/memcode-memory-smoke.mjs) |
+| 自动整理保留原文 | 后台仅在同一页内比较完全相同的普通项目记忆，保留全部编号和原文，旧副本标为已解决。手动合并仍会删除次要记录，控制台预览后内容变化须重新确认。已用独立进程验证数字差异与重复执行 | [接口](../docs/API_REFERENCE.md#memorix_consolidate)、[验证方法](../docs/BENCHMARKS.md#automatic-consolidation) |
 | 项目记忆图谱 | CLI、MCP 和两套 Pi 引擎按页读取同一 SQLite 快照，先核对读者、反馈和来源。纠正后撤下相关记忆，复核通过后可恢复。全项目参与排序，质量审计仅覆盖保留的候选和直接邻居。已验证万条库的首尾关联与跨进程纠正 | [接口](../docs/API_REFERENCE.md#memory-autopilot-code-state-and-context-packs)、[测量与边界](../docs/BENCHMARKS.md#project-graph-overview)、[读取实现](../src/memory/project-graph-context.ts) |
 | Memcode 轮内复核 | 两个 Pi 引擎在每次构造模型请求时复核原项目中已选记录，丢弃被纠正、不可见或已修订的条目，不补搜。普通与懒加载回环均覆盖两次读取间的外部纠正和源码复核，第三次请求不再携带旧文。无法撤回已发送的内容 | [行为和复现](../docs/MEMCODE.md#verification-and-limits)、[真实工具回环](../scripts/memcode-memory-smoke.mjs)、[万条库查询测量](../docs/BENCHMARKS.md#source-review-across-processes)、[选择与撤回](../packages/memcode/test/memory-injection-graph-context.test.ts) |
 | 选中引用与任务结果 | 已实现项目校验、单次运行关联和反馈诊断。只有显式选择进入工作流 | [工作流测试](../tests/knowledge/workflows.test.ts)、[接口](../docs/API_REFERENCE.md) |

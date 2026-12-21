@@ -335,7 +335,37 @@ async function checkGraphPolicy() {
     verification: 'restored', neighbor: 'last page', measurements, model: null }));
 }
 
+function checkConsolidation() {
+  execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
+  const { observation: { projectId } } = run('memory', 'store', '--type', 'decision',
+    '--title', 'Project conventions', '--text', 'Keep numbered decisions.');
+  const db = new DatabaseSync(join(env.MEMORIX_DATA_DIR, 'memorix.db'));
+  try {
+    const insert = db.prepare(`INSERT INTO observations(entityName,type,title,narrative,projectId,createdAt)
+      VALUES ('retry','decision',?,'Set this retry limit for deployment',?,datetime('now'))`);
+    const titles = Array.from({ length: 9 }, (_, index) => 'Retry limit ' + (index + 1));
+    for (const title of titles) insert.run(title, projectId);
+    const copies = [1, 2].map(() => insert.run('Default retry limit', projectId).lastInsertRowid);
+    for (const threshold of ['1', '10000']) {
+      const result = execFileSync(process.execPath, [join(repo, 'dist/maintenance-runner.js')], {
+        ...options, env: { ...env, MEMORIX_ORAMA_HYDRATION_THRESHOLD: threshold },
+        input: JSON.stringify({ job: { id: 'cleanup', projectId, kind: 'consolidation', payload: {} },
+          projectRoot: cwd, dataDir: env.MEMORIX_DATA_DIR }),
+      });
+      assert.ok(result.includes('__MEMORIX_MAINTENANCE_RESULT__{"action":"complete"}'), result);
+      const rows = db.prepare("SELECT id, title, status FROM observations WHERE entityName='retry' ORDER BY id").all();
+      assert.deepEqual(rows.filter(row => row.status === 'active').map(row => row.title), [...titles, 'Default retry limit']);
+      assert.deepEqual(rows.filter(row => row.title === 'Default retry limit').map(row => [row.id, row.status]),
+        [[copies[0], 'resolved'], [copies[1], 'active']]);
+    }
+    console.log(JSON.stringify({ numberedDecisions: 9, copiesRetained: 2, copiesResolved: 1, passes: 2 }));
+  } finally {
+    db.close();
+  }
+}
+
 async function runHandoff() {
+  if (process.argv.includes('--consolidation')) return checkConsolidation();
   if (process.argv.includes('--graph-policy')) return checkGraphPolicy();
   // Borrow only committed objects. Keep refs, configuration and changes in the temporary checkout.
   env.GIT_ALTERNATE_OBJECT_DIRECTORIES = execFileSync('git', [

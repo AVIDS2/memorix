@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { initLLM, isLLMEnabled } from '../llm/provider.js';
 import { analyzeCleanupObservations, applyCleanupMutations } from '../memory/cleanup.js';
-import { findConsolidationCandidates, executeConsolidation } from '../memory/consolidation.js';
+import { previewConsolidation, executeConsolidation, ConsolidationChangedError } from '../memory/consolidation.js';
 import { applyDeduplicationPlan, planMemoryDeduplication } from '../memory/deduplication.js';
 import { archiveExpired, projectObservationRetention } from '../memory/retention.js';
 import { canManageObservation, filterReadableObservations } from '../memory/visibility.js';
@@ -36,6 +36,7 @@ interface DeduplicateTokenPayload {
 
 interface ConsolidateTokenPayload {
   clusterIds: number[][];
+  snapshot: string;
 }
 
 interface RetentionTokenPayload {
@@ -218,12 +219,8 @@ export async function executeDeduplicate(
 }
 
 export async function previewConsolidate(context: DashboardMaintenanceContext) {
-  const clusters = await findConsolidationCandidates(
-    context.projectRoot ?? context.dataDir,
-    context.projectId,
-    { store: context.store },
-  );
-  const payload: ConsolidateTokenPayload = { clusterIds: normalizeClusters(clusters.map((cluster) => cluster.ids)) };
+  const { clusters, snapshot } = await previewConsolidation(context.projectId, { store: context.store });
+  const payload: ConsolidateTokenPayload = { clusterIds: normalizeClusters(clusters.map((cluster) => cluster.ids)), snapshot };
   return {
     action: 'consolidate',
     projectId: context.projectId,
@@ -247,22 +244,22 @@ export async function executeConsolidate(
     throw new DashboardMaintenanceError('Invalid clusterIds in maintenance preview.', 400);
   }
   const clusterIds = record.clusterIds.map((ids, index) => payloadIds(ids, `clusterIds[${index}]`));
-  const normalized: ConsolidateTokenPayload = { clusterIds: normalizeClusters(clusterIds) };
-  verify('consolidate', context.projectId, normalized, token);
-  const current = await findConsolidationCandidates(
-    context.projectRoot ?? context.dataDir,
-    context.projectId,
-    { store: context.store },
-  );
-  if (JSON.stringify(normalized.clusterIds) !== JSON.stringify(normalizeClusters(current.map((cluster) => cluster.ids)))) {
-    throw new DashboardMaintenanceError('Memory changed after the preview. Refresh before consolidating.', 409);
+  if (typeof record.snapshot !== 'string') {
+    throw new DashboardMaintenanceError('Refresh the consolidation preview before executing.', 409);
   }
-  const result = await executeConsolidation(
-    context.projectRoot ?? context.dataDir,
-    context.projectId,
-    { store: context.store },
-  );
-  return { action: 'consolidate', projectId: context.projectId, ...result };
+  const normalized: ConsolidateTokenPayload = { clusterIds: normalizeClusters(clusterIds), snapshot: record.snapshot };
+  verify('consolidate', context.projectId, normalized, token);
+  try {
+    const result = await executeConsolidation(
+      context.projectRoot ?? context.dataDir,
+      context.projectId,
+      { store: context.store, expectedSnapshot: normalized.snapshot },
+    );
+    return { action: 'consolidate', projectId: context.projectId, ...result };
+  } catch (error) {
+    if (error instanceof ConsolidationChangedError) throw new DashboardMaintenanceError(error.message, 409);
+    throw error;
+  }
 }
 
 async function retentionCandidates(context: DashboardMaintenanceContext) {

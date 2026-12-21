@@ -907,7 +907,20 @@ Typical actions:
 
 ### `memorix_consolidate`
 
-Merge similar memories to reduce noise.
+Use `preview` to inspect groups of similar project memories. Explicit
+`execute` recomputes the current groups, merges each into its newest
+member and **deletes the other rows**. Check differences such as numbers
+and operators before executing. The similarity score can miss those differences.
+The Dashboard also checks that the previewed content and group membership
+are unchanged and requests a new preview on conflict.
+
+Background consolidation uses a separate local comparison. Within each
+page it keeps the newest eligible exact copy active and marks older copies
+`resolved`. It keeps every source ID and never sends the page to a model.
+IDs, bookkeeping timestamps, default start times and write generations
+do not distinguish copies. Text, facts, source and session do. Copies on
+different pages may remain active. Personal, targeted, pending, explicitly
+time-scoped and reviewed records are excluded from both paths.
 
 Important inputs:
 

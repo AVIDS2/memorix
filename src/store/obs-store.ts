@@ -93,6 +93,9 @@ export interface ObservationStore {
     options?: { status?: string; limit?: number; offset?: number; afterId?: number; newestFirst?: boolean },
   ): Promise<Observation[]>;
 
+  /** Observation IDs whose independent review or source links must survive consolidation. */
+  consolidationProtectedIds?(projectId: string, ids: number[]): Set<number>;
+
   /** Exact device stream in insertion order. Callers resolve event time and visibility. */
   visitSpatialEvents?(projectId: string, entityName: string, visit: (event: Observation) => void): void;
 

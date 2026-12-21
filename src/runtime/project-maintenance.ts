@@ -11,7 +11,6 @@ import {
   enqueueObservationQualification,
   type MaintenanceQueue,
 } from './lifecycle.js';
-import { withTimeout } from '../timeout.js';
 
 const DEFAULT_VECTOR_BATCH_SIZE = 12;
 const DEFAULT_RETENTION_BATCH_SIZE = 100;
@@ -22,7 +21,6 @@ const DEFAULT_OBSERVATION_QUALIFICATION_BATCH_SIZE = 100;
 const VECTOR_RETRY_DELAY_MS = 5_000;
 const VECTOR_FAILURE_BASE_RETRY_DELAY_MS = 60_000;
 const VECTOR_FAILURE_MAX_RETRY_DELAY_MS = 15 * 60_000;
-const DEDUP_PER_PAIR_TIMEOUT_MS = 5_000;
 
 function vectorBatchSize(payload: Record<string, unknown>): number {
   const value = payload.limit;
@@ -153,96 +151,6 @@ async function loadWorkspaceForMaintenance(
   return versioned ?? local;
 }
 
-async function runAutomaticConsolidation(
-  projectId: string,
-  projectDir: string,
-  options: { afterId: number; limit: number },
-): Promise<{ nextCursor?: number }> {
-  const { isLLMEnabled } = await import('../llm/provider.js');
-  if (!isLLMEnabled()) {
-    const { executeConsolidation } = await import('../memory/consolidation.js');
-    const result = await executeConsolidation(projectDir, projectId, {
-      threshold: 0.55,
-      afterId: options.afterId,
-      limit: options.limit,
-    });
-    return result.nextCursor === undefined ? {} : { nextCursor: result.nextCursor };
-  }
-
-  const [{ getObservationStore }, { deduplicateMemory }] = await Promise.all([
-    import('../store/obs-store.js'),
-    import('../llm/memory-manager.js'),
-  ]);
-  const store = getObservationStore();
-  const page = await store.loadByProject(projectId, {
-    status: 'active',
-    afterId: options.afterId,
-    limit: options.limit + 1,
-  });
-  const hasMore = page.length > options.limit;
-  const allObservations = hasMore ? page.slice(0, options.limit) : page;
-  const nextCursor = hasMore && allObservations.length > 0
-    ? allObservations[allObservations.length - 1].id
-    : undefined;
-  if (allObservations.length <= 10) {
-    return nextCursor === undefined ? {} : { nextCursor };
-  }
-
-  const grouped = new Map<string, typeof allObservations>();
-  for (const observation of allObservations) {
-    const key = `${observation.entityName}::${observation.type}`;
-    const group = grouped.get(key) ?? [];
-    group.push(observation);
-    grouped.set(key, group);
-  }
-
-  const toResolve: number[] = [];
-  const maxDedupCalls = 15;
-  let dedupCalls = 0;
-  for (const group of grouped.values()) {
-    if (group.length < 2 || dedupCalls >= maxDedupCalls) continue;
-    group.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-    for (let index = 0; index < group.length - 1 && index < 3 && dedupCalls < maxDedupCalls; index++) {
-      try {
-        dedupCalls++;
-        const older = group[index];
-        const newer = group[index + 1];
-        const decision = await withTimeout(
-          deduplicateMemory(
-            { title: newer.title, narrative: newer.narrative, facts: newer.facts },
-            [{ id: older.id, title: older.title, narrative: older.narrative, facts: older.facts.join('\n') }],
-          ),
-          DEDUP_PER_PAIR_TIMEOUT_MS,
-          `Dedup pair #${older.id}<->#${newer.id}`,
-        );
-        if (decision && (decision.action === 'UPDATE' || decision.action === 'NONE')) {
-          toResolve.push(decision.action === 'UPDATE' ? older.id : newer.id);
-        } else if (decision?.action === 'DELETE' && decision.targetId) {
-          toResolve.push(decision.targetId);
-        }
-      } catch {
-        // One slow or malformed LLM decision must not abandon the maintenance job.
-      }
-    }
-  }
-  if (toResolve.length > 0) {
-    const uniqueToResolve = [...new Set(toResolve)];
-    await store.atomic(async (tx) => {
-      const updates = await Promise.all(
-        uniqueToResolve.map((id) => tx.setStatus(id, 'resolved', 'active')),
-      );
-      const changedIds = uniqueToResolve.filter((_, index) => updates[index]);
-      await Promise.all(changedIds.map((id) => tx.enqueueMaintenanceJob?.({
-        projectId,
-        kind: 'observation-project',
-        dedupeKey: `observation-project:${id}`,
-        payload: { observationId: id },
-      })));
-    });
-  }
-  return nextCursor === undefined ? {} : { nextCursor };
-}
-
 export function createProjectMaintenanceHandler(
   projectId: string,
   projectDir: string,
@@ -341,7 +249,8 @@ export function createProjectMaintenanceHandler(
 
     if (job.kind === 'consolidation') {
       const limit = consolidationBatchSize(job.payload);
-      const result = await runAutomaticConsolidation(projectId, projectDir, {
+      const { resolveExactCopies } = await import('../memory/consolidation.js');
+      const result = await resolveExactCopies(projectDir, projectId, {
         afterId: consolidationCursor(job.payload),
         limit,
       });

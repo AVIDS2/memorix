@@ -398,6 +398,38 @@ export class SqliteBackend implements ObservationStore {
     return rows.map(rowToObs);
   }
 
+  consolidationProtectedIds(projectId: string, ids: number[]): Set<number> {
+    if (!ids.length) return new Set();
+    // Use this store's connection both during preview and under BEGIN IMMEDIATE.
+    // The candidate IDs come from a single bounded project page.
+    const rows = this.db.prepare(`
+      WITH candidates(id) AS (SELECT value FROM json_each(@ids))
+      SELECT r.id FROM candidates r
+      LEFT JOIN memory_feedback_states f ON f.project_id = @projectId
+        AND f.candidate_kind = 'observation' AND f.candidate_id = CAST(r.id AS TEXT)
+      LEFT JOIN evidence_cards c ON c.project_id = @projectId
+        AND c.candidate_kind = 'observation' AND c.candidate_id = CAST(r.id AS TEXT)
+      WHERE f.candidate_id IS NOT NULL OR c.status <> 'active' OR c.freshness <> 'current'
+        OR c.verification <> 'unverified'
+        OR EXISTS (SELECT 1 FROM evidence_card_events e WHERE e.card_id = c.id AND e.kind = 'source-policy')
+        OR EXISTS (SELECT 1 FROM observation_code_refs ref
+          WHERE ref.projectId = @projectId AND ref.observationId = r.id)
+        OR EXISTS (SELECT 1 FROM media_asset_links link
+          WHERE link.project_id = @projectId AND link.observation_id = r.id)
+        OR EXISTS (SELECT 1 FROM long_term_memory_evidence l WHERE l.kind = 'observation'
+          AND l.referenceId = 'obs:' || @projectId || ':' || r.id)
+      UNION
+      SELECT CAST(substr(e.evidenceId, 13) AS INTEGER) FROM knowledge_claim_evidence e
+        JOIN knowledge_claims k ON k.id = e.claimId
+        WHERE k.projectId = @projectId AND e.evidenceKind = 'observation'
+          AND e.evidenceId IN (SELECT 'observation:' || id FROM candidates)
+      UNION
+      SELECT s.value FROM mini_skills m, json_each(m.sourceObservationIds) s
+        WHERE m.projectId = @projectId AND s.value IN (SELECT id FROM candidates)
+    `).all({ ids: JSON.stringify(ids), projectId });
+    return new Set(rows.map((row: { id: number }) => Number(row.id)));
+  }
+
   visitSpatialEvents(projectId: string, entityName: string, visit: (event: Observation) => void): void {
     const page = this.db.prepare(`
       SELECT * FROM observations

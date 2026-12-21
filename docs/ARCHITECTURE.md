@@ -782,7 +782,12 @@ It provides an operational view for:
 
 `TeamStore` is the real persistent coordination layer for agents, tasks, messages, locks, handoffs, and poll state. Dashboard coordination reads use that same SQLite state and return an explicit degraded/error status when it cannot be read; they must not substitute a normal-looking empty snapshot.
 
-Dashboard maintenance is not a separate business-logic implementation. CLI, MCP, background jobs, and Dashboard routes share the same cleanup, consolidation, deduplication, and retention functions. Mutation routes issue a project-bound signed preview token and reject execution when the candidate set changed after preview.
+CLI, MCP and Dashboard share the explicit consolidation engine. Dashboard
+previews bind the project, groups and a digest of the candidate rows to a
+signed token. Execution rejects changed previews. Background consolidation
+compares exact copies locally and retires duplicates by status. Both paths
+recheck membership, content and review state inside the write transaction
+before queuing index updates. See [consolidation](API_REFERENCE.md#memorix_consolidate).
 
 This is part of Memorix's shift from a single MCP server to a broader local memory platform.
 

@@ -172,13 +172,22 @@ from 4,177.5 to 773 ms and from 4,520.5 to 579 ms. These times cover
 the compiler-based provider. Project scans, SQLite writes, assistant
 requests and task outcomes are separate measurements.
 
+## Automatic consolidation
+
+After building, run `node scripts/continuity-handoff-smoke.mjs --consolidation`.
+The packaged maintenance runner runs twice against a disposable SQLite
+database, first with lazy loading and then with eager loading. Nine decisions
+that differ only by one digit must stay active. Both IDs of an exact duplicate
+pair must survive with only the newer copy active. This check covers one
+page and a retry. It does not measure cross-page duplicate detection.
+
 ## Project graph overview
 
 After building, run `node scripts/continuity-handoff-smoke.mjs --graph-policy`.
 It creates a disposable SQLite database with 10,001 observations. The
 highest-ranked observation is first. Its only incoming relation is on
-the last page. Distinct filler entities prevent startup consolidation
-from merging similar records. A CLI writes a correction and later a
+the last page. Filler records use distinct entities. The separate
+consolidation check covers a shared entity with similar records. A CLI writes a correction and later a
 successful verification. A running MCP server and fresh CLI processes
 must agree on the overview at each step, including the suppression and
 restoration of the linked evidence.

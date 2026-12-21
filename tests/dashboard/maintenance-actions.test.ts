@@ -83,6 +83,19 @@ describe('dashboard maintenance actions', () => {
     expect(await store.getById(1)).toMatchObject({ status: 'active' });
   });
 
+  it('rejects edited content even if the same observation IDs still form a cluster', async () => {
+    const store = getObservationStore();
+    await store.insert(observation(1, 'Cache policy'));
+    await store.insert(observation(2, 'Cache policy'));
+    const preview = await previewConsolidate(context());
+    expect(preview.summary.clusters).toBe(1);
+    await store.update(observation(1, 'Cache policy', { facts: ['project-scoped evidence', 'Changed after preview'] }));
+    expect((await previewConsolidate(context())).summary.clusters).toBe(1);
+    await expect(executeConsolidate(context(), preview.payload, preview.token))
+      .rejects.toMatchObject({ status: 409 });
+    expect(await store.countByProject(PROJECT_ID)).toBe(2);
+  });
+
   it('previews and executes the existing consolidation engine', async () => {
     const store = getObservationStore();
     await store.insert(observation(1, 'Windows path separator bug', {

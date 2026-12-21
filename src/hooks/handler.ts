@@ -275,7 +275,9 @@ function buildObservation(
   const pattern = detectBestPattern(content);
   const policy = STORAGE_POLICY[category] ?? STORAGE_POLICY.unknown;
   const fallbackType = input.filePath ? 'what-changed' : policy.defaultType;
-  const obsType = (pattern ? patternToObservationType(pattern.type) : fallbackType) as ObservationType;
+  const obsType: ObservationType = category === 'file_modify'
+    ? 'what-changed'
+    : (pattern ? patternToObservationType(pattern.type) : fallbackType) as ObservationType;
 
   return {
     entityName: deriveEntityName(input),

@@ -1,3 +1,5 @@
+import { isAbsolute, relative } from 'node:path';
+import { makeCodeFileId } from '../codegraph/ids.js';
 import {
   GraphRefreshPaused,
   MaintenanceJobStore,
@@ -374,7 +376,7 @@ export function createProjectMaintenanceHandler(
         { CodeGraphStore },
         { bindObservationToCode },
         { getObservationStore },
-        { qualifyCandidateFromCurrentCode },
+        { qualifyCandidateFromCurrentCode, EDIT_EVIDENCE },
         { updateObservationAdmission },
       ] = await Promise.all([
         import('../codegraph/store.js'),
@@ -400,11 +402,24 @@ export function createProjectMaintenanceHandler(
         // A candidate may only earn delivery after a Code Memory scan that
         // happened at or after it was captured. A stale snapshot is evidence
         // about an earlier project state, not a reason to inject this record.
-        if (!Number.isFinite(indexedAtMs) || indexedAtMs < Date.parse(observation.createdAt)) continue;
-        await bindObservationToCode(codeStore, observation);
+        const captured = Math.max(Date.parse(observation.createdAt), Date.parse(observation.updatedAt ?? observation.createdAt));
+        if (!Number.isFinite(indexedAtMs) || !Number.isFinite(captured) || indexedAtMs < captured) continue;
+        // The first path is supplied by the edit event. Enrichment can append
+        // paths mentioned in the diff, which cannot prove this edit happened.
+        let fileId: string | undefined;
+        let binding = observation;
+        if (observation.admissionReason === EDIT_EVIDENCE) {
+          const path = observation.filesModified[0];
+          if (!path || (isAbsolute(path) && !projectRoot)) continue;
+          const localPath = isAbsolute(path) ? relative(projectRoot!, path) : path;
+          if (isAbsolute(localPath) || localPath.split(/[\\/]/).includes('..')) continue;
+          fileId = makeCodeFileId(projectId, localPath);
+          binding = { ...observation, filesModified: [localPath] };
+        }
+        await bindObservationToCode(codeStore, binding);
         const currentCodeReferenceCount = codeStore
           .listObservationRefs(projectId, observation.id)
-          .filter((reference) => reference.status === 'current')
+          .filter(reference => reference.status === 'current' && (!fileId || reference.fileId === fileId))
           .length;
         const qualification = qualifyCandidateFromCurrentCode({
           observation,
@@ -415,6 +430,7 @@ export function createProjectMaintenanceHandler(
           observationId: observation.id,
           projectId,
           expectedState: 'candidate',
+          expectedObservation: observation,
           // Automatic capture earns project visibility only after a current
           // Code Memory link exists. Explicit/private records retain scope.
           ...(observation.sourceDetail === 'hook' ? { visibility: 'project' as const } : {}),

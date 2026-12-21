@@ -188,6 +188,7 @@
 | 社区懒加载与新进程归档修复 | 已在本地分支集成，未表示上游 PR 已合并 | [#454](https://github.com/AVIDS2/memorix/pull/454)、[#455](https://github.com/AVIDS2/memorix/pull/455)，[近期列表](../tests/cli/memory-command.test.ts)、[归档](../tests/cli/purge-command.test.ts) |
 | 大库归档 | 已修复长期记录 500 条截断及错误吞没。单次本机十万条验证通过，新增记录不随旧快照归档 | [压力验证](../docs/BENCHMARKS.md#archive-stress-check)、[并发和重试测试](../tests/cli/purge-command.test.ts) |
 | Git 导入 | 按项目和目标提交查询，避免 fork 共享历史被误判为已导入 | [回归测试](../tests/git/ingest-log-dedup.test.ts)、[Git Memory](../docs/GIT_MEMORY.md#duplicate-commits-and-forks) |
+| 记忆形成与纠正 | 自动对话按来源区分提问、决定和助手报告。编辑须命中原文件，编排修复须先过检查。提议不覆盖既有主题，明确纠正先于去重。中英文规则和本地模拟模型已覆盖，真实任务的误判率仍待评估 | [形成规则与复现](../docs/MEMORY_FORMATION_PIPELINE.md#current-behavior)、[审核测试](../tests/runtime/observation-qualification.integration.test.ts) |
 | 反馈与自动注入 | 在截取结果前复查纠正、时效和当前记录。自动提示核对路径、错误码、版本和主题，手动检索仍可浏览。两种索引模式分别验证了 10 个正例和 12 个负例，尚缺独立真实任务衡量误报和漏报 | [测试范围](../docs/BENCHMARKS.md#automatic-recall-accuracy)、[检索策略测试](../tests/search/retrieval-feedback-policy.test.ts)、[双引擎回环检查](../scripts/memcode-memory-smoke.mjs) |
 | 自动整理保留原文 | 后台仅在同一页内比较完全相同的普通项目记忆，保留全部编号和原文，旧副本标为已解决。手动合并仍会删除次要记录，控制台预览后内容变化须重新确认。已用独立进程验证数字差异与重复执行 | [接口](../docs/API_REFERENCE.md#memorix_consolidate)、[验证方法](../docs/BENCHMARKS.md#automatic-consolidation) |
 | 项目记忆图谱 | CLI、MCP 和两套 Pi 引擎按页读取同一 SQLite 快照，先核对读者、反馈和来源。纠正后撤下相关记忆，复核通过后可恢复。全项目参与排序，质量审计仅覆盖保留的候选和直接邻居。已验证万条库的首尾关联与跨进程纠正 | [接口](../docs/API_REFERENCE.md#memory-autopilot-code-state-and-context-packs)、[测量与边界](../docs/BENCHMARKS.md#project-graph-overview)、[读取实现](../src/memory/project-graph-context.ts) |

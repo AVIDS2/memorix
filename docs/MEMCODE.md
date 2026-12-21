@@ -278,8 +278,12 @@ included shell commands and completed assistant text to the existing
 [admission policy](../src/hooks/admission.ts). Memory tools, excluded shell
 commands, intermediate tool-call messages and failed or truncated answers
 are skipped. An event is not a guaranteed write. New automatic observations
-start private. They must qualify for project delivery. Completing an agent
-run does not also submit a duplicate session summary.
+start private. A matching file or function cannot publish a conversation,
+including a user decision or a claim that tests passed. Use explicit storage
+for confirmed decisions. Completed edits require a current reference to the
+actual edited file. They document changes without asserting a verified fix.
+See [formation and verification](MEMORY_FORMATION_PIPELINE.md#current-behavior).
+Completing an agent run does not also submit a duplicate session summary.
 
 Capture is serialized within the extension. When 32 jobs are outstanding,
 additional ordinary events are skipped. Compact checkpoints retain priority

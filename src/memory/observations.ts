@@ -1170,6 +1170,8 @@ export async function updateObservationAdmission(input: {
   observationId: number;
   projectId?: string;
   expectedState?: ObservationAdmissionState;
+  /** Exact SQLite row checked before asynchronous source binding. */
+  expectedObservation?: Observation;
   admissionState: ObservationAdmissionState;
   admissionReason: string;
   visibility?: ObservationVisibility;
@@ -1192,6 +1194,7 @@ export async function updateObservationAdmission(input: {
   const apply = (current: Observation): Observation | undefined => {
     if (input.projectId && current.projectId !== input.projectId) return undefined;
     if (input.expectedState && current.admissionState !== input.expectedState) return undefined;
+    if (input.expectedObservation && JSON.stringify(input.expectedObservation) !== JSON.stringify(current)) return undefined;
     return {
       ...current,
       admissionState: input.admissionState,

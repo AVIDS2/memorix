@@ -623,6 +623,12 @@ Important inputs:
 - optional `visibility`: `project` (default), `personal`, or `team`
 - optional `longTerm`: an explicit source-backed long-term record with `kind` (`episodic`, `semantic`, or `procedural`), an optional `scope` (`project`, `user`, or `team`), tags, and applicability
 
+For a [tentative proposal](MEMORY_FORMATION_PIPELINE.md#current-behavior)
+without progress metadata, the tool stores an unconfirmed candidate in the
+requested scope. It leaves the active `topicKey` unchanged and defers any
+`longTerm` request. The response reports this explicitly. Save the confirmed
+decision with its topic key and requested long-term scope when ready.
+
 Visibility controls who can retrieve a record through agent-facing memory
 tools. Normal memories default to `project`. `personal` and `team` writes
 require a joined coordination identity; a personal record is readable only by

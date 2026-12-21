@@ -173,7 +173,7 @@ async function checkHandoff(ref) {
 function captured() {
   const db = new DatabaseSync(join(root,'data','memorix.db'), { readOnly: true });
   try {
-    return db.prepare("SELECT facts, visibility, admissionState FROM observations WHERE sourceDetail = 'hook'").all();
+    return db.prepare("SELECT facts, visibility, admissionState, admissionReason FROM observations WHERE sourceDetail = 'hook'").all();
   } finally {
     db.close();
   }
@@ -206,6 +206,41 @@ async function run() {
   const feedback = (...args) => JSON.parse(execFileSync(process.execPath,
     [operator, 'feedback', ...args, '--id', ref, '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).result;
   if (process.argv.includes('--graph')) return checkGraph(feedback);
+  if (process.argv.includes('--formation')) {
+    const src = join(cwd, 'cache.ts');
+    writeFileSync(src, 'export function verifyOrchardCache() { return true; }');
+    for (const engine of [[], ['--upstream']]) {
+      const label = engine.length ? 'upstream' : 'native';
+      await check(engine, 'Should we remove verifyOrchardCache from cache.ts in ' + label + ' because it might be slow?', false, 'capture');
+      await check(engine, 'We decided to keep verifyOrchardCache in cache.ts for ' + label + ' because it validates the cache.', false, 'capture');
+    }
+    execFileSync(process.execPath, [operator, 'codegraph', 'refresh', '--json'], { cwd, windowsHide: true });
+    const result = execFileSync(process.execPath, [fileURLToPath(new URL('../dist/maintenance-runner.js', import.meta.url))], {
+      cwd, windowsHide: true, encoding: 'utf8', input: JSON.stringify({
+        job: { id: 'formation', projectId: observation.projectId, kind: 'observation-qualify', payload: {} },
+        projectRoot: cwd, dataDir: join(root, 'data'),
+      }),
+    });
+    assert.ok(result.includes('__MEMORIX_MAINTENANCE_RESULT__{"action":"complete"}'), result);
+    const rows = captured();
+    assert.equal(rows.length, 4);
+    const db = new DatabaseSync(join(root, 'data', 'memorix.db'), { readOnly: true });
+    try {
+      // A missing binding would make this a trivial pass even on the old policy.
+      const { matched } = db.prepare(`SELECT COUNT(DISTINCT o.id) AS matched FROM observations o
+        JOIN observation_code_refs r ON r.projectId = o.projectId AND r.observationId = o.id
+        WHERE o.sourceDetail = 'hook' AND r.status = 'current'`).get();
+      assert.equal(matched, rows.length);
+    } finally {
+      db.close();
+    }
+    assert.equal(rows.filter(row => row.admissionReason.includes('proposal')).length, 2);
+    assert.equal(rows.filter(row => row.admissionReason.includes('user-stated decision')).length, 2);
+    assert.ok(rows.every(row => row.visibility === 'personal' && row.admissionState === 'candidate'));
+    console.log(JSON.stringify({ engines: ['native', 'upstream'], model: 'loopback', proposals: 2, decisions: 2,
+      privateAfterScan: rows.length }));
+    return;
+  }
   writeFileSync(join(cwd, 'probe.txt'), 'probe-read-ok');
   for (const engine of [[], ['--upstream']]) {
     let event;

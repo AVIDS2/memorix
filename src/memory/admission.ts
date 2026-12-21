@@ -1,13 +1,10 @@
-import type { Observation, ObservationAdmissionState, ObservationType } from '../types.js';
+import type { Observation, ObservationAdmissionState } from '../types.js';
 import { resolveObservationVisibility } from './visibility.js';
 
-const DURABLE_AUTOMATIC_TYPES = new Set<ObservationType>([
-  'decision',
-  'gotcha',
-  'problem-solution',
-  'trade-off',
-  'why-it-exists',
-]);
+// Stored admission reasons also identify the two existing automatic evidence paths.
+// Treat unknown and legacy ambiguous candidates as private until explicitly reviewed.
+export const EDIT_EVIDENCE = 'file mutation awaits Code Memory qualification';
+export const VERIFIED_FIX_EVIDENCE = 'verified orchestration fix awaits current Code Memory qualification';
 
 /**
  * Legacy observations predate admission metadata and retain their existing
@@ -34,24 +31,24 @@ export interface CandidateQualification {
   admissionReason: string;
 }
 
-/**
- * Automatic hook records can become default-deliverable only after a current
- * Code Memory link backs a non-ephemeral candidate. This deliberately does
- * not create a claim: claims keep their explicit/Git source boundary.
- */
+/** A current symbol proves relevance, never the truth of a conversation. */
 export function qualifyCandidateFromCurrentCode(input: {
-  observation: Pick<Observation, 'admissionState' | 'valueCategory' | 'type'>;
+  observation: Pick<Observation, 'admissionState' | 'valueCategory' | 'type' | 'sourceDetail'
+    | 'admissionReason' | 'executionOutcome' | 'visibility' | 'supersededBy' | 'sharedWithAgentIds'>;
   currentCodeReferenceCount: number;
 }): CandidateQualification | undefined {
-  if (!isCandidateObservation(input.observation)) return undefined;
-  if (input.observation.valueCategory === 'ephemeral') return undefined;
-  if (input.currentCodeReferenceCount <= 0) return undefined;
-
-  const typeLabel = DURABLE_AUTOMATIC_TYPES.has(input.observation.type)
-    ? 'high-value automatic record'
-    : 'automatic record';
+  const row = input.observation;
+  if (!isCandidateObservation(row) || row.sourceDetail !== 'hook' || row.valueCategory === 'ephemeral'
+    || row.supersededBy != null || row.visibility === 'team' || row.sharedWithAgentIds?.length
+    || (row.executionOutcome && row.executionOutcome.status !== 'success')
+    || !(input.currentCodeReferenceCount > 0)) return;
+  const edit = row.admissionReason === EDIT_EVIDENCE && row.type === 'what-changed';
+  const fix = row.admissionReason === VERIFIED_FIX_EVIDENCE && row.type === 'problem-solution';
+  if (!edit && !fix) return;
   return {
     admissionState: 'qualified',
-    admissionReason: `${typeLabel} qualified against ${input.currentCodeReferenceCount} current Code Memory reference(s)`,
+    admissionReason: edit
+      ? 'Observed file edit linked to current code. Behavior has not been verified.'
+      : 'Orchestration gate passed and the fix is linked to current code.',
   };
 }

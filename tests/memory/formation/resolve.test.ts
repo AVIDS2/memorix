@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { runResolve } from '../../../src/memory/formation/resolve.js';
 import type { ExtractResult, SearchHit, ExistingMemoryRef } from '../../../src/memory/formation/types.js';
 
@@ -121,6 +121,49 @@ describe('Formation Stage 2: Resolve', () => {
     expect(result.action).toBe('discard');
   });
 
+  it('does not discard a correction as a duplicate or combine superseded settings', async () => {
+    const result = await runResolve(
+      makeExtract({ narrative: 'No longer use port 3000. Now use port 4000.', facts: ['Port: 4000'] }),
+      'test-project',
+      async () => [makeHit({ score: 0.99, narrative: 'Use port 3000 for all production workers and tests.' })],
+      () => makeRef({ facts: ['Port: 3000'] }),
+    );
+    expect(result).toMatchObject({ action: 'evolve', mergedFacts: ['Port: 4000'] });
+  });
+
+  it('keeps a tentative change separate even with a high similarity score', async () => {
+    const result = await runResolve(
+      makeExtract({ narrative: 'Should we switch to port 4000 instead of port 3000?' }),
+      'test-project', async () => [makeHit({ score: 0.99 })], () => makeRef(),
+    );
+    expect(result.action).toBe('new');
+  });
+
+  it('checks explicit corrections before a model can discard them', async () => {
+    const callLLM = vi.fn(async () => ({ content: JSON.stringify({ action: 'NOOP', targetId: 100 }) }));
+    vi.doMock('../../../src/llm/provider.js', () => ({ callLLM }));
+    try {
+      const result = await runResolve(
+        makeExtract({ narrative: 'No longer use port 3000. Now use port 4000.', facts: ['Port: 4000'] }),
+        'test-project', async () => [makeHit({ score: 0.99, narrative: 'Use port 3000.' })],
+        () => makeRef({ facts: ['Port: 3000'] }), true,
+      );
+      expect(result).toMatchObject({ action: 'evolve', mergedFacts: ['Port: 4000'] });
+      expect(callLLM).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('../../../src/llm/provider.js');
+    }
+  });
+
+  it('does not treat different numbered settings as duplicates', async () => {
+    const result = await runResolve(
+      makeExtract({ narrative: 'Retry limit 5', facts: ['Limit: 5'] }),
+      'test-project', async () => [makeHit({ score: 0.99, narrative: 'Retry limit 3', facts: 'Limit: 3' })],
+      () => makeRef({ facts: ['Limit: 3'] }),
+    );
+    expect(result.action).toBe('new');
+  });
+
   it('should detect contradiction and return "evolve"', async () => {
     const result = await runResolve(
       makeExtract({
@@ -142,6 +185,7 @@ describe('Formation Stage 2: Resolve', () => {
     );
     expect(result.action).toBe('evolve');
     expect(result.reason).toContain('contradiction');
+    expect(result.mergedFacts).toEqual(['Database: PostgreSQL']);
   });
 
   it('should return "merge" for medium similarity with entity match and more facts', async () => {

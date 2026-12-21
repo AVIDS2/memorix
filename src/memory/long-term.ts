@@ -8,6 +8,7 @@ import { resolveLocalMemoryOwner } from './owner.js';
 import {
   currentDurableSources, durableObservationHash, DurableSourceUnavailable, existingDerivation, type DurableSourceContext,
 } from './long-term-sources.js';
+import { needsConfirmation } from './formation/evidence.js';
 import { canManageObservation } from './visibility.js';
 import { LongTermMemoryStore } from './long-term-store.js';
 import {
@@ -405,6 +406,7 @@ function transitionDetail(value: string): string {
 async function transitionMemory(input: DurableSourceContext & {
   dataDir: string;
   id: string;
+  automatic?: boolean;
   expected: 'candidate' | 'qualified';
   next: 'qualified' | 'approved';
   event: 'qualified' | 'approved';
@@ -414,6 +416,9 @@ async function transitionMemory(input: DurableSourceContext & {
   return store.transaction(() => {
     const current = store.get(input.id);
     if (!current) throw new Error('Long-term memory was not found.');
+    if (input.automatic && needsConfirmation(current.title, current.content)) {
+      throw new Error('Proposed procedures require a deliberate review.');
+    }
     if (current.state !== input.expected) {
       throw new Error('Long-term memory must be ' + input.expected + ' before it can be ' + input.next + '.');
     }
@@ -551,11 +556,8 @@ export async function supersedeLongTermMemory(input: DurableSourceContext & {
 }
 
 /**
- * Rule-leg auto qualification: an explicitly requested candidate carries its
- * own source evidence, so it qualifies immediately instead of waiting for a
- * manual CLI review. Hook-captured and git-derived candidates keep the
- * manual review path. The LLM lane (formation) may enrich evaluation on top
- * of this deterministic rule; no LLM is required for it to work.
+ * Explicit statements can qualify directly. Tentative instructions require
+ * review, as do hook-captured and git-derived candidates.
  */
 export async function maybeAutoQualifyLongTermMemory(input: DurableSourceContext & {
   dataDir: string;
@@ -565,7 +567,8 @@ export async function maybeAutoQualifyLongTermMemory(input: DurableSourceContext
 }): Promise<LongTermMemory | null> {
   if (input.source !== 'manual' && input.sourceDetail !== 'explicit') return null;
   try {
-    return await qualifyLongTermMemory({
+    return await transitionMemory({
+      automatic: true, expected: 'candidate', next: 'qualified', event: 'qualified',
       dataDir: input.dataDir,
       id: input.id,
       projectRoot: input.projectRoot,

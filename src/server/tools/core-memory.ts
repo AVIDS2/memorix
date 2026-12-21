@@ -14,6 +14,7 @@ import { MemoryFeedbackStore } from '../../memory/feedback.js';
 import type { ObservationType } from '../../types.js';
 import { isLLMEnabled, getLLMConfig } from '../../llm/provider.js';
 import { compactOnWrite, type ExistingMemory } from '../../llm/memory-manager.js';
+import { needsConfirmation } from '../../memory/formation/evidence.js';
 import { runFormation } from '../../memory/formation/index.js';
 import type { FormationConfig, SearchHit, FormedMemory, FormationStage, FormationStageEvent } from '../../memory/formation/types.js';
 import { withTimeout, withTimeoutSignal } from '../../timeout.js';
@@ -59,7 +60,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         'discovery ([DISCOVERY] insight), why-it-exists ([WHY] rationale), trade-off ([TRADEOFF] compromise), ' +
          'session-request ([SESSION] original goal). ' +
          'Project visibility is the default. Personal or team visibility requires an explicitly joined coordination identity. ' +
-         'Set longTerm only when the caller explicitly wants an additional source-backed long-term candidate; it is never injected until an operator records a review through the CLI. ' +
+         'Set longTerm only when the caller explicitly wants an additional source-backed long-term candidate; unconfirmed proposals stay candidates and confirmed requests can qualify automatically. ' +
          'For a read-only task, do not store unless the user explicitly asks to save a record.',
       inputSchema: {
         entityName: z.string().describe('The entity this observation belongs to (e.g., "auth-module", "port-config")'),
@@ -147,6 +148,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       let entityName = rawEntityName;
       let type = rawType;
       let title = rawTitle;
+      const draft = !progress && needsConfirmation(title, narrative);
       // Defensive coercion: Claude Code CLI + GLM may send string-encoded arrays
       let safeFacts = facts ? coerceStringArray(facts) : undefined;
       const safeFiles = filesModified ? coerceStringArray(filesModified) : undefined;
@@ -168,7 +170,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       // ── Formation Pipeline (active mode: decides storage) ─────────────
       let formationResult: FormedMemory | null = null;
       let formationNote = '';
-      if (useFormation && !topicKey && !progress && !longTerm) {
+      if (useFormation && !draft && !topicKey && !progress && !longTerm) {
         let currentFormationStage: FormationStage | 'setup' = 'setup';
         const completedFormationStages: Partial<Record<FormationStage, number>> = {};
         const formationStartTime = Date.now();
@@ -192,7 +194,9 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
               const result = await compactSearch({ query: q, limit, projectId: pid, status: 'active', reader, signal });
               if (result.entries.length === 0) return [];
               const details = await compactDetail(result.entries.map(e => e.id), { reader });
-              return details.documents.map((d, i) => ({
+              const scores = new Map(result.entries.map(entry => [entry.id, entry.score ?? 0]));
+              return details.documents.filter(d => (!d.admissionState || d.admissionState === 'qualified')
+                && d.valueCategory !== 'ephemeral' && d.projectId === pid).map(d => ({
                 id: Number(d.id.replace('obs-', '')),
                 observationId: d.observationId,
                 title: d.title,
@@ -200,7 +204,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
                 facts: d.facts,
                 entityName: d.entityName,
                 type: d.type,
-                score: result.entries[i]?.score ?? 0,
+                score: scores.get(d.observationId) ?? 0,
               }));
             },
             getObservation: async (id: number) => {
@@ -263,11 +267,13 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       if (useFormation && formationResult && formationResult.resolution.action !== 'new') {
         const { action, targetId, reason } = formationResult.resolution;
 
-        if (action === 'merge' && targetId) {
-          // Merge into existing observation
+        if ((action === 'merge' || action === 'evolve') && targetId) {
+          // Only a keyed write can update this target. Unkeyed results get their own ID.
           const targetObs = await getObservationStore().getById(targetId);
-          if (targetObs && targetObs.projectId === ctx.project.id && canManageObservation(targetObs, reader)) {
-            await storeObservation({
+          if (targetObs?.topicKey && targetObs.projectId === ctx.project.id && targetObs.status === 'active'
+            && (!targetObs.admissionState || targetObs.admissionState === 'qualified')
+            && canManageObservation(targetObs, reader)) {
+            const written = await storeObservation({
               entityName: targetObs.entityName,
               type: targetObs.type,
               title: formationResult.title,
@@ -286,34 +292,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
             return {
               content: [{
                 type: 'text' as const,
-                text: `[UPDATED] Formation MERGE: merged into #${targetId} (${reason})${formationNote}`,
-              }],
-            };
-          }
-        } else if (action === 'evolve' && targetId) {
-          // Evolve existing observation
-          const targetObs = await getObservationStore().getById(targetId);
-          if (targetObs && targetObs.projectId === ctx.project.id && canManageObservation(targetObs, reader)) {
-            await storeObservation({
-              entityName: targetObs.entityName,
-              type: targetObs.type,
-              title: formationResult.title,
-              narrative: formationResult.narrative,
-              facts: formationResult.facts,
-              filesModified: safeFiles,
-              concepts: safeConcepts,
-              projectId: ctx.project.id,
-              topicKey: targetObs.topicKey,
-              progress: progress as import('../../types.js').ProgressInfo | undefined,
-              sourceDetail: 'explicit',
-              createdByAgentId: ctx.currentAgentId,
-              visibility,
-              visibilityReader: reader,
-            });
-            return {
-              content: [{
-                type: 'text' as const,
-                text: `[UPDATED] Formation EVOLVE: evolved #${targetId} (${reason})${formationNote}`,
+                text: `${written.upserted ? '[UPDATED]' : '[OK]'} Formation ${action.toUpperCase()} #${written.observation.id} (${reason})${formationNote}`,
               }],
             };
           }
@@ -334,7 +313,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       // This keeps memory count low and prevents duplication (Mem0-style).
       let compactAction = '';
       let compactMerged = false;
-      if (!useFormation && !topicKey && !progress && !longTerm) {
+      if (!useFormation && !draft && !topicKey && !progress && !longTerm) {
         try {
           const searchResult = await compactSearch({
             query: `${title} ${narrative.substring(0, 200)}`,
@@ -423,14 +402,14 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         } catch { /* compact is best-effort */ }
       }
 
-      // ── Apply Formation enrichments for 'new' action ─────────────────
-      // When Formation decided 'new', merge LLM-extracted facts into the store.
-      if (formationResult && formationResult.resolution.action === 'new') {
-        const llmFacts = formationResult.extraction.extractedFacts;
-        if (llmFacts.length > 0) {
+      // ── Apply Formation enrichments for a separate record ───────────
+      // Reuse only this input’s extraction when an inferred target cannot be updated.
+      if (formationResult) {
+        const extractedFacts = formationResult.extraction.extractedFacts;
+        if (extractedFacts.length > 0) {
           const currentFacts = safeFacts ?? [];
           const currentLower = new Set(currentFacts.map(f => f.toLowerCase().trim()));
-          const newFacts = llmFacts.filter(f => !currentLower.has(f.toLowerCase().trim()));
+          const newFacts = extractedFacts.filter(f => !currentLower.has(f.toLowerCase().trim()));
           if (newFacts.length > 0) {
             safeFacts = [...currentFacts, ...newFacts];
           }
@@ -465,18 +444,20 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       // Reduces token consumption ~60% while preserving all technical facts.
       let finalNarrative = narrative;
       let compressionNote = '';
-      try {
-        const { compressNarrative } = await import('../../llm/quality.js');
-        const { compressed, saved, usedLLM } = await withTimeout(
-          compressNarrative(narrative, safeFacts, type),
-          COMPRESSION_TIMEOUT_MS,
-          'Narrative compression',
-        );
-        if (usedLLM && saved > 0) {
-          finalNarrative = compressed;
-          compressionNote = ` | compressed -${saved} tokens`;
-        }
-      } catch { /* compression is best-effort (timeout or LLM failure) */ }
+      if (!draft) {
+        try {
+          const { compressNarrative } = await import('../../llm/quality.js');
+          const { compressed, saved, usedLLM } = await withTimeout(
+            compressNarrative(narrative, safeFacts, type),
+            COMPRESSION_TIMEOUT_MS,
+            'Narrative compression',
+          );
+          if (usedLLM && saved > 0) {
+            finalNarrative = compressed;
+            compressionNote = ` | compressed -${saved} tokens`;
+          }
+        } catch { /* compression is best-effort (timeout or LLM failure) */ }
+      }
 
       // ── Attribution guard (passive, non-blocking) ─────────────────
       // Warns when entityName is unknown in this project but well-established
@@ -505,7 +486,9 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         filesModified: safeFiles,
         concepts: safeConcepts,
         projectId: ctx.project.id,
-        topicKey,
+        // A suggestion must not overwrite a confirmed decision with the same key.
+        topicKey: draft ? undefined : topicKey,
+        ...(draft ? { admissionState: 'candidate' as const, admissionReason: 'Unconfirmed explicit proposal' } : {}),
         sessionId,
         progress: progress as import('../../types.js').ProgressInfo | undefined,
         relatedCommits,
@@ -519,7 +502,10 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       });
 
       let longTermNote = '';
-      if (longTerm) {
+      if (draft) {
+        formationNote = '\nSaved as an unconfirmed candidate. No topic was replaced. Save a confirmed decision to enable automatic delivery.';
+        if (longTerm) longTermNote = '\nLong-term promotion deferred until confirmation.';
+      } else if (longTerm) {
         try {
           const { promoteObservationToLongTermMemory, maybeAutoQualifyLongTermMemory } = await import('../../memory/long-term.js');
           const promoted = await promoteObservationToLongTermMemory({
@@ -574,7 +560,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
 
       // Implicit memory: auto-create relations from entity extraction
       const extracted = extractEntities([title, narrative, ...(safeFacts ?? [])].join(' '));
-      const autoRelCount = await createAutoRelations(obs, extracted, ctx.graphManager);
+      const autoRelCount = draft ? 0 : await createAutoRelations(obs, extracted, ctx.graphManager);
 
       // Build enrichment summary
       const enrichmentParts: string[] = [];
@@ -592,7 +578,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       // ── Formation Pipeline (shadow/fallback mode: observe only) ─────
       // Fire-and-forget: runs after storage to collect metrics.
       // Never blocks the MCP response — purely for A/B comparison data.
-      if (!useFormation && !topicKey && !progress && !longTerm) {
+      if (!useFormation && !draft && !topicKey && !progress && !longTerm) {
         const shadowFormation = async () => {
           let oldCompactDecision: { action: string, targetId?: number, reason?: string, durationMs?: number } | null = null;
           try {

@@ -91,7 +91,7 @@
     "benchmark:purge": "node scripts/benchmark-purge.mjs",
     "benchmark:suite": "node scripts/benchmark-suite.mjs",
     "benchmark:experience": "node scripts/benchmark-experience.mjs",
-    "gate:memory-quality": "vitest run tests/evaluation/memory-quality-gate.test.ts tests/evaluation/session-replay-evaluation.test.ts tests/evaluation/experience-protocol.test.ts tests/search/retrieval-feedback-policy.test.ts tests/search/automatic-recall.test.ts",
+    "gate:memory-quality": "vitest run tests/evaluation/memory-quality-gate.test.ts tests/evaluation/session-replay-evaluation.test.ts tests/evaluation/experience-protocol.test.ts tests/search/retrieval-feedback-policy.test.ts tests/search/automatic-recall.test.ts tests/memory/formation tests/hooks/admission.test.ts tests/runtime/observation-qualification.integration.test.ts tests/evaluation/long-term-maintenance.test.ts tests/integration/long-term-mcp.test.ts",
     "gate:context-matrix": "vitest run tests/evaluation/context-task-matrix.test.ts",
     "gate:context-runtime": "node scripts/context-evaluation-gate.mjs",
     "gate:large-store": "npm run build && node scripts/large-store-gate.mjs",

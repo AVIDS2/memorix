@@ -11,6 +11,7 @@
  * - Type inference: verify type matches content signals
  */
 
+import { factSource, isTentative, supportedNumbers } from './evidence.js';
 import type { ObservationType } from '../../types.js';
 import type { FormationInput, ExtractResult } from './types.js';
 
@@ -25,7 +26,7 @@ const FACT_PATTERNS: Array<{ pattern: RegExp; format: (m: RegExpMatchArray) => s
   },
   // Arrow notation (e.g., "MySQL -> PostgreSQL", "v1.0 -> v2.0")
   {
-    pattern: /\b(\S{2,30})\s*(?:->|=>|>)\s*(\S{2,30})/g,
+    pattern: /\b(\S{2,30})\s*(?:->|=>)\s*(\S{2,30})/g,
     format: (m) => `${m[1]} -> ${m[2]}`,
   },
   // Version numbers (e.g., "v1.2.3", "version 2.0")
@@ -261,6 +262,7 @@ Rules:
 - Return ONLY a JSON object with a "facts" key containing an array of strings
 - Each fact should be a concise, self-contained statement
 - Include specific values (versions, ports, paths) when present
+- Omit proposals, failed attempts and superseded values. Keep attribution and conditions intact.
 - Detect the language of the input and record facts in the same language
 - If no meaningful facts exist, return {"facts": []}
 - Do NOT include trivial information (file read, directory listing)
@@ -293,11 +295,17 @@ async function extractFactsWithLLM(
     const facts = parsed.facts;
     if (!Array.isArray(facts)) return [];
 
-    // Filter: remove duplicates with existing facts
+    // Reject uncertain statements, unsupported values and duplicate suggestions.
     const existingLower = new Set(existingFacts.map(f => f.toLowerCase().trim()));
     return facts
       .filter((f: unknown): f is string => typeof f === 'string' && f.length >= 5)
-      .filter((f: string) => !existingLower.has(f.toLowerCase().trim()))
+      .filter((f: string) => {
+        const key = f.trim().toLowerCase();
+        if (!key || existingLower.has(key) || factSource(f) !== f.trim() || isTentative(f)
+          || !supportedNumbers(f, narrative)) return false;
+        existingLower.add(key);
+        return true;
+      })
       .slice(0, 10);
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -325,18 +333,11 @@ export async function runExtract(
   const callerFacts = input.facts ?? [];
 
   // 1. Extract facts from narrative
-  let extractedFacts: string[];
-  if (useLLM) {
-    // LLM extraction (quality-first, Mem0-style)
-    extractedFacts = await extractFactsWithLLM(input.narrative, input.title, callerFacts, signal);
-    // If LLM returned nothing, fall back to rules
-    if (extractedFacts.length === 0) {
-      extractedFacts = extractFacts(input.narrative, callerFacts);
-    }
-  } else {
-    // Rules-based extraction (free mode)
-    extractedFacts = extractFacts(input.narrative, callerFacts);
-  }
+  const source = factSource(input.narrative);
+  const modelFacts = useLLM && source
+    ? await extractFactsWithLLM(source, factSource(input.title), callerFacts, signal)
+    : [];
+  const extractedFacts = modelFacts.length ? modelFacts : extractFacts(source, callerFacts);
   const allFacts = [...callerFacts, ...extractedFacts];
 
   // 2. Improve title if generic

@@ -16,6 +16,17 @@ function hook(overrides: Partial<NormalizedHookInput> = {}): NormalizedHookInput
 }
 
 describe('hook admission', () => {
+  it.each([
+    ['Should we migrate the cache because of a timeout?', 'proposal', 'contextual'],
+    ['要不要修改缓存的过期配置，先尝试一下？', 'proposal', 'contextual'],
+    ['We decided to migrate the cache to SQLite.', 'user-stated decision', 'core'],
+    ['最终决定使用 SQLite 保存缓存记录。', 'user-stated decision', 'core'],
+  ])('keeps provenance for %s', (content, reason, valueCategory) => {
+    expect(assessHookAdmission({
+      hook: hook({ event: 'user_prompt', userPrompt: content }), category: 'unknown', content, observationType: 'decision',
+    })).toMatchObject({ admissionState: 'candidate', admissionReason: expect.stringContaining(reason), valueCategory });
+  });
+
   it('keeps a routine successful test as an ephemeral trace', () => {
     const decision = assessHookAdmission({
       hook: hook({ command: 'npm test' }),

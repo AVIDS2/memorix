@@ -346,6 +346,26 @@ This exercises two transports and a scripted retry. No assistant model or
 host-native memory participates. It cannot measure independent discovery,
 steps saved or success rate across assistants.
 
+### Transferring a method
+
+After building, run both scripts against disposable data.
+
+```sh
+node scripts/continuity-handoff-smoke.mjs --transfer
+node scripts/memcode-memory-smoke.mjs --transfer
+```
+
+The first compares CLI and live MCP output with 10,002 rows and exercises
+correction and undo from different clients. The same run uses a second Git project to verify
+that a user procedure requires approval and explicit opt-in and disappears
+after archival. The second inspects loopback
+requests for a third module. The shared step must survive, old names must
+stay out, and an environment mismatch or mid-turn correction must prevent
+delivery. The [unit cases](../tests/memory/experience-transfer.test.ts)
+also check owner approval, access scope, conflicting evidence and overflow.
+These fixtures measure delivery correctness. They cannot establish how often
+real repositories contain repeated steps or whether they improve task success.
+
 ### Replaying corrections in Memcode
 
 After building, run `node scripts/memcode-memory-smoke.mjs --experience`.

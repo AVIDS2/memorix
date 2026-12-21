@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@memorix/agent-core";
 import type { ExtensionContext } from "../core/extensions/types.ts";
-import { recallMemory, type MemoryPacket } from "./memory-prefetch.ts";
+import { recallMemory, requestsTransfer, type MemoryPacket } from "./memory-prefetch.ts";
 import { resolveMemorixProjectContext } from "./memorix-runtime-context.ts";
 
 const continuation = /^(?:继续(?:吧|刚才的任务)?|接着来|接着做|下一步|continue|go on|resume|keep going)[。.!！\s]*$/i;
@@ -30,6 +30,7 @@ export function memoryQuery(prompt: string, branch?: () => readonly HistoryEntry
 			break;
 		}
 	}
+	if (requestsTransfer(query)) return query.length <= 500 ? query : "";
 	return development.test(query) ? query.slice(0, 500) : "";
 }
 

@@ -1249,10 +1249,25 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
     apply: (db) => {
       addColumnIfMissing(db, 'memory_feedback_states', 'recall_hold', 'recall_hold TEXT');
       addColumnIfMissing(db, 'memory_feedback_states', 'verified_hash', 'verified_hash TEXT');
+      addColumnIfMissing(db, 'memory_feedback_states', 'last_check_id', 'last_check_id TEXT');
       const candidates = db.prepare(`
         SELECT DISTINCT project_id, candidate_kind, candidate_id FROM memory_feedback_events
       `).all();
       for (const row of candidates) projectFeedback(db, row.project_id, row.candidate_kind, row.candidate_id);
+    },
+  },
+  {
+    id: '1.21-transfer-support',
+    apply: (db) => {
+      // Databases already at 1.20 lack the verification receipt and concept digest.
+      addColumnIfMissing(db, 'memory_feedback_states', 'last_check_id', 'last_check_id TEXT');
+      const legacy = db.prepare(`SELECT project_id, candidate_id FROM memory_feedback_states
+        WHERE candidate_kind = 'observation' AND verified_hash IS NOT NULL
+          AND last_check_id IS NULL AND recall_hold IS NULL`).all();
+      for (const row of legacy) projectFeedback(db, row.project_id, 'observation', row.candidate_id);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_transfer_support
+        ON memory_feedback_states(project_id, updated_at DESC, candidate_id)
+        WHERE candidate_kind = 'observation' AND verified_hash IS NOT NULL`);
     },
   },
 ];

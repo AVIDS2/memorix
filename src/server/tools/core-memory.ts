@@ -743,6 +743,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         'Searches across all observations stored from any IDE session — enabling cross-session and cross-agent context retrieval.',
       inputSchema: {
         query: z.string().describe('Search query (natural language or keywords)'),
+        transfer: z.boolean().optional().describe('Return shared methods from independently verified project examples for a new target. Include the required conditions in query.'),
         limit: z.number().optional().describe('Max results (default: 20)'),
         type: z.enum(OBSERVATION_TYPES).optional().describe('Filter by observation type'),
         maxTokens: z.number().optional().describe('Token budget — trim results to fit (0 = unlimited)'),
@@ -768,7 +769,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         ),
       },
     },
-    async ({ query, limit, type, maxTokens, scope, since, until, status, source, quality, purpose, force }) => {
+    async ({ query, transfer, limit, type, maxTokens, scope, since, until, status, source, quality, purpose, force }) => {
       if (scope !== 'global') {
         const unresolved = requireResolvedProject('search the current project');
         if (unresolved) return unresolved;
@@ -776,6 +777,15 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       if (scope !== 'global') {
         const boundary = requireExplicitAutopilotExpansion('memorix_search', purpose);
         if (boundary) return boundary;
+      }
+
+      if (transfer) {
+        if (scope !== 'project' || type || since || until || status !== 'active' || source) {
+          return { content: [{ type: 'text' as const, text: 'Transfer requires active project scope without search filters.' }], isError: true };
+        }
+        const { prepareTransfer } = await import('../../memory/experience-transfer.js');
+        const read = await prepareTransfer({ dataDir: ctx.projectDir, projectId: ctx.project.id, projectRoot: ctx.project.rootPath });
+        return { content: [{ type: 'text' as const, text: read(query, { limit, maxTokens }).formatted }] };
       }
 
       // Session dedup scope: prefer the active session id, fall back to the

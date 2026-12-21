@@ -86,6 +86,40 @@ async function check(prompt, expected, mode = "recall", onSecondRequest) {
   console.log('native', prompt, pattern.map(p => p ? 'recalled' : 'skipped').join(' -> '));
 }
 
+async function checkTransfer(client) {
+  const ids = [];
+  const record = (id, signal, source) => JSON.parse(execFileSync(process.execPath, [operator, 'feedback', 'record',
+    '--id', String(id), '--signal', signal, '--source', source, '--json'], { cwd, windowsHide: true, encoding: 'utf8' }));
+  for (const name of ['billing', 'shipping']) {
+    const { observation } = await client.store({ type: 'problem-solution', entityName: name,
+      title: name + ' pool recovery', narrative: 'Redis timeout in ' + name, concepts: ['Redis', 'timeout'],
+      facts: ['Check amber-canary before restarting ' + name], filesModified: [name + '.ts'] });
+    ids.push(observation.id);
+  }
+  await client.close();
+  for (const id of ids) record(id, 'verification-success', 'test:run-' + id);
+  writeFileSync(join(cwd, 'probe.txt'), 'probe-read-ok');
+  const query = 'Fix Redis timeout in checkout.ts';
+  const prompt = 'Reuse past fixes. ' + query;
+  await check(prompt, true);
+  const first = JSON.stringify(requests[0]);
+  assert.match(first, /Check amber-canary before restarting <target>/);
+  assert.doesNotMatch(first, /billing|shipping/);
+  await check('复用经验修复 Redis timeout on Windows', false);
+  await check(prompt, false, 'manual');
+  lookupTool = 'memorix_search';
+  handoff = { query, transfer: true };
+  await request('Check for previous methods', 'manual');
+  const reply = JSON.stringify(requests[1].find(message => message.role === 'tool').content);
+  assert.match(reply, /Check amber-canary before restarting <target>/);
+  assert.doesNotMatch(reply, /billing|shipping/);
+  handoff = undefined;
+  await check(prompt, true, 'recall', () => record(ids[0], 'user-correction', 'user:review'));
+  await check(prompt, false);
+  assert.equal(captured().length, 0);
+  console.log('Memcode transfer: shared method only, mismatched conditions withheld, revoked mid-turn.');
+}
+
 async function checkExperience(ref, feedback) {
   const child = spawn(process.execPath, [cli, '--offline', '--mode', 'rpc', '--memory-mode', 'manual',
     '--no-session', '--no-extensions', '--no-skills', '--provider', 'fixture', '--model', 'local'],
@@ -250,6 +284,11 @@ async function run() {
   execFileSync('git', ['init','--quiet',cwd], {windowsHide:true});
   const { createMemoryClient } = await import('../dist/sdk.js');
   client = await createMemoryClient({ projectRoot: cwd, silent: true });
+  if (process.argv.includes('--transfer')) {
+    const fixtureClient = client;
+    client = undefined;
+    return checkTransfer(fixtureClient);
+  }
   const { observation } = await client.store({
     entityName:'orchardcache', type:'decision', title:'Fix orchardcache using amber-canary',
     narrative:'The orchardcache regression requires the amber-canary invalidation policy.',

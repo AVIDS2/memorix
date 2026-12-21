@@ -15,6 +15,7 @@
  * to render. No React imports — this is a pure-logic module.
  */
 
+import { projectTransfer } from "../../memory/memory-prefetch.ts";
 import { importFromMemorix } from "../../core/memorix-resolve.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { getMemorixHookBridgeStatus } from "../../memory/memorix-hook-bridge.ts";
@@ -551,6 +552,15 @@ export const MEMORY_COMMANDS: Record<string, MemoryCommandHandler> = {
 	show: handleShow,
 	diff: handleDiff,
 	promote: handlePromote,
+	transfer: async (args, ctx) => {
+		if (!args.trim()) return { toast: { msg: "Usage: /memory transfer <task and conditions>", type: "error" } };
+		try {
+			const read = await projectTransfer(await resolveMemorixProjectContext(ctx.cwd));
+			return { message: read(args).formatted };
+		} catch (err) {
+			return { toast: { msg: err instanceof Error ? err.message : String(err), type: "error" } };
+		}
+	},
 	review: handleReview,
 	delete: handleDelete,
 	hooks: handleHooks,

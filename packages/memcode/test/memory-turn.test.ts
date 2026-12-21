@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 const { recall, resolve } = vi.hoisted(() => ({
 	recall: vi.fn(), resolve: vi.fn(async () => ({rootPath:"/A",canonicalId:"A",dataDir:"/data"}))
 }));
-vi.mock("../src/memory/memory-prefetch.ts", () => ({recallMemory: recall}));
+vi.mock("../src/memory/memory-prefetch.ts", async importOriginal => ({ ...(await importOriginal<typeof import("../src/memory/memory-prefetch.ts")>()), recallMemory: recall }));
 vi.mock("../src/memory/memorix-runtime-context.ts", () => ({resolveMemorixProjectContext: resolve}));
 import { createTurnMemory } from "../src/memory/memory-injection.ts";
 

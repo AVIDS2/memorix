@@ -84,7 +84,7 @@ async function withMcpClient(test, mode = 'lite') {
       const text = response.content[0].text;
       assert.ok(!response.isError, text);
       if (name === 'memorix_session_start') return response.structuredContent?.binding;
-      return ['memorix_store', 'memorix_context_pack', 'memorix_graph_context'].includes(name) ? text : JSON.parse(text);
+      return ['memorix_store', 'memorix_context_pack', 'memorix_graph_context', 'memorix_search'].includes(name) ? text : JSON.parse(text);
     }, child.pid);
   } finally {
     closingAt = Date.now();
@@ -288,6 +288,57 @@ async function checkGraphStop(switchProject) {
   console.log(JSON.stringify({ base, graphDrains, switchProject, resumed: true, ...result, model: null }));
 }
 
+async function checkTransfer() {
+  execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
+  const query = 'Fix Redis timeout in checkout.ts';
+  const ids = [];
+  for (const name of ['billing', 'shipping']) {
+    const { observation } = run('memory', 'store', '--type', 'problem-solution',
+      '--title', name + ' connection recovery', '--entity', name, '--text', 'Redis timeout in ' + name,
+      '--concepts', 'Redis,timeout', '--facts', 'Check pool leases before restarting ' + name);
+    ids.push(String(observation.id));
+    run('feedback', 'record', '--id', String(observation.id), '--signal', 'verification-success', '--source', 'run:' + name);
+  }
+  const database = new DatabaseSync(join(env.MEMORIX_DATA_DIR, 'memorix.db'));
+  try {
+    database.exec(`WITH RECURSIVE counter(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM counter WHERE i<10000)
+      INSERT INTO observations(entityName,type,title,narrative,projectId,createdAt)
+      SELECT 'other-'||i,'decision','irrelevant '||i,'other', (SELECT projectId FROM observations LIMIT 1),datetime('now') FROM counter`);
+  } finally { database.close(); }
+  const cliResult = () => run('memory', 'transfer', '--query', query);
+  const first = cliResult();
+  assert.equal(first.suggestions.length, 1);
+  assert.equal(first.suggestions[0].method, 'Check pool leases before restarting <target>');
+  assert.doesNotMatch(first.formatted, /billing|shipping/);
+  await withMcpClient(async call => {
+    const read = () => call('memorix_search', { transfer: true, query });
+    assert.equal(await read(), first.formatted);
+    const { event } = run('feedback', 'record', '--id', ids[0], '--signal', 'user-correction', '--source', 'review').result;
+    assert.doesNotMatch(await read(), /pool leases/);
+    await call('memorix_feedback', { action: 'record', candidateId: ids[0], signal: 'revoke',
+      sourceRef: 'review:undo', targetEventId: event.id });
+    assert.equal(cliResult().formatted, first.formatted);
+    assert.equal(await read(), first.formatted);
+  });
+  const origin = join(root, 'owner-source');
+  execFileSync('git', ['init', '--quiet', origin], { ...options, cwd: root });
+  const personal = (...args) => JSON.parse(execFileSync(process.execPath,
+    [cli, 'memory', 'long-term', ...args, '--json'], { ...options, cwd: origin }));
+  const { memory } = personal('add', '--scope', 'user', '--portability', 'portable', '--kind', 'procedural',
+    '--tags', 'SQLite,locking', '--applicability', 'SQLite locking', '--title', 'Operator review',
+    '--text', 'Inspect open transactions before changing timeouts');
+  const target = (...args) => run('memory', 'transfer', '--query', 'SQLite locking', ...args).suggestions;
+  if (memory.state === 'candidate') personal('qualify', '--id', memory.id, '--reason', 'Operator checked the method');
+  assert.deepEqual(target('--includePortable'), []);
+  personal('approve', '--id', memory.id, '--reason', 'Operator approved cross-project use');
+  assert.deepEqual(target(), []);
+  assert.equal(target('--includePortable')[0]?.method, memory.content);
+  personal('archive', '--id', memory.id, '--reason', 'Operator retired the method');
+  assert.deepEqual(target('--includePortable'), []);
+  console.log('Two projects: portable method visible only after approval and opt-in, withdrawn after archive.');
+  console.log('Transfer: CLI and MCP agree across 10002 records, correction and undo.');
+}
+
 async function checkGraphPolicy() {
   execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
   const query = 'orchardcache deployment';
@@ -381,6 +432,7 @@ function checkConsolidation() {
 }
 
 async function runHandoff() {
+  if (process.argv.includes('--transfer')) return checkTransfer();
   if (process.argv.includes('--consolidation')) return checkConsolidation();
   if (process.argv.includes('--graph-policy')) return checkGraphPolicy();
   // Borrow only committed objects. Keep refs, configuration and changes in the temporary checkout.

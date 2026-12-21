@@ -5,6 +5,7 @@
  * These tools give memcode agents native access to the memory layer.
  */
 
+import { projectTransfer } from "../memory/memory-prefetch.ts";
 import { Type } from "typebox";
 import type { AgentToolResult, ToolDefinition } from "../core/extensions/types.ts";
 import { importFromMemorix } from "../core/memorix-resolve.ts";
@@ -148,6 +149,7 @@ async function buildGraphContextToolResult(cwd: string, query: string, limit?: n
 // ============================================================================
 
 const searchParams = Type.Object({
+	transfer: Type.Optional(Type.Boolean({ description: "Only shared methods verified across project modules. Include all conditions in query." })),
 	query: Type.String({ description: "Search query (natural language or keywords)" }),
 	limit: Type.Optional(Type.Number({ description: "Max results (default: 20)" })),
 	type: Type.Optional(
@@ -188,6 +190,15 @@ export const memorixSearchTool: ToolDefinition<typeof searchParams> = {
 	parameters: searchParams,
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 		try {
+			if (params.transfer) {
+				if (params.type || params.since || params.until || (params.status && params.status !== "active")) {
+					throw new Error("Transfer requires active project scope without search filters.");
+				}
+				const read = await projectTransfer(await resolveMemorixProjectContext(ctx.cwd));
+				const result = read(params.query, { limit: params.limit, maxTokens: params.maxTokens });
+				return { content: [{ type: "text", text: result.formatted }],
+					details: { entryCount: result.suggestions.length, truncated: result.truncated } };
+			}
 			if (isBroadMemoryBrowseQuery(params.query)) {
 				return await buildGraphContextToolResult(ctx.cwd, params.query, params.limit);
 			}

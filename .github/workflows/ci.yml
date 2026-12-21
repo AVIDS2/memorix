@@ -53,6 +53,12 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:memcode
+      - name: Verify transfer and withdrawal across CLI, MCP and Memcode
+        run: |
+          node scripts/continuity-handoff-smoke.mjs --transfer
+          node scripts/memcode-memory-smoke.mjs --transfer
+        env:
+          MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"
       - name: Check Memcode review, recovery and undo across processes
         run: node scripts/memcode-memory-smoke.mjs --experience
       - name: Verify Memcode feedback in lazy mode

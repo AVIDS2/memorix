@@ -84,6 +84,7 @@ export interface Experience {
   checks: number;
   hold?: MemoryFeedbackSignal;
   ignoredReports: number;
+  lastCheckId?: string;
 }
 
 // One linear replay per write. Reporting the same check again is audit history,
@@ -95,6 +96,7 @@ export function replayFeedback(events: PersistedFeedbackEvent[]) {
   let status: ObservationStatus = 'active';
   let manualArchive = false;
   let checks = 0;
+  let lastCheckId: string | undefined;
   let ignoredReports = 0;
   let hold: MemoryFeedbackSignal | undefined;
   for (const e of events) {
@@ -122,9 +124,11 @@ export function replayFeedback(events: PersistedFeedbackEvent[]) {
         hold = undefined;
       }
       checks++;
+      lastCheckId = e.id;
     } else if (signal === 'verification-failure' || signal === 'code-change'
         || signal === 'code-conflict' || signal === 'user-correction') {
       checks = 0;
+      lastCheckId = undefined;
       weight = Math.min(1, weight);
       hold = signal;
     } else if (hold && (signal === 'strengthen' || signal === 'used')) {
@@ -137,7 +141,7 @@ export function replayFeedback(events: PersistedFeedbackEvent[]) {
   }
   const experience: Experience = {
     stage: hold ? 'held' : checks >= 2 ? 'reinforced' : checks ? 'verified' : 'unverified',
-    checks, ignoredReports, ...(hold ? { hold } : {}),
+    checks, ignoredReports, ...(lastCheckId ? { lastCheckId } : {}), ...(hold ? { hold } : {}),
   };
   return { weight, status, audit: events, experience };
 }
@@ -146,7 +150,7 @@ export function replayFeedback(events: PersistedFeedbackEvent[]) {
 // Timestamps, access counters and lifecycle housekeeping are not new advice.
 function contentHash(db: any, project: string, id: string) {
   const row = db.prepare(`
-    SELECT entityName, type, title, narrative, facts, filesModified, relatedEntities, executionOutcome
+    SELECT entityName, type, title, narrative, facts, filesModified, relatedEntities, executionOutcome, concepts
     FROM observations WHERE projectId = ? AND id = ?
   `).get(project, id);
   return row ? createHash('sha256').update(JSON.stringify(row)).digest('hex') : null;
@@ -176,12 +180,13 @@ export function projectFeedback(db: any, project: string, kind: string, id: stri
   const { weight, status, experience } = state;
   const hash = kind === 'observation' && (experience.checks || experience.hold) ? contentHash(db, project, id) : null;
   db.prepare(`
-    INSERT INTO memory_feedback_states (project_id, candidate_kind, candidate_id, weight, lifecycle_status, recall_hold, verified_hash, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO memory_feedback_states (project_id, candidate_kind, candidate_id, weight, lifecycle_status, recall_hold, verified_hash, last_check_id, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(project_id, candidate_kind, candidate_id) DO UPDATE SET
       weight = excluded.weight, lifecycle_status = excluded.lifecycle_status,
-      recall_hold = excluded.recall_hold, verified_hash = excluded.verified_hash, updated_at = excluded.updated_at
-  `).run(project, kind, id, weight, status, experience.hold ?? null, hash, new Date().toISOString());
+      recall_hold = excluded.recall_hold, verified_hash = excluded.verified_hash,
+      last_check_id = excluded.last_check_id, updated_at = excluded.updated_at
+  `).run(project, kind, id, weight, status, experience.hold ?? null, hash, experience.lastCheckId ?? null, new Date().toISOString());
   if (kind === 'observation') {
     db.prepare(`
       UPDATE evidence_cards SET verification = ?, updated_at = ?

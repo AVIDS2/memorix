@@ -93,7 +93,9 @@ describe('1.8 persisted evidence and feedback', () => {
     tempDir = await mkdtemp(path.join(os.tmpdir(), 'memorix-upgrade-'));
     const db = getDatabase(tempDir);
     db.exec(`
-      DELETE FROM schema_migrations WHERE id = '1.20-feedback-experience';
+      DELETE FROM schema_migrations WHERE id IN ('1.20-feedback-experience', '1.21-transfer-support');
+      DROP INDEX idx_transfer_support;
+      ALTER TABLE memory_feedback_states DROP COLUMN last_check_id;
       ALTER TABLE memory_feedback_states DROP COLUMN recall_hold;
       ALTER TABLE memory_feedback_states DROP COLUMN verified_hash;
       INSERT INTO memory_feedback_states VALUES ('p', 'observation', '7', 1.5, 'active', '2026-08-01');
@@ -105,6 +107,7 @@ describe('1.8 persisted evidence and feedback', () => {
     closeAllDatabases();
     const store = new MemoryFeedbackStore();
     await store.init(tempDir);
+    expect(getDatabase(tempDir).prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_transfer_support'").get()).toBeDefined();
     expect(store.observationWeights('p', ['7']).get('7')?.weight).toBe(0.75);
     expect(store.recallHold('p', '7')).toBe('verification-failure');
     expect(store.audit('p', 'observation', '7')).toHaveLength(3);

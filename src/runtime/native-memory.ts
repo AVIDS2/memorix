@@ -10,6 +10,7 @@ export const modules: Record<string, () => Promise<unknown>> = {
   'knowledge/continuity-brief.js': () => import('../knowledge/continuity-brief.js'),
   'llm/provider.js': () => import('../llm/provider.js'),
   'memory/compaction.js': () => import('../memory/compaction.js'),
+  'memory/experience-transfer.js': () => import('../memory/experience-transfer.js'),
   'memory/feedback.js': () => import('../memory/feedback.js'),
   'memory/project-graph-context.js': () => import('../memory/project-graph-context.js'),
   'memory/graph-context.js': () => import('../memory/graph-context.js'),

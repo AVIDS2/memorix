@@ -1,6 +1,16 @@
 /** One request, one immutable project binding. Never reuse hits across turns. */
 import { importFromMemorix } from "../core/memorix-resolve.ts";
 
+export function requestsTransfer(text: string): boolean {
+	return /\b(?:reuse|transfer|apply) (?:a |the )?(?:previous|past|prior|verified) (?:fix(?:es)?|experience|methods?|solutions?)\b|(?:复用|迁移|借鉴)(?:一下)?(?:之前的|以前的|已有的|已验证的)?(?:经验|做法|方案)/iu.test(text);
+}
+
+export async function projectTransfer(project: { canonicalId: string; dataDir?: string; rootPath?: string }) {
+	if (!project.dataDir || !project.canonicalId || !project.rootPath) throw new Error("Project memory unavailable");
+	const { prepareTransfer } = await importFromMemorix("memory/experience-transfer.js");
+	return prepareTransfer({ projectId: project.canonicalId, dataDir: project.dataDir, projectRoot: project.rootPath });
+}
+
 export interface MemoryPacket {
 	text: string;
 	refs: string[];
@@ -15,6 +25,24 @@ export async function recallMemory(
 	const { canonicalId: projectId, dataDir } = project;
 	const { maxResults = 5, maxTokens = 600, signal } = options;
 	if (!projectId || !dataDir || !query || signal?.aborted || maxResults < 1 || maxTokens < 1) return;
+	// Explicit transfer requests receive only shared procedures. Raw search
+	// would bring back the old module's specifics when applicability failed.
+	if (requestsTransfer(query)) {
+		if (maxResults < 2) return;
+		const read = await projectTransfer(project);
+		const options = { limit: 1, maxTokens };
+		const result = read(query, options);
+		if (signal?.aborted || !result.suggestions.length || result.truncated) return;
+		const packet: MemoryPacket = {
+			text: result.formatted + "\n\n",
+			refs: result.suggestions[0].refs,
+			revalidate() {
+				const next = read(query, options);
+				return !next.truncated && next.formatted === result.formatted ? packet : undefined;
+			},
+		};
+		return packet;
+	}
 	const [observations, { compactSearch }, { MemoryFeedbackStore }, { countTextTokens }, { isValidAtTimestamp }, { redactCredentials }] =
 		await Promise.all(["memory/observations.js", "compact/engine.js", "memory/feedback.js",
 			"compact/token-budget.js", "core/retrieval-policy.js", "memory/secret-filter.js"].map(importFromMemorix));

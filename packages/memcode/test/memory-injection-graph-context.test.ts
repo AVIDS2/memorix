@@ -1,8 +1,9 @@
 import { beforeEach, expect, test, vi } from "vitest";
-const { search, rows } = vi.hoisted(() => ({ search: vi.fn(), rows: new Map<number, any>() }));
+const { transfer, search, rows } = vi.hoisted(() => ({ transfer: vi.fn(), search: vi.fn(), rows: new Map<number, any>() }));
 vi.mock("../src/core/memorix-resolve.ts", () => ({
 	importFromMemorix: async (name: string) => {
 		switch(name) {
+			case "memory/experience-transfer.js": return { prepareTransfer: () => transfer };
 			case "memory/observations.js": return { initObservations: vi.fn(), prepareSearchIndex: vi.fn() };
 			case "compact/engine.js": return { compactSearch: search };
 			case "memory/feedback.js": return { MemoryFeedbackStore: class {
@@ -96,4 +97,17 @@ test("a selected row cannot change identity, eligibility or revision before deli
 		Object.assign(rows.get(1), change);
 		expect(packet.revalidate()).toBeUndefined();
 	}
+});
+
+test("transfer requests never fall through to raw observations or replace a withdrawn method", async () => {
+	const query = "复用经验处理 Redis 超时";
+	transfer.mockReturnValueOnce({ suggestions: [], formatted: "no" });
+	expect(await recallMemory(project, query)).toBeUndefined();
+	transfer.mockReturnValue({ suggestions: [{ refs: ["obs:1@A", "obs:2@A"] }], formatted: "method" });
+	const packet = await recallMemory(project, query);
+	expect(packet?.refs).toEqual(["obs:1@A", "obs:2@A"]);
+	expect(packet?.revalidate()).toBe(packet);
+	transfer.mockReturnValue({ suggestions: [{ refs: ["obs:3@A", "obs:4@A"] }], formatted: "another" });
+	expect(packet?.revalidate()).toBeUndefined();
+	expect(search).not.toHaveBeenCalled();
 });

@@ -38,6 +38,7 @@ The public docs are organized by user intent:
 | Requirement, decision, and verification continuity | [API_REFERENCE.md § Task Continuity](API_REFERENCE.md#task-continuity) |
 | Reviewed episodic, semantic, and procedural long-term memory | [1.3 Memory Architecture](1.3-MEMORY-ARCHITECTURE.md) |
 | Browse memory, maintenance, and read-only Coordination Status | [Dashboard](DASHBOARD.md) |
+| Reuse verified methods across modules | [Experience transfer](API_REFERENCE.md#experience-transfer), [Memcode usage](MEMCODE.md#reuse-a-method-on-another-module), [offline checks](BENCHMARKS.md#transferring-a-method) |
 | Reviewable knowledge pages and workflow inheritance | [API_REFERENCE.md § Knowledge Workspace and Workflows](API_REFERENCE.md#knowledge-workspace-and-workflows), [1.2 Knowledge Workspace](1.2.0-KNOWLEDGE-WORKSPACE.md), and [1.2 Workflow Inheritance](1.2.0-WORKFLOW-INHERITANCE.md) |
 | Git-derived engineering memory | [GIT_MEMORY.md](GIT_MEMORY.md) |
 | Memory formation and quality pipeline | [MEMORY_FORMATION_PIPELINE.md](MEMORY_FORMATION_PIPELINE.md) |

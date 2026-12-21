@@ -240,6 +240,20 @@ paths and produces a warning. Check the active mode with `/memory hooks`.
    delivery until the next submission or reset. If all entries were dropped,
    the receipt is cleared.
 
+### Reuse a method on another module
+
+Run `/memory transfer Redis timeout in checkout.ts` for a read-only lookup.
+In auto or recall mode, explicitly ask “Reuse past fixes. Fix Redis timeout
+in checkout.ts” or “复用经验修复 Redis timeout”. The extension will look for
+one common method across independently checked project examples. It skips
+raw observation search for recognized transfer requests, even if no method
+qualifies. It rechecks the method and receipts before every model request
+and withdraws them on change. Already sent requests cannot be recalled.
+
+Manual mode still allows the slash command and explicit `memorix_search`
+calls with `transfer: true`. Only the local operator CLI can opt into
+[portable methods](API_REFERENCE.md#experience-transfer) for this lookup.
+
 ### Review an experience in Memcode
 
 Use the ID or project receipt from a result. The following commands illustrate

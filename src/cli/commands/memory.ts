@@ -30,6 +30,7 @@ export default defineCommand({
   },
   args: {
     query: { type: 'string', description: 'Search query' },
+    includePortable: { type: 'boolean', description: 'Include approved owner procedures in transfer results' },
     text: { type: 'string', description: 'Narrative text for memory store' },
     title: { type: 'string', description: 'Observation title' },
     entity: { type: 'string', description: 'Entity name for the observation' },
@@ -80,7 +81,7 @@ export default defineCommand({
     const asJson = !!args.json;
 
     try {
-      const readOnlyActions = new Set(['', 'search', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'project-md', 'export-md']);
+      const readOnlyActions = new Set(['', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'project-md', 'export-md']);
       const needsSearchIndex = action === 'search' || action === 'detail' || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
       const context = readOnlyActions.has(action) || longTermReadOnly
@@ -89,6 +90,19 @@ export default defineCommand({
       const { project, dataDir, reader, identity } = context;
 
       switch (action) {
+        case 'transfer': {
+          const query = getStringArg(args.query as string | undefined, positional);
+          if (!query) {
+            emitError('query is required for "memorix memory transfer"', asJson);
+            return;
+          }
+          const { prepareTransfer } = await import('../../memory/experience-transfer.js');
+          const read = await prepareTransfer({ dataDir, projectId: project.id, projectRoot: project.rootPath,
+            includePortable: args.includePortable === true });
+          const result = read(query, { limit: parsePositiveInt(args.limit as string | undefined, 3) });
+          emitResult({ project, ...result }, result.formatted, asJson);
+          return;
+        }
         case 'search': {
           const query = getStringArg(args.query as string | undefined, positional);
           if (!query) {
@@ -743,6 +757,7 @@ function printMemoryUsage(): void {
   console.log('  memorix memory consolidate [--action preview|execute] [--threshold 0.45]');
   console.log('  memorix memory promote --ids 42,43 [--trigger "..."] [--instruction "..."]');
   console.log('  memorix memory long-term list [--all]');
+  console.log('  memorix memory transfer --query "Redis timeout" [--includePortable]');
   console.log('  memorix memory long-term add --kind semantic --scope user --portability portable --title "..." --text "..." [--tags "..."] [--applicability "..."]');
   console.log('  memorix memory long-term promote --fromObservation 42 --kind procedural --scope project');
   console.log('  memorix memory long-term qualify --id <id> --reason "verified against evidence"');

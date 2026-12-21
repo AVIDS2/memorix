@@ -309,6 +309,57 @@ cannot be retrieved through leftover cards or event history. Path-based stale
 updates skip those cards. Explicit CLI and MCP sync processes observation
 pages of 128 and skips personal and team records.
 
+### Experience transfer
+
+Use `memorix memory transfer --query "Fix Redis timeout in checkout.ts" --json`
+or call `memorix_search` with `{"query":"Redis timeout","transfer":true}`.
+This opt-in read produces candidate methods without writing observations,
+running commands, invoking an LLM or preparing a vector index. The tool
+accepts active project scope without timeline, source or type filters.
+CLI JSON includes `suggestions`, `formatted` and `truncated`.
+
+For example, billing and shipping each have a verified problem-solution
+record tagged with the concepts `Redis` and `timeout`. Both contain a fact
+such as “Check pool leases before restarting billing” with their own module
+name. The result gives “Check pool leases before restarting <target>”,
+the required concepts, two observation receipts and the check event IDs.
+Verify the new target independently. Check IDs refer to reported outcomes,
+not execution attestations.
+
+- The project reader groups active, project-visible qualified decisions,
+  problem-solutions, gotchas and how-it-works records by their full set of
+  two to eight concepts. Each must occur in the query. It compares the first
+  24 facts per source, retaining only a common step after replacing simple
+  entity names and normalizing whitespace. At least two different entities
+  with different latest successful check references must support it.
+- A held source, conflicting example or missing shared step blocks its
+  group. Source checks, expiration, visibility and feedback still apply.
+  Changing concepts invalidates a previous verification. Environment and
+  negation checks are conservative lexical heuristics. They cannot infer
+  unstated conditions or establish equivalence across paraphrases.
+- A first-concept prefilter bounds detailed review to 128 project examples.
+  Overflow returns no method and sets `truncated`. Up to three methods fit
+  in a 600-token response. Smaller tool budgets can omit entire methods.
+- Only the local CLI accepts `--includePortable`. It checks the local owner's
+  128 most recently updated durable memories for approved, manually authored
+  user procedures explicitly marked portable. All evidence must be
+  user-confirmed by that owner. Supply at least two tags and a short
+  applicability phrase that also occurs in the query. An existing project
+  group with those same conditions takes precedence, even when blocked.
+  Review portable text for project-specific information before approval.
+  Project examples are never automatically converted into portable records.
+
+To share an independently reviewed method between projects on the same
+machine, first create a personal procedure. Replace `<id>` with the ID
+returned by the first command. Qualify the record first if still a candidate.
+
+```sh
+memorix memory long-term add --kind procedural --scope user --portability portable --tags "SQLite,locking" --applicability "SQLite locking" --title "Lock diagnosis" --text "Inspect open transactions before changing timeouts"
+memorix memory long-term approve --id <id> --reason "Reviewed for use across projects"
+# In the destination project
+memorix memory transfer --query "SQLite locking" --includePortable
+```
+
 ### Experience review
 
 `memorix feedback show` and `memorix_feedback` return `experience`.

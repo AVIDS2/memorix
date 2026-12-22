@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import socket
 import sys
 import tempfile
@@ -59,7 +60,14 @@ def resolve_memory_ipc_endpoint(env: Optional[Dict[str, str]] = None) -> str:
     )
     if len(preferred.encode("utf-8")) <= MAX_POSIX_SOCKET_PATH_BYTES:
         return preferred
-    return os.path.join(tempfile.gettempdir(), f"memorix-memory-{digest}.sock")
+    filename = f"memorix-memory-{digest}.sock"
+    fallback = os.path.join(tempfile.gettempdir(), filename)
+    # macOS can supply a per-user temp path longer than the socket budget.
+    return (
+        fallback
+        if len(fallback.encode("utf-8")) <= MAX_POSIX_SOCKET_PATH_BYTES
+        else posixpath.join("/tmp", filename)
+    )
 
 
 class MemorixIPCError(RuntimeError):

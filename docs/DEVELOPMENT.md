@@ -356,11 +356,21 @@ npm pack --dry-run --json
 ```
 
 5. commit and push
-6. publish the supported public package manually when ready:
+6. Publish a GitHub Release from the verified main commit. Its tag must
+   match the package version, including the leading `v`.
 
-```bash
-npm publish --access public
-```
+### One-time npm setup
+
+In the npm package settings for `memorix`, select Trusted publishing and
+GitHub Actions. Enter owner `AVIDS2`, repository `memorix`, workflow filename
+`publish.yml` and leave environment empty. Allow direct `npm publish`.
+Separate dist-tag management is unnecessary. The workflow requests an OIDC
+identity on a GitHub-hosted runner and uses Node 24 with npm 11.5.1 or newer.
+See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
+
+Verify the first new version on npm, including its provenance and downloaded
+tarball. Retire the old release token and its GitHub secret after checking
+other users of that token. Already published tags retain their old workflows.
 
 Notes:
 
@@ -374,7 +384,6 @@ Notes:
   publish only the Registry record. It does not require a Registry token or
   private key in repository secrets.
 - `@memorix/ai`, `@memorix/agent-core`, `@memorix/tui`, and `@memorix/memcode` are internal workspaces. Their code is bundled into the root `memorix` distribution and they must stay `private` unless the project deliberately establishes an owned npm scope and a separate package-support contract.
-- npm publish is usually manual, especially when 2FA is enabled
 - GitHub release automation should not be treated as a substitute for manual runtime validation
 
 ---

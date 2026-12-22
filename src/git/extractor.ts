@@ -74,7 +74,8 @@ export function getCommitInfo(cwd: string, ref = 'HEAD', maxDiffChars = 500): Co
   const shortHash = lines[1];
   const author = lines[2];
   const date = lines[3];
-  const subject = lines[4];
+  // Trimming the log output removes the subject line for an empty message.
+  const subject = lines[4] ?? '';
   const body = lines.slice(5).join('\n').trim();
 
   // Get diff stat. `--root` makes a root commit list its files (diff-tree prints
@@ -200,8 +201,8 @@ export function ingestCommit(commit: CommitInfo): IngestResult {
   }
 
   // Build narrative from commit message + stats
-  const parts: string[] = [];
-  parts.push(commit.subject);
+  const summary = commit.subject || `Commit ${commit.shortHash}`;
+  const parts: string[] = [summary];
   if (commit.body) parts.push(commit.body);
   parts.push(`\n[${commit.shortHash}] ${commit.author} @ ${commit.date}`);
   parts.push(`Files: ${commit.filesChanged.length} changed (+${commit.insertions}/-${commit.deletions})`);
@@ -223,7 +224,7 @@ export function ingestCommit(commit: CommitInfo): IngestResult {
     commit,
     entityName,
     type,
-    title: commit.subject.length > 60 ? commit.subject.substring(0, 60) + '...' : commit.subject,
+    title: summary.length > 60 ? summary.substring(0, 60) + '...' : summary,
     narrative,
     facts,
     concepts: extractConcepts(commit),

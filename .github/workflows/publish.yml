@@ -1,36 +1,32 @@
-name: Publish to npm and MCP Registry
+name: Check npm review for Memorix 2.3.0
 on:
   workflow_dispatch:
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
 jobs:
-  stage:
+  status:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: refs/tags/v2.3.0
-          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Check the tagged release and version
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "89a7368a6257be0e415bd8bf18e94d97e295f955"
-          test "$(node -p "require('./package.json').name")" = "memorix"
-          test "$(node -p "require('./package.json').version")" = "2.3.0"
-      - run: npm ci
-      - run: npm run prepublishOnly
-      - name: Install an npm CLI supporting staged publishing
-        run: |
-          npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund
-          npm --version
-          npm stage --help
-      - name: Stage memorix 2.3.0 for npm maintainer approval
+      - run: npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund
+      - name: Read only the package review state
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm stage publish --ignore-scripts --provenance --access public
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            if npm view memorix@2.3.0 version --fetch-retries=0 2>/dev/null | grep -qx 2.3.0; then
+              echo 'Public on npm'
+              exit 0
+            fi
+            status=$(npm stage view 3f13e359-c81c-4abe-90a8-cf2b1a0447cb --json | jq -er 'select(.packageName == "memorix" and .version == "2.3.0") | .status | select(test("^[a-zA-Z_-]{1,50}$"))')
+            echo "npm stage status: $status"
+            case "$status" in
+              verifying|processing|scanning) sleep 45 ;;
+              *) exit 0 ;;
+            esac
+          done

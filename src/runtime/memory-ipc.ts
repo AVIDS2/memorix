@@ -104,7 +104,12 @@ export function resolveMemoryIpcEndpoint(
   if (Buffer.byteLength(preferred, 'utf8') <= MAX_POSIX_SOCKET_PATH_BYTES) {
     return preferred;
   }
-  return path.join(os.tmpdir(), `memorix-memory-${hash}.sock`);
+  const filename = `memorix-memory-${hash}.sock`;
+  const fallback = path.join(os.tmpdir(), filename);
+  // macOS can supply a per-user temp path longer than the socket budget.
+  return Buffer.byteLength(fallback, 'utf8') <= MAX_POSIX_SOCKET_PATH_BYTES
+    ? fallback
+    : path.posix.join('/tmp', filename);
 }
 
 function isWindowsNamedPipe(endpoint: string): boolean {

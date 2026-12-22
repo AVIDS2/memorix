@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import net from 'node:net';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import { closeAllDatabases, getDatabase } from '../../src/store/sqlite-db.js';
 import { resetObservationStore } from '../../src/store/obs-store.js';
@@ -94,6 +94,77 @@ describe('Cross-Language Local Memory IPC (Node & Python/ROS2 Bridge)', () => {
     expect(winPipe).toMatch(/^\\\\\.\\pipe\\memorix-memory-[a-f0-9]{16}$/);
     const posix = resolveMemoryIpcEndpoint({ MEMORIX_DATA_DIR: '/var/lib/memorix' }, 'linux');
     expect(posix).toBe(path.join(path.resolve('/var/lib/memorix'), 'memorix-memory.sock'));
+  });
+
+  it('bounds the fallback socket path even when the temp directory is long in UTF-8', () => {
+    const temp = vi.spyOn(os, 'tmpdir').mockReturnValue('/tmp/' + '界'.repeat(36));
+    try {
+      const data = '/tmp/' + 'a'.repeat(110);
+      const endpoint = (dir: string) => resolveMemoryIpcEndpoint({ MEMORIX_DATA_DIR: dir }, 'darwin');
+      const first = endpoint(data);
+      expect(Buffer.byteLength(first, 'utf8')).toBeLessThanOrEqual(96);
+      expect(first).toMatch(/^\/tmp\/memorix-memory-[a-f0-9]{16}\.sock$/);
+      expect(endpoint(data)).toBe(first);
+      expect(endpoint(data + 'b')).not.toBe(first);
+    } finally {
+      temp.mockRestore();
+    }
+  });
+
+  it('keeps Node and Python fallback endpoints identical and bindable when both dataDir and TMPDIR are long', async () => {
+    if (process.platform === 'win32') return;
+    const pyCmd = detectPythonCommand();
+    if (!pyCmd) return;
+
+    const longBase = await mkdtemp(path.join(tmpdir(), 'mx-long-'));
+    tempDirs.push(longBase);
+    const longTmp = path.join(longBase, '界'.repeat(24));
+    const longData = path.join(longBase, 'a'.repeat(100));
+    await mkdir(longTmp, { recursive: true });
+    await mkdir(longData, { recursive: true });
+
+    const prevTmpdir = process.env.TMPDIR;
+    process.env.TMPDIR = longTmp;
+    try {
+      const env = {
+        ...process.env,
+        MEMORIX_DATA_DIR: longData,
+        MEMORIX_MEMORY_IPC_ENDPOINT: '',
+        TMPDIR: longTmp,
+      };
+      const nodeEndpoint = resolveMemoryIpcEndpoint(env);
+      expect(Buffer.byteLength(nodeEndpoint, 'utf8')).toBeLessThanOrEqual(96);
+      expect(nodeEndpoint).toMatch(/^\/tmp\/memorix-memory-[a-f0-9]{16}\.sock$/);
+
+      server = await startMemoryIpcServer({ dataDir: longData, env });
+      expect(server.started).toBe(true);
+      expect(server.endpoint).toBe(nodeEndpoint);
+
+      const clientDir = path.resolve(__dirname, '../../clients/python');
+      const script = [
+        'import json, sys',
+        `sys.path.insert(0, ${JSON.stringify(clientDir)})`,
+        'from memorix_ipc import MemorixIPCClient, resolve_memory_ipc_endpoint',
+        'ep = resolve_memory_ipc_endpoint()',
+        'ping = MemorixIPCClient().ping()',
+        'print(json.dumps({"endpoint": ep, "service": ping["service"]}))',
+      ].join('\n');
+
+      const execFileAsync = promisify(execFile);
+      const { stdout, stderr } = await execFileAsync(pyCmd, ['-c', script], {
+        encoding: 'utf8',
+        env,
+        windowsHide: true,
+        timeout: 10_000,
+      });
+      expect(stderr).toBe('');
+      const out = JSON.parse(stdout.trim()) as { endpoint: string; service: string };
+      expect(out.endpoint).toBe(nodeEndpoint);
+      expect(out.service).toBe('memorix-memory-ipc');
+    } finally {
+      if (prevTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = prevTmpdir;
+    }
   });
 
   it('serves ping, store, zone-filtered search, Bi-Temporal invalidate, get, and reflect over IPC', async () => {

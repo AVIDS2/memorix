@@ -32,8 +32,8 @@ try {
     MEMORIX_MEMCODE_ENGINE: 'bundled', MEMORIX_EMBEDDING: 'off', PI_OFFLINE: '1',
   };
   for (const key of ['MEMORIX_PACKAGE_ROOT', 'MEMCODE_PACKAGE_DIR', 'PI_PACKAGE_DIR']) delete env[key];
-  function run(name, args, input = '') {
-    const opts = { ...options, env, input, timeout: 45_000 };
+  function run(name, args, input = '', childEnv = env) {
+    const opts = { ...options, env: childEnv, input, timeout: 45_000 };
     // All command names and arguments are constants. Resolve only the fresh local launchers.
     const bin = join('node_modules', '.bin', name);
     return process.platform === 'win32'
@@ -42,6 +42,8 @@ try {
   }
   // Exercise the packaged CLI and stdio server from a clean consumer checkout.
   assert.equal(run('memorix', ['--version']).trim(), pkg.version);
+  // Reproduce the hosted logger even when running this smoke test locally.
+  assert.equal(run('memorix', ['--version'], '', { ...env, CI: 'true' }).trim(), pkg.version);
   execFileSync(process.execPath, [join(root, 'scripts/continuity-handoff-smoke.mjs'), '--installed', '--user-path'],
     { ...options, env, stdio: 'inherit' });
   const hook = run('memorix-hook', ['--agent', 'antigravity', '--event', 'PreToolUse'], '{}');

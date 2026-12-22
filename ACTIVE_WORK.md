@@ -13,15 +13,38 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
-## v2.3.0 local release candidate (2026-12-22)
+## v2.3.1 release scope
+
+- [#465](https://github.com/AVIDS2/memorix/pull/465) extends the POSIX socket
+  path limit to the Node memory service and Python client. The hook fix in
+  2.3.0 covered a separate endpoint.
+- [#466](https://github.com/AVIDS2/memorix/pull/466) switches new release tags to
+  [npm trusted publishing](docs/DEVELOPMENT.md#one-time-npm-setup).
+  Confirm 2.3.0 is public before tagging the patch.
+
+## v2.3.0 on GitHub (2026-12-22)
+
+- [Release v2.3.0](https://github.com/AVIDS2/memorix/releases/tag/v2.3.0)
+  points to `89a7368` after [#463](https://github.com/AVIDS2/memorix/pull/463)
+  and [#464](https://github.com/AVIDS2/memorix/pull/464). The GitHub package
+  and checksum were downloaded and verified. Installed CLI, MCP and manual
+  Memcode topic checks passed using the smaller installation.
+- Local suite passed 3,713 tests with two skips. Seven jobs passed on
+  [main](https://github.com/AVIDS2/memorix/actions/runs/51083478242).
+  GitHub could not allocate an ARM Mac. The [Intel Mac run](https://github.com/AVIDS2/memorix/actions/runs/51081044629)
+  passed 3,704 tests with 11 skips, including nine native LanceDB cases.
+  LanceDB 0.40 has no native Intel Mac binding.
 
 - [Saved project topics](docs/API_REFERENCE.md#saved-project-topics) support
   explicit lookup, updates and retirement across the CLI and MCP. The
   [Memcode extension](docs/MEMCODE.md#reading-a-named-project-setting)
   also reads and updates shared settings in manual mode.
-- Integrated search changes from #458–460 locally. See the
-  [changelog](CHANGELOG.md) for migration notes and replay limitations.
-  Publication and remote PR status are separate from local verification.
+- Integrated and closed #454, #455 and #457–461 with contributor credit.
+  See the [changelog](CHANGELOG.md) for migration notes and replay limitations.
+- [Staging run](https://github.com/AVIDS2/memorix/actions/runs/51090508894)
+  prepared the 2.3.0 package for manual approval on npm. Its SHA-1 is
+  `6ce861127e2a80d5e9622b61211fb27331836f5b`. This tag predates the change
+  to trusted publishing.
 
 ## v2.2.0 release scope (2026-12-19)
 

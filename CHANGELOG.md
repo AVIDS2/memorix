@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-22
+
+### Fixed
+- Keep the Node memory service and Python client on the same short Unix socket
+  path when both data and temporary directories exceed the UTF-8 path budget.
+  This extends the hook fix in 2.3.0. Thanks to @Pybsama for #465.
+
+### Changed
+- Use GitHub Actions OIDC for npm publication and allow more time for new
+  versions to appear on npm before updating the official MCP Registry.
+
 ## [2.3.0] - 2026-12-22
 
 ### Added

@@ -73,6 +73,8 @@ export interface CompactSearchReceipt {
   selectedCount: number;
   omittedCount: number;
   omittedByTokenBudget: number;
+  omittedByRelevance?: number;
+  omittedByLimit?: number;
   omittedByFeedback: number;
   fallbackUsed: boolean;
   fallbackReason?: string;
@@ -155,6 +157,10 @@ export async function compactSearch(options: SearchOptions, surface: RetrievalSu
       omittedCount: diagnostics?.omittedCount ?? 0,
       omittedByTokenBudget: diagnostics?.omittedByTokenBudget ?? 0,
       omittedByFeedback: diagnostics.omittedByFeedback ?? 0,
+      ...(options.automaticRecall ? {
+        omittedByRelevance: diagnostics.omittedByRelevance ?? 0,
+        omittedByLimit: diagnostics.omittedByLimit ?? 0,
+      } : {}),
       fallbackUsed: diagnostics?.fallbackUsed ?? false,
       ...(diagnostics?.fallbackReason ? { fallbackReason: diagnostics.fallbackReason } : {}),
       ...(diagnostics?.degradedReasons ? { degradedReasons: diagnostics.degradedReasons } : {}),

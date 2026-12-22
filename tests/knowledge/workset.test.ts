@@ -92,7 +92,9 @@ describe('Task Workset', () => {
       run: {
         workflowId: workflow.id,
         projectId: 'org/repo',
-        task: 'previous release',
+        task: 'Prepare and publish the npm release.',
+        conditions: 'linux-node24',
+        startingSnapshotId: 'snapshot:release',
         outcome: 'failed',
         verificationVerdict: 'failed',
         failureReason: 'Package smoke did not pass.',
@@ -104,8 +106,10 @@ describe('Task Workset', () => {
       dataDir: root,
       task: 'Prepare and publish the npm release.',
       agent: 'codex',
+      conditions: 'linux-node24',
       lens: 'release',
-      currentFacts: ['Package version: 1.2.0', 'Git: dirty worktree'],
+      // Keep pressure on the 180-token budget without depending on a stale failure warning.
+      currentFacts: ['Package version: 1.2.0', 'Git: dirty worktree', 'Release gate: Package smoke must pass before publishing.'],
       codeState: 'Code state: dirty worktree, incomplete scan.',
       startHere: ['package.json', 'CHANGELOG.md'],
       reliableMemory: [{
@@ -146,8 +150,14 @@ describe('Task Workset', () => {
       'dirty-worktree',
       'incomplete-scan',
       'suspect-code-memory',
-      'workflow-failed-verification',
     ]));
+    expect(workset.cautions.map(caution => caution.kind)).not.toContain('workflow-failed-verification');
+    const clean = await buildTaskWorkset({
+      projectId: 'org/repo', dataDir: root, task: 'Prepare and publish the npm release.', agent: 'codex',
+      conditions: 'linux-node24', lens: 'release', startHere: [], verificationHints: [], worktreeDirty: false,
+      snapshot: { id: 'snapshot:release', worktreeState: 'clean', incomplete: false },
+    });
+    expect(clean.cautions.map(caution => caution.kind)).toContain('workflow-failed-verification');
     expect(workset.evidenceIds).toEqual(expect.arrayContaining([
       'claim:' + written.claim.id,
       'test:test:package-smoke',

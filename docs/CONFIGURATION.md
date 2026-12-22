@@ -580,7 +580,11 @@ Common keys:
 
 - `inject = "minimal"` (`full`, `minimal`, `silent`)
 - `formation = "active"` (`active`, `shadow`, `fallback`)
-- `auto_cleanup = true`
+- `auto_cleanup = true` schedules startup maintenance, including retention,
+  consolidation, long-term memory maintenance and reflection. Background
+  [consolidation](API_REFERENCE.md#memorix_consolidate) compares exact
+  copies locally and keeps the original rows. Disabling this setting also
+  affects the other scheduled tasks.
 - `sync_advisory = true`
 
 The same values are available in legacy YAML under `behavior.*`. Existing

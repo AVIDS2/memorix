@@ -78,6 +78,22 @@ describe('CLI identity control plane', () => {
     rmSync(sandboxRoot, { recursive: true, force: true });
   });
 
+  it('preserves a personal topic on update and returns the same miss to another reader as an absent key', async () => {
+    const topicKey = 'env/local-scratch';
+    const call = (action: string, opts = {}) => runCommand(memoryCommand, { _: [action], json: true, topicKey, ...opts });
+    const join = await runCommand(identityCommand, { _: ['join'], agentType: 'codex', json: true });
+    expect(join.exitCode).toBe(0);
+    expect((await call('store', { text: 'cache version one', visibility: 'personal' })).exitCode).toBe(0);
+    const updated = await call('store', { text: 'cache version two' });
+    expect(JSON.parse(updated.stdout).observation.visibility).toBe('personal');
+    expect(JSON.parse((await call('detail')).stdout).documents[0].revisionCount).toBe(2);
+    await runCommand(identityCommand, { _: ['clear'], json: true });
+    const hidden = await call('detail');
+    expect(hidden.exitCode).toBe(1);
+    expect(hidden).toEqual(await call('detail', { topicKey: 'env/unknown' }));
+    expect((await call('store', { text: 'overwrite denied' })).exitCode).toBe(1);
+  });
+
   it('keeps a plain CLI project-scoped, then restores private memory and coordination ergonomics after identity activation', async () => {
     const denied = await runCommand(memoryCommand, {
       _: ['store'],

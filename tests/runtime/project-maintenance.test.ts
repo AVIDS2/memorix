@@ -50,6 +50,7 @@ vi.mock('../../src/memory/observations.js', () => ({
 }));
 
 vi.mock('../../src/memory/admission.js', () => ({
+  EDIT_EVIDENCE: 'file mutation awaits Code Memory qualification',
   qualifyCandidateFromCurrentCode,
 }));
 

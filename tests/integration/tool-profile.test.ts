@@ -206,6 +206,14 @@ describe('Tool profile registration', () => {
       status: 'open',
       outcome: { state: 'in-progress', score: 0.5 },
     });
+    const close = { action: 'close', taskId, status: 'blocked', content: 'WINDOWS_ONLY', conditions: 'windows' };
+    const recorded = JSON.parse(getText(await continuity(close)));
+    expect(recorded.event.conditionHash).toBeTruthy();
+    const read = async (conditions: string) => JSON.parse(getText(await context({
+      task: 'continue the release path', taskId, format: 'json', conditions, refresh: 'never',
+    }))).workset.continuity;
+    expect(await read('windows')).toMatchObject({ status: 'blocked', outcomes: ['WINDOWS_ONLY'] });
+    expect(await read('linux')).toMatchObject({ status: 'open', outcomes: [] });
   }, 30000);
 
   it('keeps compact checkpoint inspection full-profile only and supports preview plus archive', async () => {
@@ -285,23 +293,17 @@ describe('Tool profile registration', () => {
 
       const projectDataDir = await getProjectDataDir(projectId);
       const { ClaimStore } = await import('../../src/knowledge/claim-store.js');
-      const { writeClaim } = await import('../../src/knowledge/claims.js');
+      const { deriveLowRiskClaimsFromObservation } = await import('../../src/knowledge/claims.js');
+      const { storeObservation } = await import('../../src/memory/observations.js');
       const claims = new ClaimStore();
       await claims.init(projectDataDir);
-      const candidate = writeClaim(claims, {
-        projectId,
-        subject: 'auth refresh',
-        predicate: 'decision',
-        objectValue: 'replace the cached authorization header',
-        scope: 'project',
-        reviewState: 'needs-review',
-        origin: 'derived',
-        evidence: [{
-          evidenceKind: 'observation',
-          evidenceId: 'observation:42',
-          relation: 'supports',
-        }],
-      }).claim;
+      const { observation } = await storeObservation({
+        projectId, entityName: 'auth refresh', type: 'decision',
+        title: 'replace the cached authorization header',
+        narrative: 'Checked the current authorization implementation.',
+        source: 'manual', sourceDetail: 'explicit',
+      });
+      const [candidate] = deriveLowRiskClaimsFromObservation(claims, observation);
 
       const listed = JSON.parse(getText(await knowledge({ action: 'claim_list', mode: 'local' })));
       expect(listed.claims).toEqual(expect.arrayContaining([

@@ -50,6 +50,8 @@ export const MEMORIX_MEMORY_SUBCOMMANDS: readonly TuiSlashCommandEntry[] = [
 	{ name: "/memory status", description: "Show native Memorix runtime status", mode: "no-arg" },
 	{ name: "/memory stats", description: "Show project memory statistics", mode: "no-arg" },
 	{ name: "/memory hooks", description: "Show native hook capture status", mode: "no-arg" },
+	{ name: "/memory transfer", description: "Find verified methods for a new task and its conditions", mode: "text-input" },
+	{ name: "/memory review", description: "Review memory by ID or record pass, fail, correct or undo", mode: "text-input" },
 	{ name: "/memory search", description: "Search shared project memory", mode: "text-input" },
 	{ name: "/memory show", description: "List recent project memories", mode: "no-arg" },
 	{ name: "/memory diff", description: "Show recent project memory changes", mode: "no-arg" },

@@ -1,3 +1,4 @@
+import { refreshPinnedSources } from '../memory/source-review.js';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -14,6 +15,8 @@ export interface LiteIndexOptions {
   exclude?: string[];
   maxFiles?: number;
   maxFileBytes?: number;
+  /** Lease check for background scans. Never called after graph publication begins. */
+  checkpoint?: () => void;
   /** Injectable only for deterministic failure-path tests. */
   semanticIndexer?: typeof buildTypeScriptSemanticIndex;
 }
@@ -27,6 +30,7 @@ export interface LiteIndexResult {
 }
 
 export interface LiteRefreshResult {
+  sourceReview: Awaited<ReturnType<typeof refreshPinnedSources>>;
   scannedFiles: number;
   changedFiles: number;
   unchangedFiles: number;
@@ -420,7 +424,9 @@ export async function refreshProjectLite(
   const maxFiles = options.maxFiles ?? 5000;
   const maxFileBytes = resolveMaxFileBytes(options.maxFileBytes);
   const indexedAt = new Date().toISOString();
+  options.checkpoint?.();
   const paths = walk(options.projectRoot, exclude, maxFiles);
+  const startingSnapshot = store.latestSnapshot(options.projectId)?.id;
   const existingByPath = new Map(store.listFiles(options.projectId).map((file) => [file.path, file]));
   const changedPaths = new Set<string>();
   const changed: CodeGraphFileDelta[] = [];
@@ -431,7 +437,9 @@ export async function refreshProjectLite(
   let skippedOversizedFiles = 0;
   let unreadableFiles = 0;
 
+  let scanned = 0;
   for (const abs of paths) {
+    if (scanned++ % 32 === 0) options.checkpoint?.();
     const rel = normalizeCodePath(relative(options.projectRoot, abs));
     // A discovered but temporarily unreadable path is not deletion evidence.
     seenPaths.add(rel);
@@ -481,8 +489,9 @@ export async function refreshProjectLite(
         .filter((file) => !seenPaths.has(file.path))
         .map((file) => file.id)),
   ])];
+  const removed = new Set(removedFileIds);
   for (const file of existingByPath.values()) {
-    if (removedFileIds.includes(file.id)) changedPaths.add(file.path);
+    if (removed.has(file.id)) changedPaths.add(file.path);
   }
   // An export or symbol change can invalidate the semantic edges of every
   // local importer. Capture those paths before applyFileDeltas clears them.
@@ -494,30 +503,71 @@ export async function refreshProjectLite(
       changed.map(delta => delta.file.path),
     ),
   ]);
-  store.applyFileDeltas(options.projectId, {
-    changed,
-    metadataOnly,
-    removedFileIds,
+  // Compile against the proposed file set. Publishing the regex deltas first
+  // would discard the previous semantic graph even if the worker then pauses.
+  const replaced = new Set([...removed, ...changed.map(delta => delta.file.id)]);
+  const next = new Map([...existingByPath].filter(([, file]) => !removed.has(file.id)));
+  for (const delta of changed) next.set(delta.file.path, delta.file);
+  for (const file of metadataOnly) next.set(file.path, file);
+  // Match SQLite's binary path order without encoding strings on every comparison.
+  const currentFiles = [...next.values()].map(file => ({ file, key: Buffer.from(file.path) }))
+    .sort((a, b) => Buffer.compare(a.key, b.key)).map(entry => entry.file);
+  const full = !store.hasRetainedSemanticSymbols(options.projectId, replaced);
+  const semanticPaths = currentFiles
+    .filter(file => isSemanticLanguage(file.language) && (full || affectedSemanticPaths.has(file.path)))
+    .map(file => file.path);
+  let semantic: ReturnType<typeof buildTypeScriptSemanticIndex> | undefined;
+  let compilationError: unknown;
+  if (semanticPaths.length) {
+    options.checkpoint?.();
+    // A failed lease read must abort the scan, even if the compiler handles
+    // the exception internally or the next lease read would succeed.
+    let probeFailure: { error: unknown } | undefined;
+    const checkpoint = options.checkpoint && (() => {
+      try { options.checkpoint!(); }
+      catch (error) { probeFailure = { error }; throw error; }
+    });
+    try {
+      semantic = (options.semanticIndexer ?? buildTypeScriptSemanticIndex)({
+        projectId: options.projectId, projectRoot: options.projectRoot, files: currentFiles,
+        exclude, includePaths: semanticPaths, checkpoint,
+      });
+    } catch (error) {
+      compilationError = error;
+    }
+    if (probeFailure) throw probeFailure.error;
+  }
+
+  const completeness = {
+    scannedFiles: paths.length,
+    maxFiles,
+    changedFiles: changed.length,
+    unchangedFiles,
+    metadataOnlyFiles: metadataOnly.length,
+    removedFiles: removedFileIds.length,
+    skippedOversizedFiles,
+    unreadableFiles,
+    removalScanDeferred,
+  };
+  const snapshotInput = await collectCodeStateSnapshot({
+    projectId: options.projectId,
+    projectRoot: options.projectRoot,
+    provider: 'lite',
+    indexedAt,
+    completeness,
   });
-  const currentFiles = store.listFiles(options.projectId);
-  const beforeSemantic = store.status(options.projectId).semanticSymbols;
-  const semanticPaths = beforeSemantic === 0
-    ? currentFiles.filter(file => isSemanticLanguage(file.language)).map(file => file.path)
-    : currentFiles
-      .filter(file => isSemanticLanguage(file.language) && affectedSemanticPaths.has(file.path))
-      .map(file => file.path);
+
+  // Last safe pause point. Finish graph, snapshot and source checks as a unit
+  // from here on, even if the owner receives EOF during a write.
+  options.checkpoint?.();
+  if (store.latestSnapshot(options.projectId)?.id !== startingSnapshot) {
+    throw new Error('CodeGraph snapshot changed during scan. Retry the refresh against the newer snapshot.');
+  }
+  store.applyFileDeltas(options.projectId, { changed, metadataOnly, removedFileIds });
   let semanticSummary: LiteRefreshResult['semantic'];
   if (semanticPaths.length > 0) {
-    const semanticIndexer = options.semanticIndexer ?? buildTypeScriptSemanticIndex;
-    const semanticInput = {
-      projectId: options.projectId,
-      projectRoot: options.projectRoot,
-      files: currentFiles,
-      exclude,
-      includePaths: semanticPaths,
-    };
     try {
-      const semantic = semanticIndexer(semanticInput);
+      if (!semantic) throw compilationError;
       store.replaceSemanticSlice(options.projectId, semanticPaths, semantic);
       semanticSummary = {
         state: semantic.parserErrors > 0 ? 'partial' : 'ready',
@@ -545,25 +595,11 @@ export async function refreshProjectLite(
       };
     }
   }
-  const completeness = {
-    scannedFiles: paths.length,
-    maxFiles,
-    changedFiles: changed.length,
-    unchangedFiles,
-    metadataOnlyFiles: metadataOnly.length,
-    removedFiles: removedFileIds.length,
-    skippedOversizedFiles,
-    unreadableFiles,
-    removalScanDeferred,
-  };
-  const snapshot = store.recordCodeStateSnapshot(await collectCodeStateSnapshot({
-    projectId: options.projectId,
-    projectRoot: options.projectRoot,
-    provider: 'lite',
-    indexedAt,
-    completeness,
-  }));
+  const snapshot = store.recordCodeStateSnapshot(snapshotInput);
+  const sourceReview = await refreshPinnedSources(store.getDataDir(), options.projectId, options.projectRoot,
+    { exclude, maxFiles, maxFileBytes });
   return {
+    sourceReview,
     scannedFiles: paths.length,
     changedFiles: changed.length,
     unchangedFiles,

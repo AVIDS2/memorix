@@ -18,6 +18,7 @@ import type {
   RetrievalQuality,
   SpatialContext,
 } from '../types.js';
+import { readDeviceState, validateDeviceEvent, type DeviceStateQuery } from '../memory/device-state.js';
 import { createDeviceMemoryAnchor } from '../core/memory-anchor.js';
 import {
   initObservations,
@@ -34,7 +35,7 @@ export const MEMORY_IPC_PROTOCOL_VERSION = 1;
 export const MAX_MEMORY_IPC_BYTES = 2 * 1024 * 1024; // 2 MiB
 const MAX_POSIX_SOCKET_PATH_BYTES = 96;
 
-export type MemoryIpcOperation = 'ping' | 'store' | 'search' | 'get' | 'invalidate' | 'reflect';
+export type MemoryIpcOperation = 'ping' | 'store' | 'deviceState' | 'search' | 'get' | 'invalidate' | 'reflect';
 
 export interface MemoryIpcRequest {
   v: number;
@@ -182,8 +183,10 @@ export async function dispatchMemoryIpcOperation(
       if (!entityName || !title || !narrative) {
         throw new Error('store requires non-empty `entityName`, `title`, and `narrative`.');
       }
+      if (req.deviceId) validateDeviceEvent(params);
       await ensureMemoryStoreReady(dataDir);
       const result = await storeObservation({
+        visibilityReader: { projectId },
         projectId,
         entityName,
         type: (typeof params.type === 'string' ? params.type : 'discovery') as ObservationType,
@@ -211,6 +214,15 @@ export async function dispatchMemoryIpcOperation(
         upserted: result.upserted,
         observation: result.observation,
       };
+    }
+
+    case 'deviceState': {
+      if (typeof req.deviceId !== 'string' || typeof req.environmentId !== 'string' || req.projectId !== undefined) {
+        throw new Error('Device state requires deviceId and environmentId only.');
+      }
+      const anchor = createDeviceMemoryAnchor({ deviceId: req.deviceId, environmentId: req.environmentId });
+      const store = await initObservationStore(dataDir);
+      return readDeviceState(store, anchor, params as unknown as DeviceStateQuery);
     }
 
     case 'search': {

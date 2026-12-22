@@ -609,6 +609,15 @@ export class CodeGraphStore {
     return row ? rowToFile(row) : null;
   }
 
+  /** Predict whether the next delta would remove the last compiler symbol. */
+  hasRetainedSemanticSymbols(projectId: string, replaced: ReadonlySet<string>): boolean {
+    const rows = this.db.prepare(`
+      SELECT DISTINCT fileId FROM code_symbols
+      WHERE projectId = ? AND stale = 0 AND source = 'typescript-compiler'
+    `).all(projectId);
+    return rows.some((row: { fileId: string }) => !replaced.has(row.fileId));
+  }
+
   listFiles(projectId: string): CodeFile[] {
     return this.db.prepare(`SELECT * FROM code_files WHERE projectId = ? ORDER BY path`).all(projectId).map(rowToFile);
   }

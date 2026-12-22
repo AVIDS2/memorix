@@ -1,7 +1,7 @@
 import { countTextTokens, truncateToTokenBudget } from '../compact/token-budget.js';
 import { sanitizeCredentials } from '../memory/secret-filter.js';
 import { ClaimStore } from './claim-store.js';
-import { selectClaimsForTask } from './claims.js';
+import { hasPublishableClaims, selectClaimsForTask } from './claims.js';
 import { KnowledgeWorkspaceStore } from './workspace-store.js';
 import { loadKnowledgeWorkspace } from './workspace.js';
 import { WorkflowStore } from './workflow-store.js';
@@ -194,6 +194,8 @@ export interface TaskWorkset {
 }
 
 export interface BuildTaskWorksetInput {
+  projectRoot?: string;
+  conditions?: string;
   projectId: string;
   dataDir: string;
   task?: string;
@@ -587,7 +589,8 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     for (const verification of continuity.verification.slice(-3)) {
       appendLine(
         lines,
-        '- Verify [' + verification.status + ']: ' + short(verification.content, 22),
+        '- Verify [' + verification.status + (verification.recoveredFrom ? ' after failure' : '')
+          + ']: ' + short(verification.content, 22),
         maxTokens,
         omitted,
         'continuity-verification',
@@ -595,7 +598,7 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
         {
           kind: 'continuity',
           id: 'continuity:' + continuity.taskId,
-          reason: 'task verification state',
+          reason: verification.eventId ? 'task verification ' + verification.eventId : 'task verification state',
           trust: 'source-backed',
         },
       );
@@ -1075,6 +1078,7 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   await claimStore.init(input.dataDir);
   const selection = task
     ? selectClaimsForTask(claimStore, {
+      projectRoot: input.projectRoot,
       projectId: input.projectId,
       task,
       limit: 3,
@@ -1120,6 +1124,7 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   if (task) {
     try {
       const selected = await selectLongTermMemoriesForTask({
+        projectRoot: input.projectRoot,
         dataDir: input.dataDir,
         projectId: input.projectId,
         task,
@@ -1160,7 +1165,8 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
       await workspaceStore.init(input.dataDir);
       const selectedClaimIds = new Set(selection.claims.map(claim => claim.id));
       pages = workspaceStore.listPages(workspace.id)
-        .filter(page => pageMatchesClaim(page, selectedClaimIds))
+        .filter(page => pageMatchesClaim(page, selectedClaimIds)
+          && hasPublishableClaims(claimStore, input.projectId, page.claimIds, input.projectRoot))
         .slice(0, 2)
         .map(page => ({
           id: page.id,
@@ -1178,6 +1184,9 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
           task,
           projectId: input.projectId,
           store: workflowStore,
+          conditions: input.conditions,
+          startingSnapshotId: !input.worktreeDirty && input.snapshot?.worktreeState === 'clean'
+            && !input.snapshot.incomplete ? input.snapshot.id : undefined,
           ...(input.agent ? { agent: input.agent } : {}),
           limit: 2,
         });

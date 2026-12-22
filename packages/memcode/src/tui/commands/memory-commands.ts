@@ -1,7 +1,8 @@
 /**
  * /memory command handlers for the memcode TUI.
  *
- * Implements all six memory subcommands:
+ * Memory subcommands include:
+ *   /memory review ID — check experience, correct, verify or undo
  *   /memory stats     — memory count, bucket distribution, vector status
  *   /memory search    — search memories by query, return formatted results
  *   /memory show      — list recent memories (returns picker items)
@@ -14,6 +15,7 @@
  * to render. No React imports — this is a pure-logic module.
  */
 
+import { projectTransfer } from "../../memory/memory-prefetch.ts";
 import { importFromMemorix } from "../../core/memorix-resolve.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { getMemorixHookBridgeStatus } from "../../memory/memorix-hook-bridge.ts";
@@ -363,6 +365,51 @@ async function handlePromote(_args: string, ctx: MemoryCommandContext): Promise<
 	}
 }
 
+// Explicit user review. A tool finishing successfully says nothing about which
+// of the retrieved memories was correct, so the agent loop never casts a vote.
+async function handleReview(args: string, ctx: MemoryCommandContext): Promise<MemoryCommandResult> {
+	const [ref, action, source, ...note] = args.trim().split(/\s+/);
+	const signals = { pass: "verification-success", fail: "verification-failure", correct: "user-correction", undo: "revoke" };
+	const usage = "Usage: /memory review <id> [pass|fail|correct <source> [note] | undo <event-id>]";
+	if (!ref || (action && (!Object.hasOwn(signals, action) || !source || source.length > 500))) {
+		return { toast: { msg: usage, type: "error" } };
+	}
+	try {
+		const { projectId, dataDir } = await prepareMemoryProject(ctx.cwd);
+		if (!dataDir) throw new Error("Project memory unavailable");
+		const { MemoryFeedbackStore, observationIdFromRef } = await importFromMemorix("memory/feedback.js");
+		const id = observationIdFromRef(projectId, ref);
+		if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) throw new Error(usage);
+		const { getObservationStore } = await importFromMemorix("store/obs-store.js");
+		const obs = await getObservationStore().getById(Number(id));
+		if (!obs || obs.projectId !== projectId || (obs.visibility ?? "project") !== "project") {
+			throw new Error("Project memory not found");
+		}
+		const store = new MemoryFeedbackStore();
+		await store.init(dataDir);
+		if (action) {
+			store.record({
+				projectId, candidateKind: "observation", candidateId: id, actor: "memcode",
+				signal: signals[action as keyof typeof signals],
+				sourceRef: action === "undo" ? "memcode:undo" : source,
+				...(action === "undo" ? { targetEventId: source } : { note: note.join(" ") }),
+			});
+		}
+		const state = store.describe(projectId, "observation", id, ctx.cwd);
+		const { stage, checks, ignoredReports } = state.experience;
+		const lines = [
+			"Memory #" + id + " — " + stage + " | distinct checks: " + checks + " | weight: " + state.weight.toFixed(2),
+		];
+		if (state.automaticRecallHold) lines.push("Recall paused: " + state.automaticRecallHold);
+		if (state.sourceReview) lines.push(state.sourceReview);
+		if (ignoredReports) lines.push("Ignored repeat reports: " + ignoredReports);
+		for (const event of state.audit.slice(-3)) lines.push(event.signal + " " + event.id);
+		return { message: lines.join("\n") };
+	} catch (err) {
+		return { toast: { msg: err instanceof Error ? err.message : String(err), type: "error" } };
+	}
+}
+
 // ── /memory delete ─────────────────────────────────────────────────────────
 
 async function handleDelete(args: string, ctx: MemoryCommandContext): Promise<MemoryCommandResult> {
@@ -505,6 +552,16 @@ export const MEMORY_COMMANDS: Record<string, MemoryCommandHandler> = {
 	show: handleShow,
 	diff: handleDiff,
 	promote: handlePromote,
+	transfer: async (args, ctx) => {
+		if (!args.trim()) return { toast: { msg: "Usage: /memory transfer <task and conditions>", type: "error" } };
+		try {
+			const read = await projectTransfer(await resolveMemorixProjectContext(ctx.cwd));
+			return { message: read(args).formatted };
+		} catch (err) {
+			return { toast: { msg: err instanceof Error ? err.message : String(err), type: "error" } };
+		}
+	},
+	review: handleReview,
 	delete: handleDelete,
 	hooks: handleHooks,
 };

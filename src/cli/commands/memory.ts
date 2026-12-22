@@ -1,9 +1,12 @@
 import path from 'node:path';
+import { readTopicDetail, validateTopicKey } from '../../memory/topic-detail.js';
+import { sanitizeCredentials } from '../../memory/secret-filter.js';
+import type { Observation } from '../../types.js';
 import { defineCommand } from 'citty';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
-import { withFreshIndex } from '../../memory/freshness.js';
-import { getAllObservations, getObservation, getProjectObservations, resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
-import { buildGraphContextPacket, formatGraphContextPrompt } from '../../memory/graph-context.js';
+import { resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
+import { formatGraphContextPrompt } from '../../memory/graph-context.js';
+import { readProjectGraphContext } from '../../memory/project-graph-context.js';
 import { applyDeduplicationPlan, planMemoryDeduplication } from '../../memory/deduplication.js';
 import { canManageObservation, filterReadableObservations, resolveObservationVisibility } from '../../memory/visibility.js';
 import { getObservationStore } from '../../store/obs-store.js';
@@ -29,6 +32,8 @@ export default defineCommand({
   },
   args: {
     query: { type: 'string', description: 'Search query' },
+    maxTokens: { type: 'string', description: 'Maximum transfer text tokens (1-600)' },
+    includePortable: { type: 'boolean', description: 'Include approved owner procedures in transfer results' },
     text: { type: 'string', description: 'Narrative text for memory store' },
     title: { type: 'string', description: 'Observation title' },
     entity: { type: 'string', description: 'Entity name for the observation' },
@@ -40,7 +45,7 @@ export default defineCommand({
     ids: { type: 'string', description: 'Comma-separated observation IDs' },
     id: { type: 'string', description: 'Single observation ID' },
     status: { type: 'string', description: 'Resolved or archived' },
-    topicKey: { type: 'string', description: 'Stable topic key override' },
+    topicKey: { type: 'string', description: 'Stable project key for store or exact detail lookup' },
     action: { type: 'string', description: 'Secondary action for advanced memory commands' },
     limit: { type: 'string', description: 'Limit for search/recent output' },
     quality: { type: 'string', description: 'Retrieval profile: fast, balanced (default), or thorough' },
@@ -79,8 +84,8 @@ export default defineCommand({
     const asJson = !!args.json;
 
     try {
-      const readOnlyActions = new Set(['', 'search', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'project-md', 'export-md']);
-      const needsSearchIndex = action === 'search' || action === 'detail' || action === 'timeline';
+      const readOnlyActions = new Set(['', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'project-md', 'export-md']);
+      const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
       const context = readOnlyActions.has(action) || longTermReadOnly
         ? await getCliReadContext({ searchIndex: needsSearchIndex })
@@ -88,6 +93,24 @@ export default defineCommand({
       const { project, dataDir, reader, identity } = context;
 
       switch (action) {
+        case 'transfer': {
+          const query = getStringArg(args.query as string | undefined, positional);
+          if (!query) {
+            emitError('query is required for "memorix memory transfer"', asJson);
+            return;
+          }
+          const maxTokens = args.maxTokens === undefined ? undefined : Number(args.maxTokens);
+          if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 600)) {
+            emitError('Use --max-tokens with a whole number between 1 and 600.', asJson);
+            return;
+          }
+          const { prepareTransfer } = await import('../../memory/experience-transfer.js');
+          const read = await prepareTransfer({ dataDir, projectId: project.id, projectRoot: project.rootPath,
+            includePortable: args.includePortable === true });
+          const result = read(query, { maxTokens, limit: parsePositiveInt(args.limit as string | undefined, 3) });
+          emitResult({ project, ...result }, result.formatted, asJson);
+          return;
+        }
         case 'search': {
           const query = getStringArg(args.query as string | undefined, positional);
           if (!query) {
@@ -117,9 +140,9 @@ export default defineCommand({
             emitError('query is required for "memorix memory graph-context"', asJson);
             return;
           }
-          const observations = filterReadableObservations(getAllObservations(), reader);
-          const packet = buildGraphContextPacket(observations, {
-            projectId: project.id,
+          const packet = await readProjectGraphContext({
+            projectId: project.id, rootPath: project.rootPath,
+            dataDir, reader,
             query,
             limit: parsePositiveInt(args.graphLimit as string | undefined, 5),
           });
@@ -142,10 +165,16 @@ export default defineCommand({
 
         case 'recent': {
           const limit = parsePositiveInt(args.limit as string | undefined, 10);
-          const observations = filterReadableObservations(getProjectObservations(project.id), reader)
-            .filter((obs) => (obs.status ?? 'active') === 'active')
-            .slice(-limit)
-            .reverse();
+          const store = getObservationStore();
+          const observations: Observation[] = [];
+          const pageSize = Math.min(256, Math.max(32, limit));
+          for (let offset = 0; observations.length < limit; offset += pageSize) {
+            const page = await store.loadByProject(project.id, {
+              status: 'active', newestFirst: true, limit: pageSize, offset,
+            });
+            observations.push(...filterReadableObservations(page, reader).slice(0, limit - observations.length));
+            if (page.length < pageSize) break;
+          }
           emitResult(
             { project, observations },
             observations.length === 0
@@ -162,12 +191,11 @@ export default defineCommand({
             emitError('text is required for "memorix memory store"', asJson);
             return;
           }
-          const title = asStringArg(args.title) || narrative.slice(0, 80);
+          const title = sanitizeCredentials(asStringArg(args.title) || sanitizeCredentials(narrative).slice(0, 80));
           const type = coerceObservationType(args.type as string | undefined);
-          const topicKey =
-            asStringArg(args.topicKey) ||
-            suggestTopicKey(type, title) ||
-            undefined;
+          const topicKey = args.topicKey != null
+            ? validateTopicKey(asStringArg(args.topicKey) ?? '')
+            : suggestTopicKey(type, title) || undefined;
           const writeScope = resolveCliWriteScope(
             { reader, identity },
             args.visibility as string | undefined,
@@ -184,6 +212,8 @@ export default defineCommand({
             topicKey,
             source: 'manual',
             ...writeScope,
+            // Absence means preserve the current ACL on update. Inserts default to project.
+            visibility: args.visibility == null ? undefined : writeScope.visibility,
           });
           emitResult(
             { project, observation: result.observation, upserted: result.upserted },
@@ -210,6 +240,16 @@ export default defineCommand({
         }
 
         case 'detail': {
+          if (args.topicKey != null) {
+            if (getIdArg(args, positional)) throw new Error('Use either --topic-key or observation IDs.');
+            const topic = await readTopicDetail(project.id, asStringArg(args.topicKey) ?? '', reader);
+            if (!topic) {
+              emitError('No readable active memory found for this topic.', asJson);
+              return;
+            }
+            emitResult({ project, documents: [topic.document] }, topic.formatted, asJson);
+            return;
+          }
           const refs = parseCsvList(getIdArg(args, positional));
           if (refs.length === 0) {
             emitError('Provide --id <n>, --ids 1,2,3, or typed refs like obs:42@org/project for "memorix memory detail"', asJson);
@@ -262,10 +302,14 @@ export default defineCommand({
             return;
           }
           const status = coerceObservationStatus(args.status as string | undefined);
-          const authorizedIds = ids.filter((id) => {
-            const observation = getObservation(id, project.id);
-            return observation ? canManageObservation(observation, reader) : false;
-          });
+          const store = getObservationStore();
+          const authorizedIds: number[] = [];
+          for (const id of ids) {
+            const observation = await store.getById(id);
+            if (observation?.projectId === project.id && canManageObservation(observation, reader)) {
+              authorizedIds.push(id);
+            }
+          }
           if (authorizedIds.length === 0) {
             emitError('No requested observations are manageable with the active CLI scope.', asJson);
             return;
@@ -303,12 +347,10 @@ export default defineCommand({
             return;
           }
 
-          const allObs = await withFreshIndex(() =>
-            filterReadableObservations(
-              getAllObservations().filter((obs) => (obs.status ?? 'active') === 'active' && obs.projectId === project.id),
-              reader,
-            ).filter((observation) => canManageObservation(observation, reader)),
-          );
+          const allObs = filterReadableObservations(
+            await getObservationStore().loadByProject(project.id, { status: 'active' }),
+            reader,
+          ).filter((observation) => canManageObservation(observation, reader));
 
           if (allObs.length < 2) {
             emitResult({ project, actions: [], resolved: [] }, 'Not enough active memories to deduplicate.', asJson);
@@ -418,9 +460,11 @@ export default defineCommand({
             emitError('Provide --id <n> or --ids 1,2,3 for "memorix memory promote"', asJson);
             return;
           }
-          const observations = await withFreshIndex(() => getAllObservations());
+          const store = getObservationStore();
+          const observations = (await Promise.all([...new Set(ids)].map((id) => store.getById(id))))
+            .filter((row): row is NonNullable<typeof row> => Boolean(row));
           const matched = filterReadableObservations(
-            observations.filter((obs) => obs.projectId === project.id && ids.includes(obs.id)),
+            observations.filter((obs) => obs.projectId === project.id),
             reader,
           ).filter((observation) => resolveObservationVisibility(observation) === 'project');
           if (matched.length === 0) {
@@ -463,6 +507,8 @@ export default defineCommand({
             ...(reader.isTeamMember ? { isTeamMember: true } : {}),
           };
 
+          const sourceContext = { projectRoot: project.rootPath, reader: longTermReader };
+
           const memoryId = (): string => {
             const id = asStringArg(args.id)
               || asStringArg(args.fromObservation)
@@ -479,7 +525,7 @@ export default defineCommand({
             case 'list': {
               const memories = await listLongTermMemories({
                 dataDir,
-                reader: longTermReader,
+                ...sourceContext,
                 includeInactive: !!args.all,
                 limit: parsePositiveInt(args.limit as string | undefined, 50),
               });
@@ -494,7 +540,7 @@ export default defineCommand({
             }
 
             case 'show': {
-              const detail = await getLongTermMemoryDetail({ dataDir, id: memoryId(), reader: longTermReader });
+              const detail = await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
               emitResult(
                 { project, ...detail },
                 [
@@ -530,6 +576,7 @@ export default defineCommand({
               });
               // Operator-written records carry their own source evidence.
               const qualified = await maybeAutoQualifyLongTermMemory({
+                ...sourceContext,
                 dataDir,
                 id: result.memory.id,
                 source: 'manual',
@@ -551,12 +598,14 @@ export default defineCommand({
                 emitError('fromObservation or id must be an observation ID for "memorix memory long-term promote"', asJson);
                 return;
               }
-              const observation = getObservation(observationId, project.id);
+              const candidate = await getObservationStore().getById(observationId);
+              const observation = candidate?.projectId === project.id ? candidate : undefined;
               if (!observation || !canManageObservation(observation, reader)) {
                 emitError('Observation was not found or is outside the active write scope.', asJson);
                 return;
               }
               const result = await promoteObservationToLongTermMemory({
+                projectRoot: project.rootPath,
                 dataDir,
                 observation,
                 scope: scope(),
@@ -567,34 +616,37 @@ export default defineCommand({
               });
               // An explicit promote request carries its own source evidence.
               const qualified = await maybeAutoQualifyLongTermMemory({
+                ...sourceContext,
                 dataDir,
                 id: result.memory.id,
                 sourceDetail: 'explicit',
               });
               emitResult(
                 { project, sourceObservationId: observation.id, ...result, memory: qualified ?? result.memory },
-                `Promoted observation #${observation.id} to long-term memory ${result.memory.id}.`,
+                result.created
+                  ? `Promoted observation #${observation.id} to long-term memory ${result.memory.id}.`
+                  : `Reused long-term memory ${result.memory.id} (${(qualified ?? result.memory).state}).`,
                 asJson,
               );
               return;
             }
 
             case 'qualify': {
-              await getLongTermMemoryDetail({ dataDir, id: memoryId(), reader: longTermReader });
-              const memory = await qualifyLongTermMemory({ dataDir, id: memoryId(), reason: reason() });
+              await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
+              const memory = await qualifyLongTermMemory({ dataDir, ...sourceContext, id: memoryId(), reason: reason() });
               emitResult({ project, memory }, `Qualified long-term memory ${memory.id}.`, asJson);
               return;
             }
 
             case 'approve': {
-              await getLongTermMemoryDetail({ dataDir, id: memoryId(), reader: longTermReader });
-              const memory = await approveLongTermMemory({ dataDir, id: memoryId(), reason: reason() });
+              await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
+              const memory = await approveLongTermMemory({ dataDir, ...sourceContext, id: memoryId(), reason: reason() });
               emitResult({ project, memory }, `Approved long-term memory ${memory.id}.`, asJson);
               return;
             }
 
             case 'archive': {
-              await getLongTermMemoryDetail({ dataDir, id: memoryId(), reader: longTermReader });
+              await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
               const memory = await archiveLongTermMemory({ dataDir, id: memoryId(), reason: reason() });
               emitResult({ project, memory }, `Archived long-term memory ${memory.id}.`, asJson);
               return;
@@ -607,9 +659,10 @@ export default defineCommand({
                 emitError('supersededBy is required for "memorix memory long-term supersede"', asJson);
                 return;
               }
-              await getLongTermMemoryDetail({ dataDir, id: memoryId(), reader: longTermReader });
-              await getLongTermMemoryDetail({ dataDir, id: supersededBy, reader: longTermReader });
+              await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
+              await getLongTermMemoryDetail({ dataDir, id: supersededBy, ...sourceContext });
               const memory = await supersedeLongTermMemory({
+                ...sourceContext,
                 dataDir,
                 id: memoryId(),
                 supersededBy,
@@ -634,8 +687,9 @@ export default defineCommand({
             : path.join(project.rootPath, '.memorix', 'projection');
           const includeInactive = Boolean(args.includeInactive || args['include-inactive'] || args.all);
           const dryRun = Boolean(args.dryRun || args['dry-run']);
-          const observations = getProjectObservations(project.id);
+          const observations = await getObservationStore().loadByProject(project.id);
           const result = await projectMemoryToMarkdown({
+            projectRoot: project.rootPath,
             projectId: project.id,
             dataDir,
             outDir,
@@ -710,6 +764,7 @@ function printMemoryUsage(): void {
   console.log('Usage:');
   console.log('  memorix memory search --query "timeout bug" [--limit 10] [--quality fast|balanced|thorough]');
   console.log('  memorix memory recent [--limit 10]');
+  console.log('  memorix memory detail --topic-key <key> [--json]');
   console.log('  memorix memory store --text "..." [--title "..."] [--type discovery] [--entity <name>] [--topic-key <key>] [--facts a,b] [--files a,b] [--concepts a,b] [--visibility project|personal|team]');
   console.log('  The same project and the same --topic-key update the existing observation and return upserted: true.');
   console.log('  memorix remember does not forward --entity or --topic-key.');
@@ -722,6 +777,7 @@ function printMemoryUsage(): void {
   console.log('  memorix memory consolidate [--action preview|execute] [--threshold 0.45]');
   console.log('  memorix memory promote --ids 42,43 [--trigger "..."] [--instruction "..."]');
   console.log('  memorix memory long-term list [--all]');
+  console.log('  memorix memory transfer --query "Redis timeout" [--max-tokens 300] [--includePortable]');
   console.log('  memorix memory long-term add --kind semantic --scope user --portability portable --title "..." --text "..." [--tags "..."] [--applicability "..."]');
   console.log('  memorix memory long-term promote --fromObservation 42 --kind procedural --scope project');
   console.log('  memorix memory long-term qualify --id <id> --reason "verified against evidence"');

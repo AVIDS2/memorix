@@ -61,6 +61,7 @@ export default defineCommand({
     }
 
     let projectId: string | null = null;
+    let projectRoot: string | undefined;
     if (!purgeAll) {
       const project = detectProject();
       if (!project) {
@@ -69,39 +70,33 @@ export default defineCommand({
         return;
       }
       projectId = project.id;
+      projectRoot = project.rootPath;
     }
 
     const dataDir = await getProjectDataDir(projectId ?? '');
-    const { initObservationStore } = await import('../../store/obs-store.js');
-    const { getAllObservations, resolveObservations } = await import('../../memory/observations.js');
-    const { withFreshIndex } = await import('../../memory/freshness.js');
-    await initObservationStore(dataDir);
-
-    const observations = await withFreshIndex(() => getAllObservations());
-    const target = purgeAll ? observations : observations.filter((o) => o.projectId === projectId);
-    const ids = target
-      .map((o) => o.id)
-      .filter((id): id is number => typeof id === 'number');
-    const archived = ids.length > 0
-      ? (await resolveObservations(ids, 'archived')).resolved.length
-      : 0;
-
+    const { purgeTargets } = await import('../../store/purge-targets.js');
+    const { initObservations, resolveObservations } = await import('../../memory/observations.js');
     const { LongTermMemoryStore } = await import('../../memory/long-term-store.js');
-    const { archiveLongTermMemory } = await import('../../memory/long-term.js');
+    const { archiveLongTermBatch } = await import('../../memory/long-term.js');
+    await initObservations(dataDir, {
+      skipCorpusLoad: true,
+      embeddingWriteMode: 'deferred',
+      ...(projectRoot ? { projectRoot } : {}),
+    });
+
     const longTermStore = new LongTermMemoryStore();
     await longTermStore.init(dataDir);
+    let archived = 0;
     let longTermArchived = 0;
-    for (const memory of longTermStore.list()) {
-      if (memory.state === 'archived' || memory.state === 'superseded') continue;
-      if (!purgeAll && memory.originProjectId !== projectId) continue;
-      try {
-        await archiveLongTermMemory({
-          dataDir,
-          id: memory.id,
-          reason: purgeAll ? 'purge --all' : 'purge (project) ' + (projectId ?? ''),
-        });
-        longTermArchived += 1;
-      } catch { /* already inactive */ }
+    const reason = purgeAll ? 'purge --all' : 'purge (project) ' + projectId;
+    for (const page of purgeTargets(dataDir, projectId)) {
+      const targets = new Map(page.flatMap(row =>
+        row.observationId === null ? [] : [[row.observationId, row] as const]));
+      if (targets.size) {
+        const batch = await resolveObservations([...targets.keys()], 'archived', { purgeTargets: targets });
+        archived += batch.resolved.length;
+      }
+      if (targets.size !== page.length) longTermArchived += archiveLongTermBatch(longTermStore, page, reason);
     }
 
     const result = {

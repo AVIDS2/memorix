@@ -101,9 +101,19 @@ export default defineCommand({
             return;
           }
           const result = await importFromJson(dataDir, parsed);
+          const ids = new Set<string>();
+          for (const rows of [parsed.observations, parsed.sessions]) {
+            for (const row of rows) ids.add(row.projectId);
+          }
+          const sourceProjectId = ids.size === 1 ? [...ids][0] : undefined;
+          const scopeNotice = [...ids].some(id => id !== project.id)
+            ? 'Records keep their original project IDs. Search from the original project'
+              + (sourceProjectId ? ' (' + JSON.stringify(sourceProjectId) + ')' : '') + ' to find those records.'
+            : undefined;
+          const summary = `Import complete: ${result.observationsImported} observation(s), ${result.sessionsImported} session(s), ${result.skipped} skipped.`;
           emitResult(
-            { project, result },
-            `Import complete: ${result.observationsImported} observation(s), ${result.sessionsImported} session(s), ${result.skipped} skipped.`,
+            { project, result, sourceProjectId, scopeNotice },
+            scopeNotice ? summary + '\n' + scopeNotice : summary,
             asJson,
           );
           return;

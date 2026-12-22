@@ -90,6 +90,18 @@ describe("memorix native hook bridge", () => {
 		);
 	});
 
+	test("keeps the actual edit path and failure flag separate from the tool text", async () => {
+		const processHook = vi.fn(async () => ({ observation: null, output: { continue: true } }));
+		const bridge = createMemorixHookBridge({ processHook });
+		await bridge.captureToolResult({
+			type: "tool_result", toolName: "edit", toolCallId: "edit-1", input: { path: "src/actual.ts" },
+			content: [{ type: "text", text: "The old text mentions src/other.ts" }], isError: true,
+		} as any, createContext());
+		expect(processHook).toHaveBeenCalledWith(expect.objectContaining({
+			filePath: "src/actual.ts", raw: expect.objectContaining({ isError: true }),
+		}));
+	});
+
 	test("stores observations returned by the hook processor", async () => {
 		const observation = {
 			entityName: "native-hooks",

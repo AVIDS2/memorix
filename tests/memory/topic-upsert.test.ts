@@ -33,6 +33,31 @@ beforeEach(async () => {
 });
 
 describe('Topic Key Upsert', () => {
+  it('keeps exact reads scoped, current and independent of search ranking', async () => {
+    const { readTopicDetail } = await import('../../src/memory/topic-detail.js');
+    const projectId = PROJECT_ID;
+    const reader = { projectId, agentId: 'owner' };
+    const topicKey = 'env/工作目录';
+    const { observation } = await storeObservation({
+      projectId, topicKey, title: '工作目录', type: 'decision', entityName: 'shell',
+      narrative: 'Use a separate scratch volume', visibility: 'personal', createdByAgentId: 'owner',
+    });
+    const store = getObservationStore();
+    const all = vi.spyOn(store, 'loadAll');
+    expect(await readTopicDetail(projectId, topicKey, { projectId })).toBeUndefined();
+    expect(await readTopicDetail(projectId, topicKey, { ...reader, projectId: 'elsewhere' })).toBeUndefined();
+    expect((await readTopicDetail(projectId, topicKey, reader))?.document.narrative).toContain('scratch volume');
+    for (const patch of [{ status: 'archived' as const }, { validUntil: '2000-01-01' }, { validFrom: '2999-01-01' }]) {
+      await store.insert({ ...observation, ...patch });
+      expect(await readTopicDetail(projectId, topicKey, reader)).toBeUndefined();
+    }
+    expect(all).not.toHaveBeenCalled();
+  });
+
+  it('never derives a reusable topic from credential text', () => {
+    expect(suggestTopicKey('decision', 'LAB_PASSWORD=sampleSensitiveValue')).toBe('');
+  });
+
   it('stores a new topic without loading all persisted observations', async () => {
     const store = getObservationStore();
     const rawLoadAll = vi.spyOn(store as any, 'rawLoadAll');

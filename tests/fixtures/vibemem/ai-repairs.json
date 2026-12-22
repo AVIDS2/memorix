@@ -1,0 +1,1318 @@
+{
+  "protocol": "local-ai-reviewed-v1",
+  "totals": {
+    "off": {
+      "identicalToOff": 21,
+      "differentOutcomes": 0,
+      "solved": 9,
+      "wins": 0,
+      "losses": 0,
+      "tokens": 0
+    },
+    "v2.2.0": {
+      "identicalToOff": 0,
+      "differentOutcomes": 0,
+      "solved": 9,
+      "wins": 3,
+      "losses": 3,
+      "tokens": 11232
+    },
+    "ai-reviewed": {
+      "identicalToOff": 11,
+      "differentOutcomes": 3,
+      "solved": 7,
+      "wins": 1,
+      "losses": 3,
+      "tokens": 2087
+    },
+    "candidate": {
+      "identicalToOff": 0,
+      "differentOutcomes": 0,
+      "solved": 7,
+      "wins": 1,
+      "losses": 3,
+      "tokens": 5842
+    },
+    "anchored": {
+      "identicalToOff": 7,
+      "differentOutcomes": 1,
+      "solved": 7,
+      "wins": 1,
+      "losses": 3,
+      "tokens": 3682
+    }
+  },
+  "tasks": [
+    {
+      "id": "babel__minify-882",
+      "reduced": false,
+      "command": [
+        "jest",
+        "--runInBand",
+        "--no-colors",
+        "--verbose",
+        "--json"
+      ],
+      "baseExit": 1,
+      "referencePassed": 455,
+      "arms": {
+        "off": {
+          "batch": "g00",
+          "tokens": 0,
+          "input": "962678857a9a3f8cb63467c106f1dd5441acc5ece064ce3e9cb8706345cc9179",
+          "patch": "55640b4ca84ba044ad13cd8bb6b33d44f30843567247044fa229bf52d512239a",
+          "exit": 0,
+          "passed": 455,
+          "solved": true
+        },
+        "v2.2.0": {
+          "batch": "g03",
+          "tokens": 530,
+          "input": "293d39101bfeb11b413326b5fe1d675de34d4454411957e8a153214239a9afef",
+          "patch": "985cdf29914cd151d5acfa0347a1bdbb937d994413756bac1c97035a0a65c16d",
+          "exit": 0,
+          "passed": 455,
+          "solved": true
+        },
+        "ai-reviewed": {
+          "batch": "g06",
+          "tokens": 356,
+          "input": "8f10ea5e25a68b279131b296a6c3bd635d53eb3c9ddf78347867380200b65bbd",
+          "patch": "8339e23adb9355a08668d4b0064d6eb72ec37d2772458fe3e98655facf3773db",
+          "exit": 0,
+          "passed": 455,
+          "solved": true
+        },
+        "candidate": {
+          "batch": "g09",
+          "tokens": 334,
+          "input": "bfd48c237363e548b7e8dbe0d3df68f027788882656e33dd580905c12f117667",
+          "patch": "84083db9a0aa3ef933846b27129012b3c99e15099ff879e79e145f00371ad336",
+          "exit": 0,
+          "passed": 455,
+          "solved": true
+        },
+        "anchored": {
+          "batch": "g12",
+          "tokens": 334,
+          "input": "6dd1a1edbd9a77025688a425d6db59d79352fb35ba8f0e5e3b956b5b279be5dd",
+          "patch": "982c8a25cdf0a43e60b8087e0010c14d5f365101bc4767ed11442f52ea3ae3a0",
+          "exit": 0,
+          "passed": 455,
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "dbader__node-datadog-metrics-137",
+      "reduced": false,
+      "command": [
+        "_mocha",
+        "--reporter",
+        "json",
+        "test"
+      ],
+      "baseExit": 1,
+      "referencePassed": 70,
+      "arms": {
+        "v2.2.0": {
+          "batch": "g01",
+          "tokens": 528,
+          "input": "44f6bafcfc0ec9d2840f9e1dc89e560d8c002b76dadd37720ba4a5d90c69a031",
+          "patch": "e1e3c63f831254d37414013c8b3471446df2f49fc981bf3cefb1004a843cf82e",
+          "exit": 0,
+          "passed": 70,
+          "solved": true
+        },
+        "ai-reviewed": {
+          "batch": "g04",
+          "tokens": 0,
+          "input": "3d287337db4a28be4c89973c6a3b21993e30ccde93e0940c64c2a2c7754485a7",
+          "patch": "6002766396d71305e9c07f67ac26de43a964f47925a6d76c19e7f8120d38f9d4",
+          "exit": 0,
+          "passed": 70,
+          "solved": true
+        },
+        "candidate": {
+          "batch": "g07",
+          "tokens": 244,
+          "input": "94ee2bbd6c690c92d3532c4e0538f28309d11ff10af252ce1cc3aee282e955db",
+          "patch": "d9e7de666082dc94fdc8cadd4e5ae5bf00f3c1f9ea8b35d0b4ae76df9c88d867",
+          "exit": 0,
+          "passed": 70,
+          "solved": true
+        },
+        "off": {
+          "batch": "g10",
+          "tokens": 0,
+          "input": "3d287337db4a28be4c89973c6a3b21993e30ccde93e0940c64c2a2c7754485a7",
+          "patch": "7e1c94188f867a6e3e17522b2ed87e41f3f54947873bec49fcfadcbaa821dea1",
+          "exit": 0,
+          "passed": 70,
+          "solved": true
+        },
+        "anchored": {
+          "batch": "g13",
+          "tokens": 0,
+          "input": "3d287337db4a28be4c89973c6a3b21993e30ccde93e0940c64c2a2c7754485a7",
+          "patch": "bcfe8776f71fc4fca5f38989918d320e794e1b36bb8dbc5825b6703616fc6c8f",
+          "exit": 0,
+          "passed": 70,
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "delvedor__find-my-way-282",
+      "reduced": false,
+      "command": [
+        "tap",
+        "-j2",
+        "--no-coverage",
+        "--reporter=classic",
+        "test/*.test.js"
+      ],
+      "baseExit": 1,
+      "referencePassed": 872,
+      "arms": {
+        "ai-reviewed": {
+          "batch": "g02",
+          "tokens": 151,
+          "input": "01dff9e6dde1e10944f2ddbd01a44307b076a6e3bd51045a97852d718ddcfbf7",
+          "patch": "f8ba80ba02f7b2c0883a9a064d1100aa23d4595d8852632460f02ddbb0c50456",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "candidate": {
+          "batch": "g05",
+          "tokens": 310,
+          "input": "efebcc17189b60a145e00125feef0cdc7948de2e0eddf5330649a6e67825e15a",
+          "patch": "dba34421472d786ea418f6453e40c7bbc9c0f9f615f8d186b391d64fdaed8c8d",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g08",
+          "tokens": 0,
+          "input": "aa2ba2824edb5f458e5f86e04ed3dc950f73e6ac3853a697b8b43ef0d441c2ec",
+          "patch": "46392bbae98dbfe7e1f2ecadd8fca504424d53768292dd53fddd025f096ada64",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "v2.2.0": {
+          "batch": "g11",
+          "tokens": 463,
+          "input": "f9d2c47fe286e10c24b04c6ca67edcde7e24415789a4c3de4b95109216590f42",
+          "patch": "9bb0e54385ecb88b1a12012bbe7dae0ac8f0b34fcc1a5a52396da7d8f184806a",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g14",
+          "tokens": 310,
+          "input": "efebcc17189b60a145e00125feef0cdc7948de2e0eddf5330649a6e67825e15a",
+          "patch": "1aa2425551cef39fdb709e6873a84aae60f2cd61088002ff89d6e9cd62d4d1cf",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "devexpress__devextreme-react-290",
+      "reduced": false,
+      "command": [
+        "jest",
+        "--runInBand",
+        "--no-colors",
+        "--verbose",
+        "--json"
+      ],
+      "baseExit": 1,
+      "referencePassed": 137,
+      "arms": {
+        "candidate": {
+          "batch": "g00",
+          "tokens": 289,
+          "input": "60a646c762dec6b609a8f2b520d11933353e77d2604c50781f6fdee474b26346",
+          "patch": "04c3bcc180acf9f0d7967798662094ae339d081422f90aabf0d251c3152f95c2",
+          "exit": 0,
+          "passed": 137,
+          "solved": true
+        },
+        "off": {
+          "batch": "g03",
+          "tokens": 0,
+          "input": "cd658e456e1a1b3f3375b642025aa8b7bffed23ba1bbb4192616b7e37bfd0429",
+          "patch": "888ffb50576e7a7eb7f0c68965f1c19146c01fa37f0c4d0c5526b662aded752d",
+          "exit": 0,
+          "passed": 137,
+          "solved": true
+        },
+        "v2.2.0": {
+          "batch": "g06",
+          "tokens": 553,
+          "input": "d4038939a7d78467c2e011a7582b106d57d7a00e8193869f78e3ceec7f870e6a",
+          "patch": "14964d0953a8c9447989420b30ed25c8386ecbf80fcebd16f3b5bf8967a4eb9b",
+          "exit": 0,
+          "passed": 137,
+          "solved": true
+        },
+        "ai-reviewed": {
+          "batch": "g09",
+          "tokens": 393,
+          "input": "e9794200b562d01cd6cd3e3c0d726d2444ca3a60b47d0d7a91895154baf02f64",
+          "patch": "4b0db85d356405bfccf78f15b388f444414817635630b77ef7962c2e9d5916aa",
+          "exit": 0,
+          "passed": 137,
+          "solved": true
+        },
+        "anchored": {
+          "batch": "g12",
+          "tokens": 316,
+          "input": "e821a2cc52d28fb49358646e2373752bf741ce2290fb352cc6e5f1a08c4546d0",
+          "patch": "a90f3ccecc64e2317f9e36b8b50be6126da067e744c3c943e9c0d5c42d22b03e",
+          "exit": 0,
+          "passed": 137,
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "ember-cli__eslint-plugin-ember-894",
+      "reduced": false,
+      "command": [
+        "jest",
+        "--runInBand",
+        "--no-colors",
+        "--verbose",
+        "--json"
+      ],
+      "baseExit": 1,
+      "referencePassed": 2097,
+      "arms": {
+        "off": {
+          "batch": "g01",
+          "tokens": 0,
+          "input": "6f1a628f303cec9e3d2c61dfe8c588933ad839932269c4e53945834fa808a838",
+          "patch": "01ff637c6c056593ab3957d4c486b5786182a2bd26219a4219b0d6d836f28159",
+          "exit": 0,
+          "passed": 2097,
+          "solved": true
+        },
+        "v2.2.0": {
+          "batch": "g04",
+          "tokens": 473,
+          "input": "418f468c8cddadb095040cf7f57bcdaaeaa6df3e802df0c14d42b3d580eb7a84",
+          "patch": "f68d0a4e43e65ba955acdb786baa1c879a02a6842a98891126aab959e2e1d4f9",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "ai-reviewed": {
+          "batch": "g07",
+          "tokens": 0,
+          "input": "6f1a628f303cec9e3d2c61dfe8c588933ad839932269c4e53945834fa808a838",
+          "patch": "06e9d4651b10dd3210962478b78620f113a16ead955a48d7bc37b6a5216b231c",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "candidate": {
+          "batch": "g10",
+          "tokens": 300,
+          "input": "e2b485cc79a9b14d6ca4918dbb5b00b7035d4c4cbbf299992df0a016ae55595d",
+          "patch": "7755fd73fc98a788c14c41ae048c6c757582c1a4525e12ebc9f36f187a86cf05",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g13",
+          "tokens": 0,
+          "input": "6f1a628f303cec9e3d2c61dfe8c588933ad839932269c4e53945834fa808a838",
+          "patch": "45332bd75468b942e9b54f32cf3b7b650bca14f6986cdb0a8c9121285e291cce",
+          "exit": 0,
+          "passed": 2097,
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "ember-cli__eslint-plugin-ember-973",
+      "reduced": false,
+      "command": [
+        "jest",
+        "--runInBand",
+        "--no-colors",
+        "--verbose",
+        "--json"
+      ],
+      "baseExit": 1,
+      "referencePassed": 2271,
+      "arms": {
+        "v2.2.0": {
+          "batch": "g02",
+          "tokens": 566,
+          "input": "9e460ef21a42e55501116c157b566adc8bdbe18fb6d70d2db035e5f0fb9a0e63",
+          "patch": "8ee941dca2f062e7559e2f1457843aa43c60cd3512cfe7f5727d9dd44313c347",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "ai-reviewed": {
+          "batch": "g05",
+          "tokens": 0,
+          "input": "a67af8782d34c53dbab62698276a84d2fbcc403f4f45d3931372f064faf637e0",
+          "patch": "1b187add87a264ff7fba786aea6d3e5b108864245bf800de4ac76ce1466d4a3b",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "candidate": {
+          "batch": "g08",
+          "tokens": 299,
+          "input": "776888e11cdd90421a47e0950b20615be85037a8d240d45a3eb042de1857bdb4",
+          "patch": "90bd5662a47bf2d95912bfc588eb9ddfe78aae05c1d5eb5882ea71d1111640ae",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g11",
+          "tokens": 0,
+          "input": "a67af8782d34c53dbab62698276a84d2fbcc403f4f45d3931372f064faf637e0",
+          "patch": "13b92e97f08868032d0351ab131f2bce47db7f4a1d57a7d912a81fdd6e3c41ff",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g14",
+          "tokens": 0,
+          "input": "a67af8782d34c53dbab62698276a84d2fbcc403f4f45d3931372f064faf637e0",
+          "patch": "3f87fd3d95ddbb4b3a91a16968ea38eff9e5635b128cb3c65faacbc0b3359f24",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "eslint__doctrine-158",
+      "reduced": false,
+      "command": [
+        "node",
+        "./node_modules/mocha/bin/_mocha",
+        "--no-config",
+        "--no-package",
+        "--reporter",
+        "json",
+        "test/*.js"
+      ],
+      "baseExit": 2,
+      "referencePassed": 251,
+      "arms": {
+        "ai-reviewed": {
+          "batch": "g00",
+          "tokens": 114,
+          "input": "a766e3540fb19d9db60b506e4c270da96b63c03ece8800dde0b6d57d0d5b18dc",
+          "patch": "d63f4eb7745be8eb8b2b5ed093359d769cdaf5c0cbe9067ff1ba05d2e2c2b131",
+          "exit": 2,
+          "passed": null,
+          "solved": false
+        },
+        "candidate": {
+          "batch": "g03",
+          "tokens": 114,
+          "input": "a766e3540fb19d9db60b506e4c270da96b63c03ece8800dde0b6d57d0d5b18dc",
+          "patch": "a09619d2d9800f4abd5fd251cfd25066c01168c6c10fc750be05017b5dade66e",
+          "exit": 0,
+          "passed": 251,
+          "solved": true
+        },
+        "off": {
+          "batch": "g06",
+          "tokens": 0,
+          "input": "7de1732f9a38a82b0e6989e7df814e5129250fe981d80ba38020f72713acd6c4",
+          "patch": "0e153b586741706d2c07a44f7b5ba3db05865772378fa31e3cbf7ea7b2fb9807",
+          "exit": 0,
+          "passed": 251,
+          "solved": true
+        },
+        "v2.2.0": {
+          "batch": "g09",
+          "tokens": 550,
+          "input": "bc6fb43b8ead21e4a005f8166074e09574fc7c301c26476a3f1738aad85cec46",
+          "patch": "3e5501f62689944fc4ea11b285f443c6ab119878f6fed54ab12c561806357da8",
+          "exit": 2,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g12",
+          "tokens": 114,
+          "input": "a766e3540fb19d9db60b506e4c270da96b63c03ece8800dde0b6d57d0d5b18dc",
+          "patch": "17120972bdd2a55a6933a3bd7f7a71e7bac86b0affa3645b35e31c34afea48d3",
+          "exit": 2,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "eslint__eslint-9906",
+      "reduced": true,
+      "command": [
+        "_mocha",
+        "--reporter",
+        "json",
+        "tests/lib/rules/**/*.js"
+      ],
+      "baseExit": 8,
+      "referencePassed": 15312,
+      "arms": {
+        "candidate": {
+          "batch": "g01",
+          "tokens": 331,
+          "input": "8f3f56cb22fc598b1b0b53738e9dfdab91147fc884ee6c8486cf919964b65b8d",
+          "patch": "cbca2252722620ee2f4a6d160c1bacc42a82ec58beaca27cc243f6c9b6935ba4",
+          "exit": 3,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g04",
+          "tokens": 0,
+          "input": "12d822e5918c45f45b7512fadf2f57bf5534535bd66c2c3af9dc42eb7fe31387",
+          "patch": "fe910e7c9ac3507b13827f1b97933694032db4e5449b6d8448fe6dc37e913a08",
+          "exit": 4,
+          "passed": null,
+          "solved": false
+        },
+        "v2.2.0": {
+          "batch": "g07",
+          "tokens": 570,
+          "input": "69c5d3a0ed99b07a0391ab00cdef8bf81e6d554771b816775dec13d30d3643fa",
+          "patch": "2d760a745a68640898c292f6023d55a45bf686435d71556bfef2feb393ba8e6b",
+          "exit": 7,
+          "passed": null,
+          "solved": false
+        },
+        "ai-reviewed": {
+          "batch": "g10",
+          "tokens": 169,
+          "input": "ff5d7ea92e5abf1a4a019d6446c7c49bf6d25d19a88ddfc8e956d35b10d28ef3",
+          "patch": "cd4a3c6ad4eaa672f0c18b3e37793249898aacbf076346b4d943ff9340e10df4",
+          "exit": 7,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g13",
+          "tokens": 331,
+          "input": "8f3f56cb22fc598b1b0b53738e9dfdab91147fc884ee6c8486cf919964b65b8d",
+          "patch": "fe910e7c9ac3507b13827f1b97933694032db4e5449b6d8448fe6dc37e913a08",
+          "exit": 4,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "fhir__sushi-878",
+      "reduced": true,
+      "command": [
+        "jest",
+        "--runInBand",
+        "--no-colors",
+        "--json",
+        "--runTestsByPath",
+        "test/export/StructureDefinitionExporter.test.ts",
+        "test/fhirtypes/ElementDefinition.assignValue.test.ts"
+      ],
+      "baseExit": 1,
+      "referencePassed": 276,
+      "arms": {
+        "off": {
+          "batch": "g02",
+          "tokens": 0,
+          "input": "6ed3267ad17483189d8f98fea4536d4da80072ef6feb362ce94beac66391460b",
+          "patch": "0303dc3d8af3957d3755ad936ca70c3f0a9057b044912545010d09f5beed3c18",
+          "exit": 0,
+          "passed": 276,
+          "solved": true
+        },
+        "v2.2.0": {
+          "batch": "g05",
+          "tokens": 594,
+          "input": "b480f3b807310e06a40236edce9038e78327f9e62c2b2c7e9c0ebbd12d4e55e8",
+          "patch": "6a524d61c9a0a4f3d703da0c2b7af55a2b6878804cc1eaef02317ac4a5afa4cd",
+          "exit": 0,
+          "passed": 276,
+          "solved": true
+        },
+        "ai-reviewed": {
+          "batch": "g08",
+          "tokens": 0,
+          "input": "6ed3267ad17483189d8f98fea4536d4da80072ef6feb362ce94beac66391460b",
+          "patch": "8274f1942bf01b90dc83db4fe1904df51088f108f5d6404804390e266180a8bf",
+          "exit": 0,
+          "passed": 276,
+          "solved": true
+        },
+        "candidate": {
+          "batch": "g11",
+          "tokens": 333,
+          "input": "2fbfd6b3cbf2a4e973e0623422d3e779767537b6123887009e22187d21f1be30",
+          "patch": "9b40f3a7ffcd0f95b224cb754d8313893dcfb556d1f1ab794c9282f42b6994f5",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g14",
+          "tokens": 333,
+          "input": "2fbfd6b3cbf2a4e973e0623422d3e779767537b6123887009e22187d21f1be30",
+          "patch": "680db7439bf77fbeafd388a21960daee5948f2e8efa08d4e70a57846151ea233",
+          "exit": 0,
+          "passed": 276,
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "horike37__serverless-step-functions-288",
+      "reduced": false,
+      "command": [
+        "_mocha",
+        "--reporter",
+        "json",
+        "!(node_modules)/**/*.test.js",
+        "--recursive"
+      ],
+      "baseExit": 2,
+      "referencePassed": 287,
+      "arms": {
+        "v2.2.0": {
+          "batch": "g00",
+          "tokens": 588,
+          "input": "2f86856cf4171021a66bbfe77e7c3165cabc087e367174acb6e45c40957f2659",
+          "patch": "3b09fc183a87d8ba5b5ed59b5ee426dcc5f6fd753dbf4b7f55583a189b33739f",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "ai-reviewed": {
+          "batch": "g03",
+          "tokens": 0,
+          "input": "6b325e6e3b7951bfe32e5d3b7dce1436c2e691e6c7c70d4f0275392c2baa2a81",
+          "patch": "f4de1ac57a2f92a91de59fb7b7b3a51ab700e2bbe5e898cde7616ab769bb9b8e",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "candidate": {
+          "batch": "g06",
+          "tokens": 289,
+          "input": "af762402d0a3fc89a42cbe9037b8c716f67f75039aa95c654bfec306b67a77ee",
+          "patch": "f4de1ac57a2f92a91de59fb7b7b3a51ab700e2bbe5e898cde7616ab769bb9b8e",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g09",
+          "tokens": 0,
+          "input": "6b325e6e3b7951bfe32e5d3b7dce1436c2e691e6c7c70d4f0275392c2baa2a81",
+          "patch": "5e915265c1cf08f70e5f7d59cd496c57d977265a7ada81a5ae2a711c9c44b3e3",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g12",
+          "tokens": 268,
+          "input": "43590d235c53ed698758dcdf00f4ef0900d2a5a0de12218762e728a209e40cf7",
+          "patch": "f4de1ac57a2f92a91de59fb7b7b3a51ab700e2bbe5e898cde7616ab769bb9b8e",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "i18next__i18next-parser-957",
+      "reduced": true,
+      "command": [
+        "_mocha",
+        "--reporter",
+        "json",
+        "-r",
+        "@babel/register",
+        "-r",
+        "@babel/polyfill",
+        "test/parser.test.js"
+      ],
+      "baseExit": 1,
+      "referencePassed": 89,
+      "arms": {
+        "ai-reviewed": {
+          "batch": "g01",
+          "tokens": 0,
+          "input": "6e45cc7a17de3066cd99e40335bac8a6c981a80d17ec76e74eaa6329489bd4e4",
+          "patch": "408ee272d53d8e21931c48950e875cd63d9e7c3fbf0278167ed32317cc3cf06c",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "candidate": {
+          "batch": "g04",
+          "tokens": 332,
+          "input": "4b5c7ce8772fb810ec19e4c67f0691029674435f00ea1620e7f50032cbe7d0ce",
+          "patch": "dec5566b907981f0cd90e982b38ec5bdbd802775a0a4aee191ce170b287217fa",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g07",
+          "tokens": 0,
+          "input": "6e45cc7a17de3066cd99e40335bac8a6c981a80d17ec76e74eaa6329489bd4e4",
+          "patch": "408ee272d53d8e21931c48950e875cd63d9e7c3fbf0278167ed32317cc3cf06c",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "v2.2.0": {
+          "batch": "g10",
+          "tokens": 482,
+          "input": "78d9612025a1f5977b855d8c19c3ec4e70b6394bac4b42e4eff85af460ad6306",
+          "patch": "408ee272d53d8e21931c48950e875cd63d9e7c3fbf0278167ed32317cc3cf06c",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g13",
+          "tokens": 303,
+          "input": "c4b8d5d2f7fdc0d1e4b03963f087c827572259ef1f0c2642044cc7a721689897",
+          "patch": "b552049a31ce7ea967725f2cfc26b9664d489f604e7c5a471f29301790fb2554",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "jlongster__prettier-668",
+      "reduced": false,
+      "command": [
+        "jest",
+        "--runInBand",
+        "--no-colors",
+        "--verbose",
+        "--json"
+      ],
+      "baseExit": 1,
+      "referencePassed": 1214,
+      "arms": {
+        "candidate": {
+          "batch": "g02",
+          "tokens": 245,
+          "input": "1dc1bf4b1d8935ab5e1a59c6875d931c3f56e107011f3d729233de19f142d627",
+          "patch": "d3e00add89d83899354ba8348447ab34a675eb90b217a0db149bc1ade199df78",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g05",
+          "tokens": 0,
+          "input": "207e8eaa6e1ed6b0e4e11626b46f7c1eac471e83d37b260f97d98f05013c853b",
+          "patch": "d9accd4020a4fe2a9fe4a79bc3370bda4de152249fb4c872cc02c657898b0216",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "v2.2.0": {
+          "batch": "g08",
+          "tokens": 474,
+          "input": "027e9416b9732d8c568b2f2f40302626cbd1e464a08cd9fee0df23bdaa363f24",
+          "patch": "c223e99c0b19068674f78fffd29d02b469d9eea9e44937f6e01c2ae10665ba64",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "ai-reviewed": {
+          "batch": "g11",
+          "tokens": 166,
+          "input": "9c28fa2fcecc9686eb4a768f37c725847c263755dd3dad8ad2dd9367eeba1609",
+          "patch": "bc1c924d5eee11058a920720c0878b93d5ad999aa5fb8de1abff2fee35e263f5",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g14",
+          "tokens": 222,
+          "input": "d255fae81e258bb5cfb35438116b3c4da64fd770dbf27c9095b52aa17d2f0ab4",
+          "patch": "252ffbf2eceaaeca690b977b6f76ae0573113cae0502bfdadb41e91e10814975",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "joshuakgoldberg__template-typescript-node-package-679",
+      "reduced": false,
+      "command": [
+        "vitest",
+        "run",
+        "--no-color",
+        "--reporter=json",
+        "--threads=false"
+      ],
+      "baseExit": 1,
+      "referencePassed": 82,
+      "arms": {
+        "off": {
+          "batch": "g00",
+          "tokens": 0,
+          "input": "e1f7b19ff4b4ba1cdc48e67f6890cc2646628003e080377a2a9ad43f24acd08d",
+          "patch": "3567707ea4b25f42876b93ce7f31385ab42d0060ead4bac35e57cb9d6ea7ac1b",
+          "exit": 0,
+          "passed": 82,
+          "solved": true
+        },
+        "v2.2.0": {
+          "batch": "g03",
+          "tokens": 568,
+          "input": "e690940e0f0e2c17296e779d702e15e6e77d76255eb6f1c42d01d1ae580d5dd7",
+          "patch": "bd06968488c17c163d4dadc6b0ec84b73aa3665b83ae2e8d48b4eb62ba472be4",
+          "exit": 0,
+          "passed": 82,
+          "solved": true
+        },
+        "ai-reviewed": {
+          "batch": "g06",
+          "tokens": 0,
+          "input": "e1f7b19ff4b4ba1cdc48e67f6890cc2646628003e080377a2a9ad43f24acd08d",
+          "patch": "bd06968488c17c163d4dadc6b0ec84b73aa3665b83ae2e8d48b4eb62ba472be4",
+          "exit": 0,
+          "passed": 82,
+          "solved": true
+        },
+        "candidate": {
+          "batch": "g09",
+          "tokens": 330,
+          "input": "06e3d09c24a670974c118e31106dcf4f0bc87a6c080771f190245c8c61ca9def",
+          "patch": "bd06968488c17c163d4dadc6b0ec84b73aa3665b83ae2e8d48b4eb62ba472be4",
+          "exit": 0,
+          "passed": 82,
+          "solved": true
+        },
+        "anchored": {
+          "batch": "g12",
+          "tokens": 0,
+          "input": "e1f7b19ff4b4ba1cdc48e67f6890cc2646628003e080377a2a9ad43f24acd08d",
+          "patch": "bd06968488c17c163d4dadc6b0ec84b73aa3665b83ae2e8d48b4eb62ba472be4",
+          "exit": 0,
+          "passed": 82,
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "mozilla__nunjucks-849",
+      "reduced": true,
+      "command": [
+        "_mocha",
+        "--reporter",
+        "json",
+        "tests/",
+        "--invert",
+        "--grep",
+        "should throw an error when including a file that .*undefined macro"
+      ],
+      "baseExit": 1,
+      "referencePassed": 205,
+      "arms": {
+        "v2.2.0": {
+          "batch": "g01",
+          "tokens": 477,
+          "input": "9325d633deed78062010e0692cd3f1ecc368c684e810378fdad6d7925d065d41",
+          "patch": "79187489436d1bc8cb31df13918ff67fe0c0c8af25ab7cc4c49efcb9b3b7558e",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "ai-reviewed": {
+          "batch": "g04",
+          "tokens": 159,
+          "input": "8047999ee3e932404910ccfcfe2faf2199da98b51288bffdcb0ee990dfe5f698",
+          "patch": "428d2b3dd0701e60b5893ec9629da8ba2068678e1c55e4a249cc0c5c21dee1c3",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "candidate": {
+          "batch": "g07",
+          "tokens": 319,
+          "input": "fa46ecae5689f36c192c2d385e90d3ed2ed378d3a39a8e150e5a93edc80bbb39",
+          "patch": "79187489436d1bc8cb31df13918ff67fe0c0c8af25ab7cc4c49efcb9b3b7558e",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g10",
+          "tokens": 0,
+          "input": "d437a6d521d473dfea849301a67a7d2909efdc010089bfdb70a7dd9e483e468f",
+          "patch": "3421d2487b607f956b0dd90344a8087ae54f09e22f476a2ed7229a3d54044a18",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g13",
+          "tokens": 160,
+          "input": "10c64ce609a18b79c1f40b28cb81cb89bf24dd41514decc998ae541edb4409d3",
+          "patch": "b5081fd73a607a81e18f522473375880aa6bf1f065422a712d676ef49d0be8d2",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "paustint__soql-parser-js-105",
+      "reduced": false,
+      "command": [
+        "_mocha",
+        "--reporter",
+        "json",
+        "--timeout",
+        "10000",
+        "-r",
+        "ts-node/register",
+        "test/**/*.spec.ts"
+      ],
+      "baseExit": 7,
+      "referencePassed": 483,
+      "arms": {
+        "ai-reviewed": {
+          "batch": "g02",
+          "tokens": 270,
+          "input": "2e09c85b036c3f892e5277c18fbf9b1d90ac7f38db481c1da733a2c8117371cd",
+          "patch": "4e0b8a85b7e1014a95b43ff92e7560e275feabd52b1abbd141ae6d18d9b82d05",
+          "exit": 7,
+          "passed": null,
+          "solved": false
+        },
+        "candidate": {
+          "batch": "g05",
+          "tokens": 270,
+          "input": "2e09c85b036c3f892e5277c18fbf9b1d90ac7f38db481c1da733a2c8117371cd",
+          "patch": "2876914fcf379fc51fb31f1afa6d5771dae49d2d6c13d73c395d0399e9731cbc",
+          "exit": 4,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g08",
+          "tokens": 0,
+          "input": "daf5a73b1b8e5b57b7abf0465672e46d8a934d095b996c666463b7ee2b67bc3b",
+          "patch": "b0d3f6f6b68b8dc51477776f7992085f4df3ebd0a8e7ba7da3862607cfd0c28d",
+          "exit": 25,
+          "passed": null,
+          "solved": false
+        },
+        "v2.2.0": {
+          "batch": "g11",
+          "tokens": 571,
+          "input": "de2fd18cf05cb772fe6fa532663d81d86d0de38b612168f7e986f2823a254304",
+          "patch": "53e280709801b2c77ffa2cc374946b69e6ef913dbecf3de2a2f025b93d3f6a3e",
+          "exit": 7,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g14",
+          "tokens": 270,
+          "input": "cc88e179a63f1726e893edc9e9c53910ee479d8ed3c678677cc3a348f66893d8",
+          "patch": "96a8c911c21f91c682026be8c35d795ceaccd10e1b96c4da70c871ea2ec54b8b",
+          "exit": 7,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "plaid__sanctuary-168",
+      "reduced": false,
+      "command": [
+        "_mocha",
+        "--reporter",
+        "json",
+        "--recursive"
+      ],
+      "baseExit": 5,
+      "referencePassed": 481,
+      "arms": {
+        "candidate": {
+          "batch": "g00",
+          "tokens": 152,
+          "input": "176211c91981dbbe7cc4c8e22e86e488079d22f6ca254dd1773f32aaa663475d",
+          "patch": "ab3c55c78f69d888fa86daed12464aac04ca5954ff91a5c1cfa2df4bca4ab36b",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g03",
+          "tokens": 0,
+          "input": "45d51311a0c53486de978b8e2d0b553960eed2d76707167e8e30981c28bbe4d3",
+          "patch": "1aad5d048eb490395752cdeebbfafbae9a1ff2c44c9798a21f27dcca6095aa9f",
+          "exit": 0,
+          "passed": 481,
+          "solved": true
+        },
+        "v2.2.0": {
+          "batch": "g06",
+          "tokens": 598,
+          "input": "ae4a97ff199bc0c699d7ee1c184cc759cf264c441d62f95468b0a2077cfb64e7",
+          "patch": "8047a0b8d3038a0f4148a51b0df4ab4c3573f854523bac0b38d42988aee96b68",
+          "exit": 5,
+          "passed": null,
+          "solved": false
+        },
+        "ai-reviewed": {
+          "batch": "g09",
+          "tokens": 0,
+          "input": "45d51311a0c53486de978b8e2d0b553960eed2d76707167e8e30981c28bbe4d3",
+          "patch": "378a7594eb3be6baefc834786a132deb9905da342d8473f8f823c0818f3f63b1",
+          "exit": 3,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g12",
+          "tokens": 0,
+          "input": "45d51311a0c53486de978b8e2d0b553960eed2d76707167e8e30981c28bbe4d3",
+          "patch": "ecce35b0c786be5bcc210a2ba5b29f78b6eac15738be2f6d48ccef61ecf34600",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "platers__obsidian-linter-492",
+      "reduced": false,
+      "command": [
+        "jest",
+        "--runInBand",
+        "--no-colors",
+        "--verbose",
+        "--json"
+      ],
+      "baseExit": 1,
+      "referencePassed": 621,
+      "arms": {
+        "off": {
+          "batch": "g01",
+          "tokens": 0,
+          "input": "97b2f3d9908b0054b8b605b03c794eeee48324c86e7ccc75c5805a9dfce04b3e",
+          "patch": "708652658e538135fc38c8ff4cec69383269abca9fea08fd2c7e0c5049a46eac",
+          "exit": 0,
+          "passed": 621,
+          "solved": true
+        },
+        "v2.2.0": {
+          "batch": "g04",
+          "tokens": 553,
+          "input": "3f4b4e88832cdcf1f4f044af76cfc7480fb92db58e64ec9b3bb1561bdeb9212e",
+          "patch": "708652658e538135fc38c8ff4cec69383269abca9fea08fd2c7e0c5049a46eac",
+          "exit": 0,
+          "passed": 621,
+          "solved": true
+        },
+        "ai-reviewed": {
+          "batch": "g07",
+          "tokens": 0,
+          "input": "97b2f3d9908b0054b8b605b03c794eeee48324c86e7ccc75c5805a9dfce04b3e",
+          "patch": "c278e5b522b0e51a4834c534f7c3efcc4fe6f9216b518ff749e7c568bf5bf354",
+          "exit": 0,
+          "passed": 621,
+          "solved": true
+        },
+        "candidate": {
+          "batch": "g10",
+          "tokens": 279,
+          "input": "fd959cb2d7bc1cafb9bdbb7b742ced9f8c0b928b9e8df546168581622229dae3",
+          "patch": "e0300068b0466a44219ffd572208961721216b2482a558c5bffd400bb83e29f5",
+          "exit": 0,
+          "passed": 621,
+          "solved": true
+        },
+        "anchored": {
+          "batch": "g13",
+          "tokens": 279,
+          "input": "fd959cb2d7bc1cafb9bdbb7b742ced9f8c0b928b9e8df546168581622229dae3",
+          "patch": "4b081062b291cc758f6c0b19a95b57929db42067d1682875c690570e22ffe5d3",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "projectevergreen__wcc-125",
+      "reduced": true,
+      "command": [
+        "_mocha",
+        "--reporter",
+        "json",
+        "test/cases/no-export/no-export.spec.js"
+      ],
+      "baseExit": 1,
+      "referencePassed": 2,
+      "arms": {
+        "v2.2.0": {
+          "batch": "g02",
+          "tokens": 582,
+          "input": "7dc1bd9d997bec25315193dba4ac7fbd3988286e867d1f5645921f1e9172f7ea",
+          "patch": "31e9f7658dbf8ac9286674029240fab22ea94dae4f7bd59d031ebc8abe0c9bd2",
+          "exit": 0,
+          "passed": 2,
+          "solved": true
+        },
+        "ai-reviewed": {
+          "batch": "g05",
+          "tokens": 0,
+          "input": "cd564e914ebc0bae4de74cd49770ea64bdae60ad25293d290f6c527279594dc5",
+          "patch": "2bf480f5b7ed03b1c4510b1bc35fb96137d9c16a6c1dd0b85fc9f1c49e16c082",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "candidate": {
+          "batch": "g08",
+          "tokens": 305,
+          "input": "570eec17329aa176d6e91da7777e264d526a09e7592aac8cfdfe44d463691cb2",
+          "patch": "e6e071d792f4879deaf96c2c3fb68cc1317aaa39f89bcdd24be87c87f2dfc71f",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g11",
+          "tokens": 0,
+          "input": "cd564e914ebc0bae4de74cd49770ea64bdae60ad25293d290f6c527279594dc5",
+          "patch": "270ad95f67dd3b1e3a8f100f55c4f00849417f8c0ca25106b3245ba9734ccbc6",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g14",
+          "tokens": 0,
+          "input": "cd564e914ebc0bae4de74cd49770ea64bdae60ad25293d290f6c527279594dc5",
+          "patch": "0eb33fefa2838da4febc8c7dbbaee421007acf4313fac9d8a287d22d7f9d1c37",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "pulumi__actions-994",
+      "reduced": false,
+      "command": [
+        "jest",
+        "--runInBand",
+        "--no-colors",
+        "--verbose",
+        "--json"
+      ],
+      "baseExit": 1,
+      "referencePassed": 35,
+      "arms": {
+        "ai-reviewed": {
+          "batch": "g00",
+          "tokens": 0,
+          "input": "3db07d72e72027f5b1b71372244ee4cb21d8c3689133ed0b35297e44ee4d507c",
+          "patch": "85ee8b77838e588bb107f2d7449c8d291703be9ca24a45ef6606ed079d8a5d20",
+          "exit": 0,
+          "passed": 35,
+          "solved": true
+        },
+        "candidate": {
+          "batch": "g03",
+          "tokens": 316,
+          "input": "62ecd6ebc5bd828a23efc4b5155507b37abd3e88b3a18ebda9e77670a1f4cdca",
+          "patch": "9b760175be1c836820c009334bef872c821fcf9898c6b46fdfb0dc202f015732",
+          "exit": 0,
+          "passed": 35,
+          "solved": true
+        },
+        "off": {
+          "batch": "g06",
+          "tokens": 0,
+          "input": "3db07d72e72027f5b1b71372244ee4cb21d8c3689133ed0b35297e44ee4d507c",
+          "patch": "527e43fa304a2432e460109aa44a244e9ef30b902bc471a59a1693e894043c58",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "v2.2.0": {
+          "batch": "g09",
+          "tokens": 457,
+          "input": "86f019617a41bdd697b119543dcb6f93a3f659270bcd72c04da0ddd9449efe16",
+          "patch": "9c7c2baf368e25cc2a3c78f7b76da2b04957c1a5e2cd94a8ee185db3cfd321b6",
+          "exit": 0,
+          "passed": 35,
+          "solved": true
+        },
+        "anchored": {
+          "batch": "g12",
+          "tokens": 284,
+          "input": "71e524104225496247186ce2b30ae53c982892e54b23ee2f98efca7b0236f49e",
+          "patch": "d6bf43849ed661eb5d06d75e19e074cb1ce7f1c89989d0374a1e2386ec5a4be9",
+          "exit": 0,
+          "passed": 35,
+          "solved": true
+        }
+      }
+    },
+    {
+      "id": "sanctuary-js__sanctuary-593",
+      "reduced": false,
+      "command": [
+        "_mocha",
+        "--reporter",
+        "json",
+        "--recursive",
+        "--ui",
+        "tdd",
+        "test/"
+      ],
+      "baseExit": 1,
+      "referencePassed": 267,
+      "arms": {
+        "candidate": {
+          "batch": "g01",
+          "tokens": 158,
+          "input": "46d15626af2e3205c2b341a9e4a0f2270bfde4f794a5eaa426a74fbd9bc78920",
+          "patch": "f5d835c272c694455c5e1e53695b6ab49f4fee67f9086d3b2cb2d087765e2f70",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "off": {
+          "batch": "g04",
+          "tokens": 0,
+          "input": "fb7939879ce760b8a423b4f8e809faeac326a9a2015c0c0488f7531014f6d62b",
+          "patch": "849d5354ac7b3cc8851d312a1047212d224e63ddd1691c5b1abf4d18efbc6147",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "v2.2.0": {
+          "batch": "g07",
+          "tokens": 485,
+          "input": "02377fc8fe6c2dbd0598b5342aedd498f30e1791c2740fbf8508b47acf18b5de",
+          "patch": "58a6b79a4f633dc1205383ced49558ac8580a147d5d23ae19e29190de9342208",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "ai-reviewed": {
+          "batch": "g10",
+          "tokens": 167,
+          "input": "b9351f47ae86b20723c85e8260425de0cf15d498f09e7215602d9234b306360e",
+          "patch": "2d334e8872bf24fcf44da0de60f805d2c4714fc776d973b0d1f92f0f80d2e97e",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g13",
+          "tokens": 158,
+          "input": "46d15626af2e3205c2b341a9e4a0f2270bfde4f794a5eaa426a74fbd9bc78920",
+          "patch": "380a178a975ca40538265996ab639a9cb5de54cba47593958f0bb2e4cd574cef",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    },
+    {
+      "id": "semantic-release__semantic-release-1000",
+      "reduced": true,
+      "command": [
+        "ava",
+        "--verbose",
+        "--serial",
+        "test/get-config.test.js",
+        "--match",
+        "!Throw an Error if one of the shareable config cannot be found"
+      ],
+      "baseExit": 1,
+      "referencePassed": 16,
+      "arms": {
+        "off": {
+          "batch": "g02",
+          "tokens": 0,
+          "input": "5d1c128648a1c6128a342913be734f7e24456002e6cc1236a01df729f6cb0039",
+          "patch": "f6dc4901bd9c3a22252b14f6a9d3aa4a2899f2fdfb22e9549f0d5eb1bd5b0ed3",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "v2.2.0": {
+          "batch": "g05",
+          "tokens": 570,
+          "input": "d4f38b55815dcfe0c654b1885cd926432ee991c83ba963c17b04b891dc8ca861",
+          "patch": "1dc5c2771d64221fb84fdb5d5d12695b6f17ba83131265dad4e62140958172da",
+          "exit": 0,
+          "passed": 16,
+          "solved": true
+        },
+        "ai-reviewed": {
+          "batch": "g08",
+          "tokens": 142,
+          "input": "23017d9db0c3212d0f8e7d834d5f30f1f8d4801f2759b97f65eaa684f9feffca",
+          "patch": "9043b6ed0ea77689e5f90cf1b5c56dff5bba9f896d4a22e4a7d63d23f2ae783f",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "candidate": {
+          "batch": "g11",
+          "tokens": 293,
+          "input": "695b43f19ace8e8ea525892739ff5336a4cf13b877caed4253a4558fedd95bc6",
+          "patch": "537fe50868289a20bf2544ec7d0b2e6c3e9b5bfa89955b8e4884daa4eb730f68",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        },
+        "anchored": {
+          "batch": "g14",
+          "tokens": 0,
+          "input": "5d1c128648a1c6128a342913be734f7e24456002e6cc1236a01df729f6cb0039",
+          "patch": "aa3c18a32d8440d0be6bcec5d3657211a3086c89384f73809920dc3afb836cbc",
+          "exit": 1,
+          "passed": null,
+          "solved": false
+        }
+      }
+    }
+  ]
+}

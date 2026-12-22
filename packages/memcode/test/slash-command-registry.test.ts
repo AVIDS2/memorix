@@ -17,6 +17,8 @@ describe("TUI_SLASH_COMMANDS", () => {
 		expect(names).toContain("/memory status");
 		expect(names).toContain("/memory stats");
 		expect(names).toContain("/memory hooks");
+		expect(names).toContain("/memory review");
+		expect(names).toContain("/memory transfer");
 		expect(names).toContain("/memory search");
 		expect(names).toContain("/memory show");
 		expect(names).toContain("/memory diff");

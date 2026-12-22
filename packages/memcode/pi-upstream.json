@@ -3,8 +3,8 @@
   "upstream": {
     "repository": "earendil-works/pi",
     "baseline": "v0.79.0",
-    "embeddedSdk": "1.10.0",
-    "embeddedCommit": "23b38e60d3506a7fefc2b31db65e680f4d7a8350"
+    "reviewedVersion": "1.10.0",
+    "reviewedCommit": "23b38e60d3506a7fefc2b31db65e680f4d7a8350"
   },
   "packages": [
     {

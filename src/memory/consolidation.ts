@@ -1,7 +1,7 @@
 /**
  * Memory Consolidation Engine
  *
- * Merges similar observations into consolidated summaries to prevent data bloat.
+ * Automatic cleanup resolves exact copies locally. Only explicit execution merges similar text.
  * Uses text similarity (Jaccard on token n-grams) to find clusters of related
  * observations, then merges them into a single observation preserving key facts.
  *
@@ -16,9 +16,10 @@
  */
 
 import type { Observation } from '../types.js';
-import { getObservationStore, type ObservationStore } from '../store/obs-store.js';
+import { getObservationStore, getObservationStoreDataDir, type ObservationStore, type StoreTransaction } from '../store/obs-store.js';
 import { isEligibleForAutomaticDelivery } from './admission.js';
-import { resolveObservationVisibility } from './visibility.js';
+import { sourceDigest } from '../store/source-policy.js';
+import { resolve } from 'node:path';
 
 /** Default similarity threshold for merging (0.0-1.0) */
 const DEFAULT_SIMILARITY_THRESHOLD = 0.45;
@@ -115,6 +116,8 @@ export interface ConsolidationOptions {
   afterId?: number;
   /** Use a request-scoped store when running inside a multi-project host. */
   store?: ObservationStore;
+  /** Reject execution if a signed dashboard preview is stale. */
+  expectedSnapshot?: string;
 }
 
 function clampBatchSize(limit: number | undefined): number {
@@ -145,21 +148,102 @@ async function loadConsolidationPage(
     : { observations };
 }
 
-function findClusters(observations: Observation[], threshold: number): ConsolidationCluster[] {
+function ordinaryObservation(obs: Observation): boolean {
+  return (obs.status ?? 'active') === 'active' && (obs.visibility ?? 'project') === 'project'
+    && isEligibleForAutomaticDelivery(obs) && obs.valueCategory !== 'ephemeral'
+    && !obs.topicKey && obs.supersededBy == null && !obs.validUntil && (!obs.validFrom || obs.validFrom === obs.createdAt)
+    && !obs.spatialContext && !obs.executionOutcome && !obs.progress && !obs.attachments?.length
+    && obs.source !== 'git' && !obs.commitHash && !obs.relatedCommits?.length && !obs.relatedEntities?.length;
+}
+
+function protectedIds(store: ObservationStore, projectId: string, ids: number[]): Set<number> {
+  // Backends without review metadata cannot authorize a merge.
+  return store.consolidationProtectedIds?.(projectId, ids) ?? new Set(ids);
+}
+
+async function recheckMembers(
+  tx: StoreTransaction, store: ObservationStore, projectId: string,
+  observations: Observation[], ids: number[],
+): Promise<Map<number, Observation>> {
+  const planned = new Map(observations.map(item => [item.id, JSON.stringify(item)]));
+  const rows = await Promise.all(ids.map(id => tx.getById(id)));
+  const protectedNow = protectedIds(store, projectId, ids);
+  const result = new Map<number, Observation>();
+  for (const [index, row] of rows.entries()) {
+    const id = ids[index];
+    if (!row || row.projectId !== projectId || protectedNow.has(id)
+        || !ordinaryObservation(row) || JSON.stringify(row) !== planned.get(id)) {
+      throw new ConsolidationChangedError();
+    }
+    result.set(id, row);
+  }
+  return result;
+}
+
+/** Background work can retire a duplicate, never merge text or remove a source ID. */
+export async function resolveExactCopies(
+  dataDir: string, projectId: string, options: { afterId: number; limit: number },
+): Promise<{ nextCursor?: number }> {
+  const store = getObservationStore();
+  if (resolve(getObservationStoreDataDir()) !== resolve(dataDir)) {
+    throw new Error('Consolidation store does not match the maintenance target.');
+  }
+  const { observations, nextCursor } = await loadConsolidationPage(projectId, { ...options, store });
+  const groups = new Map<string, Observation[]>();
+  for (const item of observations) {
+    if (item.projectId !== projectId || !ordinaryObservation(item)) continue;
+    // Only ignore row identity, write bookkeeping and the default creation-time validity.
+    // Preserve case, punctuation, source, owner, session, array order and all new fields.
+    const { id: _id, createdAt: _created, updatedAt: _updated, writeGeneration: _generation,
+      validFrom: _start, ...content } = item;
+    const key = JSON.stringify(content);
+    const group = groups.get(key) ?? [];
+    group.push(item);
+    groups.set(key, group);
+  }
+  const repeated = [...groups.values()].filter(group => group.length > 1);
+  if (!repeated.length) return { nextCursor };
+  const held = protectedIds(store, projectId, repeated.flatMap(group => group.map(item => item.id)));
+  const allowed = repeated.filter(group => group.every(item => !held.has(item.id)));
+  if (!allowed.length) return { nextCursor };
+  await store.atomic(async tx => {
+    const ids = allowed.flatMap(group => group.map(item => item.id));
+    await recheckMembers(tx, store, projectId, observations, ids);
+    for (const group of allowed) {
+      group.sort(newestFirst);
+      for (const copy of group.slice(1)) {
+        if (!await tx.setStatus(copy.id, 'resolved', 'active')) {
+          throw new Error('Consolidation candidate changed during cleanup.');
+        }
+        await tx.enqueueMaintenanceJob?.({
+          projectId, kind: 'observation-project', dedupeKey: `observation-project:${copy.id}`,
+          payload: { observationId: copy.id },
+        });
+      }
+    }
+  });
+  return { nextCursor };
+}
+
+function newestFirst(a: Observation, b: Observation): number {
+  return Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt) || b.id - a.id;
+}
+
+function findClusters(observations: Observation[], threshold: number, store: ObservationStore, projectId: string): ConsolidationCluster[] {
   // Pending automatic evidence must stay individually inspectable until its
   // source-backed qualification step completes. Consolidating it first would
   // erase the evidence grain the control plane still needs to audit.
   // Consolidation is a project-level maintenance action. Personal notes and
   // targeted handoffs must remain individually inspectable and are never
   // merged by a background job or another agent's manual cleanup.
-  const eligible = observations
-    .filter(isEligibleForAutomaticDelivery)
-    .filter((observation) => resolveObservationVisibility(observation) === 'project');
+  const scoped = observations.filter(item => item.projectId === projectId && ordinaryObservation(item));
+  const held = protectedIds(store, projectId, scoped.map(item => item.id));
+  const eligible = scoped.filter(item => !held.has(item.id));
   if (eligible.length < MIN_CLUSTER_SIZE) return [];
 
   const groups = new Map<string, Observation[]>();
   for (const obs of eligible) {
-    const key = `${obs.entityName}::${obs.type}`;
+    const key = JSON.stringify([obs.entityName, obs.type, obs.sessionId, obs.source, obs.sourceDetail, obs.createdByAgentId]);
     const group = groups.get(key) ?? [];
     group.push(obs);
     groups.set(key, group);
@@ -208,6 +292,27 @@ function findClusters(observations: Observation[], threshold: number): Consolida
   return clusters;
 }
 
+export class ConsolidationChangedError extends Error {
+  constructor() {
+    super('Consolidation candidates changed. Refresh the preview before retrying.');
+  }
+}
+
+async function prepareConsolidation(projectId: string, opts?: ConsolidationOptions) {
+  const store = opts?.store ?? getObservationStore();
+  const page = await loadConsolidationPage(projectId, { ...opts, store });
+  const clusters = findClusters(page.observations, opts?.threshold ?? DEFAULT_SIMILARITY_THRESHOLD, store, projectId);
+  const groups = clusters.map(cluster => cluster.ids);
+  const members = new Set(groups.flat());
+  const snapshot = sourceDigest(JSON.stringify([groups, page.observations.filter(item => members.has(item.id))]));
+  return { store, page, clusters, snapshot };
+}
+
+export async function previewConsolidation(projectId: string, opts?: ConsolidationOptions) {
+  const { clusters, snapshot } = await prepareConsolidation(projectId, opts);
+  return { clusters, snapshot };
+}
+
 /**
  * Find clusters of similar observations that could be consolidated.
  * Does NOT modify data — use this for preview / dry run.
@@ -217,9 +322,7 @@ export async function findConsolidationCandidates(
   projectId: string,
   opts?: ConsolidationOptions,
 ): Promise<ConsolidationCluster[]> {
-  const threshold = opts?.threshold ?? DEFAULT_SIMILARITY_THRESHOLD;
-  const page = await loadConsolidationPage(projectId, opts ?? {});
-  return findClusters(page.observations, threshold);
+  return (await previewConsolidation(projectId, opts)).clusters;
 }
 
 /**
@@ -236,9 +339,10 @@ export async function executeConsolidation(
   projectId: string,
   opts?: ConsolidationOptions,
 ): Promise<ConsolidationResult> {
-  const store = opts?.store ?? getObservationStore();
-  const page = await loadConsolidationPage(projectId, opts ?? {});
-  const clusters = findClusters(page.observations, opts?.threshold ?? DEFAULT_SIMILARITY_THRESHOLD);
+  const { store, page, clusters, snapshot } = await prepareConsolidation(projectId, opts);
+  if (opts?.expectedSnapshot !== undefined && snapshot !== opts.expectedSnapshot) {
+    throw new ConsolidationChangedError();
+  }
 
   if (clusters.length === 0) {
     return {
@@ -261,26 +365,13 @@ export async function executeConsolidation(
   };
 
   await store.atomic(async (tx) => {
+    const checked = await recheckMembers(tx, store, projectId, page.observations, clusters.flatMap(c => c.ids));
     const idsToRemove = new Set<number>();
     const updated = new Map<number, Observation>();
 
     for (let ci = 0; ci < clusters.length; ci++) {
       const cluster = clusters[ci];
-      const members = (await Promise.all(cluster.ids.map((id) => tx.getById(id))))
-        .filter((observation): observation is Observation => {
-          if (!observation) return false;
-          return observation.projectId === projectId
-            && (observation.status ?? 'active') === 'active';
-        });
-
-      if (members.length < MIN_CLUSTER_SIZE) continue;
-
-      // Sort by date — most recent first
-      members.sort((a, b) =>
-        new Date(b.updatedAt || b.createdAt).getTime() -
-        new Date(a.updatedAt || a.createdAt).getTime(),
-      );
-
+      const members = cluster.ids.map(id => checked.get(id)!).sort(newestFirst);
       const primary = members[0];
       const others = members.slice(1);
 

@@ -1,0 +1,332 @@
+{
+  "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+  "solverExecuted": false,
+  "results": [
+    {
+      "target": "babel__minify-882",
+      "histories": 13,
+      "stored": 13,
+      "sources": [
+        "babel__minify-755",
+        "babel__minify-613",
+        "babel__minify-754"
+      ],
+      "contentTokens": 530,
+      "buildSeconds": 1.11,
+      "searchSeconds": 1.093,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "dbader__node-datadog-metrics-137",
+      "histories": 5,
+      "stored": 5,
+      "sources": [
+        "dbader__node-datadog-metrics-69",
+        "dbader__node-datadog-metrics-99",
+        "dbader__node-datadog-metrics-71",
+        "dbader__node-datadog-metrics-73"
+      ],
+      "contentTokens": 528,
+      "buildSeconds": 1.109,
+      "searchSeconds": 1.094,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "delvedor__find-my-way-282",
+      "histories": 6,
+      "stored": 6,
+      "sources": [
+        "delvedor__find-my-way-279",
+        "delvedor__find-my-way-211",
+        "delvedor__find-my-way-251"
+      ],
+      "contentTokens": 463,
+      "buildSeconds": 1.031,
+      "searchSeconds": 1.0,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "devexpress__devextreme-react-290",
+      "histories": 11,
+      "stored": 11,
+      "sources": [
+        "devexpress__devextreme-react-100",
+        "devexpress__devextreme-react-171",
+        "devexpress__devextreme-react-59",
+        "devexpress__devextreme-react-71"
+      ],
+      "contentTokens": 553,
+      "buildSeconds": 1.063,
+      "searchSeconds": 1.047,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "ember-cli__eslint-plugin-ember-894",
+      "histories": 25,
+      "stored": 25,
+      "sources": [
+        "ember-cli__eslint-plugin-ember-670",
+        "ember-cli__eslint-plugin-ember-695",
+        "ember-cli__eslint-plugin-ember-615"
+      ],
+      "contentTokens": 473,
+      "buildSeconds": 1.157,
+      "searchSeconds": 1.047,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "ember-cli__eslint-plugin-ember-973",
+      "histories": 31,
+      "stored": 31,
+      "sources": [
+        "ember-cli__eslint-plugin-ember-894",
+        "ember-cli__eslint-plugin-ember-615",
+        "ember-cli__eslint-plugin-ember-871",
+        "ember-cli__eslint-plugin-ember-551"
+      ],
+      "contentTokens": 566,
+      "buildSeconds": 1.171,
+      "searchSeconds": 1.047,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "eslint__doctrine-158",
+      "histories": 10,
+      "stored": 10,
+      "sources": [
+        "eslint__doctrine-152",
+        "eslint__doctrine-144",
+        "eslint__doctrine-139",
+        "eslint__doctrine-125"
+      ],
+      "contentTokens": 550,
+      "buildSeconds": 1.047,
+      "searchSeconds": 1.016,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "eslint__eslint-9906",
+      "histories": 84,
+      "stored": 84,
+      "sources": [
+        "eslint__eslint-9008",
+        "eslint__eslint-8944",
+        "eslint__eslint-8713"
+      ],
+      "contentTokens": 570,
+      "buildSeconds": 1.594,
+      "searchSeconds": 1.093,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "fhir__sushi-878",
+      "histories": 101,
+      "stored": 101,
+      "sources": [
+        "fhir__sushi-770",
+        "fhir__sushi-838",
+        "fhir__sushi-839",
+        "fhir__sushi-745"
+      ],
+      "contentTokens": 594,
+      "buildSeconds": 1.953,
+      "searchSeconds": 1.079,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "horike37__serverless-step-functions-288",
+      "histories": 18,
+      "stored": 18,
+      "sources": [
+        "horike37__serverless-step-functions-194",
+        "horike37__serverless-step-functions-219",
+        "horike37__serverless-step-functions-235",
+        "horike37__serverless-step-functions-247"
+      ],
+      "contentTokens": 588,
+      "buildSeconds": 1.156,
+      "searchSeconds": 1.062,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "i18next__i18next-parser-957",
+      "histories": 9,
+      "stored": 9,
+      "sources": [
+        "i18next__i18next-parser-217",
+        "i18next__i18next-parser-700",
+        "i18next__i18next-parser-381"
+      ],
+      "contentTokens": 482,
+      "buildSeconds": 1.047,
+      "searchSeconds": 1.094,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "jlongster__prettier-668",
+      "histories": 62,
+      "stored": 62,
+      "sources": [
+        "jlongster__prettier-607",
+        "jlongster__prettier-210"
+      ],
+      "contentTokens": 474,
+      "buildSeconds": 1.453,
+      "searchSeconds": 1.016,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "joshuakgoldberg__template-typescript-node-package-679",
+      "histories": 14,
+      "stored": 14,
+      "sources": [
+        "joshuakgoldberg__template-typescript-node-package-677",
+        "joshuakgoldberg__template-typescript-node-package-473",
+        "joshuakgoldberg__template-typescript-node-package-527"
+      ],
+      "contentTokens": 568,
+      "buildSeconds": 1.062,
+      "searchSeconds": 1.016,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "mozilla__nunjucks-849",
+      "histories": 5,
+      "stored": 5,
+      "sources": [
+        "mozilla__nunjucks-836",
+        "mozilla__nunjucks-653",
+        "mozilla__nunjucks-667"
+      ],
+      "contentTokens": 477,
+      "buildSeconds": 1.0,
+      "searchSeconds": 1.031,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "paustint__soql-parser-js-105",
+      "histories": 14,
+      "stored": 14,
+      "sources": [
+        "paustint__soql-parser-js-88",
+        "paustint__soql-parser-js-101",
+        "paustint__soql-parser-js-41",
+        "paustint__soql-parser-js-93"
+      ],
+      "contentTokens": 571,
+      "buildSeconds": 1.125,
+      "searchSeconds": 1.016,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "plaid__sanctuary-168",
+      "histories": 10,
+      "stored": 10,
+      "sources": [
+        "plaid__sanctuary-70",
+        "plaid__sanctuary-79",
+        "plaid__sanctuary-23",
+        "plaid__sanctuary-35"
+      ],
+      "contentTokens": 598,
+      "buildSeconds": 1.031,
+      "searchSeconds": 1.062,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "platers__obsidian-linter-492",
+      "histories": 45,
+      "stored": 45,
+      "sources": [
+        "platers__obsidian-linter-348",
+        "platers__obsidian-linter-463",
+        "platers__obsidian-linter-197",
+        "platers__obsidian-linter-198"
+      ],
+      "contentTokens": 553,
+      "buildSeconds": 1.329,
+      "searchSeconds": 1.046,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "projectevergreen__wcc-125",
+      "histories": 7,
+      "stored": 7,
+      "sources": [
+        "projectevergreen__wcc-85",
+        "projectevergreen__wcc-82",
+        "projectevergreen__wcc-120",
+        "projectevergreen__wcc-86"
+      ],
+      "contentTokens": 582,
+      "buildSeconds": 0.985,
+      "searchSeconds": 1.031,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "pulumi__actions-994",
+      "histories": 4,
+      "stored": 4,
+      "sources": [
+        "pulumi__actions-925",
+        "pulumi__actions-117",
+        "pulumi__actions-658"
+      ],
+      "contentTokens": 457,
+      "buildSeconds": 0.984,
+      "searchSeconds": 1.047,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "sanctuary-js__sanctuary-593",
+      "histories": 23,
+      "stored": 23,
+      "sources": [
+        "sanctuary-js__sanctuary-206",
+        "sanctuary-js__sanctuary-316",
+        "sanctuary-js__sanctuary-289"
+      ],
+      "contentTokens": 485,
+      "buildSeconds": 1.125,
+      "searchSeconds": 1.047,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    },
+    {
+      "target": "semantic-release__semantic-release-1000",
+      "histories": 10,
+      "stored": 10,
+      "sources": [
+        "semantic-release__semantic-release-874",
+        "semantic-release__semantic-release-847",
+        "semantic-release__semantic-release-812",
+        "semantic-release__semantic-release-553"
+      ],
+      "contentTokens": 570,
+      "buildSeconds": 1.031,
+      "searchSeconds": 1.063,
+      "revision": "11164976b4f920cdb0d0cd570ca572e49acea1e8",
+      "solverExecuted": false
+    }
+  ],
+  "failed": 0
+}

@@ -1,7 +1,9 @@
 import { z } from 'zod/v4';
 import { withFreshIndex } from '../../memory/freshness.js';
+import { filterContextObservations } from '../../memory/feedback.js';
 import { filterReadableObservations } from '../../memory/visibility.js';
-import { buildGraphContextPacket, formatGraphContextPrompt } from '../../memory/graph-context.js';
+import { formatGraphContextPrompt } from '../../memory/graph-context.js';
+import { readProjectGraphContext } from '../../memory/project-graph-context.js';
 import { resolveAliases } from '../../project/aliases.js';
 import type { ServerContext, ToolRegistrar } from '../server-context.js';
 import { coerceNumber, READ_ONLY_TASK_PATTERN } from './coercion.js';
@@ -39,13 +41,9 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
       const unresolved = requireResolvedProject('build graph context for the current project');
       if (unresolved) return unresolved;
 
-      const { getObservationStore } = await import('../../store/obs-store.js');
-      const observations = filterReadableObservations(
-        await getObservationStore().loadByProject(ctx.project.id),
-        getObservationReader(),
-      );
-      const packet = buildGraphContextPacket(observations, {
-        projectId: ctx.project.id,
+      const packet = await readProjectGraphContext({
+        projectId: ctx.project.id, rootPath: ctx.project.rootPath,
+        dataDir: ctx.projectDir, reader: getObservationReader(),
         query,
         limit: limit != null ? coerceNumber(limit, 5) : undefined,
       });
@@ -74,6 +72,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         'reliable code-bound memories, stale/suspect cautions, and verification hints. Use this at the start of a new coding turn or after switching tasks.',
       inputSchema: {
         task: z.string().optional().describe('Current coding task or question'),
+        conditions: z.string().trim().min(1).max(200).optional().describe('Exact environment and revision label for task verification and outcomes'),
         taskId: z.string().max(120).optional().describe('Optional task continuity ledger id to include in the brief'),
         refresh: z.enum(['auto', 'always', 'never']).optional().describe(
           'Code Memory refresh policy. auto refreshes only when missing or stale.',
@@ -88,7 +87,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         limit: z.number().optional().describe('Reserved for future source limits; current prompt stays compact by default.'),
       },
     },
-    async ({ task, taskId, refresh, format, agent }) => {
+    async ({ task, taskId, conditions, refresh, format, agent }) => {
       const unresolved = requireResolvedProject('build project context for the current project');
       if (unresolved) return unresolved;
 
@@ -120,6 +119,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         observations,
         task,
         taskId,
+        conditions,
         agent,
         ...(refresh ? { refresh } : {}),
         reader: getObservationReader(),
@@ -238,11 +238,11 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
       await store.init(ctx.projectDir);
       const codegraphConfig = ctx.runtimeContext.config.codegraph;
       const exclude = codegraphConfig.excludePatterns ? [...codegraphConfig.excludePatterns] : undefined;
-      const observations = filterReadableObservations(
+      const readable = filterReadableObservations(
         await getObservationStore().loadByProject(ctx.project.id, { status: 'active' }),
         getObservationReader(),
       );
-      observations.reverse();
+      const observations = (await filterContextObservations(readable, ctx.project, ctx.projectDir)).reverse();
       const basePack = assembleContextPackForTask({
         store,
         projectId: ctx.project.id,
@@ -275,6 +275,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
           + ', epoch ' + snapshot.sourceEpoch
         : '- Code state: no completed snapshot yet';
       const pack = await attachTaskWorkset({
+        projectRoot: ctx.project.rootPath,
         pack: basePack,
         projectId: ctx.project.id,
         dataDir: ctx.projectDir,

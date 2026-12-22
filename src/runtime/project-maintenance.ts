@@ -1,4 +1,7 @@
+import { isAbsolute, relative } from 'node:path';
+import { makeCodeFileId } from '../codegraph/ids.js';
 import {
+  GraphRefreshPaused,
   MaintenanceJobStore,
   type MaintenanceJobHandler,
   type MaintenanceJobRunResult,
@@ -10,7 +13,6 @@ import {
   enqueueObservationQualification,
   type MaintenanceQueue,
 } from './lifecycle.js';
-import { withTimeout } from '../timeout.js';
 
 const DEFAULT_VECTOR_BATCH_SIZE = 12;
 const DEFAULT_RETENTION_BATCH_SIZE = 100;
@@ -21,7 +23,6 @@ const DEFAULT_OBSERVATION_QUALIFICATION_BATCH_SIZE = 100;
 const VECTOR_RETRY_DELAY_MS = 5_000;
 const VECTOR_FAILURE_BASE_RETRY_DELAY_MS = 60_000;
 const VECTOR_FAILURE_MAX_RETRY_DELAY_MS = 15 * 60_000;
-const DEDUP_PER_PAIR_TIMEOUT_MS = 5_000;
 
 function vectorBatchSize(payload: Record<string, unknown>): number {
   const value = payload.limit;
@@ -152,96 +153,6 @@ async function loadWorkspaceForMaintenance(
   return versioned ?? local;
 }
 
-async function runAutomaticConsolidation(
-  projectId: string,
-  projectDir: string,
-  options: { afterId: number; limit: number },
-): Promise<{ nextCursor?: number }> {
-  const { isLLMEnabled } = await import('../llm/provider.js');
-  if (!isLLMEnabled()) {
-    const { executeConsolidation } = await import('../memory/consolidation.js');
-    const result = await executeConsolidation(projectDir, projectId, {
-      threshold: 0.55,
-      afterId: options.afterId,
-      limit: options.limit,
-    });
-    return result.nextCursor === undefined ? {} : { nextCursor: result.nextCursor };
-  }
-
-  const [{ getObservationStore }, { deduplicateMemory }] = await Promise.all([
-    import('../store/obs-store.js'),
-    import('../llm/memory-manager.js'),
-  ]);
-  const store = getObservationStore();
-  const page = await store.loadByProject(projectId, {
-    status: 'active',
-    afterId: options.afterId,
-    limit: options.limit + 1,
-  });
-  const hasMore = page.length > options.limit;
-  const allObservations = hasMore ? page.slice(0, options.limit) : page;
-  const nextCursor = hasMore && allObservations.length > 0
-    ? allObservations[allObservations.length - 1].id
-    : undefined;
-  if (allObservations.length <= 10) {
-    return nextCursor === undefined ? {} : { nextCursor };
-  }
-
-  const grouped = new Map<string, typeof allObservations>();
-  for (const observation of allObservations) {
-    const key = `${observation.entityName}::${observation.type}`;
-    const group = grouped.get(key) ?? [];
-    group.push(observation);
-    grouped.set(key, group);
-  }
-
-  const toResolve: number[] = [];
-  const maxDedupCalls = 15;
-  let dedupCalls = 0;
-  for (const group of grouped.values()) {
-    if (group.length < 2 || dedupCalls >= maxDedupCalls) continue;
-    group.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-    for (let index = 0; index < group.length - 1 && index < 3 && dedupCalls < maxDedupCalls; index++) {
-      try {
-        dedupCalls++;
-        const older = group[index];
-        const newer = group[index + 1];
-        const decision = await withTimeout(
-          deduplicateMemory(
-            { title: newer.title, narrative: newer.narrative, facts: newer.facts },
-            [{ id: older.id, title: older.title, narrative: older.narrative, facts: older.facts.join('\n') }],
-          ),
-          DEDUP_PER_PAIR_TIMEOUT_MS,
-          `Dedup pair #${older.id}<->#${newer.id}`,
-        );
-        if (decision && (decision.action === 'UPDATE' || decision.action === 'NONE')) {
-          toResolve.push(decision.action === 'UPDATE' ? older.id : newer.id);
-        } else if (decision?.action === 'DELETE' && decision.targetId) {
-          toResolve.push(decision.targetId);
-        }
-      } catch {
-        // One slow or malformed LLM decision must not abandon the maintenance job.
-      }
-    }
-  }
-  if (toResolve.length > 0) {
-    const uniqueToResolve = [...new Set(toResolve)];
-    await store.atomic(async (tx) => {
-      const updates = await Promise.all(
-        uniqueToResolve.map((id) => tx.setStatus(id, 'resolved', 'active')),
-      );
-      const changedIds = uniqueToResolve.filter((_, index) => updates[index]);
-      await Promise.all(changedIds.map((id) => tx.enqueueMaintenanceJob?.({
-        projectId,
-        kind: 'observation-project',
-        dedupeKey: `observation-project:${id}`,
-        payload: { observationId: id },
-      })));
-    });
-  }
-  return nextCursor === undefined ? {} : { nextCursor };
-}
-
 export function createProjectMaintenanceHandler(
   projectId: string,
   projectDir: string,
@@ -294,7 +205,7 @@ export function createProjectMaintenanceHandler(
 
     if (job.kind === 'long-term-maintenance') {
       const { maintainLongTermMemories } = await import('../memory/long-term.js');
-      await maintainLongTermMemories({ dataDir: projectDir, projectId });
+      await maintainLongTermMemories({ dataDir: projectDir, projectId, projectRoot });
       // Decay and supersede thresholds are measured in days: one daily pass is
       // plenty. Rescheduling the same row keeps a quiet, durable heartbeat.
       return { action: 'reschedule', delayMs: 24 * 60 * 60 * 1000, resetAttempts: true };
@@ -304,6 +215,7 @@ export function createProjectMaintenanceHandler(
       const { runSleepReflection } = await import('../memory/sleep-reflection.js');
       const limit = consolidationBatchSize(job.payload);
       const result = await runSleepReflection({
+        projectRoot,
         dataDir: projectDir,
         projectId,
         afterId: consolidationCursor(job.payload),
@@ -339,7 +251,8 @@ export function createProjectMaintenanceHandler(
 
     if (job.kind === 'consolidation') {
       const limit = consolidationBatchSize(job.payload);
-      const result = await runAutomaticConsolidation(projectId, projectDir, {
+      const { resolveExactCopies } = await import('../memory/consolidation.js');
+      const result = await resolveExactCopies(projectDir, projectId, {
         afterId: consolidationCursor(job.payload),
         limit,
       });
@@ -377,6 +290,7 @@ export function createProjectMaintenanceHandler(
           (job.payload?.source === 'hook-file-mutation' || job.payload?.source === 'startup')) {
         return { action: 'complete' };
       }
+      const checkpoint = job.leaseOwner ? new MaintenanceJobStore(projectDir).graphCheckpoint(job) : undefined;
       const codeGraphView = createCodeGraphDerivedView(projectDir);
       try {
         await codeGraphView.refresh({
@@ -385,8 +299,12 @@ export function createProjectMaintenanceHandler(
           exclude: codegraphConfig.excludePatterns,
           maxFiles: codeGraphMaxFiles(job.payload),
           maxFileBytes: codegraphConfig.maxFileBytes,
+          ...(checkpoint ? { checkpoint } : {}),
         });
         // The database is shared with live memory writers. Reserve VACUUM for explicit maintenance.
+      } catch (error) {
+        if (error instanceof GraphRefreshPaused) return { action: 'reschedule', delayMs: 0 };
+        throw error;
       } finally {
         await codeGraphView.close();
       }
@@ -458,7 +376,7 @@ export function createProjectMaintenanceHandler(
         { CodeGraphStore },
         { bindObservationToCode },
         { getObservationStore },
-        { qualifyCandidateFromCurrentCode },
+        { qualifyCandidateFromCurrentCode, EDIT_EVIDENCE },
         { updateObservationAdmission },
       ] = await Promise.all([
         import('../codegraph/store.js'),
@@ -484,11 +402,24 @@ export function createProjectMaintenanceHandler(
         // A candidate may only earn delivery after a Code Memory scan that
         // happened at or after it was captured. A stale snapshot is evidence
         // about an earlier project state, not a reason to inject this record.
-        if (!Number.isFinite(indexedAtMs) || indexedAtMs < Date.parse(observation.createdAt)) continue;
-        await bindObservationToCode(codeStore, observation);
+        const captured = Math.max(Date.parse(observation.createdAt), Date.parse(observation.updatedAt ?? observation.createdAt));
+        if (!Number.isFinite(indexedAtMs) || !Number.isFinite(captured) || indexedAtMs < captured) continue;
+        // The first path is supplied by the edit event. Enrichment can append
+        // paths mentioned in the diff, which cannot prove this edit happened.
+        let fileId: string | undefined;
+        let binding = observation;
+        if (observation.admissionReason === EDIT_EVIDENCE) {
+          const path = observation.filesModified[0];
+          if (!path || (isAbsolute(path) && !projectRoot)) continue;
+          const localPath = isAbsolute(path) ? relative(projectRoot!, path) : path;
+          if (isAbsolute(localPath) || localPath.split(/[\\/]/).includes('..')) continue;
+          fileId = makeCodeFileId(projectId, localPath);
+          binding = { ...observation, filesModified: [localPath] };
+        }
+        await bindObservationToCode(codeStore, binding);
         const currentCodeReferenceCount = codeStore
           .listObservationRefs(projectId, observation.id)
-          .filter((reference) => reference.status === 'current')
+          .filter(reference => reference.status === 'current' && (!fileId || reference.fileId === fileId))
           .length;
         const qualification = qualifyCandidateFromCurrentCode({
           observation,
@@ -499,6 +430,7 @@ export function createProjectMaintenanceHandler(
           observationId: observation.id,
           projectId,
           expectedState: 'candidate',
+          expectedObservation: observation,
           // Automatic capture earns project visibility only after a current
           // Code Memory link exists. Explicit/private records retain scope.
           ...(observation.sourceDetail === 'hook' ? { visibility: 'project' as const } : {}),
@@ -619,7 +551,7 @@ export function createProjectMaintenanceHandler(
       ]);
       const claims = new ClaimStore();
       await claims.init(projectDir);
-      await compileKnowledgeWorkspace({ workspace, claims });
+      await compileKnowledgeWorkspace({ workspace, claims, projectRoot });
       enqueueKnowledgeFollowups({
         projectId,
         dataDir: projectDir,
@@ -652,7 +584,7 @@ export function createProjectMaintenanceHandler(
       const claims = new ClaimStore();
       const codeStore = new CodeGraphStore();
       await Promise.all([claims.init(projectDir), codeStore.init(projectDir)]);
-      await lintKnowledgeWorkspace({ workspace, claims, codeStore });
+      await lintKnowledgeWorkspace({ workspace, projectRoot, claims, codeStore });
       return { action: 'complete' };
     }
 

@@ -20,6 +20,7 @@
  *   - Safeguard 7: Advisory injection (agent is told to verify, not blindly follow)
  */
 
+import { VERIFIED_FIX_EVIDENCE } from '../memory/admission.js';
 import { createHash } from 'node:crypto';
 
 // ── Types ──────────────────────────────────────────────────────────
@@ -136,7 +137,7 @@ export function storeVerifiedFix(fix: FixResult): void {
         sourceDetail: 'hook',
         valueCategory: confidence === 'high' ? 'core' : 'contextual',
         admissionState: 'candidate',
-        admissionReason: 'verified orchestration fix awaits current Code Memory qualification',
+        admissionReason: VERIFIED_FIX_EVIDENCE,
         visibility: 'personal',
         createdByAgentId,
         visibilityReader: { projectId: fix.projectId, agentId: createdByAgentId },

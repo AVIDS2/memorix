@@ -103,6 +103,43 @@ remote log cleanup; add `--yes` only when the acknowledged cutoffs are correct.
 The S3 adapter supports an optional `MEMORIX_SYNC_S3_PREFIX` so several
 independent stores can share one bucket without crossing key spaces.
 
+### Saved project topics
+
+A topic key gives a project convention a stable name. Use a short, non-secret
+identifier such as `env/LAB_CACHE`. Keys are case sensitive. Do not include
+surrounding whitespace, credentials or a shell assignment in the key.
+Use a different key for each setting. The note is ordinary text. Memorix
+does not evaluate it, expand variables, or import your environment.
+
+```sh
+memorix memory store --topic-key env/LAB_CACHE --text "LAB_CACHE uses the scratch volume"
+memorix memory detail --topic-key env/LAB_CACHE --json
+memorix memory store --topic-key env/LAB_CACHE --text "LAB_CACHE uses the secondary volume"
+memorix memory detail --topic-key env/LAB_CACHE
+```
+
+The second write replaces the saved content under the same observation ID.
+The revision counter increases. Include any facts that must survive replacement.
+On an ordinary CLI or MCP update, omitting visibility preserves the current
+scope. New records default to project visibility. A key is shared across
+visibility levels within the project and grants no extra permissions.
+
+In MCP, send `topicKey` with the usual `memorix_store` fields. Confirmed
+keyed notes skip model-driven formation and narrative compression. Credential
+filtering still applies. Tentative proposals follow the confirmation rule
+under [memorix_store](#memorix_store). An exact read uses `memorix_detail`
+with `{"topicKey":"env/LAB_CACHE"}` and no IDs. CLI JSON returns one compact
+record in `documents` with `observationId`, `topicKey`, `revisionCount`,
+`visibility`, title, narrative and facts. Exact lookup reads SQLite directly,
+independent of search ranking. It does not grant approval or force the note
+into future prompts.
+
+To retire a convention, pass its numeric ID to `memorix memory resolve --id 42`
+or call `memorix_resolve` with `{"ids":[42]}`. This keeps the record for
+history. Missing, inactive, out-of-date and unauthorized topics produce
+the same no-match response. The CLI exits nonzero. A later authorized
+write with the same key reactivates the record.
+
 ### Memory Autopilot, Code State, and Context Packs
 
 Memory Autopilot is the default agent-facing path for coding context. It builds a bounded task Workset instead of dumping old chat text: current project facts, Code State, selected observations, source-backed claims, matching knowledge/workflow starts, cautions, and verification hints. Code State stores versioned local file, symbol, import-edge, and memory-to-code reference facts beside project memory. It is not a replacement for normal file reads. Its job is to help agents decide which memories still point at current code, which ones are stale, and which files/symbols deserve inspection next.
@@ -129,7 +166,8 @@ MCP:
 - `memorix_project_context` builds the default Memory Autopilot brief. It can auto-refresh Code State when the local index is missing or stale, infer a task lens (`bugfix`, `feature`, `release`, `onboarding`, `refactor`, `docs`, `test`, or `general`), then return current project facts, Start here files, selected evidence, stale/suspect cautions, and lens-specific verification hints.
 - `memorix_codegraph_status` returns provider/index counts for the current project.
 - `memorix_context_pack` builds a task-specific packet with reliable current memories, lower-trust unbound memories, current code facts, freshness warnings, suggested reads, and suggested verification.
-- `memorix_graph_context` is an advanced compact graph overview. It starts from a small task-matched baseline and can add only directly related, evidence-governed memories. Its `Graph evidence` section includes relation provenance rather than recursively dumping graph neighbors.
+- `memorix_graph_context` and `memorix memory graph-context` rank active observations readable by the current identity. The overview excludes pending candidates, ephemeral records, superseded or expired entries and records held by feedback or source review before ranking and quality checks. Memcode limits its overview to project visibility. Explicit detail lookup retains its own visibility rules.
+- The graph baseline defaults to five entries and accepts a limit from 1 to 256. It can add up to three direct neighbors with provenance under a separate evidence budget. Above 256 eligible entries, the packet's quality audit and risks describe the retained candidates and neighbors only. The summary reports coverage. Ranking still considers every eligible page. See [the overview benchmark](BENCHMARKS.md#project-graph-overview).
 
 `memorix context` defaults to `--refresh auto`, so first use can seed Code State without a separate manual `memorix codegraph refresh`. Its brief puts live package/changelog/Git facts before memory hints and flags an old `ACTIVE_WORK.md`, legacy `progress.txt`, or legacy dev-log note as historical when it predates the latest changelog, so agents should treat current facts as the source of truth when files disagree. Use `--brief-json` for the same bounded brief plus a receipt of selected and omitted evidence; `--json` remains the detailed legacy diagnostic form. Task lenses keep the packet shaped to the work: bugfix briefs prefer failing tests and repros, release briefs prefer metadata/changelog/package checks, and onboarding briefs prefer docs and entry points while hiding unrelated suspect details. Continuation delivery is separate from the task lens: continuation language in `memorix_project_context` enables a bounded prior-work projection, and `memorix resume "..."` makes that choice explicit. It includes only the latest useful session summary, up to three readable durable memories, and at most one recent source-labelled compact checkpoint. Checkpoints are host lifecycle evidence, not durable memory or transcript backups; ordinary new tasks do not receive historical-session context. A completed MCP brief is the default retrieval boundary: search, detail, or Context Pack should expand it only for a named missing fact or an explicit request for deeper history. Use `--refresh never` for read-only inspection and `--refresh always` when you want to force a fresh scan.
 
@@ -182,14 +220,101 @@ The ledger also exposes a deterministic outcome projection:
 block, or abandonment is present, `in-progress` means the task is still open, and
 `unverified` means it closed without enough passing verification. The numeric score is
 diagnostic-only; it is not used to silently reorder or rewrite memories.
-Use a stable `verificationId` when a verification obligation moves from `pending`
-to `passed`, `failed`, or `skipped`; without one, entries are treated as separate
-evidence. A completed task with passing checks and unresolved risks is reported as
-`validated-with-risks`. `idempotencyKey` makes retries return the original event
-instead of appending a duplicate. Event caps are enforced inside an immediate
-SQLite transaction.
-Continuity does not automatically promote anything to durable memory; verification
-and outcome signals remain explicit.
+Use a stable `verificationId` for one obligation. A new report for the same
+ID and conditions supersedes its predecessor in the current view. Both events
+remain in the ledger, subject to the visibility rules below. Without an ID each check stands
+alone. A completed task with passing checks and unresolved risks is reported
+as `validated-with-risks`.
+
+| Verification status | Meaning |
+| --- | --- |
+| `pending` | The check is still needed. |
+| `attempted` | Someone tried it without establishing a verdict. |
+| `environment-blocked` | A prerequisite was unavailable. The attempt cannot establish a defect. |
+| `failed` | The check ran and failed. An explicit retry is always allowed. |
+| `passed` | The check succeeded. After a failure under the same conditions and source binding, `recoveredFrom` links to the prior failure event. |
+| `skipped` | The check was intentionally omitted. |
+
+A completed task needs at least one check and all current checks must pass
+for validation. The ledger counts attempts and unavailable environments
+separately. The audit view spans all reported conditions.
+
+#### Handing a check to another assistant
+
+Memcode's [Pi extension](MEMCODE.md#reading-a-task-handoff) reads this
+same project-scoped view through its local `memorix_graph_context` tool.
+MCP clients use `memorix_project_context` for task handoffs.
+
+The writing host supplies a non-secret `conditions` label identifying the
+relevant runtime, platform and source revision. Share this label and the
+task ID with the receiving host. Memorix compares the trimmed, case-sensitive
+label by digest. Hosts are responsible for accurately describing their
+environment. A conditioned verification needs a stable verification ID.
+A conditioned close uses the task ID.
+
+```sh
+memorix continuity start --task-id release --idempotency-key release-start --task "Validate manifest"
+memorix continuity record --task-id release --kind verification --verification-id manifest --conditions linux-node24-revA --source ci:run-42 --verification-status failed --content "Wrong parser for package.json"
+memorix context --task-id release --conditions linux-node24-revA --brief-json
+memorix continuity record --task-id release --kind verification --verification-id manifest --conditions linux-node24-revA --source ci:run-43 --verification-status passed --content "JSON.parse validated the release manifest"
+memorix continuity close --task-id release --conditions linux-node24-revA --status completed --content "Release manifest checked on Linux"
+memorix resume "Check release" --task-id release --conditions linux-node24-revA --brief-json
+```
+
+Supply `conditions` to
+`memorix_continuity` when recording a verification or closing through MCP and to
+`memorix_project_context` when retrieving. A missing or different label
+leaves unmatched checks pending in the handoff. Failure and environment
+details without a label stay in explicit history. A matching result for
+the same obligation in another environment remains independent. Once a
+verification ID has any conditioned result, omitting the label cannot
+revive a generic pass for that ID. Unrelated unscoped checks still work. Context
+omits the raw event log even in diagnostic JSON. The ledger is project
+shared. Keep personal material out of its free-text fields.
+
+A close with conditions applies only to that label. A different or
+missing label leaves the task open in automatic context, with no closing
+text or fallback to a previous close. This applies to completed, blocked
+and abandoned outcomes. Retrying a close under different conditions
+requires a new idempotency key. Unscoped closes remain project-wide,
+including older closes written before this option was honored. Record
+a new conditioned close to narrow one. Explicit history keeps all outcomes.
+
+To tie an entry to actual files, first [pin the relevant observation](#review-linked-source-files).
+Use its `obs:42@acme/repo` receipt as `--source` or in `--evidence`
+(`sourceRef` or `evidenceRefs` over MCP). This applies to requirements
+added with `record`, decisions, risks, checks and `close` outcomes.
+Each typed receipt must identify current, active, project-visible pinned
+evidence. An entry accepts at most eight evidence references in addition
+to its source. Plain labels such as `ci:run-42` remain caller-supplied
+provenance. The ledger cannot infer sources from free text.
+
+Check after edits using `memorix evidence check` or an
+[enrolled CodeGraph refresh](#recheck-during-codegraph-refresh).
+Run an explicit check in each new workspace. A correction, stale card,
+withdrawal, loss of visibility or unmatched snapshot withholds the linked
+entry from context. The receiving assistant sees a pending verification
+or a review warning. Only the latest close can establish a current outcome.
+If it is withheld, the context shows `open` and no closing text. A previous
+completion cannot take its place. Rolling back and rechecking restores
+entries that still match the original pin. After replacing a pin, record a
+fresh result. Legacy entries with typed receipts but no recorded binding
+stay out of automatic context.
+
+Explicit history can show past project-visible results after a source
+change. When a linked observation becomes private, leaves project scope
+or is deleted, `show`, `list` and write responses, including retries, return
+a placeholder for the linked event. A damaged evidence list also withholds
+the entry. Its ID, task, kind and timestamp remain
+available. Its text, actor, evidence and retry key are withheld. These
+projections leave the original event in SQLite.
+
+A stable `idempotencyKey` prevents duplicate writes, including requirements
+on a retried start. Use a fresh key for a new attempt. Without an explicit
+key, consecutive reports for the same verification ID, conditions, source,
+status, text and evidence reuse the original event, including when a
+second host reports it. Event limits are enforced inside an immediate
+SQLite transaction. No new durable memory or skill is created.
 
 ### Evidence Cards and Feedback
 
@@ -214,6 +339,276 @@ append-only; `revoke` points at the event being undone, so the audit history is
 preserved. A memory without explicit feedback keeps the legacy relevance and
 retention score. The first feedback event opts that candidate into the
 feedback projection.
+
+CLI, MCP and dashboard evidence lists use the current observation's project
+visibility before limiting results. Private, team-only and deleted observations
+cannot be retrieved through leftover cards or event history. Path-based stale
+updates skip those cards. Explicit CLI and MCP sync processes observation
+pages of 128 and skips personal and team records.
+
+### Selecting issue history in the SDK
+
+`selectIssueHistory(query, ranked, maxTokens = 360)` is an optional
+post-filter exported by `memorix/sdk`. Supply already authorized and
+redacted summaries with `text`, `files` and a positive integer `tokens`
+count for the complete rendered entry. The function checks at most 32
+candidates, favors title and file terms, and returns at most two whole
+entries with distinct file sets. It ignores URL and HTML comment text,
+checks quoted identifiers and camelCase API names in the heading, and
+requires stronger matches in the body alone. It can return an empty array. It never
+reads the store or validates the caller's token counts and permissions.
+It does not change default SDK, MCP or Memcode searches. See the
+[measured limitations](BENCHMARKS.md#file-localization-and-one-repair-pilot).
+
+### Experience transfer
+
+Use `memorix memory transfer --query "Fix Redis timeout in checkout.ts" --json`
+or call `memorix_search` with `{"query":"Redis timeout","transfer":true}`.
+This opt-in read produces candidate methods without writing observations,
+running commands, invoking an LLM or preparing a vector index. The tool
+accepts active project scope without timeline, source or type filters.
+CLI JSON includes `suggestions`, `formatted`, `truncated`, `phase`, `reason`
+and the estimated `tokens` of the formatted text. Pass `--max-tokens 300`
+to the CLI (1–600) or `maxTokens` to the tool. If a procedure would lose a
+warning or a step to fit, the reader skips the entire procedure. A tiny
+budget may leave the formatted explanation empty. CLI JSON still reports
+the reason, such as `budget`, `verification-failure` or `conflicting-evidence`.
+
+The separate `memorix transfer import` restores a snapshot under its original
+project IDs. For records from another project, read `scopeNotice` and switch
+to that project before searching. A single source also yields `sourceProjectId`.
+
+For example, billing and shipping each have a verified problem-solution
+record tagged with the concepts `Redis` and `timeout`. Both contain a fact
+such as “Check pool leases before restarting billing” with their own module
+name. The result gives “Check pool leases before restarting <target>”,
+the required concepts, two observation receipts and the check event IDs.
+Verify the new target independently. Check IDs refer to reported outcomes,
+not execution attestations.
+
+- The project reader groups active, project-visible qualified decisions,
+  problem-solutions, gotchas and how-it-works records by their full set of
+  two to eight concepts. Each must occur in the query. It compares the first
+  24 facts per source, retaining only a common step after replacing simple
+  entity names and normalizing whitespace. At least two different entities
+  with different latest successful check references must support it.
+- For a procedure, label **every** fact. Use `Step:` (步骤) for one to six
+  ordered actions. Optionally include `Cause:` (原因), `Avoid:` (避坑) and
+  `Verify:` (验证). For example, use `--facts "Cause: pool leases leaked,Step: Inspect billing pool leases,Avoid: Raising the timeout alone,Verify: Run the saturation test"`.
+  Use the second module's name in its record. Both examples must agree
+  on the entire procedure after normalization. A reported cause is a
+  hypothesis for the new module. A caution alone can never become an action.
+- A small alias list recognizes terms such as `timeout`, `timed out` and
+  `超时`. Structured actions beginning with Inspect, Examine or Check
+  normalize to Check. Diagnostic and review queries prioritize records with
+  causes and cautions respectively. Verification queries lead with a check
+  when available. Full steps and cautions stay together.
+- A held source, conflicting example or missing shared step blocks its
+  group. Source checks, expiration, visibility and feedback still apply.
+  Changing concepts invalidates a previous verification. Environment and
+  negation checks are conservative lexical heuristics. They cannot infer
+  unstated conditions or establish equivalence across paraphrases.
+- A first-concept prefilter bounds detailed review to 128 project examples.
+  Overflow returns no method and sets `truncated`. Up to three methods fit
+  in a 600-token response. Smaller tool budgets can omit entire methods.
+- Only the local CLI accepts `--includePortable`. It checks the local owner's
+  128 most recently updated durable memories for approved, manually authored
+  user procedures explicitly marked portable. All evidence must be
+  user-confirmed by that owner. Supply at least two tags and a short
+  applicability phrase that also occurs in the query. An existing project
+  group with those same conditions takes precedence, even when blocked.
+  Review portable text for project-specific information before approval.
+  Project examples are never automatically converted into portable records.
+
+To share an independently reviewed method between projects on the same
+machine, first create a personal procedure. Replace `<id>` with the ID
+returned by the first command. Qualify the record first if still a candidate.
+
+```sh
+memorix memory long-term add --kind procedural --scope user --portability portable --tags "SQLite,locking" --applicability "SQLite locking" --title "Lock diagnosis" --text "Inspect open transactions before changing timeouts"
+memorix memory long-term approve --id <id> --reason "Reviewed for use across projects"
+# In the destination project
+memorix memory transfer --query "SQLite locking" --includePortable
+```
+
+### Experience review
+
+`memorix feedback show` and `memorix_feedback` return `experience`.
+Stage is `unverified`, `verified` after one distinct successful check,
+`reinforced` after at least two, or `held` after a contradiction. The
+`checks` count starts over after a correction, failure, code change or
+conflict. `automaticRecallHold` also accounts for archive and source policy.
+An otherwise verified record may still be ineligible for delivery.
+
+Use a distinct source reference per check. Repeated reports of the same
+verification signal and trimmed reference within a candidate remain in
+the audit and increase `ignoredReports`. They cannot increase trust or
+clear a later hold, even after undo. A failure takes precedence over a pass
+from the same run. References are caller assertions.
+Distinct strings alone cannot establish that tests actually ran.
+
+A contradiction removes excess positive weight. Use and positive votes
+cannot lift a hold. A fresh success restarts automatic feedback at 1.25.
+Manual archival, observation lifecycle, visibility and stale sources still
+apply. The audit retains the original nominal signal deltas. Replaying it
+with duplicate suppression, revocations and weight limits determines rank.
+
+A change to verified advice in SQLite (including title, text, facts, entity,
+type, linked files or execution outcome) records a `code-change` with a
+`revision:` digest. This automatic hold requires a fresh check. It cannot be
+undone as a mistaken vote. Legacy feedback is replayed at migration against
+the then-current content. Earlier versions did not store historical digests.
+Workflow selections alone never verify individual records.
+
+### Review linked source files
+
+Source builds after 2.2.0 support opt-in source checks from the local CLI.
+Start with a project-visible observation that has an up-to-date evidence card
+and explicit project-relative `filesModified` paths. Use a local numeric ID
+or a delivery receipt for this project.
+
+```bash
+memorix evidence check --id 42 --json
+# Review the files and the observation. Copy result.snapshot from the check.
+memorix evidence pin --id 42 --snapshot <reviewed-digest> --json
+# Check again after editing files, switching branches or restoring a checkout.
+memorix evidence check --id 42 --json
+memorix feedback show --id 42 --json
+memorix evidence events --id 42 --json
+memorix evidence unpin --id 42 --json
+```
+
+The first check previews the snapshot. A pin reads the files again and requires
+the same digest. This records a reviewed baseline for that observation across
+the local project. It does not run tests or mark the observation verified.
+A new pin replaces the baseline and invalidates earlier worktree checks.
+`unpin` removes only this requirement and retains the event history.
+
+Each check on a pinned observation records a result for the current workspace
+root. Only an exact match to the baseline can clear that workspace's source
+hold. A fresh pin counts as a match in the workspace where it was made.
+Other workspaces must check their own files. Memcode consults
+the last saved result during automatic recall. It does not watch the filesystem
+or invoke Git. **Changes since the last check are invisible until you check
+again.** Manual search remains available.
+
+| Hold from `feedback show` | Recovery |
+| --- | --- |
+| `source-unchecked` | Check the workspace. If the observation changed, review the new content and pin again. |
+| `source-changed` | Restore the original bytes and check, or review the new snapshot and pin it. |
+| `source-missing` | Restore the exact relative path and check. A namesake elsewhere cannot substitute. |
+| `source-unavailable` | Resolve access or file eligibility problems, then repeat the check. |
+
+The check covers 1–8 linked regular files of at most 1 MiB each, including
+untracked files. It accepts common source, Markdown and dependency files
+and skips hidden paths, excluded build directories, links and paths outside
+the project. Incomplete inputs cannot produce a pinnable snapshot. The event
+stores digests, a hashed workspace key and review metadata. It adds no source
+text. File reads are sequential, so review a stable checkout.
+
+For JavaScript and TypeScript, equivalent printer output without comments is
+labelled `comments-or-format`. A single named top-level function declaration
+can also yield `signature` or `possible-move` across linked files. These are
+diagnostic hints. Any byte change still requires review. Dependency manifests
+and lockfiles have a separate `dependency` reason. Neither a matching source
+check nor `unpin` clears an independent correction, archive or stale card.
+The MCP evidence tool has no file-reading or pinning actions.
+
+### Recheck during CodeGraph refresh
+
+To enroll a pin, use the digest from the preview and add `--on-refresh`
+to **the pin command**. Existing pins stay manual. Replacing a pin retires
+its old verification even if the files have not changed.
+
+```bash
+memorix evidence check --id 42 --json
+memorix evidence pin --id 42 --snapshot <reviewed-digest> --on-refresh --json
+memorix codegraph refresh --json
+memorix feedback show --id 42 --json
+```
+
+The built-in CodeGraph refresh, including existing maintenance jobs, checks
+enrolled, active project observations in the original worktree. No watcher
+is installed. Disabling scheduled graph refresh leaves manual refresh and
+`evidence check` available. A different worktree still needs its own explicit
+check. To return to manual checks, review and pin again without the flag.
+Use `unpin` to remove the source requirement entirely.
+
+The checker pages through project policy events. It reads linked files
+directly, including untracked files, even if the graph reports unchanged
+timestamps or has no entry for that path. Within one check pass each distinct
+link is inspected once. CodeGraph exclusions and the smaller of its byte
+limit and 1 MiB apply. The check pass has a separate path budget equal to
+the graph's file limit. Excluded, over-budget and unreadable inputs hold
+the observation until a successful review. A manual check uses the explicit
+file rules above. Identical consecutive refresh results produce no new event.
+
+In CLI JSON, `refresh.sourceReview` counts observations inspected (`checked`),
+source mismatches or unavailable inputs (`held`) and distinct paths considered
+within budget (`paths`). Independent feedback holds are tracked separately.
+A changed observation must be synchronized and pinned again. A failed or
+unfinished refresh cannot attest to the current checkout. Use an explicit
+check before relying on the last result.
+
+### Retire project memory
+
+`memorix purge` archives observations and long-term records from the active
+project. `--all` extends the scope to every project in the local store.
+Interactive use asks for confirmation. Non-interactive use requires `--yes`.
+This operation retains the archive and audit trail. Use the appropriate
+uninstall or data management procedure for permanent deletion.
+
+In a source build after 2.2.0, the command snapshots eligible IDs in a
+connection-local SQLite table after confirmation. It checks the original
+project and creation time at the point of each write. Records created after
+the snapshot are outside this run. Updates to the same record with the same
+identity remain in scope. Superseded long-term records remain superseded.
+Long-term retirement covers all matching records, including those older than
+the first page returned by the browse command.
+
+The command reads at most 128 identities per page and commits observation
+and long-term changes in separate batches. A storage error fails the command.
+Earlier batches can already be committed. Check the current scope before
+retrying because a retry takes a new snapshot and can include newer records.
+Already archived records are skipped. On success, JSON reports `scope`,
+`observationsArchived` and `longTermArchived` for this invocation.
+
+### Observation receipts
+
+After v2.2.0, `memorix feedback` and `memorix_feedback` accept a numeric
+observation ID or `obs:<positive-integer>@<project>` copied from MemCode.
+The project suffix must match the active project exactly. A receipt identifies
+a candidate. It grants no additional access and does not prove a tool used it.
+
+```sh
+memorix feedback audit --id "obs:7@acme/editor" --json
+memorix feedback record --id "obs:7@acme/editor" --signal revoke --source user:undo --targetEventId "<event-id>" --json
+memorix feedback show --id "obs:7@acme/editor" --json
+```
+
+The audit retains revoked events. `show` can include `automaticRecallHold`
+and `lastWorkflowSelection`. A missing hold only means that the feedback and
+source checks found no block. Normal visibility, lifecycle and budget rules
+still apply. A [fresh verification](#experience-review) can lift an automatic feedback
+hold. Undoing the last fresh check restores the earlier hold. A manual
+archive still needs review or revocation of its cause.
+A source marked stale stays stale across a sync of identical content.
+Review the affected record and update its content or supersede it with a
+current observation. The source check relies on recorded evidence changes,
+without scanning the working tree on each prompt.
+
+For an existing workflow, pass only evidence actually selected for the run.
+
+```sh
+memorix knowledge workflow run --id "<workflow-id>" --task "Check packaging" --outcome passed --verdict passed --evidence "obs:7@acme/editor"
+```
+
+For MCP, use the `evidenceIds` field on the workflow run. The run must match
+the workspace project. A failed run or failed verdict records
+`selected-in-failed-run`. Both outcome and verdict must pass to record
+`selected-in-passed-run`. These signals preserve the workflow run reference
+and leave the observation's verification and weight alone. Use a separate
+feedback event for a check of the observation itself.
 
 ### MCP Compatibility
 
@@ -243,6 +638,19 @@ The built-in Lite provider indexes common code files with lightweight file, symb
 
 `memorix knowledge` is the deliberate, reviewable knowledge-management path. It uses source-backed claims to compile Markdown proposals, protects manually edited pages, and can keep canonical project workflows separate from agent-specific adapters.
 
+When an observation is corrected, withdrawn, expired or made private, its
+automatically derived claims drop out of task selection and the CLI and MCP
+review lists. Project context and CodeGraph context packs also omit the
+original observation while feedback or a source check blocks recall.
+Pinned sources use the current worktree's most recent check.
+
+Run `memorix knowledge lint` to locate published pages with unavailable
+sources. Review existing files before distributing them. Applying a proposal
+rechecks its source claims even with `--force`. If the topic changed, run
+`memorix knowledge compile` again and review the new proposal. See the
+[claim ledger](1.2.0-CLAIM-LEDGER.md#source-withdrawal-and-review) for the
+scope of these checks.
+
 ```bash
 memorix knowledge init --mode local
 memorix knowledge status
@@ -259,6 +667,33 @@ memorix knowledge workflow preview --id <workflow-id> --agent codex
 The advanced MCP action tool is `memorix_knowledge`. It is registered only in the `team` and `full` tool profiles so normal agents keep the compact micro/lite tool surface. Its actions are `workspace_init`, `status`, `claim_list`, `claim_review`, `compile`, `lint`, `proposal_apply`, `workflow_import`, `workflow_list`, `workflow_select`, `workflow_preview`, `workflow_apply`, and `workflow_run`. Explicit agent observations become `needs-review` claim candidates: check their source evidence, then use `claim_review` with a reason to approve or reject them. Only approved claims can be compiled into publishable Knowledge Workspace pages. Ordinary coding work should stay on `memorix_project_context`.
 
 `memorix_compaction_checkpoint` is a separate advanced MCP action tool registered only in the `full` profile. Its `list`, `show`, `context`, and `archive` actions match `memorix checkpoint` for explicit continuity inspection. Normal agents should not call it during ordinary work; automatic recovery and `memorix_project_context` already handle the bounded path.
+
+#### Reviewing past workflow failures
+
+Use the same task wording, environment label and starting snapshot to check
+a previous result. For example, after replacing `<snapshot-id>` with the
+recorded code snapshot, run these commands in an initialized workspace.
+
+```sh
+memorix knowledge workflow run --id release-checklist --task "Validate package" --conditions linux-node24 --snapshot "<snapshot-id>" --outcome failed --verdict failed --failure "Package check failed"
+memorix knowledge workflow select --task "Validate package" --conditions linux-node24 --snapshot "<snapshot-id>" --json
+memorix knowledge workflow preview --id release-checklist --agent codex --json
+```
+
+Use `conditions` and `startingSnapshotId` on the MCP actions `workflow_run`
+and `workflow_select`. Workflow selection still uses triggers and task
+lenses. Past failure cautions require the same project, workflow ID,
+workflow definition, trimmed task text, conditions and snapshot ID.
+Project context uses its saved code snapshot only when the scan is complete
+and the worktree is clean. A later run must both pass and report a passed
+verification to clear a matching caution. A different environment, an
+unchecked run or a cancellation without a verdict leaves it unchanged.
+
+Preview includes a separate `review` with up to five recent runs and three
+historical exceptions across conditions. An exception can have a subsequent
+recovery. Use the run IDs to inspect the history before deciding whether
+to apply the adapter. Run history stays out of generated files. Applying
+an adapter remains an explicit operation.
 
 ### Cross-Agent Handoff Receipt
 
@@ -339,6 +774,12 @@ Important inputs:
 - optional `visibility`: `project` (default), `personal`, or `team`
 - optional `longTerm`: an explicit source-backed long-term record with `kind` (`episodic`, `semantic`, or `procedural`), an optional `scope` (`project`, `user`, or `team`), tags, and applicability
 
+For a [tentative proposal](MEMORY_FORMATION_PIPELINE.md#current-behavior)
+without progress metadata, the tool stores an unconfirmed candidate in the
+requested scope. It leaves the active `topicKey` unchanged and defers any
+`longTerm` request. The response reports this explicitly. Save the confirmed
+decision with its topic key and requested long-term scope when ready.
+
 Visibility controls who can retrieve a record through agent-facing memory
 tools. Normal memories default to `project`. `personal` and `team` writes
 require a joined coordination identity; a personal record is readable only by
@@ -349,16 +790,22 @@ When the current Autopilot task is read-only or explicitly says not to modify
 files, `memorix_store` returns without writing. Use `overrideReadOnly: true`
 only when the user explicitly asks to preserve a record during that task.
 
-`longTerm` is deliberately opt-in. It stores the normal Observation first, then
-creates a separate record with an evidence reference. Because an explicit
-request carries its own source evidence, the new record is auto-qualified on
-the spot and enters Task Worksets as durable context; approval remains an
-explicit operator review. Manage records with `memorix memory long-term
-list|show|approve|archive|supersede`. Source-derived entries remain
-project-bound; only a manual or user-confirmed `user + portable` record created
-through the CLI may cross local projects for the same local installation.
-Hook-captured and git-derived candidates stay in the candidate state until
-qualified.
+`longTerm` is opt-in. Memorix stores the observation first. A successful
+explicit promotion creates a project-bound record and qualifies it for
+task selection. Approval remains a separate review. An incompatible scope
+or unavailable source prevents promotion and the store response includes
+a warning. Personal and team records cannot be promoted into project
+memory. A portable user memory requires manual or user-confirmed evidence.
+An identical promotion reuses the existing durable ID and preserves any
+prior archive or supersession. Automatic reflection produces candidates
+that require qualification.
+
+Use `memorix memory long-term list|show|approve|archive|supersede` to manage
+visible records. A correction, a missing source or a failed source check
+withholds the derived record from these views, `memorix_detail`, automatic
+briefs and semantic retrieval. `list --all` includes inactive states while
+still enforcing evidence checks. Stored history and previously exported
+files remain intact. See [source validation and legacy limits](1.3-MEMORY-ARCHITECTURE.md#when-an-observation-changes).
 
 Example:
 
@@ -431,8 +878,9 @@ Fetch full observation, mini-skill, or curated long-term memory detail.
 
 After `memorix_project_context`, use `purpose` only for a named missing fact. Set `force: true` only when the user explicitly asks for the full underlying record already represented in the brief.
 
-Supports two modes:
+Choose one lookup form:
 
+- `topicKey` for an exact [saved project topic](#saved-project-topics)
 - `ids` for current-project observations
 - `refs` for project-aware cross-project lookup
 - `typedRefs` for typed observation/skill refs and a `durable:<uuid>` reference
@@ -617,7 +1065,20 @@ Typical actions:
 
 ### `memorix_consolidate`
 
-Merge similar memories to reduce noise.
+Use `preview` to inspect groups of similar project memories. Explicit
+`execute` recomputes the current groups, merges each into its newest
+member and **deletes the other rows**. Check differences such as numbers
+and operators before executing. The similarity score can miss those differences.
+The Dashboard also checks that the previewed content and group membership
+are unchanged and requests a new preview on conflict.
+
+Background consolidation uses a separate local comparison. Within each
+page it keeps the newest eligible exact copy active and marks older copies
+`resolved`. It keeps every source ID and never sends the page to a model.
+IDs, bookkeeping timestamps, default start times and write generations
+do not distinguish copies. Text, facts, source and session do. Copies on
+different pages may remain active. Personal, targeted, pending, explicitly
+time-scoped and reviewed records are excluded from both paths.
 
 Important inputs:
 
@@ -1052,3 +1513,68 @@ Project timelines use SQLite pages ordered by creation time and ID. Access
 checks apply before a neighbor counts towards the requested depth. Detail,
 resolve, reasoning search and timeline requests preserve large-store lazy
 mode. Retention reports still examine the selected project's records.
+
+### Device state at an event time
+
+Use the SDK's `deviceState`, IPC v1 operation `deviceState` or Python client's
+`device_state` to replay a single entity. Bind both device and environment.
+Use distinct, stable lowercase ASCII IDs of at most 64 characters per segment.
+Existing anchor normalization can map different labels to the same slug.
+Check the normalized anchor before assigning a station. Local scope selects
+records and does not authenticate the sender.
+
+```ts
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createMemoryClient } from 'memorix/sdk';
+
+const dataDir = await mkdtemp(join(tmpdir(), 'tray-replay-'));
+const client = await createMemoryClient({ deviceId: 'cam-1', environmentId: 'bench-a', dataDir });
+try {
+  const query = { entityName: 'tray-7', frameId: 'map', calibrationId: 'cal-a' };
+  await client.store({
+    entityName: query.entityName, type: 'discovery', title: 'Tray moved',
+    narrative: 'Camera observed the tray at the center of the bench.',
+    validFrom: '2025-01-01T00:03:20Z', validUntil: '2025-01-01T00:05:00Z',
+    spatialContext: { frameId: 'map', calibrationId: 'cal-a', visible: true, location: 'center' },
+  });
+  const result = await client.deviceState({ ...query, asOf: '2025-01-01T00:04:00Z' });
+  // result.status === 'observed' and result.location === 'center'
+} finally {
+  await client.close();
+}
+```
+
+```json
+{"v":1,"id":"tray","op":"deviceState","deviceId":"cam-1","environmentId":"bench-a","params":{"entityName":"tray-7","frameId":"map","calibrationId":"cal-a","asOf":"2025-01-01T00:04:00Z"}}
+```
+
+For Python, call `client.device_state(entity_name="tray-7", frame_id="map", calibration_id="cal-a", as_of="2025-01-01T00:04:00Z")`.
+Keep `projectId` unset for this request. The SDK also checks that a replacement
+ID is readable in the same scope before resolving a record. IPC topic updates
+require permission to manage the existing observation.
+
+- Append one event per observation. Supplying `spatialContext.calibrationId`
+  on device writes requires UTC `validFrom` with a trailing `Z` and at most
+  millisecond precision, `frameId`, explicit `visible` and no `topicKey`.
+  A visible event needs a location or finite pose. Supply `validUntil` when
+  data has a shelf life. Without expiry an observation may persist indefinitely.
+- Reads inspect project-visible spatial events for the exact entity in a
+  SQLite snapshot, 64 rows at a time. Work grows with history. No vector
+  retrieval, model call or feedback write occurs in the selector. `asOf`
+  defaults to now and selects by event time, including late arrivals. This
+  reconstructs what happened using evidence available today.
+- At equal times a single `human_corrected` outcome with a `correctedBy`
+  alias wins over sensor frames. Other ties at the winning priority require
+  another observation. Aliases are self-reported. The source remains available
+  by observation ID subject to visibility.
+- Check compatibility **after** choosing the latest event. Frame, calibration
+  and optional `fixtureId` must match exactly, including omission. Expiry is
+  exclusive. Loss of visibility, failed or partial outcomes, a missing or
+  archived winner and incomplete legacy frames produce `reobserve` with a
+  reason and no pose. An unorderable timestamp blocks the stream until repaired.
+  Invalid requests raise an error. Generic search retains its text ranking.
+
+This [offline replay](BENCHMARKS.md#device-state-replay) returns recorded
+observations only. It cannot verify the physical world or direct motion.

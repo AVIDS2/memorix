@@ -29,7 +29,7 @@ import {
   type ProjectContextOverview,
 } from './project-context.js';
 import { CodeGraphStore } from './store.js';
-import { isEligibleForAutomaticDelivery } from '../memory/admission.js';
+import { filterContextObservations } from '../memory/feedback.js';
 import {
   getSessionResumeBrief,
   isFreshSessionForResume,
@@ -97,14 +97,6 @@ function activeProjectObservations(
   return observations.filter(obs => obs.projectId === projectId && (obs.status ?? 'active') === 'active');
 }
 
-function deliveryEligibleProjectObservations(
-  observations: ProjectContextObservation[],
-  projectId: string,
-): ProjectContextObservation[] {
-  return activeProjectObservations(observations, projectId)
-    .filter((observation) => isEligibleForAutomaticDelivery(observation));
-}
-
 /**
  * The always-on block: a small "who you are and what this workspace is
  * doing" context every brief carries, whatever the task. It mirrors the
@@ -112,6 +104,7 @@ function deliveryEligibleProjectObservations(
  * profile 2 lines, latest session 1 line, durable facts 2 lines.
  */
 async function buildAlwaysOnBlock(input: {
+  projectRoot: string;
   dataDir: string;
   projectId: string;
   reader: ObservationReader;
@@ -152,6 +145,7 @@ async function buildAlwaysOnBlock(input: {
   const durable: string[] = [];
   try {
     const items = await listLongTermMemories({
+      projectRoot: input.projectRoot,
       dataDir: input.dataDir,
       reader: {
         projectId: input.projectId,
@@ -206,6 +200,7 @@ export async function buildAutoProjectContext(input: {
   observations: ProjectContextObservation[];
   task?: string;
   taskId?: string;
+  conditions?: string;
   continuity?: TaskContinuityLedger;
   /** Explicit host target for task-compatible workflow selection. */
   agent?: AgentTarget;
@@ -336,12 +331,13 @@ export async function buildAutoProjectContext(input: {
     }
   }
 
+  const eligible = await filterContextObservations(input.observations, input.project, input.dataDir);
   const explain = buildProjectContextExplain({
     project: input.project,
     store,
     // Binding sees all active evidence, but automatic delivery sees only
     // evidence that has passed the control-plane admission gate.
-    observations: deliveryEligibleProjectObservations(input.observations, input.project.id),
+    observations: eligible,
     exclude,
   });
   const overview = explain.overview;
@@ -458,19 +454,25 @@ export async function buildAutoProjectContext(input: {
       const { TaskContinuityStore } = await import('../knowledge/task-continuity.js');
       const continuityStore = new TaskContinuityStore();
       await continuityStore.init(input.dataDir);
-      continuity = continuityStore.get(input.project.id, input.taskId);
+      continuity = continuityStore.forContext(input.project.id, input.taskId, {
+        root: input.project.rootPath,
+        conditions: input.conditions,
+      });
     } catch {
       // Continuity is optional enrichment; current source context remains usable.
     }
   }
   const alwaysOn = await buildAlwaysOnBlock({
+    projectRoot: input.project.rootPath,
     dataDir: input.dataDir,
     projectId: input.project.id,
     reader: input.reader ?? { projectId: input.project.id },
-    eligible: deliveryEligibleProjectObservations(input.observations, input.project.id),
+    eligible,
     now,
   });
   const workset = await buildTaskWorkset({
+    projectRoot: input.project.rootPath,
+    conditions: input.conditions,
     projectId: input.project.id,
     dataDir: input.dataDir,
     ...(task ? { task } : {}),

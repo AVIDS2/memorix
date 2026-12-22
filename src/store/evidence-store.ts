@@ -1,5 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { currentSourcePin, latestSourceEvent, observationHash } from './source-policy.js';
+import type { ObservationStore } from './obs-store.js';
 import type { Observation } from '../types.js';
+import { rowToObs } from './sqlite-store.js';
 import { getDatabase } from './sqlite-db.js';
 import { retrySqliteBusySync } from './sqlite-reliability.js';
 
@@ -73,25 +76,19 @@ function rowToCard(row: any): EvidenceCardRecord {
   };
 }
 
-function observationHash(observation: Observation): string {
-  return createHash('sha256')
-    .update(JSON.stringify({
-      projectId: observation.projectId,
-      id: observation.id,
-      title: observation.title,
-      narrative: observation.narrative,
-      facts: observation.facts,
-      files: observation.filesModified,
-      relatedEntities: observation.relatedEntities,
-    }))
-    .digest('hex');
-}
-
 function sourceKind(observation: Observation): string {
   if (observation.source === 'git' || observation.sourceDetail === 'git-ingest') return 'git';
   if (observation.sourceDetail === 'hook') return 'hook';
   return observation.source ?? 'agent';
 }
+
+// Cards are asynchronous projections. A visibility change or deletion can
+// precede a projection update, so authorize from SQLite before applying LIMIT.
+const sharedCard = `(evidence_cards.candidate_kind <> 'observation' OR EXISTS (
+  SELECT 1 FROM observations o
+  WHERE o.id = evidence_cards.candidate_id AND o.projectId = evidence_cards.project_id
+    AND (o.visibility IS NULL OR o.visibility = 'project')
+))`;
 
 /** SQLite-backed provenance cards used by MCP, CLI, and Dashboard surfaces. */
 export class EvidenceCardStore {
@@ -123,7 +120,12 @@ export class EvidenceCardStore {
       capturedHash: observationHash(observation),
       ...(observation.sessionId ? { sessionId: observation.sessionId } : {}),
       status: observation.status ?? 'active',
-      verification: observation.status === 'resolved' ? 'verified' : 'unverified',
+      verification: db.prepare(`
+        SELECT CASE WHEN recall_hold IS NOT NULL THEN 'conflicted'
+          WHEN verified_hash IS NOT NULL THEN 'verified' ELSE 'unverified' END AS verdict
+        FROM memory_feedback_states WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ?
+      `).get(observation.projectId, String(observation.id))?.verdict
+        ?? (observation.status === 'resolved' ? 'verified' : 'unverified'),
       freshness: 'current',
       files: observation.filesModified ?? [],
       relatedEntities: observation.relatedEntities ?? [],
@@ -148,8 +150,10 @@ export class EvidenceCardStore {
         captured_hash = excluded.captured_hash,
         session_id = excluded.session_id,
         status = excluded.status,
-        freshness = 'current',
-        stale_reason = NULL,
+        freshness = CASE WHEN evidence_cards.captured_hash = excluded.captured_hash
+          THEN evidence_cards.freshness ELSE 'current' END,
+        stale_reason = CASE WHEN evidence_cards.captured_hash = excluded.captured_hash
+          THEN evidence_cards.stale_reason ELSE NULL END,
         files_json = excluded.files_json,
         related_entities_json = excluded.related_entities_json,
         updated_at = excluded.updated_at
@@ -180,14 +184,14 @@ export class EvidenceCardStore {
 
   get(projectId: string, candidateKind: EvidenceCandidateKind, candidateId: string): EvidenceCardRecord | undefined {
     const row = this.requireDb().prepare(`
-      SELECT * FROM evidence_cards WHERE project_id = ? AND candidate_kind = ? AND candidate_id = ?
+      SELECT * FROM evidence_cards WHERE project_id = ? AND candidate_kind = ? AND candidate_id = ? AND ${sharedCard}
     `).get(projectId, candidateKind, candidateId);
     return row ? rowToCard(row) : undefined;
   }
 
   list(projectId: string, options: { limit?: number; freshness?: EvidenceFreshness; status?: string } = {}): EvidenceCardRecord[] {
     const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 20)));
-    const clauses = ['project_id = ?'];
+    const clauses = ['project_id = ?', sharedCard];
     const args: unknown[] = [projectId];
     if (options.freshness) { clauses.push('freshness = ?'); args.push(options.freshness); }
     if (options.status) { clauses.push('status = ?'); args.push(options.status); }
@@ -199,30 +203,59 @@ export class EvidenceCardStore {
   }
 
   syncObservations(observations: Observation[]): EvidenceCardRecord[] {
-    return observations.map((observation) => this.upsertObservation(observation));
+    return observations.filter(o => (o.visibility ?? 'project') === 'project')
+      .map(observation => this.upsertObservation(observation));
+  }
+
+  /** Bound memory for explicit CLI/MCP sync, including large lazy projects. */
+  async syncProject(store: ObservationStore, projectId: string, preview = 0) {
+    const previewIds: string[] = [];
+    let synced = 0;
+    let afterId = 0;
+    for (;;) {
+      const page = await store.loadByProject(projectId, { afterId, limit: 128 });
+      for (const observation of page) {
+        afterId = observation.id;
+        if (observation.projectId !== projectId || (observation.visibility ?? 'project') !== 'project') continue;
+        const card = this.upsertObservation(observation);
+        synced++;
+        if (previewIds.length < preview) previewIds.push(card.candidateId);
+      }
+      if (page.length < 128) break;
+    }
+    // Recheck after all asynchronous pages in case a preview row became private.
+    const cards = previewIds.flatMap(id => this.get(projectId, 'observation', id) ?? []);
+    return { synced, cards };
   }
 
   markStaleForPaths(projectId: string, paths: string[], reason = 'source file changed'): number {
     const normalized = new Set(paths.map((value) => value.replace(/\\/g, '/').toLowerCase()));
     if (normalized.size === 0) return 0;
     const db = this.requireDb();
-    const rows = db.prepare(`SELECT * FROM evidence_cards WHERE project_id = ? AND freshness != 'stale'`).all(projectId);
+    const page = db.prepare(`SELECT id, files_json FROM evidence_cards
+      WHERE project_id = ? AND freshness != 'stale' AND id > ? AND ${sharedCard}
+      ORDER BY id LIMIT 128`);
     const update = db.prepare(`
       UPDATE evidence_cards SET freshness = 'stale', stale_reason = ?, updated_at = ?
       WHERE id = ?
     `);
-    let changed = 0;
     const now = new Date().toISOString();
     const run = db.transaction(() => {
-      for (const row of rows) {
-        const files = safeJson<string[]>(row.files_json, []);
-        if (!files.some((file) => normalized.has(file.replace(/\\/g, '/').toLowerCase()))) continue;
-        update.run(reason, now, row.id);
-        changed++;
+      let changed = 0;
+      let cursor = '';
+      for (;;) {
+        const rows = page.all(projectId, cursor);
+        for (const row of rows) {
+          cursor = row.id;
+          const files = safeJson<string[]>(row.files_json, []);
+          if (!files.some(file => normalized.has(file.replace(/\\/g, '/').toLowerCase()))) continue;
+          update.run(reason, now, row.id);
+          changed++;
+        }
+        if (rows.length < 128) return changed;
       }
     });
-    retrySqliteBusySync(() => run(), 'EvidenceCardStore markStaleForPaths');
-    return changed;
+    return retrySqliteBusySync(() => run(), 'EvidenceCardStore markStaleForPaths');
   }
 
   /**
@@ -274,6 +307,57 @@ export class EvidenceCardStore {
     }, 'EvidenceCardStore setVerification');
   }
 
+  /** Start at policy events, never the full project corpus. Only read rows that
+   * still match the pin and are shared with this exact workspace. */
+  *refreshSources(projectId: string, workspace: string): Generator<Observation> {
+    const db = this.requireDb();
+    const page = db.prepare(`
+      SELECT DISTINCT card_id FROM evidence_card_events
+      WHERE project_id = ? AND kind = 'source-policy' AND card_id > ?
+      ORDER BY card_id LIMIT 64
+    `);
+    const source = db.prepare(`
+      SELECT o.* FROM evidence_cards c JOIN observations o ON o.id = c.candidate_id AND o.projectId = c.project_id
+      WHERE c.id = ? AND c.project_id = ? AND c.candidate_kind = 'observation'
+        AND c.captured_hash = ? AND (o.visibility IS NULL OR o.visibility = 'project') AND o.status = 'active'
+    `);
+    let cursor = '';
+    for (;;) {
+      const rows = page.all(projectId, cursor);
+      for (const { card_id: id } of rows) {
+        cursor = id;
+        const pin = this.sourcePin(projectId, id)?.pin;
+        if (pin?.onRefresh !== true || pin.workspace !== workspace) continue;
+        const row = source.get(id, projectId, pin.observation);
+        if (!row) continue;
+        const observation = rowToObs(row);
+        if (observationHash(observation) === pin.observation) yield observation;
+      }
+      if (rows.length < 64) return;
+    }
+  }
+
+  lastCheck(projectId: string, cardId: string, workspace: string) {
+    return latestSourceEvent(this.requireDb(), projectId, cardId, 'source-check:' + workspace);
+  }
+
+  recordSourceCheck(projectId: string, cardId: string, workspace: string, pinId: string,
+    previous: string | undefined, detail: string, automatic: boolean): void {
+    const commit = this.requireDb().transaction(() => {
+      // An older asynchronous read must never clear a newer hold or displace a new pin.
+      if (this.sourcePin(projectId, cardId)?.id !== pinId) throw new Error('Source pin changed during review.');
+      const last = this.lastCheck(projectId, cardId, workspace);
+      if (automatic && last?.detail === detail) return;
+      if (last?.id !== previous) throw new Error('Concurrent source review. Repeat the check.');
+      this.recordEvent(projectId, cardId, 'source-check:' + workspace, detail);
+    });
+    retrySqliteBusySync(() => commit(), 'EvidenceCardStore recordSourceCheck');
+  }
+
+  sourcePin(projectId: string, cardId: string) {
+    return currentSourcePin(this.requireDb(), projectId, cardId);
+  }
+
   recordEvent(projectId: string, cardId: string, kind: string, detail?: string): EvidenceCardEvent {
     const event: EvidenceCardEvent = {
       id: randomUUID(),
@@ -294,7 +378,9 @@ export class EvidenceCardStore {
 
   listEvents(cardId: string, limit = 50): EvidenceCardEvent[] {
     const rows = this.requireDb().prepare(`
-      SELECT * FROM evidence_card_events WHERE card_id = ? ORDER BY created_at DESC LIMIT ?
+      SELECT e.* FROM evidence_card_events e JOIN evidence_cards
+        ON evidence_cards.id = e.card_id AND evidence_cards.project_id = e.project_id
+      WHERE e.card_id = ? AND ${sharedCard} ORDER BY e.created_at DESC, e.rowid DESC LIMIT ?
     `).all(cardId, Math.min(200, Math.max(1, Math.floor(limit))));
     return rows.map((row: any) => ({
       id: String(row.id), projectId: String(row.project_id), cardId: String(row.card_id),

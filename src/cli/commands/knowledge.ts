@@ -1,8 +1,8 @@
 import { defineCommand } from 'citty';
 import { CodeGraphStore } from '../../codegraph/store.js';
 import { ClaimStore } from '../../knowledge/claim-store.js';
-import { reviewClaim } from '../../knowledge/claims.js';
-import { applyKnowledgeProposal, compileKnowledgeWorkspace, lintKnowledgeWorkspace } from '../../knowledge/wiki.js';
+import { hasCurrentClaimEvidence, reviewClaim } from '../../knowledge/claims.js';
+import { applyKnowledgeProposal, compileKnowledgeWorkspace, currentKnowledgeIndex, lintKnowledgeWorkspace } from '../../knowledge/wiki.js';
 import { initializeKnowledgeWorkspace, loadKnowledgeWorkspace } from '../../knowledge/workspace.js';
 import { KnowledgeWorkspaceStore } from '../../knowledge/workspace-store.js';
 import { WorkflowStore } from '../../knowledge/workflow-store.js';
@@ -87,7 +87,8 @@ export default defineCommand({
     outcome: { type: 'string', description: 'Workflow run outcome: passed, failed, cancelled, or in-progress' },
     verdict: { type: 'string', description: 'Workflow verification verdict: passed, failed, or not-run' },
     failure: { type: 'string', description: 'Sanitized failure reason for a workflow run' },
-    snapshot: { type: 'string', description: 'Starting code snapshot id for a workflow run' },
+    snapshot: { type: 'string', description: 'Starting code snapshot id for workflow run or select' },
+    conditions: { type: 'string', description: 'Exact environment label for workflow run or select' },
     evidence: { type: 'string', description: 'Comma-separated evidence ids selected for a workflow run' },
     review: { type: 'string', description: 'Claim review verdict: approved or rejected' },
     detail: { type: 'string', description: 'Evidence check performed for a claim review' },
@@ -131,7 +132,8 @@ export default defineCommand({
       await workspaceStore.init(dataDir);
 
       if (action === 'claims') {
-        const claims = claimStore.listClaims(project.id, { limit: 100 });
+        const claims = claimStore.listClaims(project.id, { limit: 100 })
+          .filter(claim => hasCurrentClaimEvidence(claimStore, claim, project.rootPath));
         emitResult(
           { project, workspace, claims },
           'Claims: ' + claims.length + ' total, ' + claims.filter(claim => claim.reviewState === 'needs-review').length + ' awaiting review.',
@@ -143,11 +145,12 @@ export default defineCommand({
       if (action === 'review') {
         const claimId = requiredText(args.id, 'claim id');
         const existing = claimStore.getClaim(claimId);
-        if (!existing || existing.projectId !== project.id) {
+        if (!existing || existing.projectId !== project.id || !hasCurrentClaimEvidence(claimStore, existing, project.rootPath)) {
           emitError('Claim was not found for this knowledge workspace.', asJson);
           return;
         }
         const claim = reviewClaim(claimStore, {
+          projectRoot: project.rootPath,
           claimId,
           reviewState: claimReviewState(args.review),
           detail: requiredText(args.detail, 'review detail'),
@@ -196,7 +199,7 @@ export default defineCommand({
 
         if (workflowAction === 'select') {
           const task = requiredText(args.task, 'task');
-          const result = await selectWorkspaceWorkflows({ workspace, task });
+          const result = await selectWorkspaceWorkflows({ workspace, task, conditions: args.conditions, startingSnapshotId: args.snapshot });
           emitResult(
             { project, workspace, task, ...result },
             result.selections.length
@@ -219,9 +222,10 @@ export default defineCommand({
           const result = workflowAction === 'preview'
             ? await previewWorkflowAdapter({ workflow, projectRoot, agent: agent as any })
             : await applyWorkflowAdapter({ workflow, projectRoot, agent: agent as any });
+          const review = workflowAction === 'preview' ? workflowStore.review(project.id, workflow) : undefined;
           emitResult(
-            { project, workspace, result },
-            'Workflow adapter ' + result.status + ': ' + result.reason,
+            { project, workspace, result, ...(review ? { review } : {}) },
+            review ? JSON.stringify({ result, review }, null, 2) : 'Workflow adapter ' + result.status + ': ' + result.reason,
             asJson,
           );
           return;
@@ -239,6 +243,7 @@ export default defineCommand({
               outcome,
               ...(workflowVerdict(args.verdict) ? { verificationVerdict: workflowVerdict(args.verdict) } : {}),
               ...(typeof args.failure === 'string' && args.failure.trim() ? { failureReason: args.failure.trim() } : {}),
+              conditions: args.conditions,
               ...(typeof args.snapshot === 'string' && args.snapshot.trim() ? { startingSnapshotId: args.snapshot.trim() } : {}),
               selectedEvidence: evidenceList(args.evidence),
             },
@@ -257,8 +262,7 @@ export default defineCommand({
 
       switch (action) {
         case 'status': {
-          const pages = workspaceStore.listPages(workspace.id);
-          const pending = workspaceStore.listProposals(workspace.id, 'pending');
+          const { pages, pending } = currentKnowledgeIndex(workspace, workspaceStore, claimStore, project.rootPath);
           emitResult(
             { project, workspace, pages, pendingProposals: pending },
             [
@@ -273,7 +277,7 @@ export default defineCommand({
           return;
         }
         case 'compile': {
-          const result = await compileKnowledgeWorkspace({ workspace, claims: claimStore });
+          const result = await compileKnowledgeWorkspace({ workspace, projectRoot: project.rootPath, claims: claimStore });
           emitResult(
             { project, workspace, result },
             'Knowledge compilation completed: ' + result.proposals.length + ' proposal(s), ' + result.published.length + ' unchanged published page(s).',
@@ -284,7 +288,7 @@ export default defineCommand({
         case 'lint': {
           const codeStore = new CodeGraphStore();
           await codeStore.init(dataDir);
-          const result = await lintKnowledgeWorkspace({ workspace, claims: claimStore, codeStore });
+          const result = await lintKnowledgeWorkspace({ workspace, projectRoot: project.rootPath, claims: claimStore, codeStore });
           emitResult(
             { project, workspace, result },
             result.valid
@@ -301,6 +305,7 @@ export default defineCommand({
             return;
           }
           const result = await applyKnowledgeProposal({
+            projectRoot: project.rootPath,
             workspace,
             proposalId,
             allowManualOverwrite: !!args.force,

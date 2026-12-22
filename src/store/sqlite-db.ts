@@ -12,6 +12,7 @@
  *   - Graceful close
  */
 
+import { projectFeedback } from '../memory/feedback-replay.js';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -513,6 +514,7 @@ const CREATE_KNOWLEDGE_WORKFLOW_RUNS_TABLE = [
   '  projectId             TEXT NOT NULL,',
   '  task                  TEXT NOT NULL,',
   '  startingSnapshotId    TEXT,',
+  '  verificationScope     TEXT,',
   "  selectedEvidenceJson  TEXT NOT NULL DEFAULT '[]',",
   "  phaseStateJson        TEXT NOT NULL DEFAULT '{}',",
   '  outcome               TEXT NOT NULL,',
@@ -719,6 +721,7 @@ CREATE TABLE IF NOT EXISTS maintenance_jobs (
   remaining        INTEGER NOT NULL DEFAULT 0,
   progress_recorded INTEGER NOT NULL DEFAULT 0,
   rerun_requested INTEGER NOT NULL DEFAULT 0,
+  graph_stop_requested INTEGER NOT NULL DEFAULT 0,
   created_at       INTEGER NOT NULL,
   updated_at       INTEGER NOT NULL,
   completed_at     INTEGER
@@ -847,7 +850,9 @@ CREATE TABLE IF NOT EXISTS task_continuity_events (
   created_at      TEXT NOT NULL,
   event_key       TEXT,
   item_key        TEXT,
-  supersedes_id   TEXT
+  supersedes_id   TEXT,
+  condition_hash  TEXT,
+  source_binding  TEXT
 );
 `;
 
@@ -885,6 +890,7 @@ CREATE TABLE IF NOT EXISTS mcp_bindings (
 
 const CREATE_INDEXES = `
 CREATE INDEX IF NOT EXISTS idx_observations_projectId ON observations(projectId);
+CREATE INDEX IF NOT EXISTS idx_observations_git_commit ON observations(projectId, commitHash) WHERE commitHash IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_observations_timeline ON observations(projectId, createdAt, id);
 CREATE INDEX IF NOT EXISTS idx_observations_topicKey ON observations(projectId, topicKey);
 CREATE INDEX IF NOT EXISTS idx_observations_status ON observations(status);
@@ -1196,6 +1202,72 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
     apply: (db) => {
       addColumnIfMissing(db, 'observations', 'spatialContext', 'spatialContext TEXT');
       addColumnIfMissing(db, 'observations', 'executionOutcome', 'executionOutcome TEXT');
+    },
+  },
+  {
+    id: '1.14-source-check-lookup',
+    apply: (db) => {
+      db.exec('CREATE INDEX IF NOT EXISTS idx_evidence_card_events_kind ON evidence_card_events(card_id, kind)');
+    },
+  },
+  {
+    id: '1.15-continuity-verification-scope',
+    apply: (db) => {
+      addColumnIfMissing(db, 'task_continuity_events', 'condition_hash', 'condition_hash TEXT');
+      addColumnIfMissing(db, 'task_continuity_events', 'source_binding', 'source_binding TEXT');
+    },
+  },
+  {
+    id: '1.16-workflow-verification-scope',
+    apply: (db) => {
+      addColumnIfMissing(db, 'knowledge_workflow_runs', 'verificationScope', 'verificationScope TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_workflow_verification_scope ON knowledge_workflow_runs(projectId, workflowId, verificationScope, startedAt)');
+    },
+  },
+  {
+    id: '1.17-source-refresh',
+    apply: (db) => {
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_source_policy_project ON evidence_card_events(project_id, card_id)
+        WHERE kind = 'source-policy'`);
+    },
+  },
+  {
+    id: '1.18-durable-observation-receipts',
+    apply: (db) => {
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_durable_observation_source
+        ON long_term_memory_evidence(referenceId, memoryId) WHERE kind = 'observation'`);
+    },
+  },
+  {
+    id: '1.19-graph-refresh-stop',
+    apply: (db) => {
+      addColumnIfMissing(db, 'maintenance_jobs', 'graph_stop_requested', 'graph_stop_requested INTEGER NOT NULL DEFAULT 0');
+    },
+  },
+  {
+    id: '1.20-feedback-experience',
+    apply: (db) => {
+      addColumnIfMissing(db, 'memory_feedback_states', 'recall_hold', 'recall_hold TEXT');
+      addColumnIfMissing(db, 'memory_feedback_states', 'verified_hash', 'verified_hash TEXT');
+      addColumnIfMissing(db, 'memory_feedback_states', 'last_check_id', 'last_check_id TEXT');
+      const candidates = db.prepare(`
+        SELECT DISTINCT project_id, candidate_kind, candidate_id FROM memory_feedback_events
+      `).all();
+      for (const row of candidates) projectFeedback(db, row.project_id, row.candidate_kind, row.candidate_id);
+    },
+  },
+  {
+    id: '1.21-transfer-support',
+    apply: (db) => {
+      // Databases already at 1.20 lack the verification receipt and concept digest.
+      addColumnIfMissing(db, 'memory_feedback_states', 'last_check_id', 'last_check_id TEXT');
+      const legacy = db.prepare(`SELECT project_id, candidate_id FROM memory_feedback_states
+        WHERE candidate_kind = 'observation' AND verified_hash IS NOT NULL
+          AND last_check_id IS NULL AND recall_hold IS NULL`).all();
+      for (const row of legacy) projectFeedback(db, row.project_id, 'observation', row.candidate_id);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_transfer_support
+        ON memory_feedback_states(project_id, updated_at DESC, candidate_id)
+        WHERE candidate_kind = 'observation' AND verified_hash IS NOT NULL`);
     },
   },
 ];

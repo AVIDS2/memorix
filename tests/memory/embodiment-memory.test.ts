@@ -32,6 +32,58 @@ describe('Embodied AI Memory Core (DeviceAnchor, SpatialContext, ExecutionOutcom
     if (outDir) await rm(outDir, { recursive: true, force: true });
   });
 
+  it('refuses replacements outside the device environment before changing the original', async () => {
+    const device = { deviceId: 'arm', dataDir, silent: true };
+    const a = await createMemoryClient({ ...device, environmentId: 'a' });
+    const b = await createMemoryClient({ ...device, environmentId: 'b' });
+    try {
+      const tray = { entityName: 'tray', type: 'discovery' as const, title: 'Tray', narrative: 'Local tray' };
+      const old = (await a.store(tray)).observation;
+      const other = (await b.store(tray)).observation;
+      await expect(a.resolve([old.id], 'resolved', { supersededBy: other.id })).rejects.toThrow(/scope/);
+      expect((await a.get(old.id))?.status).toBe('active');
+    } finally {
+      await b.close();
+      await a.close();
+    }
+  });
+
+  it('selects by event time and abstains on stale or ambiguous evidence', async () => {
+    const client = await createMemoryClient({ deviceId: 'cam', environmentId: 'cell', dataDir, silent: true });
+    const query = { entityName: 'tray', frameId: 'map', calibrationId: 'v1' };
+    const time = (ms: number) => new Date(Date.UTC(2026, 0, 1) + ms).toISOString();
+    const at = (ms: number) => client.deviceState({ ...query, asOf: time(ms) });
+    const record = (ms: number, location: string) => ({
+      entityName: 'tray', type: 'discovery' as const, title: 'Tray', narrative: 'Sample',
+      validFrom: time(ms), spatialContext: { frameId: 'map', calibrationId: 'v1', visible: true, location },
+    });
+    try {
+      await client.store({ ...record(10, 'center'), validUntil: time(15) });
+      await client.store(record(5, 'left'));
+      expect(await at(4)).toEqual({ status: 'reobserve', reason: 'missing' });
+      expect(await at(5)).toMatchObject({ status: 'observed', location: 'left' });
+      expect(await at(10)).toMatchObject({ status: 'observed', location: 'center' });
+      expect(await at(15)).toMatchObject({ status: 'reobserve', reason: 'expired' });
+      await client.store(record(20, 'conflict-1'));
+      await client.store(record(20, 'conflict-2'));
+      expect(await at(20)).toEqual({ status: 'reobserve', reason: 'conflict' });
+      await client.store({ ...record(20, 'corrected'), executionOutcome: { status: 'human_corrected', correctedBy: 'op-1' } });
+      expect(await at(20)).toMatchObject({ status: 'observed', location: 'corrected', correctedBy: 'op-1' });
+      await expect(client.store({ ...record(30, 'x'), executionOutcome: { status: 'human_corrected' } }))
+        .rejects.toThrow(/correctedBy/);
+      const malformed = { ...record(30, 'x').spatialContext, pose: { x: Infinity, y: 1, z: 2 } };
+      await expect(client.store({ ...record(30, 'x'), spatialContext: malformed })).rejects.toThrow(/pose/);
+      await expect(client.store({ ...record(30, 'x'), topicKey: 'tray' })).rejects.toThrow(/topicKey/);
+      await expect(client.store({ ...record(30, 'x'), validFrom: undefined })).rejects.toThrow(/validFrom/);
+      await expect(client.deviceState({ ...query, asOf: '2026-02-30T10:00:00Z' })).rejects.toThrow(/asOf/);
+      await expect(client.deviceState({ ...query, frameId: ' ' })).rejects.toThrow(/frameId/);
+      expect(await client.deviceState({ ...query, frameId: 'odom', asOf: time(20) }))
+        .toEqual({ status: 'reobserve', reason: 'frame-changed' });
+    } finally {
+      await client.close();
+    }
+  });
+
   it('creates normalized Git-free device & workspace anchors safely', () => {
     const dev = createDeviceMemoryAnchor({
       deviceId: 'Jetson-Bot 01/Alpha',

@@ -16,6 +16,7 @@ export interface SemanticIndexOptions {
   exclude?: string[];
   /** Paths whose symbols/edges should be emitted; all files remain available to the checker. */
   includePaths?: string[];
+  checkpoint?: () => void;
 }
 
 export interface SemanticIndexResult {
@@ -180,6 +181,10 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
   const rootNames = semanticFiles.map(file => resolve(projectRoot, file.path));
   const baseHost = ts.createCompilerHost(makeCompilerOptions(projectRoot), true);
   const compilerOptions = makeCompilerOptions(projectRoot);
+  let visited = 0;
+  const checkpoint = () => {
+    if (visited++ % 32 === 0) input.checkpoint?.();
+  };
   const host: ts.CompilerHost = {
     ...baseHost,
     getCurrentDirectory: () => projectRoot,
@@ -187,6 +192,7 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
     readFile: fileName => isInside(projectRoot, fileName) ? baseHost.readFile(fileName) : undefined,
     realpath: fileName => fileName,
     getSourceFile: (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
+      checkpoint();
       if (!isInside(projectRoot, fileName)) return undefined;
       const text = baseHost.readFile(fileName);
       if (text === undefined) return undefined;
@@ -196,7 +202,9 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
   const program = ts.createProgram({ rootNames, options: compilerOptions, host });
   const checker = program.getTypeChecker();
   const symbols: CodeSymbol[] = [];
-  const allSymbols: CodeSymbol[] = [];
+  // Edges can reach into the slice from unchanged files. Record membership
+  // once per declaration instead of scanning the project for every endpoint.
+  const includedSymbolIds = new Set<string>();
   const declarationToRecord = new Map<ts.Node, SymbolRecord>();
   const checkerToRecord = new Map<ts.Symbol, SymbolRecord>();
   const declarationNameNodes = new Set<ts.Node>();
@@ -204,6 +212,7 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
   const sourceFiles = program.getSourceFiles().filter(sourceFile => filesByCanonicalPath.has(canonicalPath(sourceFile.fileName)));
 
   for (const sourceFile of sourceFiles) {
+    checkpoint();
     const file = filesByCanonicalPath.get(canonicalPath(sourceFile.fileName));
     if (!file) continue;
     const visitDeclarations = (node: ts.Node) => {
@@ -231,7 +240,7 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
           const namedNode = node as ts.Declaration & { name?: ts.Node };
           const checkerSymbol = namedNode.name ? checker.getSymbolAtLocation(namedNode.name) : undefined;
           const record = { node, symbol, ...(checkerSymbol ? { checkerSymbol } : {}) };
-          allSymbols.push(symbol);
+          if (includePaths && includedFileIds.has(symbol.fileId)) includedSymbolIds.add(symbol.id);
           if (!includePaths || includePaths.has(normalizeCodePath(file.path))) symbols.push(symbol);
           declarationToRecord.set(node, record);
           if (checkerSymbol) {
@@ -252,15 +261,11 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
     const to = inputEdge.toSymbolId ?? inputEdge.toFileId
       ?? (inputEdge.type === 'imports' && inputEdge.evidence ? `unresolved:${inputEdge.evidence}` : '');
     if (!from || !to) return;
-    if (includePaths) {
-      const endpointFileIds = new Set<string>();
-      if (inputEdge.fromFileId) endpointFileIds.add(inputEdge.fromFileId);
-      if (inputEdge.toFileId) endpointFileIds.add(inputEdge.toFileId);
-      for (const symbol of allSymbols) {
-        if (symbol.id === inputEdge.fromSymbolId || symbol.id === inputEdge.toSymbolId) endpointFileIds.add(symbol.fileId);
-      }
-      if (![...endpointFileIds].some(fileId => includedFileIds.has(fileId))) return;
-    }
+    if (includePaths
+      && !(inputEdge.fromFileId && includedFileIds.has(inputEdge.fromFileId))
+      && !(inputEdge.toFileId && includedFileIds.has(inputEdge.toFileId))
+      && !(inputEdge.fromSymbolId && includedSymbolIds.has(inputEdge.fromSymbolId))
+      && !(inputEdge.toSymbolId && includedSymbolIds.has(inputEdge.toSymbolId))) return;
     const id = makeCodeEdgeId(input.projectId, from, inputEdge.type, to);
     if (edges.has(id)) return;
     edges.set(id, {
@@ -314,6 +319,7 @@ export function buildTypeScriptSemanticIndex(input: SemanticIndexOptions): Seman
 
   let unresolvedCalls = 0;
   for (const sourceFile of sourceFiles) {
+    checkpoint();
     const file = fileForSource(sourceFile);
     if (!file) continue;
     const visit = (node: ts.Node) => {

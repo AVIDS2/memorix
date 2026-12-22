@@ -6,6 +6,7 @@ import { deriveLowRiskClaimsFromObservation, requalifyClaimsForCodeState, review
 import { ClaimStore } from '../../src/knowledge/claim-store.js';
 import { CodeGraphStore } from '../../src/codegraph/store.js';
 import type { Observation } from '../../src/types.js';
+import { createObservationStore } from '../../src/store/obs-store.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
 
 let dataDir: string | null = null;
@@ -342,6 +343,7 @@ describe('knowledge claim ledger', () => {
   it('keeps agent-derived claims out of the approved ledger until a deliberate evidence review', async () => {
     const store = await newClaimStore();
 
+    await (await createObservationStore(dataDir!)).insert(observation());
     const [candidate] = deriveLowRiskClaimsFromObservation(store, observation());
     expect(candidate).toMatchObject({ status: 'active', reviewState: 'needs-review', origin: 'derived' });
     expect(selectClaimsForTask(store, {

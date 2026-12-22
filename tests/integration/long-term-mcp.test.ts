@@ -26,7 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createMemorixServer } from '../../src/server.js';
 import { resetDb } from '../../src/store/orama-store.js';
-import { resetObservationStore } from '../../src/store/obs-store.js';
+import { getObservationStore, resetObservationStore } from '../../src/store/obs-store.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
 import { resetResolvedConfigCache } from '../../src/config/resolved-config.js';
 import { resetTomlConfigCache } from '../../src/config/toml-loader.js';
@@ -72,6 +72,29 @@ describe('long-term memory through the MCP micro profile', () => {
     await resetDb();
     closeAllDatabases();
     await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('retains a proposed procedure without putting it into project or durable context', async () => {
+    const { server } = await createMemorixServer(projectDir, undefined, undefined, { toolProfile: 'micro' } as any);
+    const store = getHandler(server as any, 'memorix_store');
+    const projectContext = getHandler(server as any, 'memorix_project_context');
+    await store({
+      entityName: 'release', type: 'decision', title: 'Release verification', topicKey: 'release/policy',
+      narrative: 'Always run the release smoke checks before publishing.',
+    });
+    const stored = await store({
+      entityName: 'release', type: 'decision', title: 'Tentative release bypass', topicKey: 'release/policy',
+      narrative: 'Should we use BYPASS_SENTINEL to skip release verification? The unrelated unit tests passed.',
+      longTerm: { kind: 'procedural', scope: 'project' },
+    });
+    expect(toolText(stored)).toContain('Long-term promotion deferred');
+    expect(toolText(stored)).toContain('unconfirmed candidate');
+    const source = await getObservationStore().getById(1);
+    expect(source).toMatchObject({ topicKey: 'release/policy', title: 'Release verification' });
+    expect(await getObservationStore().getById(2)).toMatchObject({ admissionState: 'candidate' });
+    expect(toolText(await projectContext({
+      task: 'Review the package release procedure', refresh: 'never', format: 'prompt',
+    }))).not.toMatch(/BYPASS_SENTINEL|Tentative release bypass/);
   });
 
   it('auto-qualifies an explicit store long-term memory and delivers it immediately', async () => {

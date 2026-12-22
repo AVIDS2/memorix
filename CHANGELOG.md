@@ -4,6 +4,76 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-22
+
+### Added
+- Read an active project setting with `memorix memory detail --topic-key KEY`
+  or MCP `memorix_detail({topicKey})`. The result includes the revision and visibility.
+- Recorded local results from 84 AI-reviewed repair attempts and 21 follow-up
+  attempts. The optional SDK filter used fewer memory tokens. These trials
+  did not demonstrate a higher repair rate.
+
+### Changed
+- Memcode uses one bundled Pi fork. Remove the old `--upstream` selector
+  when upgrading. Manual mode supports reading and updating named settings
+  through the memory extension. See [migration steps](docs/MEMCODE.md#one-memcode-runtime).
+- Skip automatic narrative compression for explicit MCP topic writes.
+- Give each Vitest invocation an isolated temporary directory and clean it
+  on normal exit. Windows users can keep test scratch data off the system drive.
+- Added optional `memorix evidence pin --on-refresh` checks during CodeGraph
+  refresh. The Memcode Pi extension reads the last workspace result.
+- Evidence lists, details, events and stale updates respect current project
+  visibility. CLI and MCP evidence sync now process bounded pages.
+- Added paired history replay across two local Memorix builds. The coding
+  task scorer now requires isolation and execution records, distinguishes
+  infrastructure failures and reports per-repository bootstrap intervals.
+- Added offline event-time device state lookup to the SDK and local IPC,
+  including Python. Incompatible or expired observations withhold coordinates.
+  SDK replacement IDs and IPC topic updates now enforce the caller's scope.
+- Limited workflow failure warnings to matching tasks, definitions, conditions
+  and code snapshots. Preview now shows recent runs and historical exceptions.
+- Scoped task verification by environment and reviewed source. CLI and MCP
+  handoffs distinguish attempts, unavailable environments and recovered failures.
+  Retried task starts now preserve a single copy of each requirement.
+- Verified the frozen JS/TS benchmark inputs and added full-cohort offline
+  retrieval replay. Paired scoring requires the complete ordered history in
+  both automatic conditions.
+- Added opt-in source checks for project memories. Pin reviewed file snapshots
+  and recheck each worktree before reusing evidence in Memcode.
+- Memcode skips automatically injecting observations with active
+  corrections, failed checks, code changes, conflicts or stale evidence cards.
+  Feedback accepts project-scoped delivery references. Workflow history records
+  explicit selections separately from verification of individual observations.
+- Search reads feedback weights for the current results without replaying the
+  entire project's feedback history. Added an offline JS/TS evaluation manifest
+  and paired scoring protocol for future coding experiments.
+
+### Fixed
+- Apply team role and dependency checks before queue limits so blocked tasks
+  cannot hide available work. Thanks to @Wrestle7 for #457.
+- Preserve UTF-8 characters split across agent output chunks, including CJK,
+  Arabic and emoji. Thanks to @alialrikabi313 for #461.
+- Improve SQLite lexical searches across Chinese and English text, widen
+  the search window past hidden or expired observations and skip unused
+  vector configuration. Thanks to @lijiamao1-blip for #458, #459 and #460.
+- Preserve the visibility of a CLI topic on update unless explicitly changed.
+  Recheck the writer's scope inside the database transaction.
+- Avoid deriving topic names from credential assignments and redact complete
+  quoted credential values containing spaces and punctuation.
+- Recheck observation sources before delivering long-term memories or sending
+  text for synthesis or embedding. Concurrent reflection retries reuse the
+  same candidate, including archived records outside the recent list.
+- Keep restricted observations out of project claims. Recheck source visibility,
+  corrections and worktree evidence during handoff, review and Wiki publication.
+  A maintenance retry now preserves rejected claims. Existing Markdown stays on disk.
+- Archive all eligible long-term records beyond the 500-row browse window.
+  Purge snapshots identities, commits bounded batches and propagates write errors.
+- Scope Git history deduplication to the active project. A fork can import a
+  commit already recorded in a different project.
+- Read durable observations in CLI memory commands and initialize purge in a
+  fresh process, including lazy mode (Pybsama, #454 and #455). Recent results
+  page past hidden observations. Syncing unchanged evidence preserves stale flags.
+
 ## [2.2.0] - 2026-12-19
 
 ### Changed

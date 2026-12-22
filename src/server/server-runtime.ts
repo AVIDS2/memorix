@@ -335,15 +335,25 @@ export async function createMemorixRuntime(
     initLLM({ projectRoot: project.rootPath });
   };
 
-  let maintenanceWorker: { stop(): void } | null = null;
+  let maintenanceWorker: { stop(options?: { pauseGraph?: boolean }): void } | null = null;
+  let maintenanceGeneration = 0;
+  let transportClosed = false;
+  const stopMaintenance = () => {
+    maintenanceGeneration++;
+    maintenanceWorker?.stop({ pauseGraph: true });
+    maintenanceWorker = null;
+  };
   const startProjectMaintenanceWorker = async (autoCleanup = false): Promise<void> => {
-    maintenanceWorker?.stop();
+    if (transportClosed) return;
+    stopMaintenance();
+    const generation = maintenanceGeneration;
     const [{ MaintenanceJobStore, MaintenanceJobWorker }, maintenance, observations, lifecycle] = await Promise.all([
       import('../runtime/maintenance-jobs.js'),
       import('../runtime/project-maintenance.js'),
       import('../memory/observations.js'),
       import('../runtime/lifecycle.js'),
     ]);
+    if (generation !== maintenanceGeneration) return;
     const queue = new MaintenanceJobStore(projectDir);
     const vectorStatus = observations.getVectorStatus(project.id);
     if (vectorStatus.missing > 0) {
@@ -385,6 +395,7 @@ export async function createMemorixRuntime(
       const { CodeGraphStore } = await import('../codegraph/store.js');
       const codeStore = new CodeGraphStore();
       await codeStore.init(projectDir);
+      if (generation !== maintenanceGeneration) return;
       const status = codeStore.status(project.id);
       const indexedAt = status.indexedAt ? Date.parse(status.indexedAt) : Number.NaN;
       const needsRefresh = status.files === 0
@@ -403,6 +414,7 @@ export async function createMemorixRuntime(
       // Code Memory is optional; a failed metadata probe must not affect MCP.
     }
 
+    if (generation !== maintenanceGeneration) return;
     const worker = options.dashboardMode === 'control-plane'
       ? new MaintenanceJobWorker(
         queue,
@@ -609,8 +621,7 @@ export async function createMemorixRuntime(
       return false;
     }
 
-    maintenanceWorker?.stop();
-    maintenanceWorker = null;
+    stopMaintenance();
     void derivedViews.closeAll({
       // Never reset the process-global Orama facade while other HTTP sessions may share it.
       skipNames: dashboardMode === 'control-plane' ? new Set(['orama']) : undefined,
@@ -673,8 +684,8 @@ export async function createMemorixRuntime(
   };
 
   const handleTransportClose = (): void => {
-    maintenanceWorker?.stop();
-    maintenanceWorker = null;
+    transportClosed = true;
+    stopMaintenance();
     void derivedViews.closeAll({
       skipNames: dashboardMode === 'control-plane' ? new Set(['orama']) : undefined,
     });

@@ -12,6 +12,7 @@ import { getResolvedConfig } from '../../config/resolved-config.js';
 import { buildBoundedContextReceipt } from '../../knowledge/context-receipt.js';
 import { WORKFLOW_AGENT_TARGETS } from '../../knowledge/workflows.js';
 import { getAllObservations } from '../../memory/observations.js';
+import { filterContextObservations } from '../../memory/feedback.js';
 import { filterReadableObservations } from '../../memory/visibility.js';
 import type { AgentTarget } from '../../types.js';
 import { emitError, emitResult, getCliProjectContext, parsePositiveInt } from './operator-shared.js';
@@ -224,6 +225,7 @@ export default defineCommand({
               'CodeGraph Memory refreshed.',
               formatStatus(status, effectiveQuality),
               `- Files: ${refresh.changedFiles} changed, ${refresh.unchangedFiles} unchanged, ${refresh.removedFiles} removed`,
+              `- Reviewed sources: ${refresh.sourceReview.checked} checked, ${refresh.sourceReview.held} held`,
               `- Backfilled memories: ${backfill.observationsBackfilled}`,
               `- Backfilled refs: ${backfill.refsBackfilled}`,
             ].join('\n'),
@@ -299,10 +301,11 @@ export default defineCommand({
             return;
           }
           const limit = parsePositiveInt(args.limit as string | undefined, 20);
-          const observations = filterReadableObservations(
+          const readable = filterReadableObservations(
             getAllObservations().filter(obs => obs.projectId === project.id && (obs.status ?? 'active') === 'active'),
             reader,
-          ).reverse();
+          );
+          const observations = (await filterContextObservations(readable, project, dataDir)).reverse();
           const basePack = assembleContextPackForTask({
             store,
             projectId: project.id,
@@ -324,6 +327,7 @@ export default defineCommand({
           });
           const effectiveQuality = qualityWithPersistedSemantic(external.quality, status);
           const pack = await attachTaskWorkset({
+            projectRoot: project.rootPath,
             pack: basePack,
             projectId: project.id,
             dataDir,

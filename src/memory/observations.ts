@@ -1015,6 +1015,7 @@ async function upsertObservation(
     validUntil?: string;
     spatialContext?: import('../types.js').SpatialContext;
     executionOutcome?: import('../types.js').ExecutionOutcome;
+    visibilityReader?: ObservationReader;
     onPersisted?: (observation: Observation) => void | Promise<void>;
   },
   now: string,
@@ -1072,6 +1073,9 @@ async function upsertObservation(
       const current = await tx.getById(existing.id);
       if (!current || current.projectId !== existing.projectId) {
         throw new Error('Topic observation changed before update');
+      }
+      if (current.topicKey !== existing.topicKey || !canManageObservation(current, input.visibilityReader)) {
+        throw new Error('Cannot update a memory outside the current write scope.');
       }
       updated = applyUpdate(current);
       updated.writeGeneration = (await tx.getGeneration()) + 1;
@@ -1170,6 +1174,8 @@ export async function updateObservationAdmission(input: {
   observationId: number;
   projectId?: string;
   expectedState?: ObservationAdmissionState;
+  /** Exact SQLite row checked before asynchronous source binding. */
+  expectedObservation?: Observation;
   admissionState: ObservationAdmissionState;
   admissionReason: string;
   visibility?: ObservationVisibility;
@@ -1192,6 +1198,7 @@ export async function updateObservationAdmission(input: {
   const apply = (current: Observation): Observation | undefined => {
     if (input.projectId && current.projectId !== input.projectId) return undefined;
     if (input.expectedState && current.admissionState !== input.expectedState) return undefined;
+    if (input.expectedObservation && JSON.stringify(input.expectedObservation) !== JSON.stringify(current)) return undefined;
     return {
       ...current,
       admissionState: input.admissionState,
@@ -1252,7 +1259,11 @@ export async function updateObservationAdmission(input: {
 export async function resolveObservations(
   ids: number[],
   status: ObservationStatus = 'resolved',
-  options?: { supersededBy?: number; validUntil?: string },
+  options?: {
+    supersededBy?: number;
+    validUntil?: string;
+    purgeTargets?: ReadonlyMap<number, { projectId: string; createdAt: string }>;
+  },
 ): Promise<{ resolved: number[]; notFound: number[] }> {
   const resolved: number[] = [];
   const notFound: number[] = [];
@@ -1287,8 +1298,11 @@ export async function resolveObservations(
     const store = getObservationStore();
     await store.atomic(async (tx) => {
       for (const id of ids) {
-        const current = await tx.getById(id) ?? observations.find(o => o.id === id);
-        if (!current) {
+        const targets = options?.purgeTargets;
+        const expected = targets?.get(id);
+        const current = await tx.getById(id) ?? (targets ? undefined : observations.find(o => o.id === id));
+        if (!current || (targets && (!expected || current.status === 'archived'
+          || current.projectId !== expected.projectId || current.createdAt !== expected.createdAt))) {
           notFound.push(id);
           continue;
         }
@@ -1319,7 +1333,7 @@ export async function resolveObservations(
       observations[existingIndex] = obs;
     }
 
-    if (largeCorpusLazyMode) {
+    if (largeCorpusLazyMode || (options?.purgeTargets && !corpusLoaded)) {
       continue;
     }
 
@@ -1465,6 +1479,7 @@ export function getObservationDataDir(): string | null {
  * Inspired by Engram's mem_suggest_topic_key.
  */
 export function suggestTopicKey(type: string, title: string): string {
+  if (sanitizeCredentials(title) !== title || title.includes('[REDACTED]')) return '';
   // Determine family from type
   let family = 'general';
   const typeLower = type.toLowerCase();

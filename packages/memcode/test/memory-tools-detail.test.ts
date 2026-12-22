@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+const readContinuityBrief = vi.hoisted(() => vi.fn());
+const readTopicDetail = vi.hoisted(() => vi.fn());
 const compactDetail = vi.hoisted(() => vi.fn());
 const compactSearch = vi.hoisted(() => vi.fn());
 const compactGraphContext = vi.hoisted(() => vi.fn());
@@ -14,9 +16,11 @@ const getAllObservations = vi.hoisted(() => vi.fn(() => []));
 
 vi.mock("../src/core/memorix-resolve.ts", () => ({
 	importFromMemorix: async (specifier: string) => {
+		if (specifier === "knowledge/continuity-brief.js") return { readContinuityBrief };
 		if (specifier === "store/obs-store.js") {
 			return { getObservationStore: () => ({ loadByProject: getAllObservations }) };
 		}
+		if (specifier === "memory/topic-detail.js") return { readTopicDetail };
 		if (specifier === "compact/engine.js") {
 			return {
 				compactDetail,
@@ -27,8 +31,9 @@ vi.mock("../src/core/memorix-resolve.ts", () => ({
 						: query,
 			};
 		}
+		if (specifier === "memory/project-graph-context.js") return { readProjectGraphContext: compactGraphContext };
 		if (specifier === "memory/graph-context.js") {
-			return { buildGraphContextPacket: compactGraphContext, formatGraphContextPrompt };
+			return { formatGraphContextPrompt };
 		}
 		if (specifier === "memory/observations.js") {
 			return { initObservations, ensureFreshObservations, prepareSearchIndex, getAllObservations };
@@ -63,10 +68,9 @@ beforeEach(() => {
 describe("memorix_search native tool", () => {
 	test("routes broad project-memory browse requests to graph context instead of compact search", async () => {
 		resolveMemorixProjectContext.mockResolvedValue({
-			canonicalId: "AVIDS2/memorix",
+			canonicalId: "AVIDS2/memorix", rootPath: "/checkout",
 			dataDir: "C:\\Users\\Lenovo\\.memorix\\data",
 		});
-		getAllObservations.mockReturnValue([{ id: 1, projectId: "AVIDS2/memorix", title: "GraphContext packet" }]);
 		compactGraphContext.mockReturnValue({
 			projectId: "AVIDS2/memorix",
 			query: "搜索一下我们项目的记忆",
@@ -88,9 +92,9 @@ describe("memorix_search native tool", () => {
 		);
 
 		expect(compactSearch).not.toHaveBeenCalled();
-		expect(compactGraphContext).toHaveBeenCalledWith(expect.arrayContaining([
-			expect.objectContaining({ id: 1, projectId: "AVIDS2/memorix" }),
-		]), expect.objectContaining({
+		expect(prepareSearchIndex).not.toHaveBeenCalled();
+		expect(compactGraphContext).toHaveBeenCalledWith(expect.objectContaining({
+			rootPath: "/checkout", dataDir: "C:\\Users\\Lenovo\\.memorix\\data",
 			projectId: "AVIDS2/memorix",
 			query: "搜索一下我们项目的记忆",
 		}));
@@ -100,7 +104,7 @@ describe("memorix_search native tool", () => {
 
 	test("initializes the Memorix project store and search index before searching", async () => {
 		resolveMemorixProjectContext.mockResolvedValue({
-			canonicalId: "AVIDS2/memorix",
+			canonicalId: "AVIDS2/memorix", rootPath: "/checkout",
 			dataDir: "C:\\Users\\Lenovo\\.memorix\\data",
 		});
 		compactSearch.mockResolvedValue({
@@ -131,10 +135,9 @@ describe("memorix_search native tool", () => {
 		"routes Chinese conversational memory browse request %s to graph context",
 		async (query) => {
 			resolveMemorixProjectContext.mockResolvedValue({
-				canonicalId: "AVIDS2/memorix",
+				canonicalId: "AVIDS2/memorix", rootPath: "/checkout",
 				dataDir: "C:\\Users\\Lenovo\\.memorix\\data",
 			});
-			getAllObservations.mockReturnValue([{ id: 2, projectId: "AVIDS2/memorix", title: "Memory overview" }]);
 			compactGraphContext.mockReturnValue({
 				projectId: "AVIDS2/memorix",
 				query,
@@ -156,7 +159,8 @@ describe("memorix_search native tool", () => {
 			);
 
 			expect(compactSearch).not.toHaveBeenCalled();
-			expect(compactGraphContext).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({
+			expect(prepareSearchIndex).not.toHaveBeenCalled();
+			expect(compactGraphContext).toHaveBeenCalledWith(expect.objectContaining({
 				projectId: "AVIDS2/memorix",
 				query,
 			}));
@@ -166,10 +170,9 @@ describe("memorix_search native tool", () => {
 
 	test("routes generic bug/problem history keyword searches to graph context", async () => {
 		resolveMemorixProjectContext.mockResolvedValue({
-			canonicalId: "AVIDS2/memorix",
+			canonicalId: "AVIDS2/memorix", rootPath: "/checkout",
 			dataDir: "C:\\Users\\Lenovo\\.memorix\\data",
 		});
-		getAllObservations.mockReturnValue([{ id: 3, projectId: "AVIDS2/memorix", title: "Bug history packet" }]);
 		compactGraphContext.mockReturnValue({
 			projectId: "AVIDS2/memorix",
 			query: "bug 问题 踩坑 problem solution fix",
@@ -191,7 +194,8 @@ describe("memorix_search native tool", () => {
 		);
 
 		expect(compactSearch).not.toHaveBeenCalled();
-		expect(compactGraphContext).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({
+		expect(prepareSearchIndex).not.toHaveBeenCalled();
+		expect(compactGraphContext).toHaveBeenCalledWith(expect.objectContaining({
 			projectId: "AVIDS2/memorix",
 			query: "bug 问题 踩坑 problem solution fix",
 		}));
@@ -200,9 +204,21 @@ describe("memorix_search native tool", () => {
 });
 
 describe("memorix_detail native tool", () => {
+	test("reads named settings using the project reader without search or fallback", async () => {
+		resolveMemorixProjectContext.mockResolvedValue({ canonicalId: "org/repo", dataDir: "/isolated" });
+		readTopicDetail.mockResolvedValueOnce({ formatted: "Scratch volume", document: { observationId: 5 } });
+		const invoke = (args: any) => memorixDetailTool.execute("topic", args, undefined, undefined, { cwd: "/checkout" } as any);
+		expect((await invoke({ topicKey: "env/cache" })).content[0]?.text).toBe("Scratch volume");
+		expect(readTopicDetail).toHaveBeenCalledWith("org/repo", "env/cache", { projectId: "org/repo" });
+		expect((await invoke({ topicKey: "env/cache", ids: [1] })).details).toMatchObject({ error: true });
+		expect((await invoke({ topicKey: "env/unknown" })).details).toMatchObject({ count: 0 });
+		expect(compactDetail).not.toHaveBeenCalled();
+		expect(prepareSearchIndex).not.toHaveBeenCalled();
+	});
+
 	test("passes project-scoped typed refs from search results through unchanged", async () => {
 		resolveMemorixProjectContext.mockResolvedValue({
-			canonicalId: "AVIDS2/memorix",
+			canonicalId: "AVIDS2/memorix", rootPath: "/checkout",
 			dataDir: "C:\\Users\\Lenovo\\.memorix\\data",
 		});
 		compactDetail.mockResolvedValue({
@@ -219,18 +235,40 @@ describe("memorix_detail native tool", () => {
 			{ cwd: "E:\\project\\memorix" } as any,
 		);
 
-		expect(compactDetail).toHaveBeenCalledWith(["obs:2272@AVIDS2/memorix"]);
+		expect(compactDetail).toHaveBeenCalledWith(["obs:2272@AVIDS2/memorix"], { reader: { projectId: "AVIDS2/memorix" } });
 		expect(result.content[0]?.text).toContain("Activity (discovery)");
 	});
 });
 
 describe("memorix_graph_context native tool", () => {
+	test("reads only a supplied task from the resolved root and never falls back to graph browsing", async () => {
+		const project = { canonicalId: "org/repo", rootPath: "/checkout", dataDir: "/isolated" };
+		const invoke = (args: { taskId?: string; conditions?: string }) =>
+			memorixGraphContextTool.execute("read-task", { query: "resume", ...args }, undefined, undefined, { cwd: "/checkout/src" } as any);
+		const input = { taskId: "task-01", conditions: "linux" };
+		resolveMemorixProjectContext.mockResolvedValue(project);
+		readContinuityBrief.mockResolvedValueOnce("bounded handoff");
+		expect((await invoke(input)).content[0]).toMatchObject({ text: "bounded handoff" });
+		expect(readContinuityBrief).toHaveBeenCalledWith({ ...input, root: project.rootPath,
+			projectId: project.canonicalId, dataDir: project.dataDir });
+		for (const args of [{ conditions: "linux" }, { taskId: " " }, { taskId: "missing" }]) {
+			expect((await invoke(args)).details).toEqual({ error: true });
+		}
+		resolveMemorixProjectContext.mockRejectedValueOnce(Error("PRIVATE_PATH"));
+		expect(JSON.stringify(await invoke(input))).not.toContain("PRIVATE_PATH");
+		resolveMemorixProjectContext.mockResolvedValueOnce({ ...project, rootPath: undefined });
+		expect((await invoke(input)).details).toEqual({ error: true });
+		expect(readContinuityBrief).toHaveBeenCalledTimes(2);
+		expect(getAllObservations).not.toHaveBeenCalled();
+		expect(compactGraphContext).not.toHaveBeenCalled();
+		expect(initObservations).not.toHaveBeenCalled();
+	});
+
 	test("builds a graph context packet from project memories", async () => {
 		resolveMemorixProjectContext.mockResolvedValue({
-			canonicalId: "AVIDS2/memorix",
+			canonicalId: "AVIDS2/memorix", rootPath: "/checkout",
 			dataDir: "C:\\Users\\Lenovo\\.memorix\\data",
 		});
-		getAllObservations.mockReturnValue([{ id: 1, projectId: "AVIDS2/memorix", title: "GraphContext packet" }]);
 		compactGraphContext.mockReturnValue({
 			projectId: "AVIDS2/memorix",
 			query: "memcode memory graph",
@@ -251,12 +289,11 @@ describe("memorix_graph_context native tool", () => {
 			{ cwd: "E:\\project\\memorix" } as any,
 		);
 
-		expect(initObservations).toHaveBeenCalledWith("C:\\Users\\Lenovo\\.memorix\\data");
-		expect(ensureFreshObservations).toHaveBeenCalled();
+		expect(initObservations).not.toHaveBeenCalled();
+		expect(getAllObservations).not.toHaveBeenCalled();
 		expect(prepareSearchIndex).not.toHaveBeenCalled();
-		expect(compactGraphContext).toHaveBeenCalledWith(expect.arrayContaining([
-			expect.objectContaining({ id: 1, projectId: "AVIDS2/memorix" }),
-		]), expect.objectContaining({
+		expect(compactGraphContext).toHaveBeenCalledWith(expect.objectContaining({
+			rootPath: "/checkout", dataDir: "C:\\Users\\Lenovo\\.memorix\\data",
 			projectId: "AVIDS2/memorix",
 			query: "memcode memory graph",
 			limit: 3,

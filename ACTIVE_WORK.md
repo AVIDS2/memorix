@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-19
+**Last updated:** 2026-12-22
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -12,6 +12,16 @@
 tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
+
+## v2.3.0 local release candidate (2026-12-22)
+
+- [Saved project topics](docs/API_REFERENCE.md#saved-project-topics) support
+  explicit lookup, updates and retirement across the CLI and MCP. The
+  [Memcode extension](docs/MEMCODE.md#reading-a-named-project-setting)
+  also reads and updates shared settings in manual mode.
+- Integrated search changes from #458–460 locally. See the
+  [changelog](CHANGELOG.md) for migration notes and replay limitations.
+  Publication and remote PR status are separate from local verification.
 
 ## v2.2.0 release scope (2026-12-19)
 

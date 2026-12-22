@@ -93,6 +93,12 @@ export interface ObservationStore {
     options?: { status?: string; limit?: number; offset?: number; afterId?: number; newestFirst?: boolean },
   ): Promise<Observation[]>;
 
+  /** Observation IDs whose independent review or source links must survive consolidation. */
+  consolidationProtectedIds?(projectId: string, ids: number[]): Set<number>;
+
+  /** Exact device stream in insertion order. Callers resolve event time and visibility. */
+  visitSpatialEvents?(projectId: string, entityName: string, visit: (event: Observation) => void): void;
+
   /** Keyset page, nearest first. Visibility is checked by the caller before counting results. */
   timelinePage?(anchor: Observation, direction: 'before' | 'after', limit: number): Observation[];
 
@@ -102,8 +108,14 @@ export interface ObservationStore {
   /** Load one observation by its globally unique ID. */
   getById(id: number): Promise<Observation | undefined>;
 
+  /** Exact lookup in the project namespace, without loading the search index. */
+  findByTopicKey(projectId: string, topicKey: string): Promise<Observation | undefined>;
+
   /** Load the current next-ID counter value. */
   loadIdCounter(): Promise<number>;
+
+  /** Check Git ingestion within one project without fetching observation bodies. */
+  existingCommitHashes(projectId: string, hashes: readonly string[]): Promise<Set<string>>;
 
   /** Count all durable observations without materializing their bodies. */
   countAll?(): Promise<number>;
@@ -319,11 +331,19 @@ export class DegradedBackend implements ObservationStore {
     throw this.unavailableRead();
   }
 
+  async findByTopicKey(_projectId: string, _topicKey: string): Promise<Observation | undefined> {
+    throw this.unavailableRead();
+  }
+
   async getById(_id: number): Promise<Observation | undefined> {
     throw this.unavailableRead();
   }
 
   async loadIdCounter(): Promise<number> {
+    throw this.unavailableRead();
+  }
+
+  async existingCommitHashes(_projectId: string, _hashes: readonly string[]): Promise<Set<string>> {
     throw this.unavailableRead();
   }
 

@@ -8,6 +8,7 @@ import { WorkflowSyncer } from '../workspace/workflow-sync.js';
 import { getKnowledgeWorkspacePaths, resolveKnowledgeWorkspaceFile } from './workspace.js';
 import { WorkflowStore } from './workflow-store.js';
 import { OutcomeStore } from './outcome-store.js';
+import { observationIdFromRef } from '../core/observation-ref.js';
 import type { MemoryOutcomeCandidateKind, MemoryOutcomeSignalKind } from './outcome-types.js';
 import { containsTaskKeyword } from '../codegraph/task-lens.js';
 import type {
@@ -459,6 +460,8 @@ function taskScore(workflow: WorkflowSpec, task: string): { score: number; reaso
 export function selectWorkflows(input: {
   workflows: WorkflowSpec[];
   task: string;
+  conditions?: string;
+  startingSnapshotId?: string;
   /** Only select workflows that explicitly support the target agent. */
   agent?: AgentTarget;
   projectId?: string;
@@ -470,20 +473,20 @@ export function selectWorkflows(input: {
       && (!input.agent || workflow.compatibleAgents.includes(input.agent)))
     .map(workflow => {
       const match = taskScore(workflow, input.task);
-      const cautions = input.store && input.projectId
-        ? input.store.recentFailureCautions(input.projectId, workflow.id)
-        : [];
       return {
         workflow,
         score: match.score,
         reasons: match.reasons,
         firstPhase: workflow.phases[0],
-        cautions,
       };
     })
     .filter(item => item.score > 0)
     .sort((left, right) => right.score - left.score || left.workflow.title.localeCompare(right.workflow.title));
-  return selected.slice(0, Math.max(1, Math.min(input.limit ?? 2, 2)));
+  return selected.slice(0, Math.max(1, Math.min(input.limit ?? 2, 2))).map(item => ({
+    ...item,
+    cautions: input.store && input.projectId
+      ? input.store.recentFailureCautions(input.projectId, item.workflow, input) : [],
+  }));
 }
 
 function importedWorkflowSpec(input: {
@@ -756,6 +759,11 @@ export async function recordWorkflowRun(input: {
     throw new Error('Workflow was not found for this workspace');
   }
   if (!input.run.task.trim()) throw new Error('Workflow run task is required');
+  if (input.run.projectId !== input.workspace.projectId) throw new Error('Workflow project mismatch.');
+  // Validate all receipts before persisting any part of this run.
+  const selected = new Set((input.run.selectedEvidence ?? [])
+    .filter(ref => ref.startsWith('obs:'))
+    .map(ref => observationIdFromRef(input.workspace.projectId, ref)));
   const run = store.recordRun(input.run);
   const kind: MemoryOutcomeSignalKind | undefined = run.outcome === 'passed' && run.verificationVerdict === 'passed'
     ? 'verification-passed'
@@ -764,12 +772,12 @@ export async function recordWorkflowRun(input: {
       : undefined;
   if (!kind) return run;
 
-  const evidence = new Map<string, MemoryOutcomeCandidateKind>();
-  evidence.set(workflow.id, 'workflow');
+  const evidence: Array<[string, MemoryOutcomeCandidateKind]> = [[workflow.id, 'workflow']];
+  for (const id of selected) evidence.push([id, 'observation']);
   for (const reference of run.selectedEvidence) {
     const match = /^(claim|durable):(.+)$/.exec(reference);
     if (!match) continue;
-    evidence.set(match[2], match[1] === 'claim' ? 'claim' : 'durable-memory');
+    evidence.push([match[2], match[1] === 'claim' ? 'claim' : 'durable-memory']);
   }
   const outcomes = new OutcomeStore();
   await outcomes.init(workflowStoreDataDir(input.workspace));
@@ -778,7 +786,8 @@ export async function recordWorkflowRun(input: {
       projectId: run.projectId,
       candidateKind,
       candidateId,
-      kind,
+      kind: candidateKind !== 'observation' ? kind
+        : kind === 'verification-passed' ? 'selected-in-passed-run' : 'selected-in-failed-run',
       sourceRef: 'workflow-run:' + run.id,
       ...(run.startingSnapshotId ? { snapshotId: run.startingSnapshotId } : {}),
       ...(run.failureReason ? { detail: run.failureReason } : {}),
@@ -789,6 +798,8 @@ export async function recordWorkflowRun(input: {
 }
 
 export async function selectWorkspaceWorkflows(input: {
+  conditions?: string;
+  startingSnapshotId?: string;
   workspace: KnowledgeWorkspace;
   task: string;
   limit?: number;
@@ -798,6 +809,8 @@ export async function selectWorkspaceWorkflows(input: {
   return {
     selections: selectWorkflows({
       workflows: synced.workflows,
+      conditions: input.conditions,
+      startingSnapshotId: input.startingSnapshotId,
       task: input.task,
       projectId: input.workspace.projectId,
       store,

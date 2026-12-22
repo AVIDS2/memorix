@@ -38,6 +38,7 @@ interface NativeHookInput {
 	aiResponse?: string;
 	command?: string;
 	commandOutput?: string;
+	filePath?: string;
 	toolName?: string;
 	toolInput?: Record<string, unknown>;
 	toolResult?: string;
@@ -338,6 +339,8 @@ export function createMemorixHookBridge(options: MemorixHookBridgeOptions = {}):
 				}),
 				toolName: event.toolName,
 				toolInput: event.input,
+				...((event.toolName === "edit" || event.toolName === "write") && typeof event.input.path === "string"
+					? { filePath: event.input.path } : {}),
 				toolResult,
 				command,
 			});

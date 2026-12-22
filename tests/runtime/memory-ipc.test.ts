@@ -6,10 +6,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { closeAllDatabases } from '../../src/store/sqlite-db.js';
+import { closeAllDatabases, getDatabase } from '../../src/store/sqlite-db.js';
 import { resetObservationStore } from '../../src/store/obs-store.js';
 import { resetDb } from '../../src/store/orama-store.js';
-import { resetObservationRuntime } from '../../src/memory/observations.js';
+import { resetObservationRuntime, storeObservation } from '../../src/memory/observations.js';
 import {
   MAX_MEMORY_IPC_BYTES,
   MEMORY_IPC_PROTOCOL_VERSION,
@@ -203,7 +203,10 @@ describe('Cross-Language Local Memory IPC (Node & Python/ROS2 Bridge)', () => {
       `c = MemorixIPCClient(endpoint=${JSON.stringify(endpoint)}, device_id="ros2-arm-01", environment_id="bench")`,
       'p = c.ping()',
       's1 = c.store(entity_name="bolt-m4", title="Bolt tray on left rail", narrative="Camera detected M4 bolt tray on left rail.", valid_from="2026-12-12T10:00:00.000Z", spatial_context={"frameId":"base_link","zone":"left-rail"})',
-      's2 = c.store(entity_name="bolt-m4", title="Bolt tray moved to center fixture", narrative="Arm placed M4 bolt tray on center fixture.", valid_from="2026-12-12T10:10:00.000Z", spatial_context={"frameId":"base_link","zone":"center-fixture"}, execution_outcome={"status":"success","rewardSignal":1.0})',
+      's2 = c.store(entity_name="bolt-m4", title="Bolt tray moved to center fixture", narrative="Arm placed M4 bolt tray on center fixture.", valid_from="2026-12-12T10:10:00.000Z", spatial_context={"frameId":"base_link","zone":"center-fixture","visible":True,"location":"center","calibrationId":"cal-1"}, execution_outcome={"status":"success","rewardSignal":1.0})',
+      'state = c.device_state(entity_name="bolt-m4", frame_id="base_link", calibration_id="cal-1", as_of="2026-12-12T10:11:00Z")',
+      'assert state["observationId"] == s2["id"] and state["location"] == "center"',
+      'assert c.device_state(entity_name="bolt-m4", frame_id="base_link", calibration_id="cal-2", as_of="2026-12-12T10:11:00Z") == {"status":"reobserve", "reason":"calibration-changed"}',
       'c.invalidate([s1["id"]], superseded_by=s2["id"], valid_until="2026-12-12T10:10:00.000Z")',
       'cur = c.search("bolt tray", zone="center-fixture")',
       'past = c.search("bolt tray", status="all", as_of="2026-12-12T10:05:00.000Z")',
@@ -221,6 +224,45 @@ describe('Cross-Language Local Memory IPC (Node & Python/ROS2 Bridge)', () => {
     expect(out.ping).toBe('memorix-memory-ipc');
     expect(out.cur).toEqual([out.s2]);
     expect(out.past).toEqual([out.s1]);
+  });
+
+  it('limits state to visible events in one explicit device environment', async () => {
+    const endpoint = await makeEndpoint();
+    server = await startMemoryIpcServer({ dataDir, endpoint });
+    const scope = { v: MEMORY_IPC_PROTOCOL_VERSION, deviceId: 'arm-a', environmentId: 'bench' };
+    const params = { entityName: 'tray', frameId: 'base', calibrationId: 'one' };
+    const query = { ...scope, op: 'deviceState' as const, params };
+    expect((await sendNdjson(endpoint, { ...query, environmentId: undefined })).ok).toBe(false);
+    expect((await sendNdjson(endpoint, { ...query, projectId: 'other/project' })).ok).toBe(false);
+    const event = {
+      entityName: params.entityName, title: 'Tray', narrative: 'Camera record',
+      spatialContext: { frameId: 'base', calibrationId: 'one', visible: true, location: 'center' },
+    };
+    const invalid = await sendNdjson(endpoint, { ...scope, op: 'store', params: event });
+    expect(invalid.ok).toBe(false);
+    expect(invalid.error).toContain('validFrom');
+    const stored = await sendNdjson(endpoint, {
+      ...scope, op: 'store', params: { ...event, validFrom: '2025-01-01T00:00:00Z' },
+    });
+    expect(stored.ok).toBe(true);
+    const id = (stored.data as { id: number }).id;
+    expect((await sendNdjson(endpoint, query)).data).toMatchObject({ observationId: id });
+    expect((await sendNdjson(endpoint, { ...query, environmentId: 'other' })).data)
+      .toEqual({ status: 'reobserve', reason: 'missing' });
+    const privateNote = await storeObservation({
+      projectId: 'device/arm-a/bench', entityName: 'tray', type: 'discovery',
+      title: 'Shared name', narrative: 'Operator only', visibility: 'personal',
+      createdByAgentId: 'operator', topicKey: 'operator-note',
+    });
+    const update = await sendNdjson(endpoint, {
+      ...scope, op: 'store', params: { entityName: 'tray', title: 'Retry', narrative: 'Update', topicKey: 'operator-note' },
+    });
+    expect(update.ok).toBe(false);
+    const db = getDatabase(dataDir);
+    expect(db.prepare('SELECT narrative FROM observations WHERE id=?').get(privateNote.observation.id).narrative)
+      .toBe('Operator only');
+    db.prepare("UPDATE observations SET visibility='personal' WHERE id=?").run(id);
+    expect((await sendNdjson(endpoint, query)).data).toEqual({ status: 'reobserve', reason: 'missing' });
   });
 
   it('preserves multi-byte UTF-8 payloads split across socket chunks', async () => {

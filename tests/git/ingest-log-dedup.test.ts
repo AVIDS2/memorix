@@ -10,7 +10,7 @@
  * 3. Mixed case: some new commits + some already-ingested commits
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -22,9 +22,10 @@ vi.mock('../../src/embedding/provider.js', () => ({
   resetProvider: () => {},
 }));
 
-import { storeObservation, initObservations } from '../../src/memory/observations.js';
+import { storeObservation, initObservations, resetObservationRuntime } from '../../src/memory/observations.js';
 import { resetDb } from '../../src/store/orama-store.js';
-import { getObservationStore } from '../../src/store/obs-store.js';
+import { getObservationStore, resetObservationStore } from '../../src/store/obs-store.js';
+import { closeAllDatabases } from '../../src/store/sqlite-db.js';
 import { ingestCommitsWithDedup, parseCommitCount } from '../../src/cli/commands/ingest-log.js';
 
 const PROJECT_ID = 'test/ingest-log-dedup';
@@ -35,6 +36,14 @@ beforeEach(async () => {
   testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'memorix-ingest-dedup-'));
   await resetDb();
   await initObservations(testDir);
+});
+
+afterEach(async () => {
+  resetObservationRuntime();
+  resetObservationStore();
+  await resetDb();
+  closeAllDatabases();
+  await fs.rm(testDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /**
@@ -59,8 +68,7 @@ async function storeGitCommit(hash: string, subject: string) {
 async function ingestWithDedup(
   commits: Array<{ hash: string; subject: string }>,
 ): Promise<{ stored: number; dupSkipped: number; errSkipped: number }> {
-  const existingObs = await getObservationStore().loadAll() as Array<{ commitHash?: string }>;
-  const existingHashes = new Set(existingObs.map(o => o.commitHash).filter(Boolean));
+  const existingHashes = await getObservationStore().existingCommitHashes(PROJECT_ID, commits.map(c => c.hash));
   return ingestCommitsWithDedup(
     commits.map(commit => ({
       ...commit,
@@ -78,6 +86,22 @@ describe('Issue #48: ingest-log commitHash dedup', () => {
     { hash: 'bbb2222bbb2222bbb2222bbb2222bbb2222bbb222', subject: 'fix: token expiry bug' },
     { hash: 'ccc3333ccc3333ccc3333ccc3333ccc3333ccc333', subject: 'refactor: clean up utils' },
   ];
+
+  it('imports shared commit history independently for each fork without loading all records', async () => {
+    const commit = COMMITS[0];
+    await storeObservation({
+      projectId: 'upstream/ingest-log-dedup', entityName: 'upstream history', type: 'what-changed',
+      title: commit.subject, narrative: 'Recorded for the upstream repository.', source: 'git', commitHash: commit.hash,
+    });
+    const loadAll = vi.spyOn(getObservationStore(), 'loadAll');
+    try {
+      expect(await ingestWithDedup([commit])).toMatchObject({ stored: 1, dupSkipped: 0 });
+      expect(await ingestWithDedup([commit])).toMatchObject({ stored: 0, dupSkipped: 1 });
+      expect(loadAll).not.toHaveBeenCalled();
+    } finally {
+      loadAll.mockRestore();
+    }
+  });
 
   it('accepts only bounded positive commit counts', () => {
     expect(parseCommitCount()).toBe(10);

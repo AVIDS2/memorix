@@ -1,11 +1,17 @@
 import { createRetrievalFacade } from '../core/retrieval-facade.js';
-import { applyBiTemporalValidity, applyRetrievalFeedback } from '../core/retrieval-policy.js';
+import { applyBiTemporalValidity, applyRetrievalFeedback, applyTokenBudget } from '../core/retrieval-policy.js';
+import { automaticRecallMatcher } from './automatic-recall.js';
 import { MemoryFeedbackStore } from '../memory/feedback.js';
 import { getObservationStoreDataDir } from '../store/obs-store.js';
 import { searchObservationsDetailed } from '../store/orama-store.js';
 
 export const retrievalFacade = createRetrievalFacade(async (plan) => {
-  const result = await searchObservationsDetailed(plan);
+  if (plan.automaticRecall && !plan.projectId) throw new Error('Automatic recall requires a project.');
+  // Reserve a bounded set of alternatives before feedback and scope checks.
+  // Charge the delivery budget only to rows that may actually be shown.
+  const result = await searchObservationsDetailed(plan.automaticRecall ? {
+    ...plan, limit: Math.max(plan.limit, Math.min(32, Math.max(12, plan.limit * 4))), maxTokens: 0,
+  } : plan);
   const baseExecution = {
     entries: result.entries,
     receipt: result.diagnostics,
@@ -23,8 +29,42 @@ export const retrievalFacade = createRetrievalFacade(async (plan) => {
     try {
       const feedback = new MemoryFeedbackStore();
       await feedback.init(getObservationStoreDataDir());
-      selected = applyRetrievalFeedback(validExecution, feedback.weights(plan.projectId, 'observation'), plan.status);
-    } catch {
+      const ids = validExecution.entries.map(entry => String(entry.id));
+      const weights = feedback.observationWeights(plan.projectId, ids);
+      selected = applyRetrievalFeedback(validExecution, weights, plan.status);
+      if (plan.automaticRecall) {
+        const projectId = plan.projectId;
+        const matches = automaticRecallMatcher(plan.query);
+        let held = 0;
+        let irrelevant = 0;
+        const eligible = selected.entries.filter(entry => {
+          plan.signal?.throwIfAborted();
+          const row = entry.projectId === projectId && (!entry.documentType || entry.documentType === 'observation')
+            && feedback.currentProjectObservation(projectId, String(entry.id), plan.recallRoot);
+          if (!row || row.title !== entry.title) {
+            held++;
+            return false;
+          }
+          if (!matches(row)) {
+            irrelevant++;
+            return false;
+          }
+          return true;
+        });
+        const limited = eligible.slice(0, plan.limit);
+        const entries = plan.maxTokens > 0 ? applyTokenBudget(limited, plan.maxTokens) : limited;
+        selected = { ...selected, entries, receipt: {
+          ...selected.receipt, selectedCount: entries.length,
+          omittedCount: selected.receipt.candidateCount - entries.length,
+          omittedByFeedback: (selected.receipt.omittedByFeedback ?? 0) + held,
+          omittedByRelevance: irrelevant,
+          omittedByLimit: eligible.length - limited.length,
+          omittedByTokenBudget: limited.length - entries.length,
+        } };
+      }
+    } catch (error) {
+      // The optional Pi extension skips injection on policy failure.
+      if (plan.automaticRecall) throw error;
       selected = {
         ...validExecution,
         receipt: {

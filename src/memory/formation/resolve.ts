@@ -16,6 +16,7 @@
  * and contradiction detection to make decisions without LLM.
  */
 
+import { needsConfirmation } from './evidence.js';
 import type { ExtractResult, ResolveResult, SearchHit, ExistingMemoryRef } from './types.js';
 
 // ── Thresholds ───────────────────────────────────────────────────
@@ -185,6 +186,7 @@ ${existingMemories.map(m => `[ID:${m.id}] ${m.title} | ${m.content} | Facts: ${m
     const targetId = parsed.targetId ? Number(parsed.targetId) : undefined;
     const reason = parsed.reason || 'LLM decision';
 
+    if (action !== 'ADD' && !existingMemories.some(memory => memory.id === targetId)) return null;
     if (action === 'NOOP') {
       return { action: 'discard', targetId, reason: `LLM: ${reason}` };
     }
@@ -203,14 +205,12 @@ ${existingMemories.map(m => `[ID:${m.id}] ${m.title} | ${m.content} | Facts: ${m
       };
     }
     if (action === 'DELETE' && targetId) {
-      const existing = await getObservation(targetId);
-      const oldFacts = existing?.facts ?? [];
       return {
         action: 'evolve',
         targetId,
         reason: `LLM: ${reason}`,
         mergedNarrative: extracted.narrative,
-        mergedFacts: mergeFacts(oldFacts, extracted.facts),
+        mergedFacts: extracted.facts,
       };
     }
 
@@ -267,6 +267,9 @@ export async function runResolve(
   useLLM = false,
   signal?: AbortSignal,
 ): Promise<ResolveResult> {
+  if (needsConfirmation(extracted.title, extracted.narrative)) {
+    return { action: 'new', reason: 'Keep unconfirmed text separate from existing knowledge' };
+  }
   // Search for similar existing memories
   const query = `${extracted.title} ${extracted.narrative.substring(0, 200)}`;
   let hits: SearchHit[];
@@ -282,14 +285,7 @@ export async function runResolve(
     return { action: 'new', reason: 'No similar existing memories found' };
   }
 
-  // LLM-powered resolution (Mem0-style, quality-first)
-  if (useLLM) {
-    const llmResult = await resolveWithLLM(extracted, hits, getObservation, signal);
-    if (llmResult) return llmResult;
-    // LLM failed → fall through to rules-based resolution
-  }
-
-  // Rules-based resolution (free mode fallback)
+  // Compare the strongest candidate before accepting any destructive model decision.
   const scored = hits.map(hit => ({
     hit,
     ...scoreCandidate(extracted, hit),
@@ -300,6 +296,33 @@ export async function runResolve(
   const best = scored[0];
 
   // ── Decision logic ──
+
+  // A short correction can look almost identical to the statement it replaces.
+  if (best.contradiction && best.entityMatch && best.score >= SIMILARITY_HIGH) {
+    return {
+      action: 'evolve',
+      targetId: best.hit.observationId,
+      reason: `Supersedes #${best.hit.observationId}: contradiction detected (score: ${best.score.toFixed(2)})`,
+      mergedNarrative: extracted.narrative,
+      mergedFacts: extracted.facts,
+    };
+  }
+
+  // Similarity ignores short numbers. Conflicting numeric values need a
+  // separate record unless the caller explicitly described a replacement.
+  const values = (text: string) => new Set(text.match(/\b\d+(?:\.\d+)*\b/gu) ?? []);
+  const before = values([best.hit.title, best.hit.narrative, best.hit.facts].join('\n'));
+  const after = values([extracted.title, extracted.narrative, ...extracted.facts].join('\n'));
+  if ([...before].some(value => !after.has(value)) && [...after].some(value => !before.has(value))) {
+    return { action: 'new', reason: 'Keep distinct numeric values separate' };
+  }
+
+  // LLM-powered resolution (Mem0-style, quality-first)
+  if (useLLM) {
+    const llmResult = await resolveWithLLM(extracted, hits, getObservation, signal);
+    if (llmResult) return llmResult;
+    // LLM failed → fall through to rules-based resolution
+  }
 
   // Very high normalized search similarity → likely duplicate.
   // Raw backend ranking scores must not be compared to 0..1 thresholds.
@@ -325,19 +348,6 @@ export async function runResolve(
 
   // High similarity → same topic
   if (best.score >= SIMILARITY_HIGH) {
-    if (best.contradiction) {
-      // Content contradicts existing → evolve
-      const existing = await getObservation(best.hit.observationId);
-      const oldFacts = existing?.facts ?? best.hit.facts.split('\n').filter(Boolean);
-      return {
-        action: 'evolve',
-        targetId: best.hit.observationId,
-        reason: `Supersedes #${best.hit.observationId}: contradiction detected (score: ${best.score.toFixed(2)})`,
-        mergedNarrative: extracted.narrative,
-        mergedFacts: mergeFacts(oldFacts, extracted.facts),
-      };
-    }
-
     if (best.richer) {
       // New is richer → merge
       const existing = await getObservation(best.hit.observationId);

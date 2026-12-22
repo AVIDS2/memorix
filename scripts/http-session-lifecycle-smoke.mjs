@@ -15,7 +15,8 @@ const port = socket.address().port;
 await new Promise(resolve => socket.close(resolve));
 const cli = path.resolve('dist/cli/index.js');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const grace = 300;
+// Leave room for socket close delivery and the 409 reconnect retries on busy runners.
+const grace = 1000;
 const child = spawn(process.execPath, [cli, 'serve-http', '--port', String(port), '--cwd', sandbox], {
   cwd: sandbox, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
   env: {
@@ -119,13 +120,14 @@ try {
   const connected = await initialize();
   await openStream(connected);
   const postOnly = await initialize();
-  const active = await initialize();
-  await (await openStream(active)).close();
   const reconnected = await initialize();
   await (await openStream(reconnected)).close();
   await openStream(reconnected, { retryOn409: true });
 
-  await pause(grace / 2);
+  // Keep other sessions' setup and retries out of the active client's grace window.
+  const active = await initialize();
+  await (await openStream(active)).close();
+  await pause(100);
   assert.equal((await post('ping', active)).response.status, 200);
   await pause(grace * 2);
   const expired = await post('ping', gone);

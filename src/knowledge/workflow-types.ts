@@ -60,11 +60,15 @@ export interface WorkflowRun {
   completedAt?: string;
 }
 
-export interface WorkflowRunInput {
-  workflowId: string;
-  projectId: string;
+export interface WorkflowRunContext {
   task: string;
   startingSnapshotId?: string;
+  conditions?: string;
+}
+
+export interface WorkflowRunInput extends WorkflowRunContext {
+  workflowId: string;
+  projectId: string;
   selectedEvidence?: string[];
   phaseState?: WorkflowRun['phaseState'];
   outcome: WorkflowRunOutcome;

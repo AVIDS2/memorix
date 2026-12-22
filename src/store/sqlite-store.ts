@@ -15,6 +15,7 @@
  * mini-skills, and sessions all share one connection and one DB file.
  */
 
+import { reviewEditedObservation } from '../memory/feedback-replay.js';
 import { randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
 import type { ObservationStore, PersistentBrowseOptions, StoreTransaction } from './obs-store.js';
@@ -74,7 +75,7 @@ function obsToRow(obs: Observation): Record<string, unknown> {
   };
 }
 
-function rowToObs(row: any): Observation {
+export function rowToObs(row: any): Observation {
   return {
     id: row.id,
     entityName: row.entityName,
@@ -132,7 +133,7 @@ export class SqliteBackend implements ObservationStore {
 
   // Prepared statements (lazy-initialized after db open)
   private stmtInsert: any = null;
-  private stmtUpdate: any = null;
+  private stmtVerifiedHash: any = null;
   private stmtSetStatus: any = null;
   private stmtSetStatusIfCurrent: any = null;
   private stmtDelete: any = null;
@@ -212,7 +213,10 @@ export class SqliteBackend implements ObservationStore {
         spatialContext = excluded.spatialContext,
         executionOutcome = excluded.executionOutcome
     `);
-    this.stmtUpdate = this.stmtInsert;
+    this.stmtVerifiedHash = this.db.prepare(`
+      SELECT verified_hash FROM memory_feedback_states
+      WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ? AND verified_hash IS NOT NULL
+    `);
     this.stmtSetStatus = this.db.prepare(`
       UPDATE observations
       SET status = ?,
@@ -347,7 +351,7 @@ export class SqliteBackend implements ObservationStore {
       // source remains intact until an operator explicitly removes it.
       const insertMany = this.db.transaction((obsList: Observation[]) => {
         for (const obs of obsList) {
-          this.stmtInsert.run(obsToRow(obs));
+          this.writeObservation(obs);
         }
 
         const counterPath = path.join(this.dataDir, 'counter.json');
@@ -396,6 +400,57 @@ export class SqliteBackend implements ObservationStore {
         ? this.stmtSelectByProjectStatusAfterId.all(projectId, options.status, afterId, limit)
         : this.stmtSelectByProjectAfterId.all(projectId, afterId, limit));
     return rows.map(rowToObs);
+  }
+
+  consolidationProtectedIds(projectId: string, ids: number[]): Set<number> {
+    if (!ids.length) return new Set();
+    // Use this store's connection both during preview and under BEGIN IMMEDIATE.
+    // The candidate IDs come from a single bounded project page.
+    const rows = this.db.prepare(`
+      WITH candidates(id) AS (SELECT value FROM json_each(@ids))
+      SELECT r.id FROM candidates r
+      LEFT JOIN memory_feedback_states f ON f.project_id = @projectId
+        AND f.candidate_kind = 'observation' AND f.candidate_id = CAST(r.id AS TEXT)
+      LEFT JOIN evidence_cards c ON c.project_id = @projectId
+        AND c.candidate_kind = 'observation' AND c.candidate_id = CAST(r.id AS TEXT)
+      WHERE f.candidate_id IS NOT NULL OR c.status <> 'active' OR c.freshness <> 'current'
+        OR c.verification <> 'unverified'
+        OR EXISTS (SELECT 1 FROM evidence_card_events e WHERE e.card_id = c.id AND e.kind = 'source-policy')
+        OR EXISTS (SELECT 1 FROM observation_code_refs ref
+          WHERE ref.projectId = @projectId AND ref.observationId = r.id)
+        OR EXISTS (SELECT 1 FROM media_asset_links link
+          WHERE link.project_id = @projectId AND link.observation_id = r.id)
+        OR EXISTS (SELECT 1 FROM long_term_memory_evidence l WHERE l.kind = 'observation'
+          AND l.referenceId = 'obs:' || @projectId || ':' || r.id)
+      UNION
+      SELECT CAST(substr(e.evidenceId, 13) AS INTEGER) FROM knowledge_claim_evidence e
+        JOIN knowledge_claims k ON k.id = e.claimId
+        WHERE k.projectId = @projectId AND e.evidenceKind = 'observation'
+          AND e.evidenceId IN (SELECT 'observation:' || id FROM candidates)
+      UNION
+      SELECT s.value FROM mini_skills m, json_each(m.sourceObservationIds) s
+        WHERE m.projectId = @projectId AND s.value IN (SELECT id FROM candidates)
+    `).all({ ids: JSON.stringify(ids), projectId });
+    return new Set(rows.map((row: { id: number }) => Number(row.id)));
+  }
+
+  visitSpatialEvents(projectId: string, entityName: string, visit: (event: Observation) => void): void {
+    const page = this.db.prepare(`
+      SELECT * FROM observations
+      WHERE projectId = ? AND entityName = ? AND spatialContext IS NOT NULL AND id > ?
+        AND (visibility IS NULL OR visibility = 'project')
+      ORDER BY id LIMIT 64
+    `);
+    // Keep a single read snapshot even when another process appends late frames.
+    this.db.transaction(() => {
+      let afterId = 0;
+      while (true) {
+        const rows = page.all(projectId, entityName, afterId);
+        for (const row of rows) visit(rowToObs(row));
+        if (rows.length < 64) return;
+        afterId = rows[rows.length - 1].id;
+      }
+    })();
   }
 
   timelinePage(anchor: Observation, direction: 'before' | 'after', limit: number): Observation[] {
@@ -448,6 +503,10 @@ export class SqliteBackend implements ObservationStore {
     return rows.map(rowToObs);
   }
 
+  async findByTopicKey(projectId: string, topicKey: string): Promise<Observation | undefined> {
+    return this.rawFindByTopicKey(projectId, topicKey);
+  }
+
   async getById(id: number): Promise<Observation | undefined> {
     return this.rawGetById(id);
   }
@@ -465,6 +524,20 @@ export class SqliteBackend implements ObservationStore {
 
   async loadIdCounter(): Promise<number> {
     return this.rawLoadIdCounter();
+  }
+
+  async existingCommitHashes(projectId: string, hashes: readonly string[]): Promise<Set<string>> {
+    const found = new Set<string>();
+    const unique = [...new Set(hashes.filter(Boolean))];
+    for (let offset = 0; offset < unique.length; offset += 500) {
+      const batch = unique.slice(offset, offset + 500);
+      const rows = this.db.prepare(`
+        SELECT DISTINCT commitHash FROM observations
+        WHERE projectId = ? AND commitHash IN (${batch.map(() => '?').join(',')})
+      `).all(projectId, ...batch);
+      for (const row of rows) found.add(row.commitHash);
+    }
+    return found;
   }
 
   async countAll(): Promise<number> {
@@ -509,10 +582,17 @@ export class SqliteBackend implements ObservationStore {
 
   // ── Public write (each bumps generation) ─────────────────────────
 
+  private writeObservation(obs: Observation) {
+    this.stmtInsert.run(obsToRow(obs));
+    const id = String(obs.id);
+    const previous = this.stmtVerifiedHash.get(obs.projectId, id);
+    if (previous) reviewEditedObservation(this.db, obs.projectId, id, previous.verified_hash);
+  }
+
   async insert(obs: Observation): Promise<void> {
     await retrySqliteBusy(async () => {
       this.db.transaction(() => {
-        this.stmtInsert.run(obsToRow(obs));
+        this.writeObservation(obs);
         this.bumpGeneration();
       })();
     }, 'Observation insert');
@@ -521,7 +601,7 @@ export class SqliteBackend implements ObservationStore {
   async update(obs: Observation): Promise<void> {
     await retrySqliteBusy(async () => {
       this.db.transaction(() => {
-        this.stmtUpdate.run(obsToRow(obs));
+        this.writeObservation(obs);
         this.bumpGeneration();
       })();
     }, 'Observation update');
@@ -541,7 +621,7 @@ export class SqliteBackend implements ObservationStore {
       const run = this.db.transaction((obsList: Observation[]) => {
         this.db.prepare(`DELETE FROM observations`).run();
         for (const o of obsList) {
-          this.stmtInsert.run(obsToRow(o));
+          this.writeObservation(o);
         }
         this.bumpGeneration();
       });
@@ -643,8 +723,8 @@ export class SqliteBackend implements ObservationStore {
             getById: async (id) => this.rawGetById(id),
             findByTopicKey: async (projectId, topicKey) => this.rawFindByTopicKey(projectId, topicKey),
             loadIdCounter: async () => this.rawLoadIdCounter(),
-            insert: async (obs) => { this.stmtInsert.run(obsToRow(obs)); },
-            update: async (obs) => { this.stmtUpdate.run(obsToRow(obs)); },
+            insert: async (obs) => { this.writeObservation(obs); },
+            update: async (obs) => { this.writeObservation(obs); },
             setStatus: async (id, status, expectedStatus) => {
               const nowIso = new Date().toISOString();
               const result = expectedStatus === undefined
@@ -656,7 +736,7 @@ export class SqliteBackend implements ObservationStore {
             saveAll: async (obs) => {
               this.db.prepare(`DELETE FROM observations`).run();
               for (const o of obs) {
-                this.stmtInsert.run(obsToRow(o));
+                this.writeObservation(o);
               }
             },
             saveIdCounter: async (nextId) => this.rawSaveIdCounter(nextId),

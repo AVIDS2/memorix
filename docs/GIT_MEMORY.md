@@ -63,6 +63,15 @@ memorix ingest log --count 20
 
 Use this when enabling Git Memory on an existing project and you want recent history backfilled.
 
+### Duplicate commits and forks
+
+After v2.2.0, single-commit and batch import in the CLI and workbench check
+the requested hashes in the current project. Two projects that share Git
+history can each import the same commit. A second import in the same project
+still skips a known commit, including an archived observation. The lookup
+reads matching hashes from SQLite without loading observation bodies from
+other projects. Project identity still comes from the normal project binding.
+
 ---
 
 ## Noise Filtering

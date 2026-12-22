@@ -46,9 +46,22 @@
 
 <h2 id="what-memorix-is"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-overview.svg"><img src="assets/tags/section-overview.svg" alt="Memorix Overview" height="32" /></picture></h2>
 
-Memorix gives the AI coding agents you already use a shared, searchable, **time-aware** project memory that survives new chats, IDE switches, terminal sessions, and handoffs. Memory lives under your Git project — never trapped inside a single chat window or vendor silo.
+Memorix lets coding agents share project decisions, failed attempts and fixes across sessions. It stores records locally in SQLite and uses the Git repository to identify the project. You choose which memories to share.
 
-Use **Claude Code** in the morning, **Codex** at noon, and **Cursor** or **Antigravity** in the afternoon. The agent changes; your project memory stays intact, current, and verifiable against live code.
+**Remember a project setting by name.** In a Git checkout, save a local convention once. Another terminal or agent can read it by the same key, even when the setting would be hard to find with a keyword search.
+
+```sh
+memorix memory store --topic-key env/LAB_CACHE --text "LAB_CACHE uses the scratch volume"
+memorix memory detail --topic-key env/LAB_CACHE
+```
+
+Run the first command with new text to update the same record. An MCP client can call `memorix_detail` with `{"topicKey":"env/LAB_CACHE"}`. This records a note and does not inspect or change your shell. Project members with access can read it. Keep passwords and tokens in your secret manager. [Visibility, revisions and retirement](docs/API_REFERENCE.md#saved-project-topics)
+
+Use `memcode --memory-mode manual` to read and update these notes on request with automatic recall and capture turned off. [Compare the four modes](docs/MEMCODE.md#automatic-memory-modes)
+
+Suppose a teammate finds a workaround for a Windows build failure in Claude Code. When you open the same project in Codex, you can retrieve the workaround and its source. If the next release fixes the underlying bug, record the correction so MemCode stops suggesting the old workaround.
+
+**Try the handoff locally from this checkout.** After `npm ci` and `npm run build`, run `npm run test:memcode-memory`. It creates a temporary project, corrects a decision through the CLI, and checks what the Memcode fork sends to a loopback model. No model key is required. [How corrections work](docs/MEMCODE.md#correcting-a-delivered-observation) · [What the tests measure](docs/BENCHMARKS.md#engineering-experience-protocol)
 
 <h3 id="architecture">Architecture at a Glance</h3>
 
@@ -240,6 +253,8 @@ memorix init --global                   # optional: create ~/.memorix/config.tom
 memorix setup --agent claude --global   # or codex, cursor, antigravity, copilot, windsurf, pi, ...
 ```
 
+Short on disk space? Use `npm install -g memorix --omit=optional` for a smaller install. It skips LanceDB vector search and the `better-sqlite3` addon. Named project settings still work in the CLI, MCP and Memcode using Node's built-in SQLite.
+
 `memorix init` writes `~/.memorix/config.toml` for global defaults and `<git-root>/memorix.toml` for optional per-repo overrides (legacy `memorix.yml`, `.env`, and `config.json` remain readable for compatibility). Run `memorix setup --agent <agent>` without `--global` only when you intentionally want repo-local rules or hooks.
 
 <h2 id="quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-quick-start.svg"><img src="assets/tags/section-quick-start.svg" alt="Quick Start" height="32" /></picture></h2>
@@ -424,12 +439,12 @@ npm uninstall -g memorix
 
 <h2 id="memcode-bundled-terminal-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-memcode.svg"><img src="assets/tags/section-memcode.svg" alt="memcode" height="32" /></picture></h2>
 
-`memcode` is Memorix's bundled, Pi-derived terminal Coding Agent — ready to use without installing a separate Pi CLI, backed by the exact same project memory pool as your MCP-connected agents, and built on the Pi 1.10.0 terminal renderer. Use `/thinking` to select a supported reasoning level and `/memory` to inspect the memory extension. Set `MEMORIX_MEMCODE_ENGINE=pi` if you prefer delegating to a globally installed official `pi` CLI.
+`memcode` is Memorix's bundled, Pi-derived terminal Coding Agent — ready to use without installing a separate Pi CLI, backed by the exact same project memory pool as your MCP-connected agents, and built on the Pi 1.10.0 terminal renderer. Use `/thinking` to select a supported reasoning level and `/memory` to inspect the memory extension. Use `/memory review 7` to see why a memory is trusted or paused. The [migration guide](docs/MEMCODE.md#one-memcode-runtime) covers the retired Pi selectors.
 
 ```bash
 memorix          # interactive terminals open built-in memcode
 memcode          # direct command
-memcode --upstream  # embedded Pi SDK with native project memory
+memcode --memory-mode manual  # use /memory commands without automatic recall or capture
 memcode -p "summarize this repo"
 ```
 

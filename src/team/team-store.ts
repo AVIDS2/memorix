@@ -830,10 +830,18 @@ export class TeamStore {
     return info.changes;
   }
 
-  listTasks(projectId: string, filter?: { status?: string; assignee?: string; available?: boolean; limit?: number }): TeamTaskRow[] {
+  listTasks(projectId: string, filter?: {
+    status?: string; assignee?: string; available?: boolean; agentRole?: string | null; limit?: number;
+  }): TeamTaskRow[] {
     const clauses = ['project_id = ?'];
     const values: unknown[] = [projectId];
-    if (filter?.available) clauses.push("status = 'pending'", 'assignee_agent_id IS NULL');
+    if (filter?.available) {
+      // Apply the same dependency gate as claimTask before limiting the queue.
+      clauses.push("status = 'pending'", 'assignee_agent_id IS NULL', `NOT EXISTS (
+        SELECT 1 FROM team_task_deps d JOIN team_tasks dep ON dep.task_id = d.dep_task_id
+        WHERE d.task_id = team_tasks.task_id AND dep.status != 'completed'
+      )`);
+    }
     if (filter?.status) {
       clauses.push('status = ?');
       values.push(filter.status);
@@ -842,12 +850,17 @@ export class TeamStore {
       clauses.push('assignee_agent_id = ?');
       values.push(filter.assignee);
     }
-    values.push(clampTeamQueryLimit(filter?.limit));
     // Available work is a FIFO queue. Keep the general task board newest-first,
     // but make dispatch order stable even when tasks share a millisecond timestamp.
-    const orderBy = filter?.available
+    let orderBy = filter?.available
       ? 'created_at ASC, rowid ASC'
       : 'created_at DESC, rowid DESC';
+    if (filter?.available && filter.agentRole !== undefined) {
+      clauses.push("(required_role IS NULL OR required_role = '' OR required_role = ?)");
+      orderBy = `CASE WHEN preferred_role = ? THEN 0 WHEN required_role = ? THEN 1 ELSE 2 END, ${orderBy}`;
+      values.push(filter.agentRole, filter.agentRole, filter.agentRole);
+    }
+    values.push(clampTeamQueryLimit(filter?.limit));
     return this.db.prepare(
       `SELECT * FROM team_tasks WHERE ${clauses.join(' AND ')} ORDER BY ${orderBy} LIMIT ?`,
     ).all(...values) as TeamTaskRow[];
@@ -859,26 +872,10 @@ export class TeamStore {
    * then tasks whose required_role matches, then role-agnostic tasks.
    * Tasks whose required_role does NOT match the agent's role are excluded.
    */
-  listTasksForAgent(projectId: string, agentId: string): TeamTaskRow[] {
+  listTasksForAgent(projectId: string, agentId: string, limit = MAX_TEAM_QUERY_LIMIT): TeamTaskRow[] {
     const agent = this.stmtAgentFindById.get(agentId) as TeamAgentRow | undefined;
-    if (!agent) return [];
-    const agentRole = agent.role;
-
-    const available = this.listTasks(projectId, { available: true, limit: MAX_TEAM_QUERY_LIMIT });
-
-    // Filter out tasks whose required_role doesn't match
-    const eligible = available.filter(t => !t.required_role || t.required_role === agentRole);
-
-    // Sort: preferred_role match → required_role match → no role constraint
-    const score = (t: TeamTaskRow): number => {
-      if (t.preferred_role === agentRole) return 0; // best match
-      if (t.required_role === agentRole) return 1;   // eligible but not preferred
-      if (!t.required_role) return 2;                  // role-agnostic
-      return 3;                                        // shouldn't reach (filtered above)
-    };
-
-    eligible.sort((a, b) => score(a) - score(b));
-    return eligible;
+    if (!agent || agent.project_id !== projectId) return [];
+    return this.listTasks(projectId, { available: true, agentRole: agent.role, limit });
   }
 
   // ═══════════════════════════════════════════════════════════════════

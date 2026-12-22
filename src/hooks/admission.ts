@@ -1,3 +1,5 @@
+import { isTentative } from '../memory/formation/evidence.js';
+import { EDIT_EVIDENCE } from '../memory/admission.js';
 import type { ObservationAdmissionState, ObservationType } from '../types.js';
 import { isSignificantKnowledge } from './significance-filter.js';
 import type { NormalizedHookInput } from './types.js';
@@ -64,25 +66,32 @@ export function assessHookAdmission(input: {
   const isFocusedValidation = FOCUSED_VALIDATION_PATTERN.test(command);
   const isRoutineSuccess = ROUTINE_SUCCESS_PATTERN.test(content);
 
-  if (hasFailure) {
-    return candidate('automatic capture contains a concrete failure or verification signal');
+  // Preserve event provenance before keyword matching. Source code, questions and
+  // assistant text may all contain words like "decided", "failed" or "fixed".
+  if (category === 'file_modify' && (hook.event === 'post_edit' || hook.event === 'post_tool')) {
+    const failed = hook.raw?.isError === true || hook.raw?.is_error === true || hook.raw?.success === false
+      || /\b(?:failed|error|denied|not found|could not|did not match)\b|失败|未找到/i.test(hook.toolResult ?? '');
+    const completed = hook.event === 'post_edit' || hook.raw?.isError === false || hook.raw?.success === true
+      || /\b(?:successfully|written|edited|updated|applied)\b|已修改|成功/i.test(hook.toolResult ?? '');
+    return candidate(!failed && completed && hook.filePath ? EDIT_EVIDENCE : 'file edit outcome is unverified');
   }
-  if (hasDecision) {
-    return candidate('automatic capture contains a decision or durable rationale', 'core');
-  }
-
   if (hook.event === 'user_prompt') {
-    return TASK_PATTERN.test(content)
-      ? candidate('user task contains a concrete technical action')
+    const technical = hasDecision || hasFailure || TASK_PATTERN.test(content) || /修改|修复|实现|测试|部署|升级|配置/.test(content);
+    if (isTentative(content)) {
+      return technical ? candidate('user proposal or question awaits confirmation')
+        : { action: 'drop', reason: 'prompt has no durable technical task signal' };
+    }
+    if (/\b(?:we decided|decision|we chose)\b|决定|确定采用|最终选择/iu.test(content)) {
+      return candidate('user-stated decision awaits explicit project review', 'core');
+    }
+    return technical ? candidate('user task contains a concrete technical action')
       : { action: 'drop', reason: 'prompt has no durable technical task signal' };
   }
+  if (hasFailure) return candidate('automatic capture records an unverified failure signal');
 
   if (hook.event === 'post_response') {
-    // Agent integrations such as OpenCode emit concise end-of-turn summaries.
-    // Keep technically meaningful ones as candidates; qualification still
-    // prevents them from becoming automatic context without code evidence.
-    return isSignificantKnowledge(content).isSignificant
-      ? candidate('assistant response records a concrete technical outcome')
+    return hasDecision || isSignificantKnowledge(content).isSignificant
+      ? candidate('assistant-reported outcome awaits independent verification')
       : { action: 'drop', reason: 'response has no durable technical outcome' };
   }
 
@@ -90,22 +99,20 @@ export function assessHookAdmission(input: {
     // The handler already applies a minimum-content gate for session end.
     // Preserve a compact handoff trace, but keep it out of automatic context
     // until later qualification.
-    return candidate('session-end summary awaits Code Memory qualification');
-  }
-
-  if (category === 'file_modify') {
-    return candidate('file mutation awaits Code Memory qualification');
+    return candidate('session summary retained for private review');
   }
 
   if (category === 'command') {
     if (isValidation && isFocusedValidation && !isRoutineSuccess) {
-      return candidate('focused validation result awaits Code Memory qualification');
+      return candidate('focused validation result retained for private review');
     }
     if (isValidation || isRoutineSuccess) {
       return ephemeral('routine command result retained only as a short-lived trace');
     }
     return ephemeral('command activity retained only as a short-lived trace');
   }
+
+  if (hasDecision) return candidate('possible rationale from tool output awaits review');
 
   if (category === 'search' || category === 'unknown') {
     return content.length >= 300

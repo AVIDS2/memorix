@@ -2,10 +2,13 @@
  * Append-only evidence about whether a context artifact helped or was
  * contradicted. Signals never replace the artifact they describe.
  */
-export const MEMORY_OUTCOME_CANDIDATE_KINDS = ['claim', 'durable-memory', 'workflow'] as const;
+export const MEMORY_OUTCOME_CANDIDATE_KINDS = ['claim', 'durable-memory', 'workflow', 'observation'] as const;
 export type MemoryOutcomeCandidateKind = typeof MEMORY_OUTCOME_CANDIDATE_KINDS[number];
 
 export const MEMORY_OUTCOME_SIGNAL_KINDS = [
+  // Correlation only. Neither event changes the quality of the observation.
+  'selected-in-passed-run',
+  'selected-in-failed-run',
   'verification-passed',
   'verification-failed',
   'verified-reuse',

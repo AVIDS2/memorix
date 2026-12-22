@@ -30,12 +30,15 @@ The public docs are organized by user intent:
 
 | Topic | Document |
 | --- | --- |
+| Offline device state and replay | [SDK and IPC contract](API_REFERENCE.md#device-state-at-an-event-time), [synthetic checks](BENCHMARKS.md#device-state-replay) |
 | Local memory IPC framing and project scope | [API reference](API_REFERENCE.md#local-memory-ipc) |
 | CLI commands and MCP tools | [API_REFERENCE.md](API_REFERENCE.md) |
 | Memory Autopilot, Code State, and context packs | [API_REFERENCE.md § Memory Autopilot, Code State, and Context Packs](API_REFERENCE.md#memory-autopilot-code-state-and-context-packs), [1.2 Code State](1.2.0-CODE-STATE.md), and [1.2 Workset Retrieval](1.2.0-WORKSET-RETRIEVAL.md) |
+| Source checks and optional refresh | [Evidence review](API_REFERENCE.md#review-linked-source-files), [CodeGraph refresh](API_REFERENCE.md#recheck-during-codegraph-refresh) |
 | Requirement, decision, and verification continuity | [API_REFERENCE.md § Task Continuity](API_REFERENCE.md#task-continuity) |
 | Reviewed episodic, semantic, and procedural long-term memory | [1.3 Memory Architecture](1.3-MEMORY-ARCHITECTURE.md) |
 | Browse memory, maintenance, and read-only Coordination Status | [Dashboard](DASHBOARD.md) |
+| Reuse verified methods across modules | [Experience transfer](API_REFERENCE.md#experience-transfer), [Memcode usage](MEMCODE.md#reuse-a-method-on-another-module), [offline checks](BENCHMARKS.md#transferring-a-method) |
 | Reviewable knowledge pages and workflow inheritance | [API_REFERENCE.md § Knowledge Workspace and Workflows](API_REFERENCE.md#knowledge-workspace-and-workflows), [1.2 Knowledge Workspace](1.2.0-KNOWLEDGE-WORKSPACE.md), and [1.2 Workflow Inheritance](1.2.0-WORKFLOW-INHERITANCE.md) |
 | Git-derived engineering memory | [GIT_MEMORY.md](GIT_MEMORY.md) |
 | Memory formation and quality pipeline | [MEMORY_FORMATION_PIPELINE.md](MEMORY_FORMATION_PIPELINE.md) |
@@ -82,7 +85,10 @@ The public docs are organized by user intent:
 | Design decisions and rationale | [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) |
 | Module-by-module notes | [MODULES.md](MODULES.md) |
 | Current implementation status and ecosystem watch | [ACTIVE_WORK.md](../ACTIVE_WORK.md) |
-| Long-term product and version roadmap | [1.9.12–2.0 Roadmap](ROADMAP-1.9.12-2.0.md) |
+| Active roadmap and acceptance decisions | [Verified engineering experience](../plan/07-verified-engineering-experience.md) |
+| Performance measurements and task evaluation protocol | [Benchmarks](BENCHMARKS.md) |
+| File localization and repair trial, exploratory results and limits | [Benchmark results and reproduction](BENCHMARKS.md#file-localization-and-one-repair-pilot) |
+| Historical product roadmap | [1.9.12–2.0 Roadmap](ROADMAP-1.9.12-2.0.md) |
 | 1.8.7 CodeGraph implementation plan and acceptance contract | [1.8.7 CodeGraph](1.8.7-CODEGRAPH.md) |
 | CodeGraph Memory / Context Fabric design | [2026-06-29-codegraph-memory-context-fabric-design.md](superpowers/specs/2026-06-29-codegraph-memory-context-fabric-design.md) |
 | Auto Context Layer design | [2026-06-29-auto-context-layer-design.md](superpowers/specs/2026-06-29-auto-context-layer-design.md) |
@@ -129,16 +135,13 @@ Historical/deep-reference documents may describe older designs. If they conflict
 
 ## Current Product Line
 
-The current product line is **1.11.0**; it adds bounded LiteLLM and MiniMax H3
-provider support, a dedicated low-overhead Antigravity hook entry, awaited
-vector-backfill detection, safer HTTP plugin setup, improved small-project
-Lance/FTS retrieval, and configuration parsing/redaction fixes. It builds on
-the 1.10.x reliability work for project-scoped Lance identities, HTTP session
-cleanup, derived-view receipts, and maintenance outbox processing.
-Multi-device store sync is opt-in and keeps local SQLite canonical; existing
-users do not upload anything until they configure a relay provider explicitly.
-The authoritative acceptance contract for the current implementation is
-[1.8.0 Release Specification](1.8.0-RELEASE-CANDIDATE-SPEC.md).
+The released baseline is **2.2.0**. The current [Memcode fork](MEMCODE.md)
+loads one turn-scoped Pi memory extension. [Experience review](API_REFERENCE.md#experience-review)
+uses the shared feedback log for verification, corrections and undo. SQLite remains the canonical local
+store. Multi-device sync requires explicit relay configuration. See the
+[changelog](../CHANGELOG.md) for changes after this baseline and the
+[1.8.0 specification](1.8.0-RELEASE-CANDIDATE-SPEC.md) for historical criteria.
+
 The current baseline has:
 
 - `memorix setup --agent <agent> --global` is the default agent integration command

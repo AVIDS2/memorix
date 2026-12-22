@@ -386,7 +386,10 @@ const main = defineCommand({
 
 try {
   normalizeCliInvocation();
-  if (!printCliGuideForHelp()) {
+  if (process.argv.length === 3 && process.argv[2] === '--version') {
+    // Citty logs the version through consola, which prefixes output in CI.
+    process.stdout.write(getCliVersion() + '\n');
+  } else if (!printCliGuideForHelp()) {
     runMain(main);
   }
 } catch (error) {

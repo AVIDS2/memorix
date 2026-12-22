@@ -197,6 +197,23 @@ class MemorixIPCClient:
             params["executionOutcome"] = execution_outcome
         return self._request("store", params)
 
+    def device_state(
+        self,
+        *,
+        entity_name: str,
+        frame_id: str,
+        calibration_id: str,
+        fixture_id: Optional[str] = None,
+        as_of: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Read a device observation or an explicit reason to observe again."""
+        params = {"entityName": entity_name, "frameId": frame_id, "calibrationId": calibration_id}
+        if fixture_id is not None:
+            params["fixtureId"] = fixture_id
+        if as_of is not None:
+            params["asOf"] = as_of
+        return self._request("deviceState", params)
+
     def search(
         self,
         query: str,

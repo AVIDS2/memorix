@@ -22,6 +22,13 @@ describe('CLI command guide', () => {
     }
   });
 
+  it('shows how to scope both a continuity check and its close', () => {
+    const guide = renderCliGuide('continuity');
+    expect(guide).toMatch(/continuity record .*--verification-id smoke --conditions node24-linux/);
+    expect(guide).toMatch(/continuity close .*--conditions node24-linux/);
+    expect(guide).toContain('project-wide');
+  });
+
   it('keeps checkpoint guide actions aligned with the checkpoint command', () => {
     const guide = renderCliGuide('checkpoint');
     expect(guide).toContain('memorix checkpoint list');

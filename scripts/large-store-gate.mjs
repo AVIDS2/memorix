@@ -328,7 +328,7 @@ function storeViaHook(projectRoot, dataDir, childHome) {
         '}',
         'export const largeStoreHookFacts = [',
         '  "PostToolUse must persist after the SDK client released SQLite",',
-        '  "The next in-process SDK open must reload this hook row",',
+        '  "The unbound SDK must keep this unqualified capture private",',
         '];',
       ].join('\n'),
     },
@@ -369,7 +369,7 @@ function listDiskObservations(dataDir) {
   }
   const db = openDatabase(path.join(dataDir, 'memorix.db'));
   try {
-    return db.prepare('SELECT title, sourceDetail, visibility FROM observations').all();
+    return db.prepare('SELECT id, title, sourceDetail, visibility FROM observations').all();
   } finally {
     db.close();
   }
@@ -474,6 +474,7 @@ async function main() {
     );
     const diskRows = listDiskObservations(dataDir);
     const diskCount = diskRows.length;
+    const privateHooks = diskRows.filter(row => row.sourceDetail === 'hook' && row.visibility === 'personal');
     const reopenStartedAt = performance.now();
     client = await createMemoryClient({ projectRoot, silent: true });
     const reopenMs = performance.now() - reopenStartedAt;
@@ -507,6 +508,7 @@ async function main() {
       peakRssMb: Number((peakRss / (1024 * 1024)).toFixed(1)),
       cacheLines: cacheLines.length,
       diskCount,
+      privateHookCount: privateHooks.length,
       reopenedCount,
     };
 
@@ -532,11 +534,16 @@ async function main() {
     if (!diskRows.some((row) => row.title === 'MCP marker 1')) {
       failed.push('SQLite missed the HTTP MCP marker');
     }
-    if (!diskRows.some((row) => row.sourceDetail === 'hook')) {
-      failed.push('SQLite missed the hook write');
+    if (privateHooks.length !== 1) {
+      failed.push('Expected exactly one private hook capture on disk');
     }
-    if (reopenedCount <= records) {
-      failed.push(`reopened SDK count ${reopenedCount} stayed at the pre-close snapshot of ${records}`);
+    const visibleIds = new Set(reopened.map(row => row.id));
+    if (privateHooks.some(row => visibleIds.has(row.id))) {
+      failed.push('Unbound SDK exposed a private hook capture');
+    }
+    if (reopenedCount !== diskCount - privateHooks.length || visibleIds.size !== reopenedCount
+      || diskRows.some(row => row.visibility !== 'personal' && !visibleIds.has(row.id))) {
+      failed.push('Reopened SDK must return exactly the project-visible records');
     }
     if (!reopened.some((row) => row.title === 'MCP marker 1')) {
       failed.push('reopened SDK missed the HTTP MCP marker');

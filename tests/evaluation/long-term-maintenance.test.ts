@@ -77,6 +77,23 @@ describe('long-term auto maintenance exam', () => {
     expect(store.get(hookId)?.state).toBe('candidate');
   });
 
+  it('requires review for an explicit proposal and keeps the approved procedure available', async () => {
+    const title = 'Deployment policy';
+    const old = await seedCandidate(title);
+    await qualifyLongTermMemory({ dataDir, id: old, reason: 'reviewed' });
+    const { memory } = await createManualLongTermMemory({
+      dataDir, projectId, kind: 'procedural', scope: 'project', title,
+      content: 'Should we skip package checks to speed up releases?', reader: { projectId },
+    });
+    expect(await maybeAutoQualifyLongTermMemory({ dataDir, id: memory.id, source: 'manual' })).toBeNull();
+    await maintainLongTermMemories({ dataDir, projectId });
+    const store = await openStore();
+    expect(store.get(old)?.state).toBe('qualified');
+    expect(store.get(memory.id)?.state).toBe('candidate');
+    await qualifyLongTermMemory({ dataDir, id: memory.id, reason: 'confirmed by the maintainer' });
+    expect(store.get(memory.id)?.state).toBe('qualified');
+  });
+
   it('auto-archives qualified records with no activity for 30 days', async () => {
     const staleId = await seedCandidate('stale-procedure');
     await qualifyLongTermMemory({ dataDir, id: staleId, reason: 'seed' });

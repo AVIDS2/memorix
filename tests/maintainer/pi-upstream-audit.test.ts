@@ -25,12 +25,14 @@ const manifest = {
 };
 
 describe("Pi upstream audit report", () => {
-	test("pins the embedded SDK and retains the independently tracked native fork", () => {
+	test("pins reviewed sources without installing a second agent", () => {
 		const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 		const { upstream, packages } = JSON.parse(readFileSync("packages/memcode/pi-upstream.json", "utf8"));
-		expect(parsePiUpstreamAuditArgs(["--sdk", "--json"])).toMatchObject({ sdk: true, json: true });
-		expect(upstream.embeddedCommit).toMatch(/^[a-f0-9]{40}$/);
-		expect(pkg.dependencies["@earendil-works/pi-coding-agent"]).toBe(upstream.embeddedSdk);
+		expect(parsePiUpstreamAuditArgs(["--pin", "--json"])).toMatchObject({ pin: true, json: true });
+		expect(upstream.reviewedCommit).toMatch(/^[a-f0-9]{40}$/);
+		expect(pkg.dependencies["@earendil-works/pi-coding-agent"]).toBeUndefined();
+		expect(pkg.dependencies["@earendil-works/pi-tui"]).toBe(upstream.reviewedVersion);
+	expect(upstream.reviewedVersion).toBe(pkg.devDependencies["@earendil-works/pi-ai"]);
 		const tui = packages.find(item => item.name === "tui");
 		expect(tui.sourceBaseline).toMatch(/^v\d+\.\d+\.\d+$/);
 		expect(tui.sourceCommit).toMatch(/^[a-f0-9]{40}$/);

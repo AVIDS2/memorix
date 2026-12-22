@@ -27,9 +27,12 @@ import { createHash } from 'node:crypto';
 import type { Observation } from '../types.js';
 import { getObservationStore, type ObservationStore } from '../store/obs-store.js';
 import { EvidenceCardStore } from '../store/evidence-store.js';
+import type { ObservationCodeRef } from '../codegraph/types.js';
+import { observationHash } from '../store/source-policy.js';
 import { CodeGraphStore } from '../codegraph/store.js';
-import { isEligibleForAutomaticDelivery } from './admission.js';
-import { resolveObservationVisibility } from './visibility.js';
+import { isEligibleForKnowledgePromotion } from './admission.js';
+import { durableObservationHash, DurableSourceUnavailable, existingReflection } from './long-term-sources.js';
+import { isValidAtTimestamp } from '../core/retrieval-policy.js';
 import { sanitizeCredentials } from './secret-filter.js';
 import { resolveLocalMemoryOwner } from './owner.js';
 import { createLongTermMemoryCandidate } from './long-term.js';
@@ -88,6 +91,7 @@ export interface StaleFinding {
 }
 
 export interface SleepReflectionOptions {
+  projectRoot?: string;
   dataDir: string;
   projectId: string;
   codeStore?: CodeGraphStore | null;
@@ -420,6 +424,31 @@ async function defaultLlmSynthesizer(cluster: ReflectionCluster): Promise<Synthe
   return { title: title.slice(0, 140), content, facts, ...(applicability ? { applicability } : {}) };
 }
 
+/** A graph refresh invalidates links on edit, even if a later scan restores the file.
+ * A pin can also predate the first graph binding. Only its exact indexed file may
+ * use that reviewed baseline. The caller has already excluded held worktrees. */
+function restoredFileEvidence(
+  obs: Observation, refs: ObservationCodeRef[], store: CodeGraphStore, cards?: EvidenceCardStore,
+): boolean {
+  const files = new Map<string, { hash: string; index: number }>();
+  for (const [index, path] of (obs.filesModified ?? []).entries()) {
+    const file = store.getFile(obs.projectId, path);
+    if (file) files.set(file.id, { hash: file.contentHash, index });
+  }
+  const card = cards?.get(obs.projectId, 'observation', String(obs.id));
+  const pin = card && cards?.sourcePin(obs.projectId, card.id)?.pin;
+  const reviewed = pin && pin.observation === observationHash(obs) ? pin.files : undefined;
+  return refs.every(ref => {
+    const file = ref.fileId && files.get(ref.fileId);
+    if (!file || !file.hash) return false;
+    if (ref.symbolId) {
+      return ref.capturedFileHash === file.hash
+        && store.listSymbolsForFile(ref.fileId!).some(symbol => symbol.id === ref.symbolId);
+    }
+    return ref.capturedFileHash === file.hash || reviewed?.[file.index]?.digest === file.hash;
+  });
+}
+
 /**
  * Detect non-destructive stale/superseded signals across active observations.
  * Priority: superseded > stale-code-ref > stale-decay.
@@ -427,9 +456,9 @@ async function defaultLlmSynthesizer(cluster: ReflectionCluster): Promise<Synthe
 export function detectStaleObservations(
   projectId: string,
   observations: readonly Observation[],
-  options: { codeStore?: CodeGraphStore | null; now: Date; maxFindings?: number },
+  options: { codeStore?: CodeGraphStore | null; checkedCards?: EvidenceCardStore; now: Date; maxFindings?: number },
 ): StaleFinding[] {
-  const maxFindings = Math.max(1, Math.min(MAX_STALE_MARKS, options.maxFindings ?? DEFAULT_MAX_STALE_MARKS));
+  const maxFindings = Math.max(1, Math.min(MAX_PAGE_LIMIT, options.maxFindings ?? DEFAULT_MAX_STALE_MARKS));
   const findings: StaleFinding[] = [];
   const sorted = [...observations].sort((a, b) => a.id - b.id);
 
@@ -477,7 +506,7 @@ export function detectStaleObservations(
     const obsTitleNorm = obs.title.trim().toLowerCase();
     let newerReplacement: Observation | undefined;
     for (const peer of peers) {
-      if (peer.id === obs.id) continue;
+      if (peer.id === obs.id || peer.supersededBy != null || !isValidAtTimestamp(peer, options.now.getTime())) continue;
       const peerTs = Date.parse(peer.createdAt) || 0;
       const isNewer = peerTs > obsTs || (peerTs === obsTs && peer.id > obs.id);
       if (!isNewer) continue;
@@ -502,7 +531,8 @@ export function detectStaleObservations(
     // 3. All CodeGraph references for this observation are no longer current
     if (hasCodeSnapshot && options.codeStore) {
       const refs = options.codeStore.listObservationRefs(projectId, obs.id);
-      if (refs.length > 0 && refs.every((ref) => ref.status !== 'current')) {
+      if (refs.length > 0 && refs.every(ref => ref.status !== 'current')
+        && !restoredFileEvidence(obs, refs, options.codeStore, options.checkedCards)) {
         findings.push({
           observationId: obs.id,
           kind: 'stale-code-ref',
@@ -548,30 +578,47 @@ export async function runSleepReflection(options: SleepReflectionOptions): Promi
   const scanned = hasMore ? page.slice(0, limit) : page;
   const nextCursor = hasMore && scanned.length > 0 ? scanned[scanned.length - 1].id : undefined;
 
-  // Strict privacy & admission boundary: project-visible, delivery-eligible records only
-  const eligible = scanned.filter((obs) =>
-    resolveObservationVisibility(obs) === 'project' && isEligibleForAutomaticDelivery(obs),
-  );
-
-  // Stage 1: Cluster recurring currently-valid observations and synthesize long-term candidates
-  const nowMs = now.getTime();
-  const currentlyValid = eligible.filter((obs) => {
-    if (obs.supersededBy != null) return false;
-    if (obs.validUntil) {
-      const untilMs = Date.parse(obs.validUntil);
-      if (Number.isFinite(untilMs) && untilMs <= nowMs) return false;
-    }
-    return true;
-  });
-  const clusters = detectReflectionClusters(options.projectId, currentlyValid, maxSyntheses);
-  const longTermStore = new LongTermMemoryStore();
-  await longTermStore.init(options.dataDir);
-  const existingClusterTags = new Set<string>();
-  for (const lt of longTermStore.list({ originProjectId: options.projectId, limit: 1_000 })) {
-    for (const tag of lt.tags) {
-      if (tag.startsWith('reflection:cluster:')) existingClusterTags.add(tag);
+  const eligible = scanned.filter(obs => obs.projectId === options.projectId && isEligibleForKnowledgePromotion(obs));
+  // Mark stale evidence before selecting any input for optional synthesis.
+  let codeStore = options.codeStore;
+  if (codeStore === undefined) {
+    try {
+      const initialized = new CodeGraphStore();
+      await initialized.init(options.dataDir);
+      codeStore = initialized;
+    } catch {
+      codeStore = null;
     }
   }
+
+  const longTermStore = new LongTermMemoryStore();
+  const evidenceStore = new EvidenceCardStore();
+  await Promise.all([longTermStore.init(options.dataDir), evidenceStore.init(options.dataDir)]);
+  const context = { projectRoot: options.projectRoot, asOfMs: options.now?.getTime() };
+  const held = longTermStore.feedback.heldObservations(
+    options.projectId, eligible.map(obs => String(obs.id)), options.projectRoot,
+  );
+  // Bound writes independently of the set that must be excluded from synthesis.
+  const findings = detectStaleObservations(options.projectId, eligible.filter(obs => !held.has(String(obs.id))), {
+    codeStore, now, maxFindings: limit, checkedCards: options.projectRoot ? evidenceStore : undefined,
+  });
+  for (const finding of findings) held.add(String(finding.observationId));
+  const staleFindings = findings.slice(0, maxStaleMarks);
+
+  let evidenceCardsMarked = 0;
+  if (staleFindings.length > 0) {
+    const byId = new Map(eligible.map((obs) => [obs.id, obs]));
+    for (const finding of staleFindings) {
+      const obs = byId.get(finding.observationId);
+      if (!obs) continue;
+      const changed = evidenceStore.markObservationStale(obs, finding.reason, `sleep-reflection-${finding.kind}`);
+      if (changed) evidenceCardsMarked++;
+    }
+  }
+
+  const currentlyValid = eligible.filter(obs => obs.supersededBy == null && !held.has(String(obs.id))
+    && isValidAtTimestamp(obs, now.getTime()));
+  const clusters = detectReflectionClusters(options.projectId, currentlyValid, maxSyntheses);
 
   let candidatesCreated = 0;
   let candidatesSkippedExisting = 0;
@@ -586,11 +633,26 @@ export async function runSleepReflection(options: SleepReflectionOptions): Promi
   const ownerId = owner?.id ?? 'local-default';
 
   for (const cluster of clusters) {
-    if (existingClusterTags.has(cluster.clusterTag)) {
+    const evidence: LongTermMemoryEvidenceInput[] = cluster.members.map((obs) => ({
+      kind: 'observation',
+      referenceId: `obs:${options.projectId}:${obs.id}`,
+      relation: 'derives',
+      locator: `sleep-reflection:${cluster.clusterKey}`,
+      capturedHash: durableObservationHash(obs),
+    }));
+
+    if (existingReflection(longTermStore, options.projectId, cluster.clusterTag, evidence, context)) {
       candidatesSkippedExisting++;
       continue;
     }
 
+    // The page may predate a correction, including one made during another cluster's request.
+    if (!cluster.members.every((member, i) => {
+      const current = longTermStore.feedback.currentObservation(
+        options.projectId, String(member.id), context.projectRoot, 'project', context.asOfMs,
+      );
+      return current && durableObservationHash(current) === evidence[i].capturedHash;
+    })) continue;
     let synthesized: SynthesizedReflection | null = null;
     if (allowLlm && llmCallsUsed < maxLlmCalls) {
       llmCallsUsed++;
@@ -605,14 +667,6 @@ export async function runSleepReflection(options: SleepReflectionOptions): Promi
     }
     const finalInsight = synthesized ?? synthesizeReflectionHeuristic(cluster);
 
-    const evidence: LongTermMemoryEvidenceInput[] = cluster.members.map((obs) => ({
-      kind: 'observation',
-      referenceId: `obs:${options.projectId}:${obs.id}`,
-      relation: 'derives',
-      locator: `sleep-reflection:${cluster.clusterKey}`,
-      capturedHash: sha16(`${obs.title}\0${obs.narrative}\0${(obs.facts ?? []).join('\0')}`),
-    }));
-
     const tags = [
       'sleep-reflection',
       cluster.clusterTag,
@@ -620,7 +674,8 @@ export async function runSleepReflection(options: SleepReflectionOptions): Promi
       ...cluster.sharedConcepts.slice(0, 6),
     ];
 
-    const created = await createLongTermMemoryCandidate({
+    const result = await createLongTermMemoryCandidate({
+      ...context,
       dataDir: options.dataDir,
       originProjectId: options.projectId,
       ownerId: ownerId!,
@@ -634,41 +689,17 @@ export async function runSleepReflection(options: SleepReflectionOptions): Promi
       ...(finalInsight.applicability ? { applicability: finalInsight.applicability } : {}),
       origin: 'agent',
       evidence,
+    }).catch(error => {
+      if (error instanceof DurableSourceUnavailable) return undefined;
+      throw error;
     });
-    existingClusterTags.add(cluster.clusterTag);
-    synthesizedIds.push(created.memory.id);
+    if (!result) continue;
+    if (!result.created) {
+      candidatesSkippedExisting++;
+      continue;
+    }
+    synthesizedIds.push(result.memory.id);
     candidatesCreated++;
-  }
-
-  // Stage 2: Non-destructive stale / superseded detection
-  let codeStore = options.codeStore;
-  if (codeStore === undefined) {
-    try {
-      const initialized = new CodeGraphStore();
-      await initialized.init(options.dataDir);
-      codeStore = initialized;
-    } catch {
-      codeStore = null;
-    }
-  }
-
-  const staleFindings = detectStaleObservations(options.projectId, eligible, {
-    codeStore,
-    now,
-    maxFindings: maxStaleMarks,
-  });
-
-  let evidenceCardsMarked = 0;
-  if (staleFindings.length > 0) {
-    const byId = new Map(eligible.map((obs) => [obs.id, obs]));
-    const evidenceStore = new EvidenceCardStore();
-    await evidenceStore.init(options.dataDir);
-    for (const finding of staleFindings) {
-      const obs = byId.get(finding.observationId);
-      if (!obs) continue;
-      const changed = evidenceStore.markObservationStale(obs, finding.reason, `sleep-reflection-${finding.kind}`);
-      if (changed) evidenceCardsMarked++;
-    }
   }
 
   const supersededDetected = staleFindings.filter((f) => f.kind === 'superseded').length;

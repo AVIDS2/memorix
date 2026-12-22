@@ -8,10 +8,10 @@ export default defineCommand({
   meta: { name: 'feedback', description: 'Record and audit memory feedback' },
   args: {
     action: { type: 'positional', description: 'record, show, or audit', required: false },
-    id: { type: 'string', description: 'Candidate id' },
+    id: { type: 'string', description: 'Candidate id or obs:<id>@<project> receipt' },
     kind: { type: 'string', description: 'observation, claim, durable-memory, or workflow' },
     signal: { type: 'string', description: 'Feedback signal' },
-    source: { type: 'string', description: 'Source reference for the feedback' },
+    source: { type: 'string', description: 'Use a distinct run ID for each new verification' },
     actor: { type: 'string', description: 'Actor id or human label' },
     note: { type: 'string', description: 'Short audit note' },
     targetEventId: { type: 'string', description: 'Event id to revoke' },
@@ -31,7 +31,7 @@ export default defineCommand({
       const store = new MemoryFeedbackStore();
       await store.init(dataDir);
       if (action === 'show') {
-        const result = store.getState(project.id, kind, id);
+        const result = store.describe(project.id, kind, id, project.rootPath);
         emitResult({ project, result }, JSON.stringify(result, null, 2), asJson);
         return;
       }
@@ -50,7 +50,9 @@ export default defineCommand({
         ...(args.note ? { note: String(args.note) } : {}),
         ...(args.targetEventId ? { targetEventId: String(args.targetEventId) } : {}),
       });
-      emitResult({ project, result }, `Recorded ${signal} for ${kind}:${id}; weight=${result.state.weight.toFixed(2)}.`, asJson);
+      const { experience, weight } = result.state;
+      const message = `Recorded ${signal} for ${kind}:${id}. Stage: ${experience.stage}. Weight: ${weight.toFixed(2)}.`;
+      emitResult({ project, result }, experience.hold ? message + ' Recall paused: ' + experience.hold + '.' : message, asJson);
     } catch (error) {
       emitError(error instanceof Error ? error.message : String(error), asJson);
     }

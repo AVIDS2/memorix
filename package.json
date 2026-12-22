@@ -1,7 +1,7 @@
 {
   "name": "memorix",
   "mcpName": "io.github.AVIDS2/memorix",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Local-first shared memory layer for AI coding agents across MCP clients, Git history, reasoning context, and project sessions.",
   "type": "module",
   "sideEffects": false,
@@ -88,8 +88,10 @@
     "benchmark:codegraph": "node scripts/benchmark-codegraph-provider.cjs",
     "benchmark:codegraph:scale": "node scripts/benchmark-codegraph-scale.mjs",
     "benchmark:retrieval": "npm run build && node scripts/benchmark-retrieval.mjs",
+    "benchmark:purge": "node scripts/benchmark-purge.mjs",
     "benchmark:suite": "node scripts/benchmark-suite.mjs",
-    "gate:memory-quality": "vitest run tests/evaluation/memory-quality-gate.test.ts tests/evaluation/session-replay-evaluation.test.ts",
+    "benchmark:experience": "node scripts/benchmark-experience.mjs",
+    "gate:memory-quality": "vitest run tests/memory/experience-transfer.test.ts tests/memory/evidence-feedback-store.test.ts tests/evaluation/memory-quality-gate.test.ts tests/evaluation/session-replay-evaluation.test.ts tests/evaluation/experience-protocol.test.ts tests/search/retrieval-feedback-policy.test.ts tests/search/automatic-recall.test.ts tests/memory/formation tests/hooks/admission.test.ts tests/runtime/observation-qualification.integration.test.ts tests/evaluation/long-term-maintenance.test.ts tests/integration/long-term-mcp.test.ts",
     "gate:context-matrix": "vitest run tests/evaluation/context-task-matrix.test.ts",
     "gate:context-runtime": "node scripts/context-evaluation-gate.mjs",
     "gate:large-store": "npm run build && node scripts/large-store-gate.mjs",
@@ -97,7 +99,7 @@
     "check:mcp-registry": "node scripts/check-mcp-registry-manifest.mjs",
     "sync:plugin-release": "node scripts/sync-plugin-release-manifests.mjs",
     "check:plugin-release": "node scripts/sync-plugin-release-manifests.mjs --check",
-    "check:pi-sdk": "node scripts/pi-upstream-audit.mjs --sdk",
+    "check:pi-source": "node scripts/pi-upstream-audit.mjs --pin",
     "audit:pi-upstream": "node scripts/pi-upstream-audit.mjs",
     "lint": "tsc --noEmit",
     "prepublishOnly": "npm run check:mcp-registry && npm run check:plugin-release && npm audit signatures && npm run build && npm test"
@@ -156,7 +158,7 @@
   },
   "dependencies": {
     "@clack/prompts": "^0.9.1",
-    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
     "@modelcontextprotocol/node": "^2.0.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@modelcontextprotocol/server": "^2.0.0",
@@ -205,6 +207,7 @@
     "sharp": "^0.35.5"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
     "@types/better-sqlite3": "^7.6.0",
     "@types/node": "^22.0.0",
     "@types/react": "19.2.17",

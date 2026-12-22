@@ -5,6 +5,11 @@ import { withTimeout } from '../timeout.js';
 import { sanitizeCredentials } from './secret-filter.js';
 import type { Observation } from '../types.js';
 import { resolveLocalMemoryOwner } from './owner.js';
+import {
+  currentDurableSources, durableObservationHash, DurableSourceUnavailable, existingDerivation, type DurableSourceContext,
+} from './long-term-sources.js';
+import { needsConfirmation } from './formation/evidence.js';
+import { canManageObservation } from './visibility.js';
 import { LongTermMemoryStore } from './long-term-store.js';
 import {
   LONG_TERM_MEMORY_EVIDENCE_KINDS,
@@ -284,6 +289,7 @@ export async function createManualLongTermMemory(input: CreateManualLongTermMemo
 }
 
 export interface PromoteObservationToLongTermInput {
+  projectRoot?: string;
   dataDir: string;
   observation: Observation;
   scope: LongTermMemoryScope;
@@ -298,13 +304,18 @@ export interface PromoteObservationToLongTermInput {
  * Observation-derived items are deliberately project-bound.
  */
 export async function promoteObservationToLongTermMemory(input: PromoteObservationToLongTermInput): Promise<{
+  created: boolean;
   memory: LongTermMemory;
   evidence: LongTermMemoryEvidence[];
 }> {
+  if (!canManageObservation(input.observation, input.reader ?? { projectId: input.observation.projectId })) {
+    throw new DurableSourceUnavailable();
+  }
   const owner = await resolveLocalMemoryOwner(input.dataDir, { create: true });
   if (!owner) throw new Error('Memorix could not resolve a local memory owner.');
   return createLongTermMemoryWithDataDir({
     dataDir: input.dataDir,
+    projectRoot: input.projectRoot,
     originProjectId: input.observation.projectId,
     ownerId: owner.id,
     scope: input.scope,
@@ -320,18 +331,19 @@ export async function promoteObservationToLongTermMemory(input: PromoteObservati
       kind: 'observation',
       referenceId: 'obs:' + input.observation.projectId + ':' + input.observation.id,
       relation: 'derives',
+      capturedHash: durableObservationHash(input.observation),
     }],
     reader: input.reader,
   });
 }
 
-export interface CreateLongTermMemoryCandidateInput extends CreateLongTermMemoryInput {
+export interface CreateLongTermMemoryCandidateInput extends CreateLongTermMemoryInput, DurableSourceContext {
   dataDir: string;
-  reader?: LongTermMemoryReader;
 }
 
 /** Create a candidate only. Qualification and approval are deliberate later transitions. */
 export async function createLongTermMemoryCandidate(input: CreateLongTermMemoryCandidateInput): Promise<{
+  created: boolean;
   memory: LongTermMemory;
   evidence: LongTermMemoryEvidence[];
 }> {
@@ -339,6 +351,7 @@ export async function createLongTermMemoryCandidate(input: CreateLongTermMemoryC
 }
 
 async function createLongTermMemoryWithDataDir(input: CreateLongTermMemoryCandidateInput): Promise<{
+  created: boolean;
   memory: LongTermMemory;
   evidence: LongTermMemoryEvidence[];
 }> {
@@ -369,7 +382,10 @@ async function createLongTermMemoryWithDataDir(input: CreateLongTermMemoryCandid
     accessCount: 0,
   };
   const store = await createStore(input.dataDir);
-  const evidence = store.transaction(() => {
+  return store.transaction(() => {
+    if (!currentDurableSources(store, memory, evidenceInputs, input)) throw new DurableSourceUnavailable();
+    const prior = existingDerivation(store, memory, evidenceInputs, input);
+    if (prior) return { created: false, memory: prior, evidence: store.listEvidence(prior.id) };
     store.insert(memory);
     const written = evidenceInputs.map(item => store.insertEvidence({ memoryId: memory.id, ...item, createdAt: now }));
     store.recordEvent({
@@ -379,18 +395,18 @@ async function createLongTermMemoryWithDataDir(input: CreateLongTermMemoryCandid
       detail: 'Created as a source-backed long-term memory candidate.',
       createdAt: now,
     });
-    return written;
+    return { created: true, memory, evidence: written };
   });
-  return { memory, evidence };
 }
 
 function transitionDetail(value: string): string {
   return compactText(value, 'transition reason', 1_000);
 }
 
-async function transitionMemory(input: {
+async function transitionMemory(input: DurableSourceContext & {
   dataDir: string;
   id: string;
+  automatic?: boolean;
   expected: 'candidate' | 'qualified';
   next: 'qualified' | 'approved';
   event: 'qualified' | 'approved';
@@ -400,11 +416,14 @@ async function transitionMemory(input: {
   return store.transaction(() => {
     const current = store.get(input.id);
     if (!current) throw new Error('Long-term memory was not found.');
+    if (input.automatic && needsConfirmation(current.title, current.content)) {
+      throw new Error('Proposed procedures require a deliberate review.');
+    }
     if (current.state !== input.expected) {
       throw new Error('Long-term memory must be ' + input.expected + ' before it can be ' + input.next + '.');
     }
     const evidence = store.listEvidence(current.id);
-    if (evidence.length === 0) throw new Error('Long-term memory cannot advance without source evidence.');
+    if (!currentDurableSources(store, current, evidence, input)) throw new DurableSourceUnavailable();
     const now = new Date().toISOString();
     const next: LongTermMemory = {
       ...current,
@@ -426,11 +445,11 @@ async function transitionMemory(input: {
   });
 }
 
-export async function qualifyLongTermMemory(input: { dataDir: string; id: string; reason: string }): Promise<LongTermMemory> {
+export async function qualifyLongTermMemory(input: DurableSourceContext & { dataDir: string; id: string; reason: string }): Promise<LongTermMemory> {
   return transitionMemory({ ...input, expected: 'candidate', next: 'qualified', event: 'qualified' });
 }
 
-export async function approveLongTermMemory(input: { dataDir: string; id: string; reason: string }): Promise<LongTermMemory> {
+export async function approveLongTermMemory(input: DurableSourceContext & { dataDir: string; id: string; reason: string }): Promise<LongTermMemory> {
   return transitionMemory({ ...input, expected: 'qualified', next: 'approved', event: 'approved' });
 }
 
@@ -442,18 +461,42 @@ export async function archiveLongTermMemory(input: { dataDir: string; id: string
     if (current.state === 'archived' || current.state === 'superseded') {
       throw new Error('Long-term memory is already inactive.');
     }
-    const now = new Date().toISOString();
-    const next: LongTermMemory = { ...current, state: 'archived', archivedAt: now, updatedAt: now };
-    store.update(next);
-    store.recordEvent({
-      memoryId: next.id,
-      kind: 'archived',
-      fromState: current.state,
-      toState: 'archived',
-      detail: transitionDetail(input.reason),
-      createdAt: now,
-    });
-    return next;
+    return archiveRecord(store, current, input.reason);
+  });
+}
+
+function archiveRecord(store: LongTermMemoryStore, current: LongTermMemory, reason: string): LongTermMemory {
+  const now = new Date().toISOString();
+  const next: LongTermMemory = { ...current, state: 'archived', archivedAt: now, updatedAt: now };
+  store.update(next);
+  store.recordEvent({
+    memoryId: next.id,
+    kind: 'archived',
+    fromState: current.state,
+    toState: 'archived',
+    detail: transitionDetail(reason),
+    createdAt: now,
+  });
+  return next;
+}
+
+/** Only unchanged identities from the confirmed snapshot may be archived. */
+export function archiveLongTermBatch(
+  store: LongTermMemoryStore,
+  targets: readonly import('../store/purge-targets.js').PurgeTarget[],
+  reason: string,
+): number {
+  return store.transaction(() => {
+    let count = 0;
+    for (const target of targets) {
+      if (target.memoryId === null) continue;
+      const current = store.get(target.memoryId);
+      if (!current || current.originProjectId !== target.projectId || current.createdAt !== target.createdAt
+        || current.state === 'archived' || current.state === 'superseded') continue;
+      archiveRecord(store, current, reason);
+      count++;
+    }
+    return count;
   });
 }
 
@@ -462,7 +505,7 @@ export async function archiveLongTermMemory(input: { dataDir: string; id: string
  * The replacement remains its own audited artifact; this only records the
  * relationship and prevents the old record from entering future Worksets.
  */
-export async function supersedeLongTermMemory(input: {
+export async function supersedeLongTermMemory(input: DurableSourceContext & {
   dataDir: string;
   id: string;
   supersededBy: string;
@@ -482,6 +525,7 @@ export async function supersedeLongTermMemory(input: {
     if (!replacement || !isEligibleLongTermMemory(replacement)) {
       throw new Error('Replacement long-term memory must be qualified or approved.');
     }
+    if (!currentDurableSources(store, replacement, store.listEvidence(replacement.id), input)) throw new DurableSourceUnavailable();
     if (replacement.scope !== current.scope) {
       throw new Error('Replacement long-term memory must use the same scope.');
     }
@@ -512,13 +556,10 @@ export async function supersedeLongTermMemory(input: {
 }
 
 /**
- * Rule-leg auto qualification: an explicitly requested candidate carries its
- * own source evidence, so it qualifies immediately instead of waiting for a
- * manual CLI review. Hook-captured and git-derived candidates keep the
- * manual review path. The LLM lane (formation) may enrich evaluation on top
- * of this deterministic rule; no LLM is required for it to work.
+ * Explicit statements can qualify directly. Tentative instructions require
+ * review, as do hook-captured and git-derived candidates.
  */
-export async function maybeAutoQualifyLongTermMemory(input: {
+export async function maybeAutoQualifyLongTermMemory(input: DurableSourceContext & {
   dataDir: string;
   id: string;
   source?: 'agent' | 'git' | 'manual';
@@ -526,9 +567,12 @@ export async function maybeAutoQualifyLongTermMemory(input: {
 }): Promise<LongTermMemory | null> {
   if (input.source !== 'manual' && input.sourceDetail !== 'explicit') return null;
   try {
-    return await qualifyLongTermMemory({
+    return await transitionMemory({
+      automatic: true, expected: 'candidate', next: 'qualified', event: 'qualified',
       dataDir: input.dataDir,
       id: input.id,
+      projectRoot: input.projectRoot,
+      reader: input.reader,
       reason: 'auto-qualified: explicit request carries its own source evidence',
     });
   } catch {
@@ -549,6 +593,7 @@ export interface LongTermMaintenanceResult {
  * semantic consolidation on top later.
  */
 export async function maintainLongTermMemories(input: {
+  projectRoot?: string;
   dataDir: string;
   projectId: string;
   now?: Date;
@@ -603,6 +648,7 @@ export async function maintainLongTermMemories(input: {
           dataDir: input.dataDir,
           id: older.id,
           supersededBy: newest.id,
+          projectRoot: input.projectRoot,
           reason: 'auto-supersede: a newer record shares the same title',
         });
         result.superseded += 1;
@@ -614,32 +660,39 @@ export async function maintainLongTermMemories(input: {
 }
 
 export async function listLongTermMemories(input: {
+  projectRoot?: string;
   dataDir: string;
   reader: LongTermMemoryReader;
   includeInactive?: boolean;
   limit?: number;
-}): Promise<Array<{ memory: LongTermMemory; evidence: LongTermMemoryEvidence[] }>> {  const store = await createStore(input.dataDir);
-  return store.list({ limit: input.limit ?? 100 })
+}): Promise<Array<{ memory: LongTermMemory; evidence: LongTermMemoryEvidence[] }>> {
+  const store = await createStore(input.dataDir);
+  const visible = store.list({ limit: input.limit ?? 100 })
     .filter(memory => canReadLongTermMemory(memory, input.reader))
-    .filter(memory => input.includeInactive || memory.state !== 'archived' && memory.state !== 'superseded')
-    .map(memory => ({ memory, evidence: store.listEvidence(memory.id) }));
+    .filter(memory => input.includeInactive || memory.state !== 'archived' && memory.state !== 'superseded');
+  const refs = store.evidenceFor(visible.map(memory => memory.id));
+  return visible.map(memory => ({ memory, evidence: refs.get(memory.id) ?? [] }))
+    .filter(item => currentDurableSources(store, item.memory, item.evidence, input));
 }
 
 export async function getLongTermMemoryDetail(input: {
+  projectRoot?: string;
   dataDir: string;
   id: string;
   reader: LongTermMemoryReader;
 }): Promise<{ memory: LongTermMemory; evidence: LongTermMemoryEvidence[]; events: ReturnType<LongTermMemoryStore['listEvents']> }> {
   const store = await createStore(input.dataDir);
   const memory = store.get(input.id);
-  if (!memory || !canReadLongTermMemory(memory, input.reader)) {
+  const evidence = memory ? store.listEvidence(memory.id) : [];
+  if (!memory || !canReadLongTermMemory(memory, input.reader) || !currentDurableSources(store, memory, evidence, input)) {
     throw new Error('Long-term memory was not found in the active scope.');
   }
   store.markAccess([memory.id]);
-  return { memory, evidence: store.listEvidence(memory.id), events: store.listEvents(memory.id) };
+  return { memory, evidence, events: store.listEvents(memory.id) };
 }
 
 export async function selectLongTermMemoriesForTask(input: {
+  projectRoot?: string;
   dataDir: string;
   projectId: string;
   task?: string;
@@ -659,14 +712,24 @@ export async function selectLongTermMemoriesForTask(input: {
     ...(input.isTeamMember ? { isTeamMember: true } : {}),
   };
   const store = await createStore(input.dataDir);
-  const eligible = store.list({ limit: 1_000 })
+  const visible = store.list({ limit: 1_000 })
     .filter(memory => isEligibleLongTermMemory(memory) && canReadLongTermMemory(memory, reader));
+  const context = { reader, projectRoot: input.projectRoot };
+  const refs = store.evidenceFor(visible.map(memory => memory.id));
+  const eligible = visible.filter(memory => currentDurableSources(store, memory, refs.get(memory.id) ?? [], context));
+  // Provider initialization and embedding both yield to other writers.
+  const stillCurrent = (memory: LongTermMemory) => {
+    const current = store.get(memory.id);
+    return current && current.updatedAt === memory.updatedAt && isEligibleLongTermMemory(current)
+      && canReadLongTermMemory(current, reader)
+      && currentDurableSources(store, current, store.listEvidence(current.id), context);
+  };
   let selected = eligible
     .map(memory => {
       const ranked = scoreForTask(memory, task);
       return ranked ? {
         memory,
-        evidence: store.listEvidence(memory.id),
+        evidence: refs.get(memory.id)!,
         score: ranked.score,
         reason: ranked.reason,
       } : undefined;
@@ -679,7 +742,7 @@ export async function selectLongTermMemoriesForTask(input: {
   // so it cannot turn an unrelated global record into default context.
   if (selected.length === 0 && eligible.length > 0) {
     const provider = await resolveSemanticProvider(input.embeddingProvider);
-    const candidates = eligible.slice(0, MAX_SEMANTIC_CANDIDATES);
+    const candidates = eligible.slice(0, MAX_SEMANTIC_CANDIDATES).filter(stillCurrent);
     if (provider && candidates.length > 0) {
       try {
         const vectors = await withTimeout(
@@ -694,13 +757,14 @@ export async function selectLongTermMemoriesForTask(input: {
         if (Array.isArray(query)) {
           selected = candidates
             .map((memory, index) => {
+              if (!stillCurrent(memory)) return;
               const vector = vectors[index + 1];
               const ranked = Array.isArray(vector)
                 ? semanticSelection(memory, cosineSimilarity(query, vector), task)
                 : undefined;
               return ranked ? {
                 memory,
-                evidence: store.listEvidence(memory.id),
+                evidence: refs.get(memory.id)!,
                 score: ranked.score,
                 reason: ranked.reason,
               } : undefined;

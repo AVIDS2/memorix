@@ -3,10 +3,14 @@ import { execSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { MemoryFeedbackStore } from '../../src/memory/feedback.js';
+import evidenceCommand from '../../src/cli/commands/evidence.js';
 import memoryCommand from '../../src/cli/commands/memory.js';
 import { setLLMConfig } from '../../src/llm/provider.js';
+import { getAllObservations, resetObservationRuntime } from '../../src/memory/observations.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
-import { resetObservationStore } from '../../src/store/obs-store.js';
+import { getObservationStore, getObservationStoreDataDir, resetObservationStore } from '../../src/store/obs-store.js';
+import { resetMiniSkillStore } from '../../src/store/mini-skill-store.js';
 import { resetSessionStore } from '../../src/store/session-store.js';
 import { resetTeamStore } from '../../src/team/team-store.js';
 import { resetDb } from '../../src/store/orama-store.js';
@@ -54,12 +58,40 @@ describe('memory store CLI argument coercion', () => {
     else process.env.MEMORIX_DATA_DIR = originalDataDir;
     if (originalEmbedding === undefined) delete process.env.MEMORIX_EMBEDDING;
     else process.env.MEMORIX_EMBEDDING = originalEmbedding;
+    resetObservationRuntime();
     resetObservationStore();
+    resetMiniSkillStore();
     resetSessionStore();
     resetTeamStore();
     await resetDb();
     closeAllDatabases();
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it('reads the latest active project topic exactly and keeps similarly named topics distinct', async () => {
+    const topicKey = 'env/LAB_CACHE';
+    const call = (action: string, extra = {}) => runCommand(memoryCommand, { _: [action], topicKey, json: true, ...extra });
+    const first = JSON.parse((await call('store', { text: 'LAB_CACHE=drive-one' })).stdout).observation;
+    await call('store', { topicKey: 'env/LAB_CACHE_ALT', text: 'unrelated note' });
+    await call('store', { text: 'LAB_CACHE=drive-two' });
+    const result = await call('detail');
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout).documents).toMatchObject([{
+      observationId: first.id, narrative: 'LAB_CACHE=drive-two', revisionCount: 2,
+    }]);
+    expect((await call('detail', { topicKey: 'env/lab_cache' })).exitCode).not.toBe(0);
+    expect((await call('detail', { id: String(first.id) })).exitCode).not.toBe(0);
+    await call('resolve', { id: String(first.id), topicKey: undefined });
+    expect((await call('detail')).exitCode).not.toBe(0);
+  });
+
+  it('does not leak a credential through the generated topic or accept a credential key', async () => {
+    const text = 'LAB_TOKEN=sampleSensitiveValue';
+    const result = await runCommand(memoryCommand, { _: ['store'], text, json: true });
+    expect(result.stdout.toLowerCase()).not.toContain('samplesensitivevalue');
+    const bad = await runCommand(memoryCommand, { _: ['store'], text: 'note', topicKey: text, json: true });
+    expect(bad.exitCode).not.toBe(0);
+    expect(bad.stdout + bad.stderr).not.toContain('sampleSensitiveValue');
   });
 
   it('stores a joined narrative when --text arrives as a repeated-flag array', async () => {
@@ -78,6 +110,51 @@ describe('memory store CLI argument coercion', () => {
     expect(parsed.observation.narrative).toBe(
       'opencode upgrade: run upgrade note after the quoted section',
     );
+  });
+
+  it('restricts projected evidence and path updates to canonical project-visible observations', async () => {
+    const { observation } = JSON.parse((await runCommand(memoryCommand, {
+      _: ['store'], title: 'Initially shared', text: 'Hidden after capture.', files: 'private.ts', json: true,
+    })).stdout);
+    const store = getObservationStore();
+    const check = (action: string, args = {}) => runCommand(evidenceCommand, { action, json: true, ...args });
+    const id = String(observation.id);
+    expect((await check('get', { id })).exitCode).toBe(0);
+    await store.insert({ ...observation, visibility: 'personal', createdByAgentId: 'private-agent' });
+    await store.insert({ ...observation, id: observation.id + 1, visibility: 'team' });
+    await store.insert({ ...observation, id: observation.id + 2, title: 'Visible',
+      filesModified: ['public.ts'], narrative: 'Allowed' });
+    expect(JSON.parse((await check('list')).stdout).cards).toEqual([]);
+    for (const action of ['get', 'events']) {
+      const result = await check(action, { id });
+      expect(result.stdout).not.toContain('Hidden after capture');
+      expect(result.exitCode).toBe(1);
+    }
+    expect(JSON.parse((await check('sync')).stdout).synced).toBe(1);
+    const listed = JSON.parse((await check('list')).stdout);
+    expect(listed.cards.map((card: { title: string }) => card.title)).toEqual(['Visible']);
+    expect(JSON.parse((await check('stale', { paths: 'private.ts' })).stdout).staleMarked).toBe(0);
+    expect(JSON.parse((await check('stale', { paths: 'public.ts' })).stdout).staleMarked).toBe(1);
+  });
+
+  it('checks exact untracked sources, explains dependency changes and rejects foreign receipts', async () => {
+    writeFileSync(path.join(project, 'package.json'), '{"version":"1"}');
+    const saved = await runCommand(memoryCommand, {
+      _: ['store'], text: 'Use the current local package version.', files: 'package.json', json: true,
+    });
+    const { observation } = JSON.parse(saved.stdout);
+    const id = 'obs:' + observation.id + '@' + observation.projectId;
+    const check = (action: string, extra = {}) => runCommand(evidenceCommand, { action, id, json: true, ...extra });
+    const preview = await check('check');
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    const { snapshot } = JSON.parse(preview.stdout).result;
+    expect(snapshot).toMatch(/^[0-9a-f]{64}$/);
+    expect((await check('pin', { snapshot })).exitCode).toBe(0);
+    writeFileSync(path.join(project, 'package.json'), '{"version":"2"}');
+    const changed = await check('check');
+    expect(JSON.parse(changed.stdout).result).toMatchObject({ status: 'changed', files: [{ reason: 'dependency' }] });
+    expect((await check('unpin', { id: 'obs:' + observation.id + '@other/project' })).exitCode).toBe(1);
+    expect((await check('unpin')).exitCode).toBe(0);
   });
 
   it('coerces repeated scalar flags on the store path instead of throwing a TypeError', async () => {
@@ -125,6 +202,239 @@ describe('memory store CLI argument coercion', () => {
       expect(JSON.parse(result.stdout)).toMatchObject({ project: { id: expect.any(String) } });
     } finally {
       setLLMConfig(null);
+      for (const [key, value] of Object.entries({
+        MEMORIX_LLM_API_KEY: originalKeys.apiKey,
+        MEMORIX_LLM_PROVIDER: originalKeys.provider,
+        MEMORIX_LLM_MODEL: originalKeys.model,
+        MEMORIX_LLM_BASE_URL: originalKeys.baseUrl,
+      })) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it('ranks across graph pages and suppresses withheld observations from all packet fields', async () => {
+    const { observation: seed } = JSON.parse((await runCommand(memoryCommand, {
+      _: ['store'], title: 'Orchardcache deployment', text: 'Use the orchardcache deployment checks.',
+      entity: 'release', facts: 'Validate caches', json: true,
+    })).stdout);
+    const store = getObservationStore();
+    const feedback = new MemoryFeedbackStore();
+    await feedback.init(getObservationStoreDataDir());
+    for (let i = 1; i <= 530; i++) {
+      await store.insert({ ...seed, id: seed.id + i, entityName: 'unrelated-' + i,
+        title: 'Ordinary entry ' + i, narrative: 'Other decisions.', facts: ['Other facts'] });
+    }
+    const neighbor = { ...seed, id: seed.id + 531, entityName: 'sidecar', title: 'Adjacent detail',
+      narrative: 'Check the logs.', relatedEntities: ['release'], facts: [], concepts: [], filesModified: [] };
+    await store.insert(neighbor);
+    for (const [i, change] of [
+      { visibility: 'personal', createdByAgentId: 'another' }, { status: 'archived' },
+      { validUntil: '2000-01-01T00:00:00Z' }, { supersededBy: seed.id }, { admissionState: 'candidate' },
+      { valueCategory: 'ephemeral' }, { projectId: 'other/owner' }, {},
+    ].entries()) {
+      await store.insert({ ...seed, id: seed.id + 532 + i, title: 'WITHHELD orchardcache ' + i, ...change });
+    }
+    feedback.record({ projectId: seed.projectId, candidateKind: 'observation',
+      candidateId: String(seed.id + 539), signal: 'user-correction', sourceRef: 'fixture' });
+    const read = async () => JSON.parse((await runCommand(memoryCommand, {
+      _: ['graph-context'], query: 'orchardcache deployment', graphLimit: '1', json: true,
+    })).stdout).packet;
+    const packet = await read();
+    expect(JSON.stringify(packet).includes('WITHHELD')).toBe(false);
+    expect(packet.memories.map((item: any) => item.id)).toEqual([seed.id, neighbor.id]);
+    expect(packet.evidence[0].sourceObservationIds).toEqual([seed.id]);
+    expect(packet.audit.summary.total).toBeLessThanOrEqual(259);
+    expect(packet.summary).toContain('532');
+    const event = { projectId: seed.projectId, candidateKind: 'observation' as const,
+      candidateId: String(neighbor.id), sourceRef: 'fixture' };
+    feedback.record({ ...event, signal: 'code-conflict' });
+    expect(JSON.stringify(await read())).not.toContain('Adjacent detail');
+    feedback.record({ ...event, signal: 'verification-success' });
+    expect((await read()).evidence[0].id).toBe(neighbor.id);
+  });
+
+  it('reads newest visible rows beyond a page of private observations', async () => {
+    const { observation } = JSON.parse((await runCommand(memoryCommand, {
+      _: ['store'], title: 'Public decision', text: 'A project-wide decision.', json: true,
+    })).stdout);
+    const store = getObservationStore();
+    for (let i = 1; i <= 33; i++) {
+      await store.insert({ ...observation, id: observation.id + i, visibility: 'personal',
+        createdByAgentId: 'private-agent', createdAt: '2099-03-01T00:00:00.000Z' });
+    }
+    const result = await runCommand(memoryCommand, { _: ['recent'], limit: '1', json: true });
+    expect(JSON.parse(result.stdout).observations.map((row: { id: number }) => row.id)).toEqual([observation.id]);
+  });
+
+  it('serves memory subcommands from the durable store when large-corpus lazy mode is active', async () => {
+    const originalThreshold = process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD;
+    const originalKeys = {
+      apiKey: process.env.MEMORIX_LLM_API_KEY,
+      provider: process.env.MEMORIX_LLM_PROVIDER,
+      model: process.env.MEMORIX_LLM_MODEL,
+      baseUrl: process.env.MEMORIX_LLM_BASE_URL,
+    };
+
+    try {
+      const first = JSON.parse((await runCommand(memoryCommand, {
+        _: ['store'],
+        title: 'Lazy mode cache decision',
+        text: 'Keep large SQLite stores lazy when reading observations from the CLI.',
+        entity: 'lazy-store',
+        facts: 'sqlite stays lazy,cli reads durable store',
+        json: true,
+      })).stdout);
+      const second = JSON.parse((await runCommand(memoryCommand, {
+        _: ['store'],
+        title: 'Lazy mode cache decision follow-up',
+        text: 'Keep large SQLite stores lazy when reading observations from the CLI and avoid hydrating all rows.',
+        entity: 'lazy-store',
+        facts: 'sqlite stays lazy,cli avoids loadAll',
+        json: true,
+      })).stdout);
+
+      // Seed a foreign-project observation to verify cross-project isolation in lazy mode.
+      const store = getObservationStore();
+      const foreignId = (await store.loadIdCounter()) + 10;
+      await store.insert({
+        id: foreignId,
+        projectId: 'other-owner/other-repo',
+        entityName: 'foreign-entity',
+        type: 'discovery',
+        title: 'Foreign project memory',
+        narrative: 'Should never appear in this project CLI scope.',
+        facts: ['foreign only'],
+        concepts: [],
+        filesRead: [],
+        filesModified: [],
+        tokens: 12,
+        status: 'active',
+        createdAt: new Date().toISOString(),
+        source: 'manual',
+      });
+      await store.saveIdCounter(foreignId + 1);
+
+      // Force lazy mode (durable count 3 >= threshold 2) on a fresh runtime with empty observations[].
+      process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = '2';
+      resetObservationRuntime();
+      resetObservationStore();
+      resetMiniSkillStore();
+      resetSessionStore();
+      resetTeamStore();
+      await resetDb();
+      closeAllDatabases();
+
+      // 1. recent
+      const recentRes = await runCommand(memoryCommand, { _: ['recent'], limit: '10', json: true });
+      expect(recentRes.exitCode).toBe(0);
+      const recentJson = JSON.parse(recentRes.stdout);
+      expect(recentJson.observations.map((o: { id: number }) => o.id)).toEqual([
+        second.observation.id,
+        first.observation.id,
+      ]);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 2. graph-context
+      const graphRes = await runCommand(memoryCommand, {
+        _: ['graph-context'],
+        query: 'lazy sqlite store',
+        json: true,
+      });
+      expect(graphRes.exitCode).toBe(0);
+      const graphJson = JSON.parse(graphRes.stdout);
+      expect(graphJson.packet.memories.length).toBeGreaterThan(0);
+      expect(graphJson.packet.entities.some((e: { name: string }) => e.name === 'lazy-store')).toBe(true);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 3. project-md --dry-run
+      const projectMdRes = await runCommand(memoryCommand, {
+        _: ['project-md'],
+        dryRun: true,
+        json: true,
+      });
+      expect(projectMdRes.exitCode).toBe(0);
+      expect(JSON.parse(projectMdRes.stdout).stats.observations).toBe(2);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 4. promote (mini-skill)
+      const promoteRes = await runCommand(memoryCommand, {
+        _: ['promote'],
+        ids: `${first.observation.id},${foreignId}`,
+        json: true,
+      });
+      expect(promoteRes.exitCode).toBe(0);
+      expect(JSON.parse(promoteRes.stdout).sourceObservationIds).toEqual([first.observation.id]);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 5. long-term promote
+      const ltForeignRes = await runCommand(memoryCommand, {
+        _: ['long-term', 'promote'],
+        fromObservation: String(foreignId),
+        kind: 'semantic',
+        scope: 'project',
+        json: true,
+      });
+      expect(ltForeignRes.exitCode).toBe(1);
+
+      const ltRes = await runCommand(memoryCommand, {
+        _: ['long-term', 'promote'],
+        fromObservation: String(first.observation.id),
+        kind: 'semantic',
+        scope: 'project',
+        json: true,
+      });
+      expect(ltRes.exitCode).toBe(0);
+      expect(JSON.parse(ltRes.stdout).sourceObservationId).toBe(first.observation.id);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 6. deduplicate --dry-run (sees the 2 active observations instead of reporting < 2)
+      process.env.MEMORIX_LLM_API_KEY = 'test-memory-key';
+      process.env.MEMORIX_LLM_PROVIDER = 'openai';
+      process.env.MEMORIX_LLM_MODEL = 'test-memory-model';
+      process.env.MEMORIX_LLM_BASE_URL = 'http://127.0.0.1:9/v1';
+      const dedupRes = await runCommand(memoryCommand, {
+        _: ['deduplicate'],
+        dryRun: true,
+        json: true,
+      });
+      expect(dedupRes.exitCode).toBe(0);
+      expect(JSON.parse(dedupRes.stdout).plan.scanned).toBe(2);
+      expect(getAllObservations()).toHaveLength(0);
+
+      // 7. resolve (--dry-run and real)
+      const resolveDryRes = await runCommand(memoryCommand, {
+        _: ['resolve'],
+        ids: `${first.observation.id},${foreignId}`,
+        dryRun: true,
+        json: true,
+      });
+      expect(resolveDryRes.exitCode).toBe(0);
+      expect(JSON.parse(resolveDryRes.stdout)).toMatchObject({
+        wouldResolve: [first.observation.id],
+        unavailableIds: [foreignId],
+      });
+
+      const resolveRes = await runCommand(memoryCommand, {
+        _: ['resolve'],
+        id: String(first.observation.id),
+        json: true,
+      });
+      expect(resolveRes.exitCode).toBe(0);
+      expect(JSON.parse(resolveRes.stdout).result.resolved).toEqual([first.observation.id]);
+
+      const recentAfter = JSON.parse((await runCommand(memoryCommand, {
+        _: ['recent'],
+        limit: '10',
+        json: true,
+      })).stdout);
+      expect(recentAfter.observations.map((o: { id: number }) => o.id)).toEqual([second.observation.id]);
+      expect(getAllObservations()).toHaveLength(0);
+    } finally {
+      setLLMConfig(null);
+      if (originalThreshold === undefined) delete process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD;
+      else process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = originalThreshold;
       for (const [key, value] of Object.entries({
         MEMORIX_LLM_API_KEY: originalKeys.apiKey,
         MEMORIX_LLM_PROVIDER: originalKeys.provider,

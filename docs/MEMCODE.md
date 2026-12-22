@@ -16,29 +16,28 @@ memorix
 The root package installs both `memorix` and `memcode`. The internal
 `@memorix/memcode` workspace is private. Use Node.js 22.19.0 or later.
 
-## Choose a runtime
+## One Memcode runtime
 
-| Command | Runtime | Agent data |
-| --- | --- | --- |
-| `memcode` or interactive `memorix` | Native memcode with the Pi 1.10.0 terminal renderer, Memorix model settings and memory extension | `~/.memorix/agent` |
-| `memcode --upstream` | Pinned Pi 1.10.0 SDK in this process, with the native memory extension and `/memory` | `~/.memorix/agent/upstream` |
-| `MEMORIX_MEMCODE_ENGINE=pi` | Optional external Pi CLI with the Memorix plugin | External Pi configuration |
+`memcode`, `memorix memcode` and interactive `memorix` run the same fork.
+It keeps its settings and sessions in `~/.memorix/agent`. The fork includes
+Pi 1.10.0's terminal renderer, deduplicates project instructions reached
+through aliases and honors a nested linked worktree's own instructions.
 
-Put `--upstream` first with the default bundled engine. No global Pi install
-is needed. The SDK path provides upstream MCP, codemode, tool search and
-extension APIs. Configure its model and login using Pi's settings. It shares
-project memory with memcode and keeps separate session files, credentials
-and settings. The native UI and Pi's UI have different controls. Avoid enabling
-another copy of the Memorix extension in the SDK directory.
+**Migrating from the 2.2.0 selectors.** Remove the leading `--upstream`
+or unset `MEMORIX_MEMCODE_ENGINE` if set to `pi`, `official` or `auto`.
+The old launchers stop with a migration message. Existing settings, logins
+and transcripts in `~/.memorix/agent/upstream` stay separate and untouched.
+The fork does not import the SDK's MCP client, codemode or deferred tool
+search. Users who need that runtime can run standalone Pi with the
+[Memorix plugin](../plugins/pi/memorix/). Project memory stays in Memorix.
 
-Both bundled modes accept `--agent-dir <dir>` for a one-run directory override.
+Memcode accepts `--agent-dir <dir>` for a one-run directory override.
 With no arguments and piped stdin or stdout, `memorix` still starts MCP.
 Use `memcode` directly for scripting.
 
 ```bash
 memcode --agent-dir ./local-agent --offline
-memcode --upstream --version
-memcode --upstream --no-mcp
+memcode --version
 ```
 
 ## What memcode Adds
@@ -111,14 +110,13 @@ Common slash commands:
 
 In the native `/thinking` selector, Enter changes the current session.
 Ctrl+S saves the selected level as the default. The native selector exposes
-levels up to `xhigh` where supported. The embedded SDK may offer additional
-levels and provider APIs. Model availability also depends on the account.
+levels up to `xhigh` where supported. Model availability also depends on the account.
 
 ---
 
 ## Memory Model
 
-Both bundled runtimes register the same in-process Pi extension. It owns
+Memcode registers a single in-process Pi extension. It owns
 the five memory tools, `/memory` and its completions, lifecycle capture,
 prompt enrichment and the terminal status line. The extension uses the
 current session branch for `/memory promote`. The generic system prompt
@@ -135,10 +133,63 @@ That means:
 - those agents can use memories captured by memcode
 - the native bridge identifies automatic capture as `memcode` starting in v2.2.0
 
+### Reading a project overview
+
+Use `memorix_graph_context` with a topic to see relevant project memories
+and direct links. Broad searches such as `我们有哪些记忆` use the same
+reader in Memcode. They skip search index preparation. A focused
+search still uses the search index.
+
+An overview uses project-visible observations and the last source review
+for the current workspace. A correction or changed pin removes affected
+entries from subsequent overviews, including related evidence and risk
+titles. Previously delivered replies can remain in the conversation.
+For a large project the summary shows how many eligible observations
+contributed to the quality audit. See [the graph overview checks](BENCHMARKS.md#project-graph-overview).
+
+### Reading a named project setting
+
+Ask Memcode to save a non-secret convention using `memorix_store` with a
+stable `topicKey`, for example `env/LAB_CACHE`. In another turn ask for
+`memorix_detail` with the same key. Both calls work in manual mode. They use
+the current project's shared scope. Personal and team notes require a bound
+identity through the CLI or MCP. Saving a note never sets a shell variable.
+
+Run `node scripts/memcode-memory-smoke.mjs --topic` after building to check
+a CLI write, a native Pi tool read and update, and retirement from the CLI.
+The test uses a loopback model and synthetic data.
+
+### Reading a task handoff
+
+When another assistant gives you a task ID and an environment label, pass
+both to Memcode's existing `memorix_graph_context` tool. For example, the
+[manifest check](API_REFERENCE.md#handing-a-check-to-another-assistant)
+can be resumed in Memcode with these arguments.
+
+```json
+{"query":"Resume the manifest check","taskId":"release","conditions":"linux-node24-revA"}
+```
+
+The tool still requires `query`. With a task ID it uses only the current
+project and that ID for lookup. Neither the query nor `limit` expands the
+result. Supplying only a label, an unknown task or an unavailable project
+returns an error without browsing the graph. Omit both optional fields for
+normal graph lookup.
+
+The report fits within 600 estimated tokens. It includes the task state,
+verification counts and up to three recent checks with available event IDs.
+A recovered check can point to the earlier failure. Treat these reports as
+historical evidence and verify the current files. A mismatched label or
+invalid source withholds the affected results on the next read. For pinned
+files, run an [evidence check](API_REFERENCE.md#review-linked-source-files)
+after edits. The tool reads the last review and does not scan the checkout.
+Earlier replies may still be in the conversation. Use `--memory-mode manual`
+to request a handoff without automatic recall or capture.
+
 ### Automatic memory modes
 
 The following modes are available starting in v2.2.0.
-The same Pi extension runs in both engines. Choose a mode at startup.
+Choose the memory extension mode at startup.
 
 | Mode | Automatic recall | Automatic capture and checkpoints |
 | --- | --- | --- |
@@ -149,7 +200,7 @@ The same Pi extension runs in both engines. Choose a mode at startup.
 
 ```bash
 memcode --memory-mode manual
-memcode --upstream --memory-mode recall
+memcode --memory-mode recall
 ```
 
 All modes retain the five tools and `/memory` commands. In particular,
@@ -167,11 +218,21 @@ paths and produces a warning. Check the active mode with `/memory hooks`.
    within the last 40 entries on the active branch. It stops at a compaction
    or branch summary. Pi already retains summaries in its conversation.
 2. [Recall](../packages/memcode/src/memory/memory-prefetch.ts) makes one scoped
-   compact search of up to five hits. It checks the selected observation IDs
-   against SQLite, discarding foreign, personal, provisional, ephemeral,
-   resolved, expired and superseded records. It accepts qualified observations
-   and eligible older records without admission metadata. No graph rescan or
-   cross-turn result cache is involved. The explicit graph tool remains available.
+   compact search. With five delivery slots it considers up to 20 ranked
+   candidates. It checks the current SQLite records, discarding foreign,
+   personal, provisional, ephemeral, resolved, expired, superseded and
+   corrected memories before filling those slots. Eligible older records
+   without admission metadata remain available. No graph rescan or
+   cross-turn result cache is involved.
+
+   [Automatic selection](../src/search/automatic-recall.ts) looks for
+   supporting words in the current record. A generic verb such as “fix”
+   alone carries no evidence. A recognized path, error code, issue number
+   or version constrains the match. For example, `src/web/retry.ts` and
+   `src/jobs/retry.ts` are distinct, while a bare `retry.ts` can match either.
+   These local checks can miss paraphrases and candidates outside the search
+   window. Use explicit search to explore related history or browse the project.
+   See the [offline checks](BENCHMARKS.md#automatic-recall-accuracy).
 3. The rendered packet has a 600-token budget including labels and references.
    Redacted narrative excerpts are optional. An oversized entry is skipped.
    Recall has a 300 ms wait timer. A timeout or missing binding yields no packet.
@@ -179,10 +240,87 @@ paths and produces a warning. Check the active mode with `/memory hooks`.
    later. Its result is discarded.
 4. Pi's `context` callback places the evidence before the user's text in the
    model-facing copy. The stored transcript and system instructions do not
-   receive the packet. Tool iterations reuse that packet. A new turn, branch
-   change, compaction or shutdown invalidates it. After a run, only its
-   delivered references remain available to `/memory status` until the next
-   submission or reset.
+   receive the packet. Before each model request, including tool iterations,
+   the extension rechecks the selected IDs against the original project's
+   SQLite store and the saved source checks for this workspace. It removes
+   corrected, unavailable or revised entries without searching again or
+   filling the empty slots. A failed read drops the packet. A later recovery
+   can be picked up on a new turn. Already sent messages and explicit tool
+   results cannot be recalled.
+5. A new turn, branch change, compaction or shutdown invalidates the packet.
+   After a run, `/memory status` retains only the references from the latest
+   delivery until the next submission or reset. If all entries were dropped,
+   the receipt is cleared.
+
+### Reuse a method on another module
+
+Run `/memory transfer Redis timeout in checkout.ts` for a read-only lookup.
+In auto or recall mode, explicitly ask “Reuse past fixes. Fix Redis timeout
+in checkout.ts” or “复用经验修复 Redis timeout”. The extension will look for
+one common method across independently checked project examples. It skips
+raw observation search for recognized transfer requests, even if no method
+qualifies. It rechecks the method and receipts before every model request
+and withdraws them on change. Already sent requests cannot be recalled.
+
+For a structured example, try “复用经验排查 Redis 超时”, then
+“复用经验验证 Redis 超时”. The first favors procedures with reported causes.
+The second puts the verification step first. Review the original
+conditions and any cautions before applying a step. A previous failure
+can block reuse even when two older examples agreed. See the
+[fact labels and limits](API_REFERENCE.md#experience-transfer).
+
+Manual mode still allows the slash command and explicit `memorix_search`
+calls with `transfer: true`. Only the local operator CLI can opt into
+[portable methods](API_REFERENCE.md#experience-transfer) for this lookup.
+
+### Review an experience in Memcode
+
+Use the ID or project receipt from a result. The following commands illustrate
+two distinct checks, a later correction and a fresh recheck of the same advice.
+
+```text
+/memory review 7
+/memory review 7 pass test:ttl-41
+/memory review 7 pass test:ttl-42
+/memory review 7 correct user:review The cache lifetime changed
+/memory review 7 pass test:ttl-43
+/memory review 7 undo <event-id>
+```
+
+Use `fail` for a failed check. A pass from that same run cannot clear it. Use `pass` only after checking the actual
+claim. These commands record your assessment and never execute a test.
+The summary includes the last three event IDs. The CLI exposes the complete
+[audit and replay rules](API_REFERENCE.md#experience-review). Review is
+limited to project-visible records. A correction pauses automatic delivery
+and preserves the original text for inspection.
+
+### Correcting a delivered observation
+
+In a source build after v2.2.0, copy a reference from `/memory status` after
+an assisted turn. From the same project, run the following with your own
+reference and source. Only record a correction when the evidence is wrong.
+
+```sh
+memorix feedback record --id "obs:7@acme/editor" --signal user-correction --source user:review --json
+memorix feedback show --id "obs:7@acme/editor" --json
+```
+
+On a new turn, Memcode skips that observation. A code change, code
+conflict or failed verification also pauses automatic recall. Usage and votes
+do not clear the pause. Explicit verification of that observation or revoking
+the blocking event can restore eligibility. A stale evidence card or archived
+state still blocks delivery. Manual queries keep their usual filters.
+See [feedback events and workflow selections](API_REFERENCE.md#observation-receipts).
+
+For an observation tied to a specific code version, use the local CLI to
+[review and pin its linked files](API_REFERENCE.md#review-linked-source-files).
+After checkout changes run `memorix evidence check --id 7`. A pin created with
+[`--on-refresh`](API_REFERENCE.md#recheck-during-codegraph-refresh) also gets
+checked when the built-in CodeGraph refresh runs in its original worktree.
+Memcode reads the last saved result. Changes between checks can go
+undetected. An unchecked workspace or a changed source pauses automatic
+recall even after verification feedback.
+Manual search and Pi's own session history remain available.
 
 ### What gets saved
 
@@ -192,8 +330,12 @@ included shell commands and completed assistant text to the existing
 [admission policy](../src/hooks/admission.ts). Memory tools, excluded shell
 commands, intermediate tool-call messages and failed or truncated answers
 are skipped. An event is not a guaranteed write. New automatic observations
-start private. They must qualify for project delivery. Completing an agent
-run does not also submit a duplicate session summary.
+start private. A matching file or function cannot publish a conversation,
+including a user decision or a claim that tests passed. Use explicit storage
+for confirmed decisions. Completed edits require a current reference to the
+actual edited file. They document changes without asserting a verified fix.
+See [formation and verification](MEMORY_FORMATION_PIPELINE.md#current-behavior).
+Completing an agent run does not also submit a duplicate session summary.
 
 Capture is serialized within the extension. When 32 jobs are outstanding,
 additional ordinary events are skipped. Compact checkpoints retain priority
@@ -210,17 +352,20 @@ retains its history in SQLite.
 ### Verification and limits
 
 Run `npm run build`, `npm run test:memcode` and `npm run test:memcode-memory`.
-The last command starts a loopback model and launches both built engines
+The last command starts a loopback model and launches the built fork
 against a temporary project. It inspects the actual model requests and
 checks SQLite for capture and attribution. Set
 `MEMORIX_ORAMA_HYDRATION_THRESHOLD=1` in the test process to exercise lazy
 reads on the same small fixture.
 
-This validates delivery and isolation. To evaluate coding outcomes, replay
-identical repository snapshots and tasks with manual tools, v2.1.0 and the
-new extension. Include unrelated and superseded history as negative controls.
-Compare executable task success, incorrect reuse, extra tokens, duplicate
-writes and first-request latency. A mock provider cannot measure coding quality.
+For the mid-turn correction case alone, run
+`node scripts/memcode-memory-smoke.mjs --mid-turn`. Memcode reads a
+temporary file twice. A separate CLI process corrects the observation before
+the second read. The first two requests must contain the evidence and the
+third must omit it. The full test also changes a pinned file and refreshes
+CodeGraph during a turn, then checks recall after rollback in a new turn.
+Use the [paired coding protocol](BENCHMARKS.md#engineering-experience-protocol)
+for task outcomes. A mock provider cannot measure coding quality.
 
 Design references include [Pi's extension model](https://pi.dev/docs/sdk),
 [Pi context events](https://pi.dev/docs/latest/extensions#context),

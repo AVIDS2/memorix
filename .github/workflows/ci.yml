@@ -26,6 +26,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Verify offline workspace resets and Git inputs
+        if: runner.os == 'Linux'
+        run: |
+          python3 -B -m unittest discover -s scripts/vibemem -p test_workspace.py
+          python3 -B -m unittest discover -s scripts/vibemem -p test_reset.py
+          python3 -B -m unittest discover -s scripts/vibemem -p test_localize.py
+          python3 -B -m unittest discover -s scripts/vibemem -p test_anchors.py
       - name: Verify installed package entry points on Windows and macOS
         if: runner.os != 'Linux'
         run: npm run test:installed
@@ -48,6 +55,36 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:memcode
+      - name: Verify named settings across CLI, MCP and manual Memcode
+        run: |
+          node scripts/continuity-handoff-smoke.mjs --topic
+          node scripts/memcode-memory-smoke.mjs --topic
+      - name: Verify transfer and withdrawal across CLI, MCP and Memcode
+        run: |
+          node scripts/continuity-handoff-smoke.mjs --transfer
+          node scripts/memcode-memory-smoke.mjs --transfer
+        env:
+          MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"
+      - name: Check Memcode review, recovery and undo across processes
+        run: node scripts/memcode-memory-smoke.mjs --experience
+      - name: Verify Memcode feedback in lazy mode
+        run: npm run test:memcode-memory
+        env:
+          MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"
+      - name: Verify proposals stay private after a code scan in Memcode
+        run: node scripts/memcode-memory-smoke.mjs --formation
+      - name: Verify automatic consolidation preserves distinct decisions
+        run: node scripts/continuity-handoff-smoke.mjs --consolidation
+      - name: Verify graph feedback across CLI, MCP and Memcode
+        run: |
+          node scripts/continuity-handoff-smoke.mjs --graph-policy
+          node scripts/memcode-memory-smoke.mjs --graph
+        env:
+          MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"
+      - name: Verify scoped CLI handoffs in Memcode
+        run: node scripts/memcode-memory-smoke.mjs --handoff
+        env:
+          MEMORIX_ORAMA_HYDRATION_THRESHOLD: "1"
       - run: npm run test:installed
 
   typecheck:

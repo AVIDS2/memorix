@@ -66,6 +66,10 @@ function isCommandLog(obs: Observation): boolean {
   return COMMAND_LOG_TITLE.test(obs.title);
 }
 
+export function isGraphNoise(obs: Observation): boolean {
+  return isHookNoise(obs) || isCommandLog(obs);
+}
+
 function isOrphan(obs: Observation): boolean {
   return evidenceScore(obs) <= 2;
 }
@@ -110,7 +114,7 @@ export function auditMemoryQuality(
     .map((obs) => makeEntry(obs, `Low evidence score (${evidenceScore(obs)}/5)`));
 
   const hookNoise = active
-    .filter((obs) => isHookNoise(obs) || isCommandLog(obs))
+    .filter(isGraphNoise)
     .map((obs) => makeEntry(obs, isCommandLog(obs) ? 'Command log noise' : 'Hook-generated noise'));
 
   const orphans = active

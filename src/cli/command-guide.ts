@@ -8,6 +8,7 @@ const GUIDES: Record<string, CliCommandGuide> = {
   memory: {
     summary: 'Store, search, inspect, resolve, consolidate, and promote project memory.',
     usage: [
+      'memorix memory transfer --query "Redis timeout" [--max-tokens 300] [--includePortable]',
       'memorix memory search --query "timeout regression" [--limit 10]',
       'memorix memory store --text "..." [--title "..."] [--type discovery] [--entity <name>] [--topic-key <key>] [--facts a,b] [--files a,b] [--concepts a,b] [--visibility project|personal|team]',
       'memorix memory detail --id 42',
@@ -60,11 +61,17 @@ const GUIDES: Record<string, CliCommandGuide> = {
       'memorix continuity start --task "Harden the release path" [--requirements "a,b"]',
       'memorix continuity record --task-id <id> --kind decision --content "..."',
       'memorix continuity record --task-id <id> --kind verification --verification-status passed --content "..."',
+      'memorix continuity record --task-id <id> --kind verification --verification-id smoke --conditions node24-linux --verification-status failed --content "..."',
+      'memorix context --task-id <id> --conditions node24-linux --brief-json',
       'memorix continuity show --task-id <id>',
-      'memorix continuity close --task-id <id> --status completed --content "..."',
+      'memorix continuity close --task-id <id> --conditions node24-linux --status completed --content "..."',
       'memorix continuity list',
     ],
-    notes: ['Pass the returned task id to memorix context --task-id so the bounded brief includes the ledger.'],
+    notes: [
+      'Pass the returned task id to memorix context --task-id so the bounded brief includes the ledger.',
+      'Use the same non-secret environment and revision label for verification, close and resume.',
+      'A close without --conditions applies project-wide. A mismatched close leaves the handoff open.',
+    ],
   },
   explain: {
     summary: 'Show why a task context contains its current facts and memory evidence.',
@@ -117,6 +124,9 @@ const GUIDES: Record<string, CliCommandGuide> = {
       'memorix evidence sync',
       'memorix evidence stale --paths src/server.ts,tests/server.test.ts --reason "source changed"',
       'memorix evidence events --id 42',
+      'memorix evidence check --id 42',
+      'memorix evidence pin --id 42 --snapshot <reviewed-digest> [--on-refresh]',
+      'memorix evidence unpin --id 42',
     ],
     notes: ['Evidence cards point back to observations and source files; they are not a second memory store.'],
   },
@@ -171,6 +181,7 @@ const GUIDES: Record<string, CliCommandGuide> = {
       'memorix transfer import --file ./.memorix-export.json',
       'memorix transfer import --stdin',
     ],
+    notes: ['Imports keep original project IDs. Use memorix memory transfer to look up verified methods.'],
   },
   team: {
     summary: 'Manage explicit multi-agent coordination state for the current project.',

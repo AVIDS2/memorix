@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { runExtract } from '../../../src/memory/formation/extract.js';
 import type { FormationInput } from '../../../src/memory/formation/types.js';
 
@@ -17,6 +17,46 @@ function makeInput(overrides: Partial<FormationInput> = {}): FormationInput {
 
 describe('Formation Stage 1: Extract', () => {
   describe('Fact extraction', () => {
+    it('filters the model input and rejects invented numeric facts before falling back to rules', async () => {
+      const callLLM = vi.fn(async (_prompt: string, _input: string) => ({ content: JSON.stringify({ facts: ['Port: 9999', 'Maybe port 8000?'] }) }));
+      vi.doMock('../../../src/llm/provider.js', () => ({ callLLM }));
+      try {
+        const result = await runExtract(makeInput({
+          narrative: 'Maybe Port: 7000? Confirmed Port: 8000.',
+        }), [], true);
+        expect(callLLM).toHaveBeenCalledOnce();
+        expect(callLLM.mock.calls[0]?.[1]).not.toContain('7000');
+        expect(result.extractedFacts).toContain('Port: 8000');
+        expect(result.extractedFacts.join(' ')).not.toMatch(/9999|7000|Maybe/);
+      } finally {
+        vi.doUnmock('../../../src/llm/provider.js');
+      }
+    });
+
+    it('keeps only confirmed settings and preserves the caller narrative and facts', async () => {
+      const narrative = 'Should we try Port: 6000?\nTried Port: 7000 but the tests failed.\n' +
+        '不要使用 Port: 9000。建议试一下 Port: 9100。\nConfirmed Port: 8000. Tests passed.';
+      const result = await runExtract(makeInput({ narrative, facts: ['Caller supplied context'] }), []);
+      expect(result.narrative).toBe(narrative);
+      expect(result.facts).toContain('Caller supplied context');
+      expect(result.extractedFacts.join(' ')).toContain('8000');
+      expect(result.extractedFacts.join(' ')).not.toMatch(/6000|7000|9000|9100/);
+    });
+
+    it('does not turn the previous version of an upgrade into a current fact', async () => {
+      const result = await runExtract(makeInput({ narrative: 'Upgraded from v1.2.3 to version 2.0.0.' }), []);
+      expect(result.extractedFacts).toEqual(['Version: 2.0.0']);
+    });
+
+    it('does not promote rejected versions or numeric comparisons into migration facts', async () => {
+      const result = await runExtract(makeInput({
+        narrative: 'Rolled back v3.1.0 after a failure. We now use v2.6.1. Latency > 20 ms.',
+      }), []);
+      expect(result.extractedFacts).toContain('Version: 2.6.1');
+      expect(result.extractedFacts.join(' ')).not.toMatch(/3\.1\.0|Latency ->/);
+    });
+
+
     it('should extract key-value pairs from narrative', async () => {
       const result = await runExtract(
         makeInput({ narrative: 'The server runs on Port: 3000 with Timeout: 60s' }),

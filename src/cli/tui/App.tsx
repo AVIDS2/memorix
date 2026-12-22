@@ -757,8 +757,8 @@ export function WorkbenchApp({ version, onExitForInteractive }: AppProps): React
           const dataDir = await getProjectDataDir(projectInfo.id);
           await initObservationStore(dataDir);
           await initObservations(dataDir);
-          const existingObs = await getStore().loadAll() as Array<{ commitHash?: string }>;
-          if (existingObs.some((o) => o.commitHash === commit.hash)) { setActionStatus(`Commit ${commit.shortHash} already ingested.`); break; }
+          const existing = await getStore().existingCommitHashes(projectInfo.id, [commit.hash]);
+          if (existing.has(commit.hash)) { setActionStatus(`Commit ${commit.shortHash} already ingested.`); break; }
           const result = ingestCommit(commit);
           await storeObservation({ entityName: result.entityName, type: result.type as any, title: result.title, narrative: result.narrative, facts: result.facts, concepts: result.concepts, filesModified: result.filesModified, projectId: projectInfo.id, source: 'git', commitHash: commit.hash });
           setActionStatus(`Ingested ${commit.shortHash}: ${commit.subject.slice(0, 48)}`);
@@ -778,8 +778,7 @@ export function WorkbenchApp({ version, onExitForInteractive }: AppProps): React
           const dataDir = await getProjectDataDir(projectInfo.id);
           await initObservationStore(dataDir);
           await initObservations(dataDir);
-          const existingObs = await getStore().loadAll() as Array<{ commitHash?: string }>;
-          const existingHashes = new Set(existingObs.map((o) => o.commitHash).filter(Boolean));
+          const existingHashes = await getStore().existingCommitHashes(projectInfo.id, kept.map(c => c.hash));
           let ingested = 0, skipped = 0;
           for (const c of kept) {
             if (existingHashes.has(c.hash)) { skipped++; continue; }

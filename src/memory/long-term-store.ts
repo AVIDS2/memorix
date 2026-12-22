@@ -1,3 +1,4 @@
+import { MemoryFeedbackStore } from './feedback.js';
 import { randomUUID } from 'node:crypto';
 import { getDatabase } from '../store/sqlite-db.js';
 import { retrySqliteBusySync } from '../store/sqlite-reliability.js';
@@ -76,9 +77,11 @@ function rowToEvent(row: any): LongTermMemoryEvent {
 /** Persistence only. Lifecycle, privacy, and portability policy live in long-term.ts. */
 export class LongTermMemoryStore {
   private db: any = null;
+  readonly feedback = new MemoryFeedbackStore();
 
   async init(dataDir: string): Promise<void> {
     this.db = retrySqliteBusySync(() => getDatabase(dataDir), 'LongTermMemoryStore init');
+    await this.feedback.init(dataDir);
   }
 
   transaction<T>(fn: () => T): T {
@@ -107,6 +110,31 @@ export class LongTermMemoryStore {
       'SELECT * FROM long_term_memories' + where + ' ORDER BY updatedAt DESC, id LIMIT ?',
     ).all(...params, limit);
     return rows.map(rowToMemory);
+  }
+
+  /** Exact source lookup includes dismissed records regardless of browse recency. */
+  byObservation(projectId: string, referenceId: string): LongTermMemory[] {
+    return this.db.prepare(`
+      SELECT m.* FROM long_term_memory_evidence e
+      JOIN long_term_memories m ON m.id = e.memoryId
+      WHERE e.kind = 'observation' AND e.referenceId = ? AND m.originProjectId = ?
+      ORDER BY m.createdAt DESC, m.id
+    `).all(referenceId, projectId).map(rowToMemory);
+  }
+
+  evidenceFor(ids: string[]): Map<string, LongTermMemoryEvidence[]> {
+    const result = new Map<string, LongTermMemoryEvidence[]>();
+    if (!ids.length) return result;
+    const rows = this.db.prepare(`
+      SELECT * FROM long_term_memory_evidence WHERE memoryId IN (SELECT value FROM json_each(?))
+      ORDER BY memoryId, createdAt, id
+    `).all(JSON.stringify(ids));
+    for (const row of rows) {
+      const evidence = result.get(row.memoryId) ?? [];
+      evidence.push(rowToEvidence(row));
+      result.set(row.memoryId, evidence);
+    }
+    return result;
   }
 
   insert(memory: LongTermMemory): void {

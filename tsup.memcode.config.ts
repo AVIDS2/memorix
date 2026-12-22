@@ -19,7 +19,7 @@ export default defineConfig({
       'const require = __memorix_memcode_cjsRequire(import.meta.url);',
     ].join('\n'),
   },
-  external: ['@earendil-works/pi-coding-agent', 'fastembed', '@huggingface/transformers', 'better-sqlite3', './tui/*'],
+  external: ['fastembed', '@huggingface/transformers', 'better-sqlite3', './tui/*'],
   esbuildOptions(options) {
     // The TUI directory is loaded lazily and has native dependencies.
     options.external = options.external || [];

@@ -316,7 +316,16 @@ or call `memorix_search` with `{"query":"Redis timeout","transfer":true}`.
 This opt-in read produces candidate methods without writing observations,
 running commands, invoking an LLM or preparing a vector index. The tool
 accepts active project scope without timeline, source or type filters.
-CLI JSON includes `suggestions`, `formatted` and `truncated`.
+CLI JSON includes `suggestions`, `formatted`, `truncated`, `phase`, `reason`
+and the estimated `tokens` of the formatted text. Pass `--max-tokens 300`
+to the CLI (1–600) or `maxTokens` to the tool. If a procedure would lose a
+warning or a step to fit, the reader skips the entire procedure. A tiny
+budget may leave the formatted explanation empty. CLI JSON still reports
+the reason, such as `budget`, `verification-failure` or `conflicting-evidence`.
+
+The separate `memorix transfer import` restores a snapshot under its original
+project IDs. For records from another project, read `scopeNotice` and switch
+to that project before searching. A single source also yields `sourceProjectId`.
 
 For example, billing and shipping each have a verified problem-solution
 record tagged with the concepts `Redis` and `timeout`. Both contain a fact
@@ -332,6 +341,17 @@ not execution attestations.
   24 facts per source, retaining only a common step after replacing simple
   entity names and normalizing whitespace. At least two different entities
   with different latest successful check references must support it.
+- For a procedure, label **every** fact. Use `Step:` (步骤) for one to six
+  ordered actions. Optionally include `Cause:` (原因), `Avoid:` (避坑) and
+  `Verify:` (验证). For example, use `--facts "Cause: pool leases leaked,Step: Inspect billing pool leases,Avoid: Raising the timeout alone,Verify: Run the saturation test"`.
+  Use the second module's name in its record. Both examples must agree
+  on the entire procedure after normalization. A reported cause is a
+  hypothesis for the new module. A caution alone can never become an action.
+- A small alias list recognizes terms such as `timeout`, `timed out` and
+  `超时`. Structured actions beginning with Inspect, Examine or Check
+  normalize to Check. Diagnostic and review queries prioritize records with
+  causes and cautions respectively. Verification queries lead with a check
+  when available. Full steps and cautions stay together.
 - A held source, conflicting example or missing shared step blocks its
   group. Source checks, expiration, visibility and feedback still apply.
   Changing concepts invalidates a previous verification. Environment and

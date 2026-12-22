@@ -50,7 +50,9 @@ export default defineCommand({
         ...(args.note ? { note: String(args.note) } : {}),
         ...(args.targetEventId ? { targetEventId: String(args.targetEventId) } : {}),
       });
-      emitResult({ project, result }, `Recorded ${signal} for ${kind}:${id}; weight=${result.state.weight.toFixed(2)}.`, asJson);
+      const { experience, weight } = result.state;
+      const message = `Recorded ${signal} for ${kind}:${id}. Stage: ${experience.stage}. Weight: ${weight.toFixed(2)}.`;
+      emitResult({ project, result }, experience.hold ? message + ' Recall paused: ' + experience.hold + '.' : message, asJson);
     } catch (error) {
       emitError(error instanceof Error ? error.message : String(error), asJson);
     }

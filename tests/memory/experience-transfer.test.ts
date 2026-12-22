@@ -189,3 +189,76 @@ it('abstains on conflicting task constraints', async () => {
   expect(transfer('Redis timeout using MySQL').suggestions).toEqual([]);
   expect(transfer('Redis timeout 仅在本地').suggestions).toEqual([]);
 });
+
+async function lessons(change = (facts: string[], _id: number) => facts, run = 'check:') {
+  for (const id of [1, 2]) {
+    const row = example(id);
+    row.concepts = id === 1 ? ['Redis', '超时'] : ['timeout', 'Redis'];
+    row.facts = change([
+      id === 1 ? '原因：pool leases leaked' : 'Cause: pool leases leaked',
+      (id === 1 ? '步骤：Inspect ' : 'Step: Check ') + row.entityName + ' pool leases',
+      'Step: Release unused pool leases',
+      'Avoid: Raising the timeout alone',
+      'Verify: Run the saturation test',
+    ], id);
+    await store.update(row);
+    verify(id, run + id);
+  }
+}
+
+it('transfers structured evidence across labels and picks the right phase without inventing a cause', async () => {
+  await lessons();
+  const result = transfer('排查 Redis 超时');
+  expect(result.suggestions[0]).toMatchObject({
+    reportedCause: 'pool leases leaked', avoid: ['Raising the timeout alone'],
+    verify: ['Run the saturation test'], steps: ['Check <target> pool leases', 'Release unused pool leases'],
+  });
+  expect(result.phase).toBe('diagnose');
+  const test = transfer('Validate Redis timeout');
+  expect(test.phase).toBe('verify');
+  expect(test.suggestions[0]?.method).toBe('Run the saturation test');
+  expect(transfer('Fix Redis timeout').suggestions[0]?.method).toBe('Check <target> pool leases');
+  expect(transfer('Redis timeout on FreeBSD').suggestions).toEqual([]);
+  expect(transfer('Redis timeout on Python 3.12').suggestions).toEqual([]);
+  expect(transfer('Redis timeout with MongoDB').suggestions).toEqual([]);
+  expect(transfer('不要借鉴 Redis 超时').suggestions).toEqual([]);
+});
+
+it('does not turn a shared cause, caution or verification step into a remedy', async () => {
+  await lessons(facts => facts.filter(f => !/^(步骤|Step)/.test(f)));
+  expect(transfer(query).suggestions).toEqual([]);
+});
+
+it('preserves disagreement, rejects reordered procedures and never leaks a held source', async () => {
+  await lessons((facts, id) => id === 1 ? facts : ['Cause: server disconnected', ...facts.slice(1)]);
+  expect(transfer(query)).toMatchObject({ suggestions: [], reason: 'conflicting-evidence' });
+  await lessons((facts, id) => id === 1 ? facts : [facts[0], facts[2], facts[1], ...facts.slice(3)], 'reordered:');
+  expect(transfer(query)).toMatchObject({ suggestions: [], reason: 'conflicting-evidence' });
+  feedback.record({ projectId, candidateKind: 'observation', candidateId: '1', signal: 'verification-failure',
+    sourceRef: 'private-location', note: 'private failure diagnostic' });
+  expect(transfer(query)).toMatchObject({ suggestions: [], reason: 'verification-failure' });
+  expect(JSON.stringify(transfer(query))).not.toMatch(/private|billing|shipping|leases/i);
+});
+
+it('refuses a positive instruction contradicted by its own caution', async () => {
+  await lessons(facts => [...facts, 'Avoid: Release unused pool leases']);
+  expect(transfer(query).suggestions).toEqual([]);
+});
+
+it('keeps the full method within the actual text budget and never drops a warning to fit', async () => {
+  await lessons();
+  const small = transfer(query, { maxTokens: 16 });
+  expect(small).toMatchObject({ suggestions: [], reason: 'budget' });
+  expect(transfer(query).tokens).toBeGreaterThan(16);
+  expect(transfer(query).tokens).toBeLessThanOrEqual(600);
+});
+
+it('does not transfer common instructions when the same context names conflicting platforms', async () => {
+  await store.insert(example(2));
+  verify(2);
+  expect(transfer('Redis timeout on FreeBSD').suggestions).toEqual([]);
+  expect(transfer('Redis timeout in Node.js').suggestions).toEqual([]);
+  expect(transfer('复用已验证的经验排查 Redis 超时').phase).toBe('diagnose');
+  expect(transfer('Redis timeout on Java').suggestions).toEqual([]);
+  expect(transfer('Redis timeout on macOS').suggestions).toEqual([]);
+});

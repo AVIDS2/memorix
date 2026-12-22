@@ -30,6 +30,7 @@ export default defineCommand({
   },
   args: {
     query: { type: 'string', description: 'Search query' },
+    maxTokens: { type: 'string', description: 'Maximum transfer text tokens (1-600)' },
     includePortable: { type: 'boolean', description: 'Include approved owner procedures in transfer results' },
     text: { type: 'string', description: 'Narrative text for memory store' },
     title: { type: 'string', description: 'Observation title' },
@@ -96,10 +97,15 @@ export default defineCommand({
             emitError('query is required for "memorix memory transfer"', asJson);
             return;
           }
+          const maxTokens = args.maxTokens === undefined ? undefined : Number(args.maxTokens);
+          if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 600)) {
+            emitError('Use --max-tokens with a whole number between 1 and 600.', asJson);
+            return;
+          }
           const { prepareTransfer } = await import('../../memory/experience-transfer.js');
           const read = await prepareTransfer({ dataDir, projectId: project.id, projectRoot: project.rootPath,
             includePortable: args.includePortable === true });
-          const result = read(query, { limit: parsePositiveInt(args.limit as string | undefined, 3) });
+          const result = read(query, { maxTokens, limit: parsePositiveInt(args.limit as string | undefined, 3) });
           emitResult({ project, ...result }, result.formatted, asJson);
           return;
         }
@@ -757,7 +763,7 @@ function printMemoryUsage(): void {
   console.log('  memorix memory consolidate [--action preview|execute] [--threshold 0.45]');
   console.log('  memorix memory promote --ids 42,43 [--trigger "..."] [--instruction "..."]');
   console.log('  memorix memory long-term list [--all]');
-  console.log('  memorix memory transfer --query "Redis timeout" [--includePortable]');
+  console.log('  memorix memory transfer --query "Redis timeout" [--max-tokens 300] [--includePortable]');
   console.log('  memorix memory long-term add --kind semantic --scope user --portability portable --title "..." --text "..." [--tags "..."] [--applicability "..."]');
   console.log('  memorix memory long-term promote --fromObservation 42 --kind procedural --scope project');
   console.log('  memorix memory long-term qualify --id <id> --reason "verified against evidence"');

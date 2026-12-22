@@ -40,6 +40,10 @@ try {
       ? execFileSync('cmd.exe', ['/d', '/c', bin + '.cmd', ...args], opts)
       : execFileSync(bin, args, opts);
   }
+  // Exercise the packaged CLI and stdio server from a clean consumer checkout.
+  assert.equal(run('memorix', ['--version']).trim(), pkg.version);
+  execFileSync(process.execPath, [join(root, 'scripts/continuity-handoff-smoke.mjs'), '--installed', '--user-path'],
+    { ...options, env, stdio: 'inherit' });
   const hook = run('memorix-hook', ['--agent', 'antigravity', '--event', 'PreToolUse'], '{}');
   assert.equal(JSON.parse(hook).decision, 'allow');
   assert.equal(run('memcode', ['--version']).trim(), pkg.version);
@@ -81,7 +85,7 @@ try {
     assert.ok(events.some(event => event.method === 'notify' && event.message?.includes('## Memorix Status')));
     assert.ok(events.some(event => event.id === 'probe' && event.data?.commands.filter(cmd => cmd.name === 'memory').length === 1));
   }
-  console.log(`Installed hook and the Memcode fork passed (Memorix ${pkg.version}).`);
+  console.log(`Installed CLI, MCP, hook and the Memcode fork passed (Memorix ${pkg.version}).`);
 } finally {
   rmSync(dir, { force: true, recursive: true, maxRetries: 5 });
 }

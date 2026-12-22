@@ -93,7 +93,8 @@ async function checkTransfer(client) {
   for (const name of ['billing', 'shipping']) {
     const { observation } = await client.store({ type: 'problem-solution', entityName: name,
       title: name + ' pool recovery', narrative: 'Redis timeout in ' + name, concepts: ['Redis', 'timeout'],
-      facts: ['Check amber-canary before restarting ' + name], filesModified: [name + '.ts'] });
+      facts: ['Cause: pool exhaustion', 'Step: Check amber-canary before restarting ' + name,
+        'Avoid: Increasing timeouts alone', 'Verify: Recheck pool usage'], filesModified: [name + '.ts'] });
     ids.push(observation.id);
   }
   await client.close();
@@ -103,6 +104,9 @@ async function checkTransfer(client) {
   const prompt = 'Reuse past fixes. ' + query;
   await check(prompt, true);
   const first = JSON.stringify(requests[0]);
+  assert.match(first, /pool exhaustion/);
+  assert.match(first, /Increasing timeouts alone/);
+  assert.match(first, /Recheck pool usage/);
   assert.match(first, /Check amber-canary before restarting <target>/);
   assert.doesNotMatch(first, /billing|shipping/);
   await check('复用经验修复 Redis timeout on Windows', false);

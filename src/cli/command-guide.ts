@@ -8,6 +8,7 @@ const GUIDES: Record<string, CliCommandGuide> = {
   memory: {
     summary: 'Store, search, inspect, resolve, consolidate, and promote project memory.',
     usage: [
+      'memorix memory transfer --query "Redis timeout" [--max-tokens 300] [--includePortable]',
       'memorix memory search --query "timeout regression" [--limit 10]',
       'memorix memory store --text "..." [--title "..."] [--type discovery] [--entity <name>] [--topic-key <key>] [--facts a,b] [--files a,b] [--concepts a,b] [--visibility project|personal|team]',
       'memorix memory detail --id 42',
@@ -180,6 +181,7 @@ const GUIDES: Record<string, CliCommandGuide> = {
       'memorix transfer import --file ./.memorix-export.json',
       'memorix transfer import --stdin',
     ],
+    notes: ['Imports keep original project IDs. Use memorix memory transfer to look up verified methods.'],
   },
   team: {
     summary: 'Manage explicit multi-agent coordination state for the current project.',

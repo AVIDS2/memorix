@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 
 const base = 'b63fdc365323594ad7d379c3c7770e55caac33f8'; // AVIDS2/memorix v2.2.0
 const repo = fileURLToPath(new URL('../', import.meta.url));
-const cli = join(repo, 'dist/cli/index.js');
+const cli = process.argv.includes('--installed')
+  ? join(process.cwd(), 'node_modules/memorix/dist/cli/index.js')
+  : join(repo, 'dist/cli/index.js');
 const root = mkdtempSync(join(tmpdir(), 'memorix-handoff-'));
 const cwd = join(root, 'checkout');
 const env = { HOME: root, USERPROFILE: root, TEMP: root, TMP: root, TMPDIR: root,
@@ -288,6 +290,47 @@ async function checkGraphStop(switchProject) {
   console.log(JSON.stringify({ base, graphDrains, switchProject, resumed: true, ...result, model: null }));
 }
 
+async function checkUserPath() {
+  execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
+  const query = '排查 Redis 超时';
+  const lookup = (...args) => run('memory', 'transfer', '--query', query, ...args);
+  const ids = ['billing', 'shipping'].map(name => String(run('memory', 'store', '--type', 'problem-solution',
+    '--title', name + ' connection recovery', '--entity', name, '--text', 'Redis timeout in ' + name,
+    '--concepts', 'Redis,timeout', '--facts', 'Cause: pool leases leaked,Step: Inspect ' + name +
+      ' pool leases,Avoid: Raising the timeout alone,Verify: Run the saturation test').observation.id));
+  assert.deepEqual(lookup().suggestions, []);
+  await withMcpClient(async call => {
+    for (const id of ids) await call('memorix_feedback', { action: 'record', candidateId: id,
+      signal: 'verification-success', sourceRef: 'run:' + id });
+    const result = lookup();
+    if (process.argv.includes('--show-example')) console.log(result.formatted);
+    assert.equal(result.phase, 'diagnose');
+    assert.equal(result.suggestions[0]?.reportedCause, 'pool leases leaked');
+    assert.deepEqual(result.suggestions[0].avoid, ['Raising the timeout alone']);
+    assert.equal(await call('memorix_search', { query, transfer: true }), result.formatted);
+    const small = lookup('--max-tokens', '16');
+    assert.equal(small.reason, 'budget');
+    assert.ok(small.tokens <= 16);
+    assert.equal(await call('memorix_search', { query, transfer: true, maxTokens: 16 }), small.formatted);
+    await call('memorix_feedback', { action: 'record', candidateId: ids[0],
+      signal: 'verification-failure', sourceRef: 'run:failed' });
+    assert.equal(lookup().reason, 'verification-failure');
+  });
+  const { outputPath, project } = run('transfer', 'export', '--out', 'snapshot.json');
+  const other = join(root, 'other');
+  execFileSync('git', ['init', '--quiet', other], { ...options, cwd: root });
+  const clean = { ...options, cwd: other, env: { ...env, MEMORIX_DATA_DIR: join(root, 'restore') } };
+  const restored = JSON.parse(execFileSync(process.execPath,
+    [cli, 'transfer', 'import', '--file', outputPath, '--json'], clean));
+  assert.equal(restored.result.observationsImported, 2);
+  assert.equal(restored.sourceProjectId, project.id);
+  assert.match(restored.scopeNotice, /original project/i);
+  const recent = dir => execFileSync(process.execPath, [cli, 'memory', 'recent', '--json'], { ...clean, cwd: dir });
+  assert.doesNotMatch(recent(other), /pool leases/);
+  assert.match(recent(cwd), /billing/);
+  console.log('User path: CLI write, MCP verify, bilingual reuse, budget, failure and isolated restore passed.');
+}
+
 async function checkTransfer() {
   execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
   const query = 'Fix Redis timeout in checkout.ts';
@@ -432,6 +475,7 @@ function checkConsolidation() {
 }
 
 async function runHandoff() {
+  if (process.argv.includes('--user-path')) return checkUserPath();
   if (process.argv.includes('--transfer')) return checkTransfer();
   if (process.argv.includes('--consolidation')) return checkConsolidation();
   if (process.argv.includes('--graph-policy')) return checkGraphPolicy();

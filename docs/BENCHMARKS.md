@@ -348,7 +348,27 @@ steps saved or success rate across assistants.
 
 ### Transferring a method
 
-After building, run both scripts against disposable data.
+After building, run `node scripts/continuity-handoff-smoke.mjs --user-path`.
+This starts with empty Git projects. CLI writes and MCP verification must
+produce the same structured method in both clients for a Chinese query.
+The test checks a smaller budget, subsequent failure and a backup restored
+from another checkout. The installed-package test repeats the same path against
+the npm tarball outside this repository. Add `--show-example` to print the synthetic packet.
+
+For a separate scale probe, run `node scripts/million-recall-smoke.mjs`
+with sufficient temporary disk space. It inserts a million synthetic
+observations in SQLite and checks the target and an unrelated project.
+The reported median and p95 cover 100 warm selective lookups in one process
+with embeddings disabled. Startup, ingestion and model time are excluded.
+The 128 MiB V8 old-space limit excludes native SQLite memory. Peak RSS is
+reported separately. Common terms and concurrent writes require separate tests.
+
+A Windows run on Node 24.11.0 with other checks running returned a median
+of 86.5 ms and a p95 of 109.9 ms. The process peaked at 160,452 KiB RSS.
+The in-memory observation count remained zero and the unrelated project
+returned no hits. This is a single local observation. No latency target has been set.
+
+Run both additional scripts against disposable data.
 
 ```sh
 node scripts/continuity-handoff-smoke.mjs --transfer

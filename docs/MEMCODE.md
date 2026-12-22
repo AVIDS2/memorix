@@ -250,6 +250,13 @@ raw observation search for recognized transfer requests, even if no method
 qualifies. It rechecks the method and receipts before every model request
 and withdraws them on change. Already sent requests cannot be recalled.
 
+For a structured example, try “复用经验排查 Redis 超时”, then
+“复用经验验证 Redis 超时”. The first favors procedures with reported causes.
+The second puts the verification step first. Review the original
+conditions and any cautions before applying a step. A previous failure
+can block reuse even when two older examples agreed. See the
+[fact labels and limits](API_REFERENCE.md#experience-transfer).
+
 Manual mode still allows the slash command and explicit `memorix_search`
 calls with `transfer: true`. Only the local operator CLI can opt into
 [portable methods](API_REFERENCE.md#experience-transfer) for this lookup.

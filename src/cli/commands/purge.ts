@@ -10,6 +10,7 @@
 import { defineCommand } from 'citty';
 import { detectProject } from '../../project/detector.js';
 import { getProjectDataDir } from '../../store/persistence.js';
+import { enterEnvProjectRoot } from './operator-shared.js';
 
 export default defineCommand({
   meta: {
@@ -46,23 +47,17 @@ export default defineCommand({
       process.exitCode = 1;
       return;
     }
-    if (!yes) {
-      const readline = await import('node:readline');
-      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-      const question = purgeAll
-        ? 'Retire ALL memories from every project? (y/N) '
-        : 'Retire all memories for this project? (y/N) ';
-      const answer = await new Promise<string>((resolve) => rl.question(question, resolve));
-      rl.close();
-      if (answer.trim().toLowerCase() !== 'y') {
-        console.log('Cancelled.');
-        return;
-      }
-    }
 
     let projectId: string | null = null;
     let projectRoot: string | undefined;
     if (!purgeAll) {
+      try {
+        enterEnvProjectRoot();
+      } catch (err) {
+        console.error(`[ERROR] ${err instanceof Error ? err.message : String(err)}`);
+        process.exitCode = 1;
+        return;
+      }
       const project = detectProject();
       if (!project) {
         console.error('[ERROR] No .git found — run from a project directory or pass --all.');
@@ -71,6 +66,20 @@ export default defineCommand({
       }
       projectId = project.id;
       projectRoot = project.rootPath;
+    }
+
+    if (!yes) {
+      const readline = await import('node:readline');
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      const question = purgeAll
+        ? 'Retire ALL memories from every project? (y/N) '
+        : `Retire all memories for project ${projectId} (${projectRoot})? (y/N) `;
+      const answer = await new Promise<string>((resolve) => rl.question(question, resolve));
+      rl.close();
+      if (answer.trim().toLowerCase() !== 'y') {
+        console.log('Cancelled.');
+        return;
+      }
     }
 
     const dataDir = await getProjectDataDir(projectId ?? '');

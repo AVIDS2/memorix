@@ -116,6 +116,8 @@ Typical commands:
 ```bash
 memorix memory search --query "release blocker"
 memorix memory store --text "Auth tokens expire after 24h" --title "Auth token TTL" --entity auth --type decision
+memorix memory store --topic-key env/LAB_CACHE --text "LAB_CACHE uses the scratch volume"
+memorix memory detail --topic-key env/LAB_CACHE --json
 memorix memory long-term add --kind procedural --scope user --portability portable --text "Always run focused tests before a patch release"
 memorix memory long-term qualify --id <memory-id> --reason "Verified in the release workflow"
 memorix memory long-term approve --id <memory-id> --reason "Approved for local reuse"

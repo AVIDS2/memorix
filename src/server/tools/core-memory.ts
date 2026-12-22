@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { readTopicDetail, validateTopicKey } from '../../memory/topic-detail.js';
 import { storeObservation, getAllObservations } from '../../memory/observations.js';
 import { withFreshIndex } from '../../memory/freshness.js';
 import { getObservationStore } from '../../store/obs-store.js';
@@ -71,7 +72,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         filesModified: z.array(z.string()).optional().describe('Files involved'),
         concepts: z.array(z.string()).optional().describe('Related concepts/keywords'),
         topicKey: z.string().optional().describe(
-          'Optional topic identifier for upserts (e.g., "architecture/auth-model"). ' +
+          'Use a stable non-secret topic key to save without narrative compression and read back via memorix_detail. ' +
           'If an observation with the same topicKey already exists in this project, it will be UPDATED instead of creating a new one. ' +
           'Use memorix_suggest_topic_key to generate a stable key. Good for evolving decisions, architecture docs, etc.',
         ),
@@ -110,6 +111,11 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       if (unresolved) return unresolved;
       const readOnlyBoundary = blockReadOnlyAutopilotWrite(overrideReadOnly);
       if (readOnlyBoundary) return readOnlyBoundary;
+      if (topicKey !== undefined) {
+        try { validateTopicKey(topicKey); } catch {
+          return { content: [{ type: 'text' as const, text: 'Use a nonempty, single-line topic key without surrounding whitespace or credentials.' }], isError: true };
+        }
+      }
       // Keep visibility undefined for an ordinary upsert. storeObservation then
       // preserves an existing targeted/personal record instead of silently
       // widening it to project scope. A long-term scope is explicit and must
@@ -444,7 +450,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       // Reduces token consumption ~60% while preserving all technical facts.
       let finalNarrative = narrative;
       let compressionNote = '';
-      if (!draft) {
+      if (!draft && !topicKey) {
         try {
           const { compressNarrative } = await import('../../llm/quality.js');
           const { compressed, saved, usedLLM } = await withTimeout(
@@ -559,7 +565,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       ]);
 
       // Implicit memory: auto-create relations from entity extraction
-      const extracted = extractEntities([title, narrative, ...(safeFacts ?? [])].join(' '));
+      const extracted = extractEntities([obs.title, obs.narrative, ...obs.facts].join(' '));
       const autoRelCount = draft ? 0 : await createAutoRelations(obs, extracted, ctx.graphManager);
 
       // Build enrichment summary
@@ -672,7 +678,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         content: [
           {
             type: 'text' as const,
-            text: `${action} observation #${obs.id} "${title}" (~${obs.tokens} tokens)\nEntity: ${entityName} | Type: ${type} | Project: ${ctx.project.id}${obs.topicKey ? ` | Topic: ${obs.topicKey}` : ''}${compactAction}${compressionNote}${enrichment}${formationNote}${attributionWarning}${longTermNote}`,
+            text: `${action} observation #${obs.id} "${obs.title}" (~${obs.tokens} tokens)\nEntity: ${sanitizeCredentials(entityName)} | Type: ${type} | Project: ${ctx.project.id}${obs.topicKey ? ` | Topic: ${obs.topicKey}` : ''}${compactAction}${compressionNote}${enrichment}${formationNote}${attributionWarning}${longTermNote}`,
           },
         ],
       };
@@ -900,10 +906,11 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         'Fetch full observation, mini-skill, or curated durable-memory details — includes source kind (explicit memory / hook trace / git evidence), ' +
         'value category, and cross-references (~500-1000 tokens each). ' +
         'Do not re-fetch content already covered by a complete memorix_project_context brief unless a specific fact is still missing or the user asks for deeper history; provide purpose when intentionally expanding. ' +
-        'Always use memorix_search first to find relevant IDs, then fetch only what you need. ' +
+        'Use topicKey alone for an exact active project memory, or search first to find relevant IDs. ' +
         'Accepts typed refs from search results (e.g. "obs:42", "skill:3") and durable refs from a project brief (e.g. "durable:<uuid>") via the typedRefs field, ' +
         'or legacy numeric ids / object refs for backward compatibility.',
       inputSchema: {
+        topicKey: z.string().optional().describe('Exact current-project topic saved by memorix_store. Do not combine with IDs or refs.'),
         ids: z.array(z.number()).optional().describe('Observation IDs to fetch (legacy, from memorix_search results)'),
         refs: z.array(
           z.object({
@@ -920,7 +927,23 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         ),
       },
     },
-    async ({ ids, refs, typedRefs, purpose, force }) => {
+    async ({ ids, refs, typedRefs, topicKey, purpose, force }) => {
+      if (topicKey !== undefined) {
+        const unresolved = requireResolvedProject('read a project topic');
+        if (unresolved) return unresolved;
+        const boundary = requireExplicitAutopilotExpansion('memorix_detail', purpose);
+        if (boundary) return boundary;
+        try {
+          if (ids || refs || typedRefs) throw new Error('Use either topicKey or observation refs.');
+          const topic = await readTopicDetail(ctx.project.id, topicKey, getObservationReader());
+          if (!topic) return { content: [{ type: 'text' as const, text: 'No readable active memory found for this topic.' }] };
+          const duplicate = blockCoveredAutopilotEvidence('memorix_detail', [topic.document.observationId], force);
+          if (duplicate) return duplicate;
+          return { content: [{ type: 'text' as const, text: topic.formatted }] };
+        } catch (err) {
+          return { content: [{ type: 'text' as const, text: err instanceof Error ? err.message : 'Topic lookup failed.' }], isError: true };
+        }
+      }
       // Defensive coercion: Claude Code CLI + GLM may send "[16]" instead of [16]
       const safeIds = coerceNumberArray(ids);
       const safeRefs = coerceObservationRefs(refs);

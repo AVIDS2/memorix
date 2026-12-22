@@ -301,6 +301,35 @@ async function run() {
   await client.close();
   client = undefined;
   const ref = 'obs:' + observation.id + '@' + observation.projectId;
+  if (process.argv.includes('--topic')) {
+    const topicKey = 'env/LAB_CACHE';
+    const run = (...args) => JSON.parse(execFileSync(process.execPath, [operator, 'memory', ...args, '--json'],
+      { cwd, windowsHide: true, encoding: 'utf8', timeout: 45000 }));
+    const initial = run('store', '--topic-key', topicKey, '--text', 'Use scratch volume LAB_ONE').observation;
+    const ask = async (name, args) => {
+      lookupTool = name;
+      handoff = args;
+      await request('Inspect the named project setting', 'manual');
+      assert.equal(requests.length, 2);
+      assert.doesNotMatch(JSON.stringify(requests[0]), /LAB_ONE|LAB_TWO/);
+      const tools = requests[1].filter(m => m.role === 'tool');
+      assert.equal(tools.length, 1);
+      return JSON.stringify(tools[0].content);
+    };
+    assert.match(await ask('memorix_detail', { topicKey }), /LAB_ONE/);
+    assert.match(await ask('memorix_store', {
+      entityName: 'environment', type: 'decision', topicKey,
+      title: 'Cache volume', narrative: 'Use scratch volume LAB_TWO',
+    }), /Updated observation/);
+    const next = run('detail', '--topic-key', topicKey).documents[0];
+    assert.equal(next.observationId, initial.id);
+    assert.equal(next.revisionCount, 2);
+    assert.equal(next.narrative, 'Use scratch volume LAB_TWO');
+    run('resolve', '--id', String(initial.id));
+    assert.match(await ask('memorix_detail', { topicKey }), /No readable active memory/);
+    console.log('Verified manual topic lookup, update and retirement across CLI and Memcode.');
+    return;
+  }
   if (process.argv.includes('--handoff')) return checkHandoff(ref);
   const feedback = (...args) => JSON.parse(execFileSync(process.execPath,
     [operator, 'feedback', ...args, '--id', ref, '--json'], { cwd, windowsHide: true, encoding: 'utf8' })).result;

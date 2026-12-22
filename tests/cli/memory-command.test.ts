@@ -68,6 +68,32 @@ describe('memory store CLI argument coercion', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('reads the latest active project topic exactly and keeps similarly named topics distinct', async () => {
+    const topicKey = 'env/LAB_CACHE';
+    const call = (action: string, extra = {}) => runCommand(memoryCommand, { _: [action], topicKey, json: true, ...extra });
+    const first = JSON.parse((await call('store', { text: 'LAB_CACHE=drive-one' })).stdout).observation;
+    await call('store', { topicKey: 'env/LAB_CACHE_ALT', text: 'unrelated note' });
+    await call('store', { text: 'LAB_CACHE=drive-two' });
+    const result = await call('detail');
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout).documents).toMatchObject([{
+      observationId: first.id, narrative: 'LAB_CACHE=drive-two', revisionCount: 2,
+    }]);
+    expect((await call('detail', { topicKey: 'env/lab_cache' })).exitCode).not.toBe(0);
+    expect((await call('detail', { id: String(first.id) })).exitCode).not.toBe(0);
+    await call('resolve', { id: String(first.id), topicKey: undefined });
+    expect((await call('detail')).exitCode).not.toBe(0);
+  });
+
+  it('does not leak a credential through the generated topic or accept a credential key', async () => {
+    const text = 'LAB_TOKEN=sampleSensitiveValue';
+    const result = await runCommand(memoryCommand, { _: ['store'], text, json: true });
+    expect(result.stdout.toLowerCase()).not.toContain('samplesensitivevalue');
+    const bad = await runCommand(memoryCommand, { _: ['store'], text: 'note', topicKey: text, json: true });
+    expect(bad.exitCode).not.toBe(0);
+    expect(bad.stdout + bad.stderr).not.toContain('sampleSensitiveValue');
+  });
+
   it('stores a joined narrative when --text arrives as a repeated-flag array', async () => {
     // Citty accumulates repeated string flags into an array, and Windows
     // PowerShell 5.1 can split one long quoted argument into argv fragments

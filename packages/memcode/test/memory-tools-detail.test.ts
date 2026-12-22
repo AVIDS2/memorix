@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const readContinuityBrief = vi.hoisted(() => vi.fn());
+const readTopicDetail = vi.hoisted(() => vi.fn());
 const compactDetail = vi.hoisted(() => vi.fn());
 const compactSearch = vi.hoisted(() => vi.fn());
 const compactGraphContext = vi.hoisted(() => vi.fn());
@@ -19,6 +20,7 @@ vi.mock("../src/core/memorix-resolve.ts", () => ({
 		if (specifier === "store/obs-store.js") {
 			return { getObservationStore: () => ({ loadByProject: getAllObservations }) };
 		}
+		if (specifier === "memory/topic-detail.js") return { readTopicDetail };
 		if (specifier === "compact/engine.js") {
 			return {
 				compactDetail,
@@ -202,6 +204,18 @@ describe("memorix_search native tool", () => {
 });
 
 describe("memorix_detail native tool", () => {
+	test("reads named settings using the project reader without search or fallback", async () => {
+		resolveMemorixProjectContext.mockResolvedValue({ canonicalId: "org/repo", dataDir: "/isolated" });
+		readTopicDetail.mockResolvedValueOnce({ formatted: "Scratch volume", document: { observationId: 5 } });
+		const invoke = (args: any) => memorixDetailTool.execute("topic", args, undefined, undefined, { cwd: "/checkout" } as any);
+		expect((await invoke({ topicKey: "env/cache" })).content[0]?.text).toBe("Scratch volume");
+		expect(readTopicDetail).toHaveBeenCalledWith("org/repo", "env/cache", { projectId: "org/repo" });
+		expect((await invoke({ topicKey: "env/cache", ids: [1] })).details).toMatchObject({ error: true });
+		expect((await invoke({ topicKey: "env/unknown" })).details).toMatchObject({ count: 0 });
+		expect(compactDetail).not.toHaveBeenCalled();
+		expect(prepareSearchIndex).not.toHaveBeenCalled();
+	});
+
 	test("passes project-scoped typed refs from search results through unchanged", async () => {
 		resolveMemorixProjectContext.mockResolvedValue({
 			canonicalId: "AVIDS2/memorix", rootPath: "/checkout",
@@ -221,7 +235,7 @@ describe("memorix_detail native tool", () => {
 			{ cwd: "E:\\project\\memorix" } as any,
 		);
 
-		expect(compactDetail).toHaveBeenCalledWith(["obs:2272@AVIDS2/memorix"]);
+		expect(compactDetail).toHaveBeenCalledWith(["obs:2272@AVIDS2/memorix"], { reader: { projectId: "AVIDS2/memorix" } });
 		expect(result.content[0]?.text).toContain("Activity (discovery)");
 	});
 });

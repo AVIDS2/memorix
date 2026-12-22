@@ -503,6 +503,10 @@ export class SqliteBackend implements ObservationStore {
     return rows.map(rowToObs);
   }
 
+  async findByTopicKey(projectId: string, topicKey: string): Promise<Observation | undefined> {
+    return this.rawFindByTopicKey(projectId, topicKey);
+  }
+
   async getById(id: number): Promise<Observation | undefined> {
     return this.rawGetById(id);
   }

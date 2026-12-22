@@ -103,6 +103,43 @@ remote log cleanup; add `--yes` only when the acknowledged cutoffs are correct.
 The S3 adapter supports an optional `MEMORIX_SYNC_S3_PREFIX` so several
 independent stores can share one bucket without crossing key spaces.
 
+### Saved project topics
+
+A topic key gives a project convention a stable name. Use a short, non-secret
+identifier such as `env/LAB_CACHE`. Keys are case sensitive. Do not include
+surrounding whitespace, credentials or a shell assignment in the key.
+Use a different key for each setting. The note is ordinary text. Memorix
+does not evaluate it, expand variables, or import your environment.
+
+```sh
+memorix memory store --topic-key env/LAB_CACHE --text "LAB_CACHE uses the scratch volume"
+memorix memory detail --topic-key env/LAB_CACHE --json
+memorix memory store --topic-key env/LAB_CACHE --text "LAB_CACHE uses the secondary volume"
+memorix memory detail --topic-key env/LAB_CACHE
+```
+
+The second write replaces the saved content under the same observation ID.
+The revision counter increases. Include any facts that must survive replacement.
+On an ordinary CLI or MCP update, omitting visibility preserves the current
+scope. New records default to project visibility. A key is shared across
+visibility levels within the project and grants no extra permissions.
+
+In MCP, send `topicKey` with the usual `memorix_store` fields. Confirmed
+keyed notes skip model-driven formation and narrative compression. Credential
+filtering still applies. Tentative proposals follow the confirmation rule
+under [memorix_store](#memorix_store). An exact read uses `memorix_detail`
+with `{"topicKey":"env/LAB_CACHE"}` and no IDs. CLI JSON returns one compact
+record in `documents` with `observationId`, `topicKey`, `revisionCount`,
+`visibility`, title, narrative and facts. Exact lookup reads SQLite directly,
+independent of search ranking. It does not grant approval or force the note
+into future prompts.
+
+To retire a convention, pass its numeric ID to `memorix memory resolve --id 42`
+or call `memorix_resolve` with `{"ids":[42]}`. This keeps the record for
+history. Missing, inactive, out-of-date and unauthorized topics produce
+the same no-match response. The CLI exits nonzero. A later authorized
+write with the same key reactivates the record.
+
 ### Memory Autopilot, Code State, and Context Packs
 
 Memory Autopilot is the default agent-facing path for coding context. It builds a bounded task Workset instead of dumping old chat text: current project facts, Code State, selected observations, source-backed claims, matching knowledge/workflow starts, cautions, and verification hints. Code State stores versioned local file, symbol, import-edge, and memory-to-code reference facts beside project memory. It is not a replacement for normal file reads. Its job is to help agents decide which memories still point at current code, which ones are stale, and which files/symbols deserve inspection next.
@@ -316,7 +353,9 @@ post-filter exported by `memorix/sdk`. Supply already authorized and
 redacted summaries with `text`, `files` and a positive integer `tokens`
 count for the complete rendered entry. The function checks at most 32
 candidates, favors title and file terms, and returns at most two whole
-entries with distinct file sets. It can return an empty array. It never
+entries with distinct file sets. It ignores URL and HTML comment text,
+checks quoted identifiers and camelCase API names in the heading, and
+requires stronger matches in the body alone. It can return an empty array. It never
 reads the store or validates the caller's token counts and permissions.
 It does not change default SDK, MCP or Memcode searches. See the
 [measured limitations](BENCHMARKS.md#file-localization-and-one-repair-pilot).
@@ -839,8 +878,9 @@ Fetch full observation, mini-skill, or curated long-term memory detail.
 
 After `memorix_project_context`, use `purpose` only for a named missing fact. Set `force: true` only when the user explicitly asks for the full underlying record already represented in the brief.
 
-Supports two modes:
+Choose one lookup form:
 
+- `topicKey` for an exact [saved project topic](#saved-project-topics)
 - `ids` for current-project observations
 - `refs` for project-aware cross-project lookup
 - `typedRefs` for typed observation/skill refs and a `durable:<uuid>` reference

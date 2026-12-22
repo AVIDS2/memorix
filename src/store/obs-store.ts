@@ -108,6 +108,9 @@ export interface ObservationStore {
   /** Load one observation by its globally unique ID. */
   getById(id: number): Promise<Observation | undefined>;
 
+  /** Exact lookup in the project namespace, without loading the search index. */
+  findByTopicKey(projectId: string, topicKey: string): Promise<Observation | undefined>;
+
   /** Load the current next-ID counter value. */
   loadIdCounter(): Promise<number>;
 
@@ -325,6 +328,10 @@ export class DegradedBackend implements ObservationStore {
   }
 
   async countByProject(_projectId: string, _options?: { status?: string; visibility?: 'project' }): Promise<number> {
+    throw this.unavailableRead();
+  }
+
+  async findByTopicKey(_projectId: string, _topicKey: string): Promise<Observation | undefined> {
     throw this.unavailableRead();
   }
 

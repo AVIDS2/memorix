@@ -147,6 +147,18 @@ titles. Previously delivered replies can remain in the conversation.
 For a large project the summary shows how many eligible observations
 contributed to the quality audit. See [the graph overview checks](BENCHMARKS.md#project-graph-overview).
 
+### Reading a named project setting
+
+Ask Memcode to save a non-secret convention using `memorix_store` with a
+stable `topicKey`, for example `env/LAB_CACHE`. In another turn ask for
+`memorix_detail` with the same key. Both calls work in manual mode. They use
+the current project's shared scope. Personal and team notes require a bound
+identity through the CLI or MCP. Saving a note never sets a shell variable.
+
+Run `node scripts/memcode-memory-smoke.mjs --topic` after building to check
+a CLI write, a native Pi tool read and update, and retirement from the CLI.
+The test uses a loopback model and synthetic data.
+
 ### Reading a task handoff
 
 When another assistant gives you a task ID and an environment label, pass

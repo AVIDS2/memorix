@@ -48,6 +48,17 @@
 
 Memorix 让不同的编程助手在同一个项目里共享决策、失败尝试和修复经验。记录保存在本地 SQLite 中，Git 仓库用于识别项目。你可以选择哪些记忆允许共享。
 
+**按名字记住项目约定。** 例如，你希望这个项目的缓存始终放在专用数据盘。在 Git 仓库里写一次，换个终端或换个助手，仍能用同一个名字直接取回。
+
+```sh
+memorix memory store --topic-key env/LAB_CACHE --text "这个项目的 LAB_CACHE 使用专用数据盘"
+memorix memory detail --topic-key env/LAB_CACHE
+```
+
+修改第一条命令里的文字再运行，就能更新同一条记录。MCP 客户端可调用 `memorix_detail`，参数为 `{"topicKey":"env/LAB_CACHE"}`。命令只保存你写的文字，不读取或修改系统环境变量。默认对有权访问该项目记忆的成员可见，请把密码和令牌保存在密钥管理器里。[可见范围、修订与停用](docs/API_REFERENCE.md#saved-project-topics)
+
+用 `memcode --memory-mode manual` 启动后，可以按需读写这些记录，同时关闭自动召回和采集。[四种记忆模式对照](docs/MEMCODE.md#automatic-memory-modes)
+
 例如，同事用 Claude Code 找到了 Windows 构建失败的临时解决办法。你在 Codex 里接手同一项目时，可以查到这个办法和出处。等上游修复了问题，给旧建议标记一次纠正，MemCode 就会停止自动推荐它。
 
 **从源码体验一次交接。** 在仓库根目录执行 `npm ci` 和 `npm run build` 后，运行 `npm run test:memcode-memory`。脚本创建临时项目，通过 CLI 纠正一条决策，再检查Memcode 发给本机模拟模型的内容，无需模型密钥。[纠正机制](docs/MEMCODE.md#correcting-a-delivered-observation) · [评测方法](docs/BENCHMARKS.md#engineering-experience-protocol) · [后续规划](plan/07-verified-engineering-experience.md)

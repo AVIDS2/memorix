@@ -1015,6 +1015,7 @@ async function upsertObservation(
     validUntil?: string;
     spatialContext?: import('../types.js').SpatialContext;
     executionOutcome?: import('../types.js').ExecutionOutcome;
+    visibilityReader?: ObservationReader;
     onPersisted?: (observation: Observation) => void | Promise<void>;
   },
   now: string,
@@ -1072,6 +1073,9 @@ async function upsertObservation(
       const current = await tx.getById(existing.id);
       if (!current || current.projectId !== existing.projectId) {
         throw new Error('Topic observation changed before update');
+      }
+      if (current.topicKey !== existing.topicKey || !canManageObservation(current, input.visibilityReader)) {
+        throw new Error('Cannot update a memory outside the current write scope.');
       }
       updated = applyUpdate(current);
       updated.writeGeneration = (await tx.getGeneration()) + 1;
@@ -1475,6 +1479,7 @@ export function getObservationDataDir(): string | null {
  * Inspired by Engram's mem_suggest_topic_key.
  */
 export function suggestTopicKey(type: string, title: string): string {
+  if (sanitizeCredentials(title) !== title || title.includes('[REDACTED]')) return '';
   // Determine family from type
   let family = 'general';
   const typeLower = type.toLowerCase();

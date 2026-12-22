@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { readTopicDetail, validateTopicKey } from '../../memory/topic-detail.js';
+import { sanitizeCredentials } from '../../memory/secret-filter.js';
 import type { Observation } from '../../types.js';
 import { defineCommand } from 'citty';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
@@ -43,7 +45,7 @@ export default defineCommand({
     ids: { type: 'string', description: 'Comma-separated observation IDs' },
     id: { type: 'string', description: 'Single observation ID' },
     status: { type: 'string', description: 'Resolved or archived' },
-    topicKey: { type: 'string', description: 'Stable topic key override' },
+    topicKey: { type: 'string', description: 'Stable project key for store or exact detail lookup' },
     action: { type: 'string', description: 'Secondary action for advanced memory commands' },
     limit: { type: 'string', description: 'Limit for search/recent output' },
     quality: { type: 'string', description: 'Retrieval profile: fast, balanced (default), or thorough' },
@@ -83,7 +85,7 @@ export default defineCommand({
 
     try {
       const readOnlyActions = new Set(['', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'project-md', 'export-md']);
-      const needsSearchIndex = action === 'search' || action === 'detail' || action === 'timeline';
+      const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
       const context = readOnlyActions.has(action) || longTermReadOnly
         ? await getCliReadContext({ searchIndex: needsSearchIndex })
@@ -189,12 +191,11 @@ export default defineCommand({
             emitError('text is required for "memorix memory store"', asJson);
             return;
           }
-          const title = asStringArg(args.title) || narrative.slice(0, 80);
+          const title = sanitizeCredentials(asStringArg(args.title) || sanitizeCredentials(narrative).slice(0, 80));
           const type = coerceObservationType(args.type as string | undefined);
-          const topicKey =
-            asStringArg(args.topicKey) ||
-            suggestTopicKey(type, title) ||
-            undefined;
+          const topicKey = args.topicKey != null
+            ? validateTopicKey(asStringArg(args.topicKey) ?? '')
+            : suggestTopicKey(type, title) || undefined;
           const writeScope = resolveCliWriteScope(
             { reader, identity },
             args.visibility as string | undefined,
@@ -211,6 +212,8 @@ export default defineCommand({
             topicKey,
             source: 'manual',
             ...writeScope,
+            // Absence means preserve the current ACL on update. Inserts default to project.
+            visibility: args.visibility == null ? undefined : writeScope.visibility,
           });
           emitResult(
             { project, observation: result.observation, upserted: result.upserted },
@@ -237,6 +240,16 @@ export default defineCommand({
         }
 
         case 'detail': {
+          if (args.topicKey != null) {
+            if (getIdArg(args, positional)) throw new Error('Use either --topic-key or observation IDs.');
+            const topic = await readTopicDetail(project.id, asStringArg(args.topicKey) ?? '', reader);
+            if (!topic) {
+              emitError('No readable active memory found for this topic.', asJson);
+              return;
+            }
+            emitResult({ project, documents: [topic.document] }, topic.formatted, asJson);
+            return;
+          }
           const refs = parseCsvList(getIdArg(args, positional));
           if (refs.length === 0) {
             emitError('Provide --id <n>, --ids 1,2,3, or typed refs like obs:42@org/project for "memorix memory detail"', asJson);
@@ -751,6 +764,7 @@ function printMemoryUsage(): void {
   console.log('Usage:');
   console.log('  memorix memory search --query "timeout bug" [--limit 10] [--quality fast|balanced|thorough]');
   console.log('  memorix memory recent [--limit 10]');
+  console.log('  memorix memory detail --topic-key <key> [--json]');
   console.log('  memorix memory store --text "..." [--title "..."] [--type discovery] [--entity <name>] [--topic-key <key>] [--facts a,b] [--files a,b] [--concepts a,b] [--visibility project|personal|team]');
   console.log('  The same project and the same --topic-key update the existing observation and return upserted: true.');
   console.log('  memorix remember does not forward --entity or --topic-key.');

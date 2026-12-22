@@ -28,6 +28,12 @@ function applyRedaction(text: string): string {
   if (!text) return text;
   let out = text;
 
+  // Quoted values can contain spaces or separators. Handle them before bare values.
+  out = out.replace(
+    /((?:password|passwd|pwd|secret|token|api[_-]?key|auth[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)\s*[:=]\s*)(?:"((?:\\.|[^"\\\r\n]){6,})"|'((?:\\.|[^'\\\r\n]){6,})')/gi,
+    (_match, prefix, doubleQuoted) => prefix + (doubleQuoted === undefined ? "'[REDACTED]'" : '"[REDACTED]"'),
+  );
+
   // key=value / key: "value" / key='value' — preserve key, redact value
   out = out.replace(
     /((?:password|passwd|pwd|secret|token|api[_-]?key|auth[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)\s*[:=]\s*["']?)([^\s"',;\n]{6,})/gi,

@@ -269,6 +269,7 @@ describe('official MCP v2 modern bridge', () => {
         entityName: 'mcp-v2-bridge',
         type: 'decision',
         title: 'Native MCP v2 direct handler',
+        topicKey: 'env/bridge',
         narrative: 'Removed the legacy v1 InMemoryTransport loopback from modern-mcp-bridge.',
         facts: ['Removed v1 InMemoryTransport loopback'],
         concepts: ['mcp-v2', 'architecture'],
@@ -287,6 +288,15 @@ describe('official MCP v2 modern bridge', () => {
     expect(searchRes.status).toBe(200);
     expect(searched.result.isError, JSON.stringify(searched.result)).not.toBe(true);
     expect(searched.result.content[0].text).toContain('Native MCP v2 direct handler');
+    const detail = async (args: Record<string, unknown>) => {
+      const response = await handler.fetch(modernRequest('tools/call', 'topic-detail', {
+        name: 'memorix_detail', arguments: args,
+      }));
+      return (await response.json() as any).result;
+    };
+    expect((await detail({ topicKey: 'env/bridge' })).content[0].text).toContain('Removed the legacy');
+    expect((await detail({ topicKey: 'env/missing' })).content[0].text).not.toContain('Removed the legacy');
+    expect((await detail({ topicKey: 'env/bridge', ids: [1] })).isError).toBe(true);
 
     await handler.close();
   });

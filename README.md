@@ -48,6 +48,17 @@
 
 Memorix lets coding agents share project decisions, failed attempts and fixes across sessions. It stores records locally in SQLite and uses the Git repository to identify the project. You choose which memories to share.
 
+**Remember a project setting by name.** In a Git checkout, save a local convention once. Another terminal or agent can read it by the same key, even when the setting would be hard to find with a keyword search.
+
+```sh
+memorix memory store --topic-key env/LAB_CACHE --text "LAB_CACHE uses the scratch volume"
+memorix memory detail --topic-key env/LAB_CACHE
+```
+
+Run the first command with new text to update the same record. An MCP client can call `memorix_detail` with `{"topicKey":"env/LAB_CACHE"}`. This records a note and does not inspect or change your shell. Project members with access can read it. Keep passwords and tokens in your secret manager. [Visibility, revisions and retirement](docs/API_REFERENCE.md#saved-project-topics)
+
+Use `memcode --memory-mode manual` to read and update these notes on request with automatic recall and capture turned off. [Compare the four modes](docs/MEMCODE.md#automatic-memory-modes)
+
 Suppose a teammate finds a workaround for a Windows build failure in Claude Code. When you open the same project in Codex, you can retrieve the workaround and its source. If the next release fixes the underlying bug, record the correction so MemCode stops suggesting the old workaround.
 
 **Try the handoff locally from this checkout.** After `npm ci` and `npm run build`, run `npm run test:memcode-memory`. It creates a temporary project, corrects a decision through the CLI, and checks what the Memcode fork sends to a loopback model. No model key is required. [How corrections work](docs/MEMCODE.md#correcting-a-delivered-observation) · [What the tests measure](docs/BENCHMARKS.md#engineering-experience-protocol)

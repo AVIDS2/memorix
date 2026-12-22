@@ -15,6 +15,7 @@ export const modules: Record<string, () => Promise<unknown>> = {
   'memory/project-graph-context.js': () => import('../memory/project-graph-context.js'),
   'memory/graph-context.js': () => import('../memory/graph-context.js'),
   'memory/observations.js': () => import('../memory/observations.js'),
+  'memory/topic-detail.js': () => import('../memory/topic-detail.js'),
   'memory/retention.js': () => import('../memory/retention.js'),
   'memory/secret-filter.js': () => import('../memory/secret-filter.js'),
   'project/aliases.js': () => import('../project/aliases.js'),

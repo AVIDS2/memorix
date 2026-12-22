@@ -209,6 +209,7 @@ export const memorixSearchTool: ToolDefinition<typeof searchParams> = {
 			const { projectId } = await prepareMemoryProject(ctx.cwd, { searchIndex: true });
 			const result = await compactSearch({
 				query: normalizeMemoryBrowseQuery(params.query),
+				reader: { projectId },
 				projectId,
 				limit: params.limit,
 				type: params.type as any,
@@ -274,12 +275,16 @@ export const memorixStoreTool: ToolDefinition<typeof storeParams> = {
 		"discovery (insight), why-it-exists (rationale), trade-off (compromise).",
 	promptSnippet: "Store an observation in Memorix cross-session memory",
 	promptGuidelines: [
-		"Use memorix_store only for durable learnings a future session should not rediscover.",
+		"Save explicit user preferences and project conventions under stable, non-secret topic keys. Also save durable learnings.",
 		"Do not store greetings, trivial status updates, or temporary scratch notes.",
 	],
 	parameters: storeParams,
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 		try {
+			if (params.topicKey !== undefined) {
+				const { validateTopicKey } = await importFromMemorix("memory/topic-detail.js");
+				validateTopicKey(params.topicKey);
+			}
 			const storeObservation = await getStoreObservation();
 			const { projectId } = await prepareMemoryProject(ctx.cwd);
 			const result = await storeObservation({
@@ -292,6 +297,7 @@ export const memorixStoreTool: ToolDefinition<typeof storeParams> = {
 				concepts: params.concepts,
 				projectId,
 				topicKey: params.topicKey,
+				visibilityReader: { projectId },
 			});
 
 			const obs = result.observation;
@@ -330,6 +336,7 @@ export const memorixStoreTool: ToolDefinition<typeof storeParams> = {
 // ============================================================================
 
 const detailParams = Type.Object({
+	topicKey: Type.Optional(Type.String({ description: "Exact project topic key. Use alone without refs or IDs." })),
 	ids: Type.Optional(Type.Array(Type.Number(), {
 		description: "Legacy observation IDs to fetch. Prefer typedRefs copied from memorix_search results.",
 	})),
@@ -349,11 +356,11 @@ export const memorixDetailTool: ToolDefinition<typeof detailParams> = {
 	label: "Memory Details",
 	description:
 		"Fetch full observation or mini-skill details by typed ref (~500-1000 tokens each). " +
-		"Always use memorix_search first, then pass refs exactly as shown (for example typedRefs: [\"obs:42\"]). " +
+		"Use topicKey for a known project setting. Otherwise search first, then pass refs exactly as shown (for example typedRefs: [\"obs:42\"]). " +
 		"Legacy numeric ids are supported, but typedRefs are preferred.",
 	promptSnippet: "Fetch full detail for specific Memorix observation IDs",
 	promptGuidelines: [
-		"Use memorix_detail only after memorix_search returns specific relevant refs.",
+		"Use memorix_detail with a known topicKey or specific refs from memorix_search.",
 		"Prefer typedRefs copied exactly from search results, such as obs:42 or obs:42@AVIDS2/memorix. Do not strip the obs: prefix.",
 		"Only fetch IDs you actually need — each result costs ~500-1000 tokens.",
 		"If memorix_detail returns no memories for refs from search, do not retry the same refs in alternate formats. Summarize the search index rows you already have and mention details are unavailable.",
@@ -362,6 +369,17 @@ export const memorixDetailTool: ToolDefinition<typeof detailParams> = {
 	parameters: detailParams,
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 		try {
+			if (params.topicKey !== undefined) {
+				if (params.ids || params.refs || params.typedRefs) throw new Error("Use either topicKey or observation refs.");
+				const { projectId, dataDir } = await prepareMemoryProject(ctx.cwd);
+				if (!dataDir) throw new Error("No project memory store available.");
+				const { readTopicDetail } = await importFromMemorix("memory/topic-detail.js");
+				const topic = await readTopicDetail(projectId, params.topicKey, { projectId });
+				return {
+					content: [{ type: "text", text: topic?.formatted ?? "No readable active memory found for this topic." }],
+					details: { count: topic ? 1 : 0 },
+				};
+			}
 			const ids = params.ids ?? [];
 			const refs = params.refs ?? [];
 			const typedRefs = params.typedRefs ?? [];
@@ -381,7 +399,7 @@ export const memorixDetailTool: ToolDefinition<typeof detailParams> = {
 					: refs.length > 0
 						? refs
 						: ids.map((id) => ({ id, projectId }));
-			const result = await compactDetail(detailInput);
+			const result = await compactDetail(detailInput, { reader: { projectId } });
 
 			return {
 				content: [

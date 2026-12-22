@@ -14,6 +14,11 @@ import { containsCredential, sanitizeCredentials, redactCredentials } from '../.
 const san = sanitizeCredentials;
 
 describe('containsCredential', () => {
+  it('masks complete quoted assignments containing spaces, commas and semicolons', () => {
+    const text = 'LAB_PASSWORD="abc def, ghi; more" CACHE_DIR="local pool"';
+    expect(sanitizeCredentials(text)).toBe('LAB_PASSWORD="[REDACTED]" CACHE_DIR="local pool"');
+  });
+
   it('detects password=value', () => {
     expect(containsCredential('password=abc123xyz')).toBe(true);
   });

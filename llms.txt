@@ -8,6 +8,7 @@ Memorix gives coding agents persistent, project-aware memory across sessions, ID
 
 - `memorix setup --agent <agent> --global` installs the recommended user-level integration package or config.
 - `memorix setup --list` lists supported agent entry points.
+- For a known non-secret project setting, use `memorix_detail` with `topicKey` alone or `memorix memory detail --topic-key KEY`. Save a confirmed update with the same key.
 - `memorix serve` starts the manual stdio MCP server for IDEs and agents.
 - `memorix background start` starts the HTTP MCP service, dashboard, Sleep-Time reflection worker, and local resident Hook IPC (Windows Named Pipe / POSIX Unix Socket).
 - `memorix memory project-md [--out <dir>] [--dry-run]` projects canonical SQLite memory into a deterministic, privacy-filtered Markdown + `[[wikilinks]]` tree with YAML frontmatter and `.projection-manifest.json` idempotency.

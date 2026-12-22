@@ -273,6 +273,32 @@ describe('resolved config', () => {
     expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
   });
 
+  it('keeps an explicitly configured agent lane when Hopscotch is the memory preset', () => {
+    process.env.HOPSCOTCH_API_KEY = 'hopscotch-test-key';
+    writeFileSync(join(HOME, '.memorix', 'config.toml'), [
+      '[agent]',
+      'provider = "anthropic"',
+      'model = "agent-own-model"',
+      'base_url = "https://agent.example.test/v1"',
+      'api_key = "agent-own-key"',
+      '',
+      '[memory.llm]',
+      'provider = "hopscotch"',
+      'model = "z-ai/glm-5.3"',
+    ].join('\n'), 'utf8');
+
+    const agent = getResolvedAgentLane({ projectRoot: null, homeDir: HOME });
+    expect(agent.provider).toBe('anthropic');
+    expect(agent.model).toBe('agent-own-model');
+    expect(agent.baseUrl).toBe('https://agent.example.test/v1');
+    expect(agent.apiKey).toBe('agent-own-key');
+
+    const memory = getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm;
+    expect(memory.provider).toBe('hopscotch');
+    expect(memory.model).toBe('z-ai/glm-5.3');
+    expect(memory.apiKey).toBe('hopscotch-test-key');
+  });
+
   it('uses the LiteLLM key only for the lanes that select LiteLLM', () => {
     process.env.LITELLM_API_KEY = 'sk-litellm-test';
     expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();

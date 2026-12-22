@@ -26,25 +26,33 @@ def hash_file(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
-def runtime(commit, targets, history):
+def verify_dependencies(source, dependencies):
+    lock = hash_file(source / "package-lock.json")
+    if lock != hash_file(dependencies / "package-lock.json"):
+        raise ValueError("Different dependency lock, supply the matching --baseline-root")
+    if not (dependencies / "node_modules/tsup/dist/cli-default.js").is_file():
+        raise ValueError("Missing installed build dependencies")
+    return lock
+
+
+def runtime(commit, targets, history, dependencies=ROOT):
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("Expected a full trusted Memorix commit ID")
     # The temporary build shares installed dependencies only. Never build benchmark repositories.
-    with TemporaryDirectory(prefix=".tmp-vmb-", dir=ROOT) as tmp:
+    with TemporaryDirectory(prefix=".tmp-vmb-", dir=dependencies) as tmp:
         root = Path(tmp)
         archive = root / "source.zip"
         subprocess.run(["git", "--no-replace-objects", "archive", "--format=zip", "-o", str(archive),
                         commit, "--", *SOURCES], cwd=ROOT, check=True, timeout=60)
         with ZipFile(archive) as source:
             source.extractall(root)
-        if hash_file(root / "package-lock.json") != hash_file(ROOT / "package-lock.json"):
-            raise ValueError("Different dependency lock, use separate pinned build environments")
+        lock = verify_dependencies(root, dependencies)
         for path in (MANIFEST, BRIDGE):
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_bytes((ROOT / path).read_bytes())
         env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "PATHEXT") if k in os.environ}
         env.update(HOME=tmp, USERPROFILE=tmp, TEMP=tmp, TMP=tmp, TMPDIR=tmp)
-        subprocess.run(["node", str(ROOT / "node_modules/tsup/dist/cli-default.js"),
+        subprocess.run(["node", str(dependencies / "node_modules/tsup/dist/cli-default.js"),
                         "--config", "tsup.runtime.config.ts", "--no-dts"],
                        cwd=root, env=env, stdout=sys.stderr, timeout=180, check=True)
         env.update(MEMORIX_BENCH_ROOT=tmp, PYTHONPATH=os.environ.get("PYTHONPATH", ""))
@@ -54,7 +62,7 @@ def runtime(commit, targets, history):
         report = json.loads(proc.stdout)
         if proc.returncode != int(bool(report["failed"])):
             raise RuntimeError("Replay exit status and report disagree")
-        return {"commit": commit, "sdk": hash_file(root / "dist/sdk.js"),
+        return {"commit": commit, "lock": lock, "sdk": hash_file(root / "dist/sdk.js"),
                 "native": hash_file(root / "dist/native-memory.js"), **report}
 
 
@@ -63,6 +71,8 @@ if __name__ == "__main__":
     parser.add_argument("candidate", help="Full commit ID reviewed for local execution")
     parser.add_argument("targets", type=Path)
     parser.add_argument("history", type=Path)
+    parser.add_argument("--baseline-root", type=Path, default=ROOT,
+                        help="Trusted v2.2.0 checkout with its own installed locked dependencies")
     args = parser.parse_args()
     targets, history = args.targets.resolve(), args.history.resolve()
     if args.candidate == BASE:
@@ -73,7 +83,7 @@ if __name__ == "__main__":
               "lock": hash_file(ROOT / "package-lock.json"),
               "adapter": {name: hash_file(Path(__file__).with_name(name)) for name in
                           ("bridge.mjs", "memorix.py", "vmb_inputs.py", "replay.py")},
-              "baseline": runtime(BASE, targets, history),
+              "baseline": runtime(BASE, targets, history, args.baseline_root.resolve()),
               "candidate": runtime(args.candidate, targets, history)}
     print(json.dumps(result, separators=(",", ":")))
     raise SystemExit(int(any(result[arm]["failed"] for arm in ("baseline", "candidate"))))

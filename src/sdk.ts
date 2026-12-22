@@ -48,6 +48,7 @@ import { retrievalFacade } from './search/retrieval-facade.js';
 // ── Re-exports for convenience ──────────────────────────────────────
 
 export type { DeviceState, DeviceStateQuery } from './memory/device-state.js';
+export { selectIssueHistory, type IssueHistoryEntry } from './search/issue-history.js';
 export { createMemorixServer } from './server.js';
 export type { CreateMemorixServerOptions } from './server.js';
 export { detectProject, detectProjectWithDiagnostics } from './project/detector.js';

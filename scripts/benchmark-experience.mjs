@@ -91,6 +91,11 @@ export function compareReplay(report) {
   assert.match(report.candidate.commit, /^[0-9a-f]{40}$/);
   assert.notEqual(report.candidate.commit, baselineCommit);
   assert.match(report.lock, digestPattern);
+  // Older receipts used a single lock, before the Pi dependency split.
+  if ('lock' in report.baseline || 'lock' in report.candidate) {
+    assert.equal(report.baseline.lock, 'd6583db3e474cff595694c40d909e4346ad46a12e287aa03b70b1e82b78edcf7');
+    assert.equal(report.candidate.lock, report.lock);
+  }
   for (const script of ['bridge.mjs', 'memorix.py', 'replay.py', 'vmb_inputs.py']) {
     assert.match(report.adapter[script], digestPattern);
   }

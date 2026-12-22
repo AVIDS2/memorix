@@ -1,5 +1,6 @@
-import { detectProjectWithDiagnostics } from '../../project/detector.js';
-import { homeProjectRootError, isHomeDirectory, writeLastProjectRoot } from '../../project/launch-root.js';
+import { realpathSync } from 'node:fs';
+import { detectProject, detectProjectWithDiagnostics } from '../../project/detector.js';
+import { effectiveHomeDirectory, homeProjectRootError, isHomeDirectory, writeLastProjectRoot } from '../../project/launch-root.js';
 import { getProjectDataDir } from '../../store/persistence.js';
 import { initObservations, prepareSearchIndex } from '../../memory/observations.js';
 import { initSessionStore } from '../../store/session-store.js';
@@ -35,6 +36,27 @@ export interface CliReadContext {
 interface CliContextOptions {
   searchIndex?: boolean;
   projectRoot?: string;
+}
+
+/**
+ * Make MEMORIX_PROJECT_ROOT behave like --cwd for commands that work from
+ * process.cwd(), so project detection, git and configuration agree on one
+ * repository. An explicit --cwd has already been applied and wins.
+ */
+export function enterEnvProjectRoot(): void {
+  const requested = process.env.MEMORIX_PROJECT_ROOT;
+  if (!requested || getCliInvocation().projectRoot !== undefined) return;
+  // $HOME can itself be a link (e.g. /home -> /var/home) and Windows paths differ
+  // in case, so compare native real paths.
+  const root = realpathSync.native(requested);
+  const home = realpathSync.native(effectiveHomeDirectory());
+  const project = detectProject(root);
+  if (isHomeDirectory(root, home) || (project && isHomeDirectory(project.rootPath, home))) {
+    throw new Error(homeProjectRootError(requested));
+  }
+  process.chdir(root);
+  // Keep a relative value stable if it is resolved again after chdir.
+  process.env.MEMORIX_PROJECT_ROOT = root;
 }
 
 async function resolveCliProjectContext(options?: CliContextOptions): Promise<{

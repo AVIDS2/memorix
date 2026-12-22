@@ -7,6 +7,7 @@
 
 import { defineCommand } from 'citty';
 import * as p from '@clack/prompts';
+import { enterEnvProjectRoot } from './operator-shared.js';
 import type { CommitInfo } from '../../git/extractor.js';
 
 export interface GitIngestPolicyInput {
@@ -63,6 +64,15 @@ export default defineCommand({
   },
   run: async ({ args }) => {
     const os = await import('node:os');
+    // --auto is the post-commit hook: it must record the repository that was just
+    // committed to, even when the shell exports MEMORIX_PROJECT_ROOT.
+    try {
+      if (!args.auto) enterEnvProjectRoot();
+    } catch (err) {
+      console.error(`Failed to ingest commit: ${err instanceof Error ? err.message : String(err)}`);
+      process.exitCode = 1;
+      return;
+    }
     let cwd: string;
     try { cwd = process.cwd(); } catch { cwd = os.homedir(); }
 

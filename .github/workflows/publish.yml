@@ -23,9 +23,9 @@ jobs:
           ref: ${{ github.ref }}
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
-          cache: npm
+          package-manager-cache: false
       - name: Verify release tag matches package version
         id: package-version
         run: |
@@ -52,8 +52,6 @@ jobs:
           npm test
       - name: Publish the npm package
         if: ${{ github.event_name == 'release' || inputs.publish_npm }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
@@ -90,11 +88,13 @@ jobs:
           PACKAGE_VERSION: ${{ steps.package-version.outputs.version }}
         run: |
           set -euo pipefail
-          for delay in 5 10 20 30 45 60; do
+          # Registry visibility can lag a successful upload by several minutes.
+          for delay in 5 10 20 30 45 60 60 60 60 60 60 60 60 0; do
             if npm view "memorix@$PACKAGE_VERSION" version 2>/dev/null | grep --quiet "^${PACKAGE_VERSION}$"; then
               echo "memorix@$PACKAGE_VERSION is visible in npm."
               exit 0
             fi
+            if [ "$delay" -eq 0 ]; then break; fi
             echo "memorix@$PACKAGE_VERSION is not visible yet; waiting ${delay}s."
             sleep "$delay"
           done

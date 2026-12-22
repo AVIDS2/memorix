@@ -46,6 +46,9 @@ describe('MCP Registry release metadata', () => {
   it('keeps Registry publication behind npm publication and GitHub OIDC', () => {
     const workflow = readFileSync(join(process.cwd(), '.github', 'workflows', 'publish.yml'), 'utf8');
 
+    expect(workflow).toContain('id-token: write');
+    expect(workflow).toContain('node-version: 24');
+    expect(workflow).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);
     expect(workflow).toContain('npm publish --provenance --access public');
     expect(workflow).toContain('mcp-publisher login github-oidc');
     expect(workflow).toContain('mcp-publisher publish server.json');

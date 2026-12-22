@@ -391,9 +391,9 @@ analysis works with the preset default.
 
 ### Hopscotch memory preset
 
-[Hopscotch](https://hopscotchlabs.ai) is an OpenAI-compatible LLM router with
-500+ models at provider rate-card prices. It is available in `memorix init`
-and the configuration TUI as an optional memory LLM preset.
+[Hopscotch](https://hopscotchlabs.ai) is an OpenAI-compatible LLM router. It
+is available in `memorix init` and the configuration TUI as an optional memory
+LLM preset.
 
 ```toml
 [memory.llm]
@@ -402,23 +402,30 @@ model = "z-ai/glm-5.3"
 ```
 
 The preset uses `https://api.hopscotchlabs.ai/v1` and the existing
-OpenAI-compatible chat completion transport. Set `HOPSCOTCH_API_KEY` or
-`MEMORIX_LLM_API_KEY` (keys are created at https://platform.hopscotchlabs.ai/keys), or
+OpenAI-compatible chat completion transport. It was tested with the default
+model `z-ai/glm-5.3`. Set `HOPSCOTCH_API_KEY` or `MEMORIX_LLM_API_KEY`, or
 store `api_key` in your private global config. Keep credentials out of project
-TOML. Explicit `model` and `base_url` overrides still apply. Model IDs are
-pinned as `provider/model`, for example `z-ai/glm-5.3` or
-`google-aistudio/gemini-4-neon`, and are listed by
-`GET https://api.hopscotchlabs.ai/v1/models` (the key is required). See
+TOML. Explicit `model` and `base_url` overrides still apply. Requests are
+billed to your Hopscotch account, so memory processing with this preset may
+incur charges. Model IDs and current details are in the upstream docs:
 https://docs.hopscotchlabs.ai/integrations/overview.
 
 `HOPSCOTCH_API_KEY` is used only when this memory preset is selected, and the
-preset does not borrow OpenAI, Anthropic, OpenRouter, Requesty, API Route,
-Cheaper Inference, Runcrate, Morse, Atlas Cloud, or Atlara keys. Setting the
-key alone does not enable paid background memory processing. This preset
-covers chat models. Hopscotch also serves embeddings at `/v1/embeddings` (for
-example `cohere/embed-english-v3.0`), but this preset does not configure
-embeddings; memcode's model registry is unchanged. The default model is text-only, so image analysis needs
-an explicitly selected vision model (for example
+preset does not borrow other providers' keys. Setting the key alone does not
+enable paid background memory processing.
+
+When `[agent]` is omitted, memcode's agent lane falls back to `[memory.llm]`,
+so it also uses Hopscotch, this model and the same key. The fallback is per
+field: an `[agent]` section that sets only `model` still inherits the memory
+provider, base URL and key. To keep the agent on a different provider,
+configure `[agent]` (or the `MEMORIX_AGENT_*` variables) with its own
+`provider`, `model`, `base_url` and `api_key`; those settings are kept as
+configured.
+
+This preset covers chat models. Hopscotch also serves embeddings at
+`/v1/embeddings`, but this preset does not configure embeddings, and memcode's
+model registry is unchanged. The default model is text-only, so image analysis
+needs an explicitly selected vision model (for example
 `google-aistudio/gemini-4-neon`).
 
 ### OrcaRouter custom endpoint

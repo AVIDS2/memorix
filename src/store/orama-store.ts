@@ -333,22 +333,53 @@ async function searchPersistentLexically(
   try {
     const store = getObservationStore();
     if (!store.hasLexicalIndex?.() || !store.searchLexical) return null;
-    const hits = await store.searchLexical({
-      query: options.query ?? '',
-      projectId: projectIds ?? options.projectId,
-      status: options.status === 'all' ? 'all' : (options.status ?? 'active'),
-      type: options.type,
-      source: options.source,
-      limit,
-    });
-    return {
-      count: hits.length,
-      hits: hits.map((hit) => ({
-        id: makeOramaObservationId(hit.observation.projectId, hit.observation.id),
-        score: hit.score,
-        document: observationToSearchDocument(hit.observation),
-      })),
-    };
+    const want = Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 20));
+    const statusFilter = options.status ?? 'active';
+    const explicitAsOfMs = options.asOf ? Date.parse(options.asOf) : Number.NaN;
+    const hasExplicitAsOf = Number.isFinite(explicitAsOfMs);
+    const enforceBiTemporal = hasExplicitAsOf || (statusFilter !== 'all' && options.includeExpired !== true);
+    const effectiveAsOfMs = hasExplicitAsOf ? explicitAsOfMs : Date.now();
+    const allowedProjectIds = projectIds ?? undefined;
+
+    let window = want;
+    for (;;) {
+      const rows = await store.searchLexical({
+        query: options.query ?? '',
+        projectId: projectIds ?? options.projectId,
+        status: options.status === 'all' ? 'all' : (options.status ?? 'active'),
+        type: options.type,
+        source: options.source,
+        limit: window,
+      });
+      // FTS applies LIMIT before visibility/validity/time filters, so rejected
+      // rows must not crowd out deliverable matches inside the candidate window.
+      // Re-apply the downstream hard filters here and widen the window on demand.
+      const kept = applyTemporalRangeFilter(
+        rows.map((hit) => ({ hit, rawTime: hit.observation.createdAt })),
+        options.since,
+        options.until,
+      )
+        .filter(({ hit }) => {
+          const { observation } = hit;
+          if (projectIds && !projectIds.includes(observation.projectId)) return false;
+          if (statusFilter !== 'all' && (observation.status ?? 'active') !== statusFilter) return false;
+          if (options.type ? observation.type !== options.type : observation.type === 'probe') return false;
+          if (options.source && (observation.source ?? 'agent') !== options.source) return false;
+          if (!canReadObservation(observation, options.reader, allowedProjectIds)) return false;
+          if (enforceBiTemporal && !isValidAtTimestamp(observation, effectiveAsOfMs)) return false;
+          return true;
+        })
+        .map(({ hit }) => hit);
+      if (kept.length >= want || rows.length < window || window >= 10_000) {
+        const hits = kept.slice(0, want).map((hit) => ({
+          id: makeOramaObservationId(hit.observation.projectId, hit.observation.id),
+          score: hit.score,
+          document: observationToSearchDocument(hit.observation),
+        }));
+        return { count: hits.length, hits };
+      }
+      window = Math.min(10_000, window * 4);
+    }
   } catch {
     // The derived FTS path is optional. A provider/runtime-specific failure
     // must fall back to the established Orama search path.
@@ -1315,16 +1346,19 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
 
   mark('preSearch');
   let results: SearchResultLike | Awaited<ReturnType<typeof search>>;
-  const retrieval = getResolvedConfig().retrieval;
-  const wantLanceOrder = (isCjkHeavyQuery(originalQuery ?? '') ? retrieval.cjk : retrieval.ascii) === 'vector';
   let lanceOrderUsed = false;
   let persistent: SearchResultLike | null = null;
-  if (wantLanceOrder && queryVector && embeddingProviderForSearch) {
-    persistent = await searchLanceInVectorOrder(options, projectIds, requestLimit, queryVector, embeddingProviderForSearch);
-    if (persistent) lanceOrderUsed = true;
-    else {
-      fallbackUsed = true;
-      fallbackReason = fallbackReason ?? 'lance vector index empty; hybrid search used';
+  if (queryVector && embeddingProviderForSearch) {
+    const retrieval = getResolvedConfig().retrieval;
+    mark('resolveRetrievalConfig');
+    const wantLanceOrder = (isCjkHeavyQuery(originalQuery ?? '') ? retrieval.cjk : retrieval.ascii) === 'vector';
+    if (wantLanceOrder) {
+      persistent = await searchLanceInVectorOrder(options, projectIds, requestLimit, queryVector, embeddingProviderForSearch);
+      if (persistent) lanceOrderUsed = true;
+      else {
+        fallbackUsed = true;
+        fallbackReason = fallbackReason ?? 'lance vector index empty; hybrid search used';
+      }
     }
   }
   const persistentCorpusEligible = await shouldUsePersistentSearch(projectIds, options.projectId);

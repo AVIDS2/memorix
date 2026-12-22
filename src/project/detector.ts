@@ -131,9 +131,10 @@ function getGitRootWithDiagnostics(cwd: string): { root: string | null; failure:
     }).trim();
     return root ? { root, failure: null } : { root: null, failure: null };
   } catch (err) {
-    // Inspect stderr for known git error patterns
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('safe.directory') || msg.includes('dubious ownership')) {
+    // Inspect stderr only: err.message echoes the command line, whose own
+    // `-c safe.directory=*` would make every failure look like an ownership error.
+    const stderr = String((err as { stderr?: unknown } | null)?.stderr ?? '');
+    if (stderr.includes('safe.directory') || stderr.includes('dubious ownership')) {
       return {
         root: null,
         failure: {

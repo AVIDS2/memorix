@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import {
@@ -58,6 +58,21 @@ describe('Local Resident Hook IPC Channel', () => {
 
     const explicit = resolveHookIpcEndpoint({ MEMORIX_HOOK_IPC_ENDPOINT: '/custom/path.sock' }, 'linux');
     expect(explicit).toBe('/custom/path.sock');
+  });
+
+  it('bounds the fallback socket path even when the temp directory is long in UTF-8', () => {
+    const temp = vi.spyOn(os, 'tmpdir').mockReturnValue('/tmp/' + '界'.repeat(36));
+    try {
+      const data = '/tmp/' + 'a'.repeat(110);
+      const endpoint = (dir: string) => resolveHookIpcEndpoint({ MEMORIX_DATA_DIR: dir }, 'darwin');
+      const first = endpoint(data);
+      expect(Buffer.byteLength(first, 'utf8')).toBeLessThanOrEqual(96);
+      expect(first).toMatch(/memorix-hook-[a-f0-9]{16}\.sock$/);
+      expect(endpoint(data)).toBe(first);
+      expect(endpoint(data + 'b')).not.toBe(first);
+    } finally {
+      temp.mockRestore();
+    }
   });
 
   it('dispatches hook requests round-trip over Named Pipe / UDS with low latency', async () => {

@@ -253,7 +253,7 @@ memorix init --global                   # optional: create ~/.memorix/config.tom
 memorix setup --agent claude --global   # or codex, cursor, antigravity, copilot, windsurf, pi, ...
 ```
 
-Short on disk space? Use `npm install -g memorix --omit=optional` for a smaller install. It skips LanceDB vector search and the `better-sqlite3` addon. Named project settings still work in the CLI, MCP and Memcode using Node's built-in SQLite.
+Short on disk space? Use `npm install -g memorix --omit=optional` for a smaller install. It skips LanceDB vector search and the `better-sqlite3` addon. Named project settings still work in the CLI, MCP and Memcode using Node's built-in SQLite. On Intel Macs, LanceDB 0.40 has no native package. Local search remains available through SQLite and Orama.
 
 `memorix init` writes `~/.memorix/config.toml` for global defaults and `<git-root>/memorix.toml` for optional per-repo overrides (legacy `memorix.yml`, `.env`, and `config.json` remain readable for compatibility). Run `memorix setup --agent <agent>` without `--global` only when you intentionally want repo-local rules or hooks.
 

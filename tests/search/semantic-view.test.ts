@@ -12,9 +12,17 @@ describe('semantic derived-view contract', () => {
     if (dataDir) await rm(dataDir, { recursive: true, force: true });
   });
 
-  it('reports missing before refresh and ready after a persisted write', async () => {
+  it('reports persistent view availability before and after a write', async () => {
     dataDir = await mkdtemp(path.join(tmpdir(), 'memorix-semantic-view-'));
     const view = createSemanticDerivedView(dataDir, createSemanticIndexProfile({ name: 'test', dimensions: 3 }));
+    if (process.platform === 'darwin' && process.arch === 'x64') {
+      // The optional native module is absent on Intel Macs. Writes must stay usable.
+      expect((await view.status()).state).toBe('unavailable');
+      await view.refresh([{ observationId: 1, projectId: 'org/repo', status: 'active', vector: [1, 0, 0] }]);
+      expect((await view.status()).state).toBe('unavailable');
+      await view.close();
+      return;
+    }
     expect((await view.status()).state).toBe('missing');
     await view.refresh([{ observationId: 1, projectId: 'org/repo', status: 'active', vector: [1, 0, 0] }]);
     expect(await view.status()).toMatchObject({ state: 'ready', rowCount: 1 });

@@ -184,6 +184,13 @@
 
 ## 9. 实施登记
 
+2026-12-22 更新。新旧依赖分离构建，21 个目标和 482 份历史均已核验。
+文件定位盲测覆盖 84 次判断，另对一题做了两轮共 8 次修复，保留失败结果。
+精简筛选减少了记忆文本，首选命中率没有提高，保留为显式 SDK 接口。
+正式四组求解仍为 0/84。已生成全部盲审材料，尚缺独立人工选择、
+隔离求解与逐题测试环境。下一步先补齐首题四组，验证环境重置和计费
+记录后再扩展到全组。详见[实验记录与限制](../docs/BENCHMARKS.md#file-localization-and-one-repair-pilot)。
+
 | 事项 | 当前状态 | 可核查入口 |
 |---|---|---|
 | 社区懒加载与新进程归档修复 | 已在本地分支集成，未表示上游 PR 已合并 | [#454](https://github.com/AVIDS2/memorix/pull/454)、[#455](https://github.com/AVIDS2/memorix/pull/455)，[近期列表](../tests/cli/memory-command.test.ts)、[归档](../tests/cli/purge-command.test.ts) |

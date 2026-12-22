@@ -87,6 +87,7 @@ The public docs are organized by user intent:
 | Current implementation status and ecosystem watch | [ACTIVE_WORK.md](../ACTIVE_WORK.md) |
 | Active roadmap and acceptance decisions | [Verified engineering experience](../plan/07-verified-engineering-experience.md) |
 | Performance measurements and task evaluation protocol | [Benchmarks](BENCHMARKS.md) |
+| File localization and repair trial, exploratory results and limits | [Benchmark results and reproduction](BENCHMARKS.md#file-localization-and-one-repair-pilot) |
 | Historical product roadmap | [1.9.12–2.0 Roadmap](ROADMAP-1.9.12-2.0.md) |
 | 1.8.7 CodeGraph implementation plan and acceptance contract | [1.8.7 CodeGraph](1.8.7-CODEGRAPH.md) |
 | CodeGraph Memory / Context Fabric design | [2026-06-29-codegraph-memory-context-fabric-design.md](superpowers/specs/2026-06-29-codegraph-memory-context-fabric-design.md) |

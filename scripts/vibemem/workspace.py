@@ -28,7 +28,7 @@ def _path(name, seen):
             raise ValueError("Ambiguous workspace path")
 
 
-def snapshot(objects: Path, base: str):
+def snapshot(objects: Path, base: str, *, omitted_gitlinks=None):
     """Read only normal blobs from the pinned commit. No checkout, hooks or export filters."""
     if not re.fullmatch("[a-f0-9]{40}", base) or not objects.is_dir():
         raise ValueError("Expected a pinned commit and a local Git objects directory")
@@ -56,6 +56,11 @@ def snapshot(objects: Path, base: str):
         for record in records:
             header, raw = record.split(b"\t", 1)
             mode, kind, oid, length = header.split()
+            # Only the read-only localization probe may omit gitlinks. Solver
+            # staging must still fail closed on an incomplete workspace.
+            if omitted_gitlinks is not None and (mode, kind) == (b"160000", b"commit"):
+                omitted_gitlinks.append(raw.decode("utf-8"))
+                continue
             if kind != b"blob" or mode not in (b"100644", b"100755"):
                 raise ValueError("Workspace needs separate handling for links or submodules")
             name = raw.decode("utf-8")

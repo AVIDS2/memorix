@@ -65,6 +65,10 @@ class WorkspaceTests(unittest.TestCase):
         self.git("update-index", "--add", "--cacheinfo", "160000", self.base, "submodule")
         with self.assertRaises(ValueError):
             snapshot(self.objects, self.commit())
+        omitted = []
+        files = snapshot(self.objects, self.commit(), omitted_gitlinks=omitted)
+        self.assertEqual(omitted, ["submodule"])
+        self.assertNotIn("submodule", [name for name, _, _ in files])
         self.git("update-index", "--force-remove", "submodule")
         self.put("SRC/extra.ts", b"ambiguous")
         with self.assertRaises(ValueError):

@@ -797,6 +797,103 @@ in 457 content tokens. No solver, patch execution, hidden tests or relevance
 judgments were involved. These retrieval runs contribute zero rows to the
 84-run solver comparison.
 
+### File localization and one repair pilot
+
+**2026-12-22.** We verified the pinned 21 tasks, 482 distinct histories
+and 507 allowed target/history pairs. We also retrieved the pinned Git
+objects for all 21 bases. The earlier `6063cd9` build and v2.2.0 delivered
+identical text in every case. The optional selector in `05ef38f` delivered
+38 summaries instead of 73. Memory tokens fell from 11,232 to 5,842
+(48.0%). This is a count of memory text alone. No total token, billing or
+runtime saving was measured.
+
+Four GPT-6 Luna readers at high reasoning effort each received 21 issues,
+existing implementation paths and one condition per issue. We rotated the
+conditions across readers and asked for up to five paths in order. Readers
+did not receive code, patch contents, test results or condition names.
+The instructions restricted each reader to its own files. They shared a
+host, and each batch shared a conversation. An initial free-text path
+trial was discarded in full before scoring due to invalid paths, missing
+answers and one mechanically copied list. The scored trial used numeric
+path indices. We wrapped one scalar 0 as [0] for a one-file repository.
+The evaluator matched the first selected file touched by the reference
+patch. All 21 tasks had at least one eligible path. Five or fewer choices
+in small repositories make top-five scores optimistic. Paths exclude
+tests, generated folders and some other files by convention. The read-only
+index skipped three Babel submodules. Solver staging still rejects gitlinks.
+
+| Condition | First choice | First three | First five | MRR at five | Memory tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 14/21 | 18/21 | 21/21 | 0.7794 | 0 |
+| v2.2.0 | 14/21 | 16/21 | 20/21 | 0.7571 | 11,232 |
+| Highest prior issue numbers | 16/21 | 17/21 | 20/21 | 0.8167 | 11,417 |
+| Compact candidate | 14/21 | 17/21 | 20/21 | 0.7611 | 5,842 |
+
+Against off, the candidate gained two first choices and lost two.
+The paired difference was zero with a 95% repository bootstrap interval
+of −20.0 to +18.2 percentage points. The simple recent-history control
+deserves further testing. A second deterministic check used the issue
+and BM25 over the pinned files with a bounded prior for paths in memory.
+It put the right file in the first three on 13, 15, 15 and 15 tasks,
+respectively. Neither check establishes improved repair rates.
+
+The [numeric choices and per-task report](../tests/fixtures/vibemem/localization-pilot.json)
+include input and build digests. After [rebuilding the paired replay](#comparing-two-memorix-revisions-on-real-history),
+point `/private/sources/<id>.git/objects` to each verified local Git object
+cache. Keep the evaluator table and answers private during prediction.
+
+```sh
+python -B scripts/vibemem/localize.py prepare /staging/targets /staging/history /private/sources pair.json /private/trials.json
+python -B scripts/vibemem/localize.py verify-pilot /private/trials.json /private/test.parquet
+python -B scripts/vibemem/localize.py dispatch /private/trials.json /private/batches
+python -B scripts/vibemem/localize.py score /private/trials.json /private/test.parquet --answers /private/answers
+```
+
+Give each reader only its numbered text file. Record the same number with
+a `.json` extension under answers, containing one ordered array of indices
+per task. Omit `--answers` for the deterministic check. Verification
+re-scores archived choices. It never requests new model completions.
+
+#### Doctrine repair pilot
+
+For `eslint__doctrine-158`, four independent Luna agents received the issue,
+one condition, package manifest, original library and original tests. They
+could read and edit text only. We then ran the dataset test patch in fresh
+Linux roots with network and PID namespaces, no mounted host directories,
+and dropped capabilities. The original failed two tests. The reference
+passed all 251 executions. The 242 distinct test titles match the two
+fail-to-pass and 240 pass-to-pass titles in the pinned table. Repeated
+test names are counted by file, suite and occurrence.
+
+| Failing tests fixed out of two | Off | v2.2.0 | Recent | Candidate |
+| --- | ---: | ---: | ---: | ---: |
+| Initial independent edits | 0 | 0 | 0 | 0 |
+| Fresh readers, post-hoc repeat | 1 | 2 | 0 | 1 |
+
+No proposal regressed an originally passing test. The repeat added an
+approximate edit location from a historical diff header to the candidate.
+All readers changed too, so the repeat cannot isolate the effect of that hint.
+Both rounds are retained. The pilot used local dependencies, an instruction
+boundary for solvers and a recent-history control. It contributes **zero**
+rows to the official 84-run protocol. Independent human selections and
+the full isolated solver and evaluator environments remain outstanding.
+
+To reproduce the setup, use the [pilot helper](../scripts/vibemem/doctrine_probe.py)
+on a dedicated, isolated Ubuntu x64 evaluator. Supply the extracted
+`node-linux-x64@22.14.0` executable under `/private/pilot-deps/package/bin/node`.
+The trusted `pilot-deps/node_modules` install used Mocha 10.8.2, should
+5.2.0, esutils 1.1.6 and isarray 1.0.0 with lifecycle scripts disabled.
+Do not install target dependencies or give solvers access to the evaluator.
+Keep each proposal separate. The output order is recent, candidate, off,
+then v2.2.0. Add `--history /staging/history` during preparation only for
+the post-hoc repeat. Raw edits are local, so new proposals can differ.
+
+```sh
+python -B scripts/vibemem/doctrine_probe.py /private --prepare /private/trials.json --proposals /private/repair
+python -B scripts/vibemem/doctrine_probe.py /private --extract /private/test.parquet
+python -B scripts/vibemem/doctrine_probe.py /private --proposals /private/repair
+```
+
 ### Comparing two Memorix revisions on real history
 
 Use the same trusted Python interface and locked inputs described above.
@@ -806,14 +903,20 @@ build scripts, so review the candidate before running. Never use a benchmark
 repository or a commit supplied by a trajectory as the build source.
 
 ```sh
-python -B scripts/vibemem/compare.py d79ab05ea0e5cf289804a8cc5de3912d54b7436a /staging/targets /staging/history > pair.json
+python -B scripts/vibemem/compare.py 05ef38ffb269b2cfc6377fc4ed7a59c9b1e03218 /staging/targets /staging/history --baseline-root /trusted/memorix-2.2.0 > pair.json
 node scripts/benchmark-experience.mjs --compare-replay pair.json
 ```
 
 The [helper](../scripts/vibemem/compare.py) audits inputs, exports the local
 v2.2.0 and candidate source trees into disposable directories, checks their
-dependency locks and builds each runtime with the installed tsup. It shares
-the adapter, dependency installation and history across the two conditions.
+dependency locks and builds each runtime with its installed tsup. After
+the Pi dependency split, prepare a separate trusted checkout of
+`b63fdc365323594ad7d379c3c7770e55caac33f8` with `npm ci --ignore-scripts`
+and supply its directory via `--baseline-root`. Both installs must match
+their respective commits. A shared installation works only with identical
+locks. Both arms share the adapter and history. New reports include both
+lock hashes. The bridge uses the optional issue selector only when the SDK
+exports it. This makes the candidate a different retrieval policy.
 Each target starts with a fresh database. It runs baseline first and makes
 no latency comparison. No task repository code, model or patch tests run.
 

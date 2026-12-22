@@ -309,6 +309,18 @@ cannot be retrieved through leftover cards or event history. Path-based stale
 updates skip those cards. Explicit CLI and MCP sync processes observation
 pages of 128 and skips personal and team records.
 
+### Selecting issue history in the SDK
+
+`selectIssueHistory(query, ranked, maxTokens = 360)` is an optional
+post-filter exported by `memorix/sdk`. Supply already authorized and
+redacted summaries with `text`, `files` and a positive integer `tokens`
+count for the complete rendered entry. The function checks at most 32
+candidates, favors title and file terms, and returns at most two whole
+entries with distinct file sets. It can return an empty array. It never
+reads the store or validates the caller's token counts and permissions.
+It does not change default SDK, MCP or Memcode searches. See the
+[measured limitations](BENCHMARKS.md#file-localization-and-one-repair-pilot).
+
 ### Experience transfer
 
 Use `memorix memory transfer --query "Fix Redis timeout in checkout.ts" --json`

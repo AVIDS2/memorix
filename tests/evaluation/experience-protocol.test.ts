@@ -111,6 +111,13 @@ describe('paired engineering experience evaluation', () => {
     altered.candidate.results[0].contentDigest = '';
     expect(() => compareReplay(altered)).toThrow();
     expect(() => compareReplay({ ...pair, candidate: pair.baseline })).toThrow();
+    const split = { ...pair, baseline: { ...pair.baseline, lock: pair.lock },
+      candidate: { ...pair.candidate, lock: '0'.repeat(64) } };
+    expect(() => compareReplay(split)).toThrow();
+    split.candidate.lock = pair.lock;
+    expect(compareReplay(split).changes).toEqual([]);
+    split.baseline.lock = '0'.repeat(64);
+    expect(() => compareReplay(split)).toThrow();
   });
 
   it('keeps a synthetic pilot separate from the full score and returns blocked reports on stdout', () => {

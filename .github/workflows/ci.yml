@@ -31,6 +31,8 @@ jobs:
         run: |
           python3 -B -m unittest discover -s scripts/vibemem -p test_workspace.py
           python3 -B -m unittest discover -s scripts/vibemem -p test_reset.py
+          python3 -B -m unittest discover -s scripts/vibemem -p test_localize.py
+          python3 -B -m unittest discover -s scripts/vibemem -p test_anchors.py
       - name: Verify installed package entry points on Windows and macOS
         if: runner.os != 'Linux'
         run: npm run test:installed

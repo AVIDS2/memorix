@@ -4,6 +4,25 @@ import { selectIssueHistory } from '../../src/search/issue-history.js';
 const old = { text: 'Unexpected format in parseJson', files: ['lib/parser.ts'], tokens: 120 };
 const noise = { text: 'Update library release notes', files: ['README.md'], tokens: 32 };
 
+it('ignores matching issue templates and URL paths while retaining visible identifiers', () => {
+  const boilerplate = '<!-- community discussion guidelines --> https://docs.example.org/parseJson';
+  expect(selectIssueHistory(boilerplate, [old])).toEqual([]);
+  expect(selectIssueHistory('parseJson', [{ ...old, text: boilerplate }])).toEqual([]);
+  expect(selectIssueHistory(boilerplate + '\nparseJson', [old])).toEqual([old]);
+});
+
+it('requires stronger evidence for body-only matches than title or path matches', () => {
+  const history = { ...old, text: 'array type validation' };
+  expect(selectIssueHistory('mapping\narray type validation', [history])).toEqual([]);
+  expect(selectIssueHistory('mapping\narray type validation parser', [history])).toEqual([history]);
+});
+
+it('does not substitute a different API or rule just because the vocabulary matches', () => {
+  const other = { ...old, text: 'Unexpected format in parseHtml' };
+  expect(selectIssueHistory('Unexpected format in parseJson', [other, old])).toEqual([old]);
+  expect(selectIssueHistory('Unexpected format in `rules/no-retry`', [old])).toEqual([]);
+});
+
 it('prefers a matching identifier over unrelated recent issues and abstains on boilerplate', () => {
   expect(selectIssueHistory('parseJson formats', [noise, old])).toEqual([old]);
   expect(selectIssueHistory('Fix the problem with my code', [noise, old])).toEqual([]);

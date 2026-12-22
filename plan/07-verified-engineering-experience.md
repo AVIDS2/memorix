@@ -187,9 +187,12 @@
 2026-12-22 更新。新旧依赖分离构建，21 个目标和 482 份历史均已核验。
 文件定位盲测覆盖 84 次判断，另对一题做了两轮共 8 次修复，保留失败结果。
 精简筛选减少了记忆文本，首选命中率没有提高，保留为显式 SDK 接口。
-正式四组求解仍为 0/84。已生成全部盲审材料，尚缺独立人工选择、
-隔离求解与逐题测试环境。下一步先补齐首题四组，验证环境重置和计费
-记录后再扩展到全组。详见[实验记录与限制](../docs/BENCHMARKS.md#file-localization-and-one-repair-pilot)。
+已完成 AI 盲审协议的 84 次真实补丁测试，另做 21 次复测。不开记忆与
+v2.2.0 均通过 9/21，AI 盲审、精简候选与改进后的筛选均通过 7/21。
+改进后记忆文本从 5,842 降至 3,682 个令牌。未证明修复率提高，保留可选。
+6 题缩小了测试范围，求解器共享主机，人工评审及成本凭证仍缺。此次结果
+不计入人工协议。后续先用未参与调优的任务和重复基线评估波动。
+详见[逐题结果与实验边界](../docs/BENCHMARKS.md#ai-reviewed-repair-experiment)。
 
 | 事项 | 当前状态 | 可核查入口 |
 |---|---|---|
@@ -206,10 +209,10 @@
 | 项目记忆图谱 | CLI、MCP 和 Memcode 按页读取同一 SQLite 快照，先核对读者、反馈和来源。纠正后撤下相关记忆，复核通过后可恢复。全项目参与排序，质量审计仅覆盖保留的候选和直接邻居。已验证万条库的首尾关联与跨进程纠正 | [接口](../docs/API_REFERENCE.md#memory-autopilot-code-state-and-context-packs)、[测量与边界](../docs/BENCHMARKS.md#project-graph-overview)、[读取实现](../src/memory/project-graph-context.ts) |
 | Memcode 轮内复核 | 单一 Memcode fork 通过外接记忆扩展在每次构造模型请求时复核原项目中已选记录，丢弃被纠正、不可见或已修订的条目，不补搜。普通与懒加载回环均覆盖两次读取间的外部纠正和源码复核，第三次请求不再携带旧文。无法撤回已发送的内容 | [行为和复现](../docs/MEMCODE.md#verification-and-limits)、[真实工具回环](../scripts/memcode-memory-smoke.mjs)、[万条库查询测量](../docs/BENCHMARKS.md#source-review-across-processes)、[选择与撤回](../packages/memcode/test/memory-injection-graph-context.test.ts) |
 | 选中引用与任务结果 | 已实现项目校验、单次运行关联和反馈诊断。只有显式选择进入工作流 | [工作流测试](../tests/knowledge/workflows.test.ts)、[接口](../docs/API_REFERENCE.md) |
-| 公开任务集 | 已冻结题面和历史文件摘要，核对输入差异。评分器检查运行顺序、隔离资源标识、预算、成本分项与执行状态，按仓库成组抽样。单题及全组只通过合成计分验收。已启动的求解器必须提供调度时输入摘要，命令行评分前按冻结题面和交付文件核对。隔离求解器、人工筛选和隐藏测试仍待独立执行 | [样本](../tests/fixtures/vibemem/js-ts.json)、[评分协议](../docs/BENCHMARKS.md#checking-a-solver-experiment)、[回归测试](../tests/evaluation/experience-protocol.test.ts) |
+| 公开任务集 | 已冻结题面和历史文件摘要，核对输入差异。评分器检查运行顺序、隔离资源标识、预算、成本分项与执行状态，按仓库成组抽样。单题及全组只通过合成计分验收。已启动的求解器必须提供调度时输入摘要，命令行评分前按冻结题面和交付文件核对。人工协议尚缺独立求解环境和人工筛选，AI 盲审版已单独执行 | [样本](../tests/fixtures/vibemem/js-ts.json)、[评分协议](../docs/BENCHMARKS.md#checking-a-solver-experiment)、[回归测试](../tests/evaluation/experience-protocol.test.ts) |
 | 盲审和分组交付 | 已从锁定历史重建两个版本的自动组交付，复核正文、顺序和令牌数。盲审材料隐藏自动排序，选择仅限原始候选 ID。已用合成记录验证缺少人工组时拒绝比较。输入文件不能证明执行隔离和人工评审 | [制备工具](../scripts/vibemem/packets.py)、[评测协议与边界](../docs/BENCHMARKS.md#preparing-blind-reviews-and-solver-inputs)、[制备测试](../scripts/vibemem/test_packets.py) |
-| 固定源码交付 | 已支持从本地 Git 对象制备四份独立工作区包，按原始输入重新构建并核对调度摘要。Pulumi 单题在 Windows 和 Ubuntu 上通过四组文件回放，能拒绝残留缓存。归档模式计分须核对启动前文件、权限和空目录检查记录。合成日志保留了人工组缺失，未产出成绩。独立评审、沙箱隔离、求解与隐藏测试仍待验证 | [制备与边界](../docs/BENCHMARKS.md#staging-a-pinned-workspace)、[启动前检查](../docs/BENCHMARKS.md#checking-the-solver-filesystem-before-launch)、[重置回归](../scripts/vibemem/test_reset.py)、[源码读取](../scripts/vibemem/workspace.py)、[隔离输入测试](../scripts/vibemem/test_workspace.py) |
-| 真实历史回放 | 已用 VibeMemBench 全部 JS/TS 目标独立回放两轮，引用顺序和内容令牌数一致。仅验证离线检索，未执行求解器和隐藏测试 | [回放脚本](../scripts/vibemem/replay.py)、[逐题结果](../tests/fixtures/vibemem/retrieval.json)、[实验边界与复现](../docs/BENCHMARKS.md#replaying-a-historical-task-without-a-model) |
+| 固定源码交付 | 已支持从本地 Git 对象制备四份独立工作区包，按原始输入重新构建并核对调度摘要。Pulumi 单题在 Windows 和 Ubuntu 上通过四组文件回放，能拒绝残留缓存。归档模式计分须核对启动前文件、权限和空目录检查记录。合成日志保留了人工组缺失，未产出成绩。已另行完成 AI 盲审版的求解与离线测试，未验证人工协议 | [制备与边界](../docs/BENCHMARKS.md#staging-a-pinned-workspace)、[启动前检查](../docs/BENCHMARKS.md#checking-the-solver-filesystem-before-launch)、[重置回归](../scripts/vibemem/test_reset.py)、[源码读取](../scripts/vibemem/workspace.py)、[隔离输入测试](../scripts/vibemem/test_workspace.py) |
+| 真实历史回放 | 已用 VibeMemBench 全部 JS/TS 目标独立回放两轮，引用顺序和内容令牌数一致。此行只记录离线检索，求解结果见本节开头 | [回放脚本](../scripts/vibemem/replay.py)、[逐题结果](../tests/fixtures/vibemem/retrieval.json)、[实验边界与复现](../docs/BENCHMARKS.md#replaying-a-historical-task-without-a-model) |
 | 版本间检索对照 | 从本地 v2.2.0 和 d79ab05 独立构建，全部 JS/TS 题目返回的来源、顺序、正文摘要及令牌数一致。该路径未触发反馈、源码失效和模型求解 | [双版本回放](../scripts/vibemem/compare.py)、[配对记录](../tests/fixtures/vibemem/retrieval-pair.json)、[适用范围](../docs/BENCHMARKS.md#comparing-two-memorix-revisions-on-real-history) |
 | 显式源码复核 | 本地 CLI 已支持按关联文件固定基线、按工作区复核和撤销。覆盖分支、回滚、同名、删除、未跟踪文件、依赖、注释和部分函数签名及移动提示。Memcode 只读上次检查结果。已支持自选随图刷新，真实任务收益待测 | [接口](../docs/API_REFERENCE.md#review-linked-source-files)、[检索回归](../tests/search/retrieval-feedback-policy.test.ts)、[命令回归](../tests/cli/memory-command.test.ts)、[跨进程与懒加载](../docs/BENCHMARKS.md#source-review-across-processes)、[Memcode 回环](../scripts/memcode-memory-smoke.mjs) |
 | 交接与失败复用 | 在公开的 v2.2.0 检出上验证 CLI 与 MCP stdio 双向交接。按条件和来源区分尝试、环境受阻、失败与恢复，保留事件链。模型、宿主原生记忆及实际节省步骤尚未验证 | [任务交接](../docs/API_REFERENCE.md#handing-a-check-to-another-assistant)、[回放脚本](../scripts/continuity-handoff-smoke.mjs)、[验证边界](../docs/BENCHMARKS.md#task-handoff-across-processes) |

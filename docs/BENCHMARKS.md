@@ -894,6 +894,125 @@ python -B scripts/vibemem/doctrine_probe.py /private --extract /private/test.par
 python -B scripts/vibemem/doctrine_probe.py /private --proposals /private/repair
 ```
 
+### AI-reviewed repair experiment
+
+The [per-task results](../tests/fixtures/vibemem/ai-repairs.json) cover
+the 21 pinned JavaScript and TypeScript issues. Each attempt had a fresh
+copy of the implementation, an issue and optionally a history packet.
+Agents wrote patches. A separate evaluator applied the held-out tests.
+File predictions and the earlier Doctrine pilots do not enter the count.
+
+**2026-12-22.** The first four rows are the original 84 attempts. The
+last row is a separate 21-attempt follow-up. Wins and losses count
+different outcomes against the same issue with memory off.
+
+| Input | Solved | Wins | Losses | Memory tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 9/21 | 0 | 0 | 0 |
+| Memorix v2.2.0 | 9/21 | 3 | 3 | 11,232 |
+| AI-reviewed | 7/21 | 1 | 3 | 2,087 |
+| Compact selector at `05ef38f` | 7/21 | 1 | 3 | 5,842 |
+| Follow-up with identifier filtering | 7/21 | 1 | 3 | 3,682 |
+
+There is **no demonstrated increase in solved issues**. The reviewers
+selected no history on 11 tasks. Despite byte-identical task inputs,
+three of those outcomes differed from memory off. Pulumi passed in
+all four additional runs, including one with no memory text. The
+original release gained WCC and semantic-release as well, but lost
+Ember 894, Doctrine and Sanctuary 168. Nine issues failed in all five
+conditions. Counting the best attempt per issue would leak test outcomes
+into selection.
+
+The optional SDK selector now ignores HTML comments and URL text,
+checks identifiers in issue headings and requires stronger evidence
+for body-only matches. The follow-up used 37.0% fewer memory tokens
+than the first compact selector. It recovered Ember 894 and SUSHI
+but lost Doctrine and Obsidian. Seven follow-up packets contained no
+memory, one with a different outcome from off. In a separate lexical
+file-ranking replay, top-three hits went from 15 to 14 with boilerplate
+filtering alone and back to 15 with identifier checks. No default
+injection policy changed. Future comparisons should repeat identical
+inputs across independent solver sessions and reserve new issues for
+evaluation before making a performance claim.
+
+**Protocol.** Three GPT-6 Luna agents at high reasoning effort selected
+sources from the blind review packets. Each issue had one reviewer.
+Overlapping and missing assignments were corrected before staging.
+The four original conditions rotate across 12 batches of seven issues.
+The follow-up has three additional batches. Solvers used the same model
+and effort, with file inspection and editing only. They shared a host.
+Directory boundaries on the solver side were instructions. They were
+not enforced by OS isolation. Several batches needed continuations or
+replacement workers for missing edits. Patches were frozen before
+testing. No solver saw evaluator feedback for retries. Five overlapping
+test launches for unchanged patches produced the same pass/fail outcomes.
+Only the earliest run of each patch counts.
+
+**Scoring.** On every task the base failed and the reference passed
+the selected command. A solution needs exit zero, a readable test report
+and at least as many passing checks as the reference. For Jest, Vitest
+and Mocha the scorer also checks every passing reference test name,
+including repeated names. TAP and AVA use summary counts. A build failure
+or a broken implementation counts as a loss. Missing proposals and
+invalid executions prevent scoring. Each run uses a new Linux directory
+with the source, test diff and copied dependencies. Babel builds before
+Jest. Its three omitted Git links are smoke assets. Six tasks use reduced
+coverage after unrelated failures on reference code. ESLint runs the
+rule suite, SUSHI runs the two changed suites, i18next-parser runs parser
+tests, Nunjucks skips the failing undefined-macro cases, WCC runs the
+no-export suite and semantic-release runs get-config without the
+version-specific missing-module error assertion. The fixture lists
+commands and reference counts. Passing the selected tests cannot prove
+a patch meets the full specification.
+
+This is an exploratory local comparison. The human-review protocol
+still requires a human, independent solver isolation and cost receipts.
+This experiment lacks those guarantees. It uses the published test
+patches with local commands, with no claim to official leaderboard
+scores. Only memory text tokens were measured. One draw per condition
+cannot distinguish small effects from solver variation. The follow-up
+uses the same issues after inspecting initial failures and cannot
+establish out-of-sample gains.
+
+**Replaying locally.** Keep the input and evaluator directories private.
+Use the verified snapshots, blind reviews, source hashes and replay pair
+from the preceding preparation steps. The staging helper expects
+`after.json` from localization preparation, `newpair.json` for the original
+pair, `blind-review/<id>.json`, `reviews.json` mapping IDs to review digests,
+and `reviewa.json`, `reviewb.json`, `reviewc.json` mapping disjoint IDs
+to selected source lists. Generate the follow-up report using the SDK
+cohort replay. Give each solver only its assigned task directories.
+
+```sh
+python -B scripts/vibemem/ai_repair.py /data /data/solvers
+python -B scripts/vibemem/ai_repair.py /data /data/solvers --follow-up /data/anchored.json
+python -B scripts/vibemem/repair_inputs.py /data /data/private
+# Run after collecting all edits. Omit g12 through g14 for the original experiment.
+for b in g00 g01 g02 g03 g04 g05 g06 g07 g08 g09 g10 g11 g12 g13 g14
+do
+  python -B scripts/vibemem/repair_inputs.py /data /data/private --batch "$b"
+done
+```
+
+Use a disposable Ubuntu x64 evaluator without credentials. Provision
+`/runtime/node16` (16.20.2) and `/runtime/node20` (20.19.5) plus
+`/runtime/<index>/ready` containing the image working directory basename.
+The zero-based indices follow the JS/TS manifest. Supply trusted offline
+dependency trees in `/runtime/<index>/deps/node_modules`. This run used
+the dataset image dependency layer (index 10), retaining package-local
+dependencies for Babel and resolving pnpm store hard links for the
+TypeScript template. Doctrine uses the preceding pilot packages under
+`/runtime/6/pilot/node_modules`. Runtime assets and raw patches remain
+local. Image tags alone do not guarantee identical future dependencies.
+The runner uses Linux namespaces, chroot, dropped capabilities and
+timeouts. Use an isolated evaluator even with those precautions.
+
+```sh
+python3 -B scripts/vibemem/evaluate_repairs.py /data/private /runtime /controls
+python3 -B scripts/vibemem/evaluate_repairs.py /data/private /runtime /runs --runs g00 g01 g02 g03 g04 g05 g06 g07 g08 g09 g10 g11 g12 g13 g14
+python3 -B scripts/vibemem/score_repairs.py /data/private /report.json --controls /controls --runs /runs --follow-up
+```
+
 ### Comparing two Memorix revisions on real history
 
 Use the same trusted Python interface and locked inputs described above.

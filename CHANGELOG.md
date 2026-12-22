@@ -49,6 +49,10 @@ All notable changes to this project will be documented in this file.
   and paired scoring protocol for future coding experiments.
 
 ### Fixed
+- Apply team role and dependency checks before queue limits so blocked tasks
+  cannot hide available work. Thanks to @Wrestle7 for #457.
+- Preserve UTF-8 characters split across agent output chunks, including CJK,
+  Arabic and emoji. Thanks to @alialrikabi313 for #461.
 - Improve SQLite lexical searches across Chinese and English text, widen
   the search window past hidden or expired observations and skip unused
   vector configuration. Thanks to @lijiamao1-blip for #458, #459 and #460.

@@ -86,7 +86,7 @@ async function withMcpClient(test, mode = 'lite') {
       const text = response.content[0].text;
       assert.ok(!response.isError, text);
       if (name === 'memorix_session_start') return response.structuredContent?.binding;
-      return ['memorix_store', 'memorix_context_pack', 'memorix_graph_context', 'memorix_search'].includes(name) ? text : JSON.parse(text);
+      return ['memorix_store', 'memorix_detail', 'memorix_context_pack', 'memorix_graph_context', 'memorix_search'].includes(name) ? text : JSON.parse(text);
     }, child.pid);
   } finally {
     closingAt = Date.now();
@@ -474,7 +474,33 @@ function checkConsolidation() {
   }
 }
 
+async function checkNamedSetting() {
+  mkdirSync(cwd);
+  execFileSync('git', ['init', '--quiet'], options);
+  const topicKey = 'env/LAB_CACHE';
+  const { observation } = run('memory', 'store', '--topic-key', topicKey, '--text', 'LAB_CACHE uses the scratch volume');
+  const read = () => run('memory', 'detail', '--topic-key', topicKey).documents[0];
+  assert.equal(read().observationId, observation.id);
+  await withMcpClient(async call => {
+    assert.match(await call('memorix_detail', { topicKey }), /scratch volume/);
+    await call('memorix_store', { entityName: 'environment', title: 'Project cache', type: 'decision',
+      topicKey, narrative: 'LAB_CACHE uses the secondary volume' });
+    assert.match(await call('memorix_detail', { topicKey }), /secondary volume/);
+  }, 'micro');
+  const revised = read();
+  assert.equal(revised.observationId, observation.id);
+  assert.equal(revised.narrative, 'LAB_CACHE uses the secondary volume');
+  assert.equal(revised.revisionCount, 2);
+  run('memory', 'resolve', '--id', String(observation.id));
+  const miss = spawnSync(process.execPath, [cli, 'memory', 'detail', '--topic-key', topicKey, '--json'], options);
+  assert.equal(miss.status, 1);
+  assert.match(miss.stdout + miss.stderr, /No readable active memory/);
+  assert.doesNotMatch(miss.stdout + miss.stderr, /secondary volume/);
+  console.log('Verified CLI and MCP topic lookup, in-place update and retirement across processes.');
+}
+
 async function runHandoff() {
+  if (process.argv.includes('--topic')) return checkNamedSetting();
   if (process.argv.includes('--user-path')) return checkUserPath();
   if (process.argv.includes('--transfer')) return checkTransfer();
   if (process.argv.includes('--consolidation')) return checkConsolidation();

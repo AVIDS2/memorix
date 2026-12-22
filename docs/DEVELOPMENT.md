@@ -94,6 +94,20 @@ npm run lint
 npm test
 ```
 
+Vitest creates one private `mx-test-*` directory per runner and sets
+`TEMP`, `TMP` and `TMPDIR` for its workers and their child processes.
+Normal exit cleans that directory, including after assertion failures.
+On Windows, if the system temporary directory is on the system drive and
+the checkout is on a different drive, the default parent is the directory
+containing the checkout. Otherwise Vitest follows the shell's temporary
+directory. To select a specific location, set `MEMORIX_TEST_TMPDIR` to
+an existing writable directory for the test command. No machine-wide
+settings change. Forced termination can leave a directory behind. The
+runner never sweeps other runs, user memory stores or pre-existing folders.
+
+Finish `npm run build` before starting the suite. The build replaces
+`dist`, and the CLI integration tests load that tree.
+
 ### Vitest watch mode
 
 ```bash

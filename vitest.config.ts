@@ -1,4 +1,31 @@
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, parse, resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
+
+// Some suites create SQLite sandboxes per test. Reclaim them after workers
+// have closed their handles, including when assertions fail. Never sweep TEMP.
+const systemTemp = resolve(tmpdir());
+const repo = process.cwd();
+const drive = (name: string) => parse(name).root.toLowerCase();
+const useWorkspaceDrive = process.platform === 'win32'
+  && drive(systemTemp) === drive(process.env.SystemRoot ?? systemTemp)
+  && drive(systemTemp) !== drive(repo);
+const tempParent = realpathSync(process.env.MEMORIX_TEST_TMPDIR
+  || (useWorkspaceDrive ? dirname(repo) : systemTemp));
+const runTemp = mkdtempSync(join(tempParent, 'mx-test-'));
+Object.assign(process.env, { TMPDIR: runTemp, TEMP: runTemp, TMP: runTemp });
+process.once('exit', () => {
+  try {
+    if (dirname(runTemp) !== tempParent || realpathSync(runTemp) !== runTemp) {
+      throw new Error('Temporary directory identity changed');
+    }
+    rmSync(runTemp, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+  } catch (error) {
+    console.warn('Could not clean Vitest directory', runTemp, error);
+    process.exitCode = 1;
+  }
+});
 
 export default defineConfig({
   test: {

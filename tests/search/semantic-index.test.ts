@@ -20,7 +20,8 @@ import {
   upsertSemanticVectors,
 } from '../../src/search/semantic-index.js';
 
-describe('persistent semantic shadow index', () => {
+// LanceDB 0.40 ships a native macOS binary for arm64 only.
+describe.skipIf(process.platform === 'darwin' && process.arch === 'x64')('persistent semantic shadow index', () => {
   let dataDir = '';
 
   afterEach(async () => {

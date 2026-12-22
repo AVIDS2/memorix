@@ -49,6 +49,8 @@ All notable changes to this project will be documented in this file.
   and paired scoring protocol for future coding experiments.
 
 ### Fixed
+- Bound the hook socket path even when both the data directory and the macOS
+  temporary directory are long. Keep CLI version output plain in CI.
 - Apply team role and dependency checks before queue limits so blocked tasks
   cannot hide available work. Thanks to @Wrestle7 for #457.
 - Preserve UTF-8 characters split across agent output chunks, including CJK,

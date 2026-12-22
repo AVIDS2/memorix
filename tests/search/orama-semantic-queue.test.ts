@@ -24,7 +24,8 @@ import {
   searchSemanticVectors,
 } from '../../src/search/semantic-index.js';
 
-describe('Orama-to-persistent semantic queue bridge', () => {
+// LanceDB 0.40 ships a native macOS binary for arm64 only.
+describe.skipIf(process.platform === 'darwin' && process.arch === 'x64')('Orama-to-persistent semantic queue bridge', () => {
   let dataDir = '';
 
   afterEach(async () => {

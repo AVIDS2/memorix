@@ -253,7 +253,7 @@ memorix init --global                   # 可选：生成 ~/.memorix/config.toml
 memorix setup --agent claude --global   # 或 codex、cursor、antigravity、copilot、windsurf、pi ...
 ```
 
-磁盘空间紧张时，可以用 `npm install -g memorix --omit=optional` 精简安装。这样会跳过 LanceDB 向量搜索组件和 `better-sqlite3` 插件。CLI、MCP 和 Memcode 仍能通过 Node 内置的 SQLite 读写指定名称的项目配置。
+磁盘空间紧张时，可以用 `npm install -g memorix --omit=optional` 精简安装。这样会跳过 LanceDB 向量搜索组件和 `better-sqlite3` 插件。CLI、MCP 和 Memcode 仍能通过 Node 内置的 SQLite 读写指定名称的项目配置。Intel Mac 没有可用的 LanceDB 0.40 原生包，仍可使用 SQLite 和 Orama 进行本地搜索。
 
 `memorix init` 会写入全局 `~/.memorix/config.toml` 与可选仓库级 `<git-root>/memorix.toml`（仍兼容读取旧版 `memorix.yml`、`.env` 与 `config.json`）。只有需要单独给某个仓库写本地规则或 hooks 时，才在该仓库目录里运行不带 `--global` 的 `memorix setup`。
 

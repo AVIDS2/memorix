@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -468,5 +468,333 @@ describe('CodeGraph Lite provider', () => {
     expect(result.unreadableFiles).toBe(1);
     vi.doUnmock('node:fs');
     vi.resetModules();
+  });
+
+  it('fails the refresh and keeps the index when the project root directory is gone', async () => {
+    const base = makeRoot();
+    const projectRoot = join(base, 'repo');
+    const dataDir = join(base, 'data');
+    mkdirSync(join(projectRoot, 'src'), { recursive: true });
+    writeFileSync(join(projectRoot, 'src', 'auth.ts'), 'export function authMiddleware() {}\n');
+
+    const store = new CodeGraphStore();
+    await store.init(dataDir);
+    const projectId = 'org/repo';
+    await refreshProjectLite(store, { projectId, projectRoot });
+    const beforeStatus = store.status(projectId);
+    const beforeFiles = store.listFiles(projectId);
+    const beforeSnapshots = store.listSnapshots(projectId);
+
+    const movedRoot = `${projectRoot}-moved`;
+    renameSync(projectRoot, movedRoot);
+    try {
+      await expect(refreshProjectLite(store, { projectId, projectRoot, maxFiles: 0 })).rejects
+        .toThrow(`CodeGraph scan root does not exist: ${projectRoot}`);
+      expect(store.status(projectId)).toEqual(beforeStatus);
+      expect(store.listFiles(projectId)).toEqual(beforeFiles);
+      expect(store.listSnapshots(projectId)).toEqual(beforeSnapshots);
+      expect(store.findSymbols(projectId, 'authMiddleware')).toHaveLength(1);
+    } finally {
+      renameSync(movedRoot, projectRoot);
+    }
+  });
+
+  it('keeps an unreadable subdirectory index while removing real and vanished deletions elsewhere', async () => {
+    const base = makeRoot();
+    const projectRoot = join(base, 'repo');
+    const dataDir = join(base, 'data');
+    mkdirSync(join(projectRoot, 'src', 'a', 'nested'), { recursive: true });
+    mkdirSync(join(projectRoot, 'src', 'ab'), { recursive: true });
+    mkdirSync(join(projectRoot, 'src', 'other'), { recursive: true });
+    mkdirSync(join(projectRoot, 'src', 'vanished'), { recursive: true });
+    writeFileSync(join(projectRoot, 'src', 'a', 'kept.ts'), 'export function keptInUnreadable() {}\n');
+    writeFileSync(join(projectRoot, 'src', 'a', 'nested', 'deep.ts'), 'export function deepInUnreadable() {}\n');
+    writeFileSync(join(projectRoot, 'src', 'ab', 'deleted.ts'), 'export function deletedSiblingPrefix() {}\n');
+    writeFileSync(join(projectRoot, 'src', 'ab', 'kept.ts'), 'export function keptSiblingPrefix() {}\n');
+    writeFileSync(join(projectRoot, 'src', 'other', 'gone.ts'), 'export function deletedElsewhere() {}\n');
+    writeFileSync(join(projectRoot, 'src', 'vanished', 'old.ts'), 'export function vanishedDuringScan() {}\n');
+
+    vi.resetModules();
+    const actualFs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const failingDirs = new Map<string, string>();
+    vi.doMock('node:fs', () => ({
+      ...actualFs,
+      readdirSync: ((...args: unknown[]) => {
+        const target = args[0];
+        if (typeof target === 'string' && failingDirs.has(target)) {
+          const code = failingDirs.get(target)!;
+          throw Object.assign(new Error(`${code}: simulated readdir failure, scandir '${target}'`), { code, path: target });
+        }
+        return (actualFs.readdirSync as (...input: unknown[]) => unknown)(...args);
+      }) as unknown as typeof actualFs.readdirSync,
+    }));
+    const { CodeGraphStore: IsolatedStore } = await import('../../src/codegraph/store.js');
+    const { refreshProjectLite: isolatedRefresh } = await import('../../src/codegraph/lite-provider.js');
+    const { closeAllDatabases: closeIsolatedDatabases } = await import('../../src/store/sqlite-db.js');
+    const store = new IsolatedStore();
+    try {
+      await store.init(dataDir);
+      const projectId = 'org/repo';
+      await isolatedRefresh(store, { projectId, projectRoot });
+      expect(store.listFiles(projectId).map(file => file.path).sort()).toEqual([
+        'src/a/kept.ts',
+        'src/a/nested/deep.ts',
+        'src/ab/deleted.ts',
+        'src/ab/kept.ts',
+        'src/other/gone.ts',
+        'src/vanished/old.ts',
+      ]);
+
+      rmSync(join(projectRoot, 'src', 'ab', 'deleted.ts'));
+      rmSync(join(projectRoot, 'src', 'other', 'gone.ts'));
+      failingDirs.set(join(projectRoot, 'src', 'a'), 'EACCES');
+      // The parent listing still contained `vanished`, then readdir hit ENOENT
+      // as if the directory had been removed between listing and descent.
+      failingDirs.set(join(projectRoot, 'src', 'vanished'), 'ENOENT');
+
+      const result = await isolatedRefresh(store, { projectId, projectRoot });
+
+      expect(result.removedFiles).toBe(3);
+      expect(result.unreadableFiles).toBeGreaterThan(0);
+      expect(store.getFile(projectId, 'src/a/kept.ts')).not.toBeNull();
+      expect(store.getFile(projectId, 'src/a/nested/deep.ts')).not.toBeNull();
+      expect(store.findSymbols(projectId, 'keptInUnreadable')).toHaveLength(1);
+      expect(store.findSymbols(projectId, 'deepInUnreadable')).toHaveLength(1);
+      expect(store.getFile(projectId, 'src/ab/deleted.ts')).toBeNull();
+      expect(store.getFile(projectId, 'src/other/gone.ts')).toBeNull();
+      expect(store.getFile(projectId, 'src/vanished/old.ts')).toBeNull();
+      expect(store.getFile(projectId, 'src/ab/kept.ts')).not.toBeNull();
+      expect(store.findSymbols(projectId, 'vanishedDuringScan')).toHaveLength(0);
+      expect(store.findSymbols(projectId, 'deletedSiblingPrefix')).toHaveLength(0);
+      expect(store.findSymbols(projectId, 'deletedElsewhere')).toHaveLength(0);
+    } finally {
+      closeIsolatedDatabases();
+      vi.doUnmock('node:fs');
+      vi.resetModules();
+    }
+  });
+
+  it('removes indexed files when a subdirectory is genuinely deleted before refresh', async () => {
+    const base = makeRoot();
+    const projectRoot = join(base, 'repo');
+    const dataDir = join(base, 'data');
+    mkdirSync(join(projectRoot, 'src', 'removed'), { recursive: true });
+    mkdirSync(join(projectRoot, 'src', 'kept'), { recursive: true });
+    writeFileSync(join(projectRoot, 'src', 'removed', 'gone.ts'), 'export function goneSymbol() {}\n');
+    writeFileSync(join(projectRoot, 'src', 'kept', 'stays.ts'), 'export function staysSymbol() {}\n');
+
+    const store = new CodeGraphStore();
+    await store.init(dataDir);
+    const projectId = 'org/repo';
+    await refreshProjectLite(store, { projectId, projectRoot });
+    expect(store.getFile(projectId, 'src/removed/gone.ts')).not.toBeNull();
+
+    rmSync(join(projectRoot, 'src', 'removed'), { recursive: true, force: true });
+    const result = await refreshProjectLite(store, { projectId, projectRoot });
+
+    expect(result.removedFiles).toBe(1);
+    expect(result.unreadableFiles).toBe(0);
+    expect(store.getFile(projectId, 'src/removed/gone.ts')).toBeNull();
+    expect(store.findSymbols(projectId, 'goneSymbol')).toHaveLength(0);
+    expect(store.getFile(projectId, 'src/kept/stays.ts')).not.toBeNull();
+  });
+
+  it('clears the index to zero when a project becomes empty but its directory still exists', async () => {
+    const base = makeRoot();
+    const projectRoot = join(base, 'repo');
+    const dataDir = join(base, 'data');
+    mkdirSync(join(projectRoot, 'src'), { recursive: true });
+    writeFileSync(join(projectRoot, 'src', 'only.ts'), 'export function onlySymbol() {}\n');
+
+    const store = new CodeGraphStore();
+    await store.init(dataDir);
+    const projectId = 'org/repo';
+    await refreshProjectLite(store, { projectId, projectRoot });
+    expect(store.listFiles(projectId)).toHaveLength(1);
+
+    rmSync(join(projectRoot, 'src', 'only.ts'));
+    const result = await refreshProjectLite(store, { projectId, projectRoot });
+
+    expect(result.scannedFiles).toBe(0);
+    expect(result.removedFiles).toBe(1);
+    expect(result.unreadableFiles).toBe(0);
+    expect(store.listFiles(projectId)).toEqual([]);
+    expect(store.findSymbols(projectId, 'onlySymbol')).toHaveLength(0);
+  });
+
+  it.each(['directory', 'readFileSync', 'statSync'] as const)(
+    'keeps semantic symbols and call edges of an unreadable TS file and refreshes it after recovery (%s)',
+    async failure => {
+      const base = makeRoot();
+      const projectRoot = join(base, 'repo');
+      const dataDir = join(base, 'data');
+      const lockedDir = join(projectRoot, 'src', 'locked');
+      const lockedFile = join(lockedDir, 'caller.ts');
+      mkdirSync(lockedDir, { recursive: true });
+      mkdirSync(join(projectRoot, 'src', 'shared'), { recursive: true });
+      writeFileSync(lockedFile, [
+        "import { dependencyValue } from '../shared/dependency.js';",
+        'export function caller() { return dependencyValue(); }',
+        "export { dependencyValue } from '../shared/dependency.js';",
+      ].join('\n'));
+      writeFileSync(join(projectRoot, 'src', 'shared', 'dependency.ts'), 'export function dependencyValue() { return 1; }\n');
+
+      vi.resetModules();
+      const actualFs = await vi.importActual<typeof import('node:fs')>('node:fs');
+      let locked = false;
+      vi.doMock('node:fs', () => ({
+        ...actualFs,
+        readdirSync: ((...args: unknown[]) => {
+          const target = args[0];
+          if (locked && failure === 'directory' && target === lockedDir) {
+            throw Object.assign(new Error(`EACCES: simulated readdir failure, scandir '${target}'`), { code: 'EACCES', path: target });
+          }
+          return (actualFs.readdirSync as (...input: unknown[]) => unknown)(...args);
+        }) as unknown as typeof actualFs.readdirSync,
+        readFileSync: ((...args: unknown[]) => {
+          const target = args[0];
+          if (locked && target === lockedFile) {
+            throw Object.assign(new Error(`EACCES: simulated read failure '${target}'`), { code: 'EACCES', path: target });
+          }
+          return (actualFs.readFileSync as (...input: unknown[]) => unknown)(...args);
+        }) as unknown as typeof actualFs.readFileSync,
+        statSync: ((...args: unknown[]) => {
+          const target = args[0];
+          if (locked && failure === 'statSync' && target === lockedFile) {
+            throw Object.assign(new Error(`EACCES: simulated stat failure '${target}'`), { code: 'EACCES', path: target });
+          }
+          return (actualFs.statSync as (...input: unknown[]) => unknown)(...args);
+        }) as unknown as typeof actualFs.statSync,
+      }));
+      const { CodeGraphStore: IsolatedStore } = await import('../../src/codegraph/store.js');
+      const { refreshProjectLite: isolatedRefresh } = await import('../../src/codegraph/lite-provider.js');
+      const { closeAllDatabases: closeIsolatedDatabases } = await import('../../src/store/sqlite-db.js');
+      const store = new IsolatedStore();
+      const projectId = 'org/repo';
+      try {
+        await store.init(dataDir);
+        await isolatedRefresh(store, { projectId, projectRoot });
+        const symbolNames = () => new Map(store.listSymbols(projectId).map(symbol => [symbol.id, symbol.name]));
+        const callerEdge = () => {
+          const names = symbolNames();
+          return store.listEdges(projectId).find(edge => edge.type === 'calls'
+            && edge.source === 'typescript-compiler'
+            && names.get(edge.fromSymbolId ?? '') === 'caller'
+            && names.get(edge.toSymbolId ?? '') === 'dependencyValue');
+        };
+        const previousEdge = callerEdge();
+        const previousExport = store.listEdges(projectId).find(edge => edge.type === 'exports');
+        const previousCaller = store.findSymbols(projectId, 'caller');
+        expect(previousEdge).toBeDefined();
+        expect(previousExport).toBeDefined();
+        expect(previousCaller).toHaveLength(1);
+
+        writeFileSync(join(projectRoot, 'src', 'shared', 'dependency.ts'), 'export function dependencyValue() { return "updated"; }\n');
+        locked = true;
+        const result = await isolatedRefresh(store, { projectId, projectRoot });
+
+        expect(result.unreadableFiles).toBeGreaterThan(0);
+        expect(store.getFile(projectId, 'src/locked/caller.ts')).not.toBeNull();
+        const snapshot = { snapshotId: result.snapshot.id, sourceEpoch: result.snapshot.sourceEpoch };
+        expect(store.findSymbols(projectId, 'caller')).toEqual(previousCaller.map(symbol => ({ ...symbol, ...snapshot })));
+        expect(callerEdge()).toEqual({ ...previousEdge, ...snapshot });
+        expect(store.listEdges(projectId).find(edge => edge.type === 'exports')).toEqual({ ...previousExport, ...snapshot });
+
+        locked = false;
+        const recovered = await isolatedRefresh(store, { projectId, projectRoot });
+        expect(recovered.changedFiles).toBe(0);
+        expect(recovered.unreadableFiles).toBe(0);
+        expect(recovered.semantic).toMatchObject({ state: 'ready', affectedFiles: 1 });
+        expect(store.findSymbols(projectId, 'caller')[0]?.signature).toBe('(): string');
+        expect(callerEdge()?.id).toBe(previousEdge?.id);
+      } finally {
+        closeIsolatedDatabases();
+        vi.doUnmock('node:fs');
+        vi.resetModules();
+      }
+    },
+  );
+
+  it('fails the refresh without writing when the root disappears after the first enumeration', async () => {
+    const base = makeRoot();
+    const projectRoot = join(base, 'repo');
+    const dataDir = join(base, 'data');
+    mkdirSync(join(projectRoot, 'src'), { recursive: true });
+    writeFileSync(join(projectRoot, 'src', 'auth.ts'), 'export function authMiddleware() {}\n');
+
+    const store = new CodeGraphStore();
+    await store.init(dataDir);
+    const projectId = 'org/repo';
+    await refreshProjectLite(store, { projectId, projectRoot });
+    const beforeStatus = store.status(projectId);
+    const beforeFiles = store.listFiles(projectId);
+    const beforeSnapshots = store.listSnapshots(projectId);
+    const applyDeltas = vi.spyOn(store, 'applyFileDeltas');
+
+    const movedRoot = `${projectRoot}-moved`;
+    let checkpoints = 0;
+    try {
+      await expect(refreshProjectLite(store, {
+        projectId,
+        projectRoot,
+        checkpoint: () => {
+          checkpoints++;
+          if (checkpoints === 2) renameSync(projectRoot, movedRoot);
+        },
+      })).rejects.toThrow(`CodeGraph scan root does not exist: ${projectRoot}`);
+      expect(applyDeltas).not.toHaveBeenCalled();
+      expect(store.status(projectId)).toEqual(beforeStatus);
+      expect(store.listFiles(projectId)).toEqual(beforeFiles);
+      expect(store.listSnapshots(projectId)).toEqual(beforeSnapshots);
+      expect(store.findSymbols(projectId, 'authMiddleware')).toHaveLength(1);
+    } finally {
+      if (existsSync(movedRoot) && !existsSync(projectRoot)) renameSync(movedRoot, projectRoot);
+    }
+  });
+
+  it('keeps a directory indexed when ENOENT names a child entry instead of the directory', async () => {
+    const base = makeRoot();
+    const projectRoot = join(base, 'repo');
+    const dataDir = join(base, 'data');
+    const targetDir = join(projectRoot, 'src', 'feature');
+    mkdirSync(targetDir, { recursive: true });
+    writeFileSync(join(targetDir, 'kept.ts'), 'export function keptInEnoentDir() {}\n');
+
+    vi.resetModules();
+    const actualFs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    let armed = false;
+    vi.doMock('node:fs', () => ({
+      ...actualFs,
+      readdirSync: ((...args: unknown[]) => {
+        const target = args[0];
+        if (armed && typeof target === 'string' && target === targetDir) {
+          const childPath = join(targetDir, 'transient-child.ts');
+          throw Object.assign(new Error(`ENOENT: no such file or directory, scandir '${childPath}'`), { code: 'ENOENT', path: childPath });
+        }
+        return (actualFs.readdirSync as (...input: unknown[]) => unknown)(...args);
+      }) as unknown as typeof actualFs.readdirSync,
+    }));
+    const { CodeGraphStore: IsolatedStore } = await import('../../src/codegraph/store.js');
+    const { refreshProjectLite: isolatedRefresh } = await import('../../src/codegraph/lite-provider.js');
+    const { closeAllDatabases: closeIsolatedDatabases } = await import('../../src/store/sqlite-db.js');
+    const store = new IsolatedStore();
+    const projectId = 'org/repo';
+    try {
+      await store.init(dataDir);
+      await isolatedRefresh(store, { projectId, projectRoot });
+      expect(store.getFile(projectId, 'src/feature/kept.ts')).not.toBeNull();
+
+      armed = true;
+      const result = await isolatedRefresh(store, { projectId, projectRoot });
+
+      expect(result.unreadableFiles).toBeGreaterThan(0);
+      expect(result.removedFiles).toBe(0);
+      expect(store.getFile(projectId, 'src/feature/kept.ts')).not.toBeNull();
+      expect(store.findSymbols(projectId, 'keptInEnoentDir')).toHaveLength(1);
+    } finally {
+      closeIsolatedDatabases();
+      vi.doUnmock('node:fs');
+      vi.resetModules();
+    }
   });
 });

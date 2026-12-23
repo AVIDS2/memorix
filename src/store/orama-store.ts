@@ -66,14 +66,15 @@ let indexEmbeddingProvider: EmbeddingProvider | null = null;
 let deferredCachedVectorHydration: Promise<void> | null = null;
 const observationAccessStats = new Map<number, { accessCount: number; lastAccessedAt: string }>();
 const NON_CJK_HYBRID_SIMILARITY = 0.45;
-const CJK_RUN = /[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+/gu;
+const CJK_CHARACTER = /[\p{Unified_Ideograph}\u3040-\u30ff\uac00-\ud7af]/u;
+const CJK_RUN = new RegExp(`${CJK_CHARACTER.source}+`, 'gu');
 
 /** CJK tokenization already emits character and bigram tokens. Fuzzy matching
  * those expanded tokens grows superlinearly on large Orama indexes. */
 export function resolveSearchFuzzyTolerance(query: string, quality: 'fast' | 'balanced' | 'thorough'): number | undefined {
   if (quality === 'fast') return undefined;
   const characters = [...query];
-  const cjkCount = characters.filter((char) => /[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/u.test(char)).length;
+  const cjkCount = characters.filter((char) => CJK_CHARACTER.test(char)).length;
   if (characters.length > 0 && cjkCount / characters.length > 0.3) return undefined;
   return query.length > 6 ? 2 : 1;
 }

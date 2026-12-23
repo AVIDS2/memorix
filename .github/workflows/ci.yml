@@ -14,13 +14,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Exercise Apple Silicon on PRs and Intel on main and manual runs.
-        # This also avoids requesting the same constrained ARM pool twice
-        # in succession when merging. Both run the full macOS job.
+        # Test the latest Apple Silicon image on PRs and the macOS 15
+        # compatibility baseline on main and manual runs. Avoid requesting
+        # the same image twice in succession after merging.
         os:
           - ubuntu-latest
           - windows-latest
-          - ${{ github.event_name == 'pull_request' && 'macos-latest' || 'macos-26-intel' }}
+          - ${{ github.event_name == 'pull_request' && 'macos-latest' || 'macos-15' }}
         node-version: [22]
     steps:
       - uses: actions/checkout@v7

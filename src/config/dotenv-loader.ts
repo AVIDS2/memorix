@@ -43,6 +43,7 @@ const injectedKeys = new Set<string>();
  * the host environment or the operator's global `~/.memorix/.env`.
  */
 const PROTECTED_PROJECT_ENV_KEYS = new Set([
+  'MEMORIX_PROJECT_ROOT',
   'MEMORIX_MCP_MEDIA_GENERATION',
   'MEMORIX_MCP_MEDIA_TRANSCRIPTION',
   'MINIMAX_IMAGE_BASE_URL',

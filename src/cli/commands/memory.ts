@@ -216,8 +216,8 @@ export default defineCommand({
             visibility: args.visibility == null ? undefined : writeScope.visibility,
           });
           emitResult(
-            { project, observation: result.observation, upserted: result.upserted },
-            `${result.upserted ? 'Updated' : 'Stored'} observation #${result.observation.id}: ${result.observation.title}`,
+            { project, observation: result.observation, upserted: result.upserted, restoredFrom: result.restoredFrom },
+            `${result.upserted ? 'Updated' : 'Stored'} observation #${result.observation.id}${result.restoredFrom ? ` (restored from ${result.restoredFrom})` : ''}: ${result.observation.title}`,
             asJson,
           );
           return;

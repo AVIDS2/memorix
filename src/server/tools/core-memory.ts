@@ -483,7 +483,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       } catch { /* guard is best-effort — never blocks the write */ }
 
       // Store the observation (may upsert if topicKey matches existing)
-      const { observation: obs, upserted } = await storeObservation({
+      const { observation: obs, upserted, restoredFrom } = await storeObservation({
         entityName,
         type: type as ObservationType,
         title,
@@ -576,6 +576,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       if (autoConcepts.length > 0) enrichmentParts.push(`+${autoConcepts.length} concepts enriched`);
       if (autoRelCount > 0) enrichmentParts.push(`+${autoRelCount} relations auto-created`);
       if (obs.hasCausalLanguage) enrichmentParts.push('causal language detected');
+      if (restoredFrom) enrichmentParts.push(`restored from ${restoredFrom}`);
       if (upserted) enrichmentParts.push(`topic upserted (rev ${obs.revisionCount ?? 1})`);
       const enrichment = enrichmentParts.length > 0 ? `\nAuto-enriched: ${enrichmentParts.join(', ')}` : '';
 

@@ -216,26 +216,22 @@ export function isSystemDirectory(dir: string): boolean {
   );
 }
 
-/**
- * Scan immediate subdirectories for a .git directory.
- * Used when the workspace root itself isn't a git repo (multi-project workspace).
- * Returns the first subdirectory containing .git, or null.
- */
-export function findGitInSubdirs(dir: string): string | null {
+// Only a unique child may be selected implicitly. A workspace containing
+// several repositories must be disambiguated by the caller.
+export function gitSubdirectories(dir: string): string[] {
+  const root = path.resolve(dir);
   try {
-    const resolved = path.resolve(dir);
-    const entries = readdirSync(resolved);
-    for (const entry of entries) {
-      if (entry.startsWith('.')) continue; // skip hidden dirs
-      const fullPath = path.join(resolved, entry);
-      try {
-        if (statSync(fullPath).isDirectory() && existsSync(path.join(fullPath, '.git'))) {
-          return fullPath;
-        }
-      } catch { /* permission error, skip */ }
-    }
-  } catch { /* readdir failed */ }
-  return null;
+    return readdirSync(root, { withFileTypes: true })
+      .filter(entry => !entry.name.startsWith('.') && entry.isDirectory())
+      .map(entry => path.join(root, entry.name))
+      .filter(child => existsSync(path.join(child, '.git')))
+      .sort();
+  } catch { return []; }
+}
+
+export function findGitInSubdirs(dir: string): string | null {
+  const children = gitSubdirectories(dir);
+  return children.length === 1 ? children[0] : null;
 }
 
 /**

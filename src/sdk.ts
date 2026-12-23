@@ -117,6 +117,7 @@ export interface StoreInput {
 export interface StoreResult {
   observation: Observation;
   upserted: boolean;
+  restoredFrom?: Observation['status'];
 }
 
 /** Options for searching */

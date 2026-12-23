@@ -1,0 +1,73 @@
+{
+  "version": "2.4.0",
+  "timestamp": "2026-12-23T04:28:03.354Z",
+  "environment": {
+    "node": "v24.11.0",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "retrieval": {
+    "records": 1000,
+    "seedAndIndexMs": 2035.3,
+    "specificLookup": {
+      "minMs": 1.09,
+      "p50Ms": 1.28,
+      "p95Ms": 2.79,
+      "p99Ms": 3.46,
+      "maxMs": 4.51
+    },
+    "broadQuery": {
+      "minMs": 5.91,
+      "p50Ms": 7.21,
+      "p95Ms": 9.86,
+      "p99Ms": 13.39,
+      "maxMs": 18.73
+    }
+  },
+  "biTemporal": {
+    "evolvedDecisionPairs": 30,
+    "statusOnlyStaleLeakagePct": 33.3,
+    "memorixStaleLeakagePct": 0,
+    "currentFactRecallPct": 100,
+    "timeTravelAccuracyPct": 100
+  },
+  "autopilotCompression": {
+    "totalObservations": 150,
+    "rawDumpApproxTokens": 10267,
+    "worksetApproxTokens": 165,
+    "tokenReductionPct": 98.4
+  },
+  "markdownProjection": {
+    "totalFiles": 167,
+    "firstRunMs": 2833.9,
+    "firstRunCreated": 167,
+    "repeatRunMs": 2489,
+    "repeatRunWrites": 0,
+    "repeatRunUnchanged": 167
+  },
+  "hookIpc": {
+    "transport": "Windows Named Pipe",
+    "residentIpcWire": {
+      "minMs": 0.5,
+      "p50Ms": 0.64,
+      "p95Ms": 0.98,
+      "p99Ms": 1.35,
+      "maxMs": 1.35
+    },
+    "cliHookWithIpc": {
+      "minMs": 75.88,
+      "p50Ms": 78.66,
+      "p95Ms": 92.83,
+      "p99Ms": 92.83,
+      "maxMs": 92.83
+    },
+    "cliHookColdStart": {
+      "minMs": 335.78,
+      "p50Ms": 351.73,
+      "p95Ms": 387.84,
+      "p99Ms": 387.84,
+      "maxMs": 387.84
+    },
+    "endToEndSpeedupX": 4.47
+  }
+}

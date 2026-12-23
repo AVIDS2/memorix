@@ -2,7 +2,15 @@
 
 > Local-first shared memory layer for AI coding agents.
 
-Memorix is a TypeScript/Node.js project that gives AI coding agents persistent, project-aware memory. It targets software development workflows, not generic chat. It works across Claude Code, Codex, CodeBuddy Code, Cursor, Windsurf, GitHub Copilot CLI, Gemini CLI, OpenCode, Grok Build, OpenClaw, Hermes Agent, Oh-my-Pi, Pi, Kiro, Antigravity, Trae, DeepSeek Harness, WorkBuddy, and any agent that can speak MCP over stdio or HTTP. Integrations usually start with `memorix setup --agent <agent> --global`, which installs the recommended user-level package or config for that agent: plugin packages when supported, package or extension entries, MCP config, generated guidance, hooks, skills, or the bundled terminal agent.
+Memorix is a TypeScript/Node.js project that gives AI coding agents persistent, project-aware memory. It targets software development workflows, not generic chat. It works across Claude Code, Codex, CodeBuddy Code, Cursor, Windsurf, GitHub Copilot CLI, Gemini CLI, OpenCode, Grok Build, OpenClaw, Hermes Agent, Oh-my-Pi, Pi, Kiro, Antigravity, Trae, DeepSeek Harness, WorkBuddy, Qwen Code, Cline CLI, Devin Local, and any agent that can speak MCP over stdio or HTTP. Integrations usually start with `memorix setup --agent <agent> --global`, which installs the recommended user-level package or config for that agent: plugin packages when supported, package or extension entries, MCP config, generated guidance, hooks, skills, or the bundled terminal agent.
+
+## Client and model setup
+
+- Run `memorix setup --list` to choose a target. For WorkBuddy desktop, preview `memorix setup --agent workbuddy --global --dry-run`, install without `--dry-run`, then run `memorix doctor agents --agent workbuddy --scope global`. Enable the server in WorkBuddy. Use `codebuddy` for CodeBuddy Code.
+- Qwen Code, Cline CLI and Devin Local use `qwen`, `cline` and `devin`. Cline CLI requires `--global`. See https://github.com/AVIDS2/memorix/blob/main/docs/CLIENT_COMPATIBILITY.md
+- Inspect sources with `memorix config models`. Preview `memorix config migrate --global --models` before applying changes. Both `agent.thinking` and `memory.llm.thinking` default to `off`.
+- Bind to a specific Git root when several repositories share a parent. Saving an archived `topicKey` again reactivates it. The CLI JSON and SDK return `restoredFrom` on recovery.
+
 
 If you are an AI coding agent helping a user install, operate, or troubleshoot Memorix, read `docs/AGENT_OPERATOR_PLAYBOOK.md` before taking action. It is the main reference for install, runtime selection, Git/project binding, MCP integration, hooks, and troubleshooting.
 
@@ -371,7 +379,7 @@ Docker is for the HTTP service. The container must have access to the repositori
 
 ## Supported Clients
 
-Memorix supports Claude Code, Codex, CodeBuddy Code, Cursor, Windsurf, GitHub Copilot CLI, Gemini CLI, OpenCode, OpenClaw, Hermes Agent, Oh-my-Pi, Pi, Kiro, Antigravity, Trae, DeepSeek Harness, memcode, and other stdio or HTTP MCP clients.
+Memorix supports Claude Code, Codex, CodeBuddy Code, Cursor, Windsurf, GitHub Copilot CLI, Gemini CLI, OpenCode, OpenClaw, Hermes Agent, Oh-my-Pi, Pi, Kiro, Antigravity, Trae, DeepSeek Harness, Grok Build, WorkBuddy, Qwen Code, Cline CLI, Devin Local, memcode, and other stdio or HTTP MCP clients.
 
 Support depth differs by client:
 

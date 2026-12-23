@@ -25,9 +25,9 @@ POST-only clients, continued POST activity after a stream close, and repeated
 stateless discovery outside Git. CI runs the same smoke on all three desktop
 platforms after the test suite.
 
-The current release line is **1.11.0** and package metadata is kept
-synchronized with the root package and MCP Registry manifest. The 1.11 relay
-preview and architecture P2/P3 work remain active after this release.
+Check [package.json](../package.json) and the [changelog](../CHANGELOG.md) for the current release. Keep the MCP Registry manifest aligned with the root package.
+
+Regenerate the bilingual wordmark and architecture drawings with `python scripts/render-readme-art.py`. The SVGs embed the original `assets/logo.png` without resampling. See [benchmark reproduction](BENCHMARKS.md) for the separate data plots.
 
 Contributors should assume the following areas are part of the current release line:
 

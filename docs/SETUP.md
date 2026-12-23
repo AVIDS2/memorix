@@ -58,26 +58,42 @@ Initialize global defaults (optional):
 memorix init --global
 ```
 
-Install an agent integration:
+### Smaller install
+
+Short on disk space? Use `npm install -g memorix --omit=optional` for a smaller install. It skips LanceDB vector search and the `better-sqlite3` addon. Named project settings still work in the CLI, MCP and Memcode using Node's built-in SQLite. On Intel Macs, LanceDB 0.40 has no native package. Local search remains available through SQLite and Orama.
+
+### Agent setup commands
+
+Choose **one** command. Add `--dry-run` to preview the files before installing.
+Where hooks are optional, `--noHooks` skips automatic capture.
 
 ```bash
-memorix setup --agent claude --global
-memorix setup --agent codex --global
-memorix setup --agent copilot --global
-memorix setup --agent cursor --global
-memorix setup --agent pi --global
-memorix setup --agent gemini-cli --global
-memorix setup --agent opencode --global
-memorix setup --agent windsurf --global
-memorix setup --agent kiro --global
-memorix setup --agent antigravity --global
-memorix setup --agent trae --global
-memorix setup --agent openclaw --global
-memorix setup --agent hermes --global
-memorix setup --agent codebuddy --global
-memorix setup --agent omp --global
-memorix setup --agent dsh --global
+memorix setup --agent claude --global       # Claude Code
+memorix setup --agent codex --global        # OpenAI Codex CLI
+memorix setup --agent cursor --global       # Cursor
+memorix setup --agent antigravity --global  # Antigravity
+memorix setup --agent copilot --global      # GitHub Copilot CLI
+memorix setup --agent windsurf --global     # Windsurf
+memorix setup --agent gemini-cli --global   # Gemini CLI
+memorix setup --agent opencode --global     # OpenCode
+memorix setup --agent pi --global           # pi coding agent
+memorix setup --agent kiro --global         # Kiro
+memorix setup --agent trae --global         # Trae
+memorix setup --agent codebuddy --global    # CodeBuddy Code
+memorix setup --agent openclaw --global     # OpenClaw
+memorix setup --agent hermes --global       # Hermes Agent
+memorix setup --agent omp --global          # Oh-my-Pi
+memorix setup --agent dsh --global          # DeepSeek Harness
+memorix setup --agent workbuddy --global    # WorkBuddy
+memorix setup --agent grok --global         # Grok Build
+memorix setup --agent qwen --global         # Qwen Code
+memorix setup --agent cline --global        # Cline CLI
+memorix setup --agent devin --global        # Devin Local
 ```
+
+For WorkBuddy desktop, restart the app and enable Memorix in the MCP panel if prompted.
+Run `memorix doctor agents --agent workbuddy --scope global` to check the installation.
+See [client paths and approval steps](CLIENT_COMPATIBILITY.md#workbuddy) for project installs.
 
 What this does:
 
@@ -93,6 +109,12 @@ What this does:
 - Hermes Agent: installs into Hermes home (`%LOCALAPPDATA%\hermes` on native Windows, `~/.hermes` elsewhere, or `HERMES_HOME`), enables it in `config.yaml`, registers plugin hooks, a slash command, a CLI command, skills, and writes MCP config in `mcp_servers`.
 - Oh-my-Pi: installs an `omp.extensions` package, links it with `omp plugin link <path>` when available, and writes `.omp/mcp.json` or `~/.omp/agent/mcp.json` for MCP.
 - DeepSeek Harness: writes a Memorix `@deepseek-ai/dsh-mcp-client` row into `$DSH_HOME/cordis.patch.yml` (default `~/.dsh/cordis.patch.yml`), appends guidance to the harness `AGENTS.md` (`$DSH_HOME/AGENTS.md`, default `~/.dsh/AGENTS.md`), and installs official skills under `$DSH_HOME/skills` (default `~/.dsh/skills`). Tools appear as `mcp__memorix__*`; there is no hooks surface. Project-local setup (without `--global`) appends guidance to the project-root `AGENTS.md` and installs skills under `.dsh/skills`, while the MCP row still goes to the harness-level patch file.
+- WorkBuddy desktop: updates only `~/.workbuddy/mcp.json` globally. Project setup uses `.workbuddy/mcp.json` and can add `AGENTS.md` guidance.
+- CodeBuddy Code: use `codebuddy` for its marketplace plugin. Its settings are independent of WorkBuddy desktop.
+- Qwen Code: preserves existing hooks beside MCP in `.qwen/settings.json`. Check `/mcp` and workspace trust.
+- Cline CLI: requires global setup. Its settings are separate from the VS Code extension.
+- Devin Local: updates the selected user or project MCP file and preserves local overrides.
+- Grok Build: sets up hooks and guidance. Use `--mcp http` for an explicit HTTP server entry.
 - Other supported agents: writes their MCP/rules/hooks files according to agent support.
 
 Global setup writes user-level plugin, config, and hook files where the host supports them. Use the same command without `--global` only when you explicitly want repo-local guidance, rules, or hooks for the current project.
@@ -124,7 +146,7 @@ memorix doctor agents --agent <agent>
 memorix setup --agent <agent> --global
 ```
 
-Use this for Claude Code, Codex, Cursor, Windsurf, Copilot, Gemini CLI, OpenCode, OpenClaw, Hermes Agent, Oh-my-Pi, Pi, Kiro, Antigravity, Trae, DeepSeek Harness, or any supported agent. It is the default user-facing install path.
+Choose the exact target from the [agent setup commands](#agent-setup-commands).
 
 To see the current setup matrix:
 
@@ -151,7 +173,7 @@ memorix serve
 
 Use this when your agent only needs a raw local stdio MCP process or you are debugging a manual config. The agent starts `memorix serve` and communicates with it over stdio.
 
-A bare `memorix serve` defaults to `--mode micro`, which exposes 9 high-signal tools so agent context is not crowded by rarely used schemas. Use `memorix serve --mode lite` for the 21-tool solo memory surface, `--mode team` for the 29-tool coordination surface, or `--mode full` for all 48 advanced and MCP Memory compatibility tools.
+A bare `memorix serve` defaults to `--mode micro`, which exposes 8 high-signal tools so agent context is not crowded by rarely used schemas. Use `memorix serve --mode lite` for the 21-tool solo memory surface, `--mode team` for the 29-tool coordination surface, or `--mode full` for all 48 advanced and MCP Memory compatibility tools.
 
 `memorix setup` writes `--mode lite` into the installed MCP config: the generated guidance teaches the extended surface (sessions, timeline, reasoning, retention), so the installed server must actually expose it. Override with `MEMORIX_MODE` if you prefer a different profile.
 
@@ -546,6 +568,8 @@ memorix setup --agent omp --global
 ---
 
 ## 5. Configure Models And Memory
+
+Local storage and lexical search work without model credentials. Run `memorix config models` in your checkout to inspect model sources. To move existing environment overrides into your personal TOML file, [preview the import](CONFIGURATION.md#moving-model-settings-into-one-file) first. Both coding and background processing default to `thinking = "off"`. See [supported levels and overrides](CONFIGURATION.md#thinking-levels).
 
 Minimal `~/.memorix/config.toml`:
 

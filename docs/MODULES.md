@@ -1,17 +1,10 @@
 # Memorix 模块详解
 
-> 最后更新: 2026-12-06（源码版本 v1.11.0；npm 发布状态见 ACTIVE_WORK.md）
-> 本文档记录当前模块边界、关键算法和兼容层，不把历史实现误写成运行时主路径。
+当前实现先看[架构章程](../ARCHITECTURE_CHARTER.md)与[写入和召回路径](ARCHITECTURE.md#memory-paths)。MCP、CLI、SDK 与 Hooks 负责接入，Memcode 通过扩展使用同一套记忆服务。SQLite 保存原始记录，检索索引可以重建。
 
-> 当前真实主路径先看下面的模块总览，再看各模块的细节。早期 JSON/Orama
-> 说明仍保留用于迁移和实现背景，但不代表 JSON 是运行时主存储。
+下方保留了 v1.11.0 的模块清单与早期 JSON 迁移说明。涉及宿主边界的历史判断见 [1.11 架构审计](ARCHITECTURE.md#0-historical-architecture-audit-and-refactor-target)。排查当前项目绑定与恢复回执时请查阅 [API 参考](API_REFERENCE.md#memorix_session_start)。
 
-> 2026-11 架构审计结论：当前模块表描述了职责，但代码仍有多个宿主直接
-> 穿透业务模块。后续 1.11 以 [ARCHITECTURE.md § 0](ARCHITECTURE.md#0-current-architecture-audit-and-refactor-target)
-> 定义的 Memory Kernel、Runtime Facade、Derived View 和 MaintenanceResult
-> 契约为准；本文件不再把“模块存在”当成“边界已隔离”。
-
-## 当前模块总览
+## 模块总览
 
 | 模块 | 当前作用 | 是否主路径 |
 | --- | --- | --- |

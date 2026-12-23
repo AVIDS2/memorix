@@ -10,6 +10,19 @@ in-memory corpus even while records exist. Use scoped store queries for
 point reads and page through large result sets. See [memcode](MEMCODE.md)
 for the bundled agent and [active work](../ACTIVE_WORK.md) for release status.
 
+## Memory paths
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme-architecture-dark.svg">
+  <img src="../assets/readme-architecture.svg" alt="Write and query paths through the shared memory service" width="100%">
+</picture>
+
+**a · Write.** MCP, CLI, SDK and hook adapters provide project context to the memory service. SQLite commits the record and pending maintenance work together. The dashed arrow denotes asynchronous updates to rebuildable search views. An index rebuild does not change the saved decision.
+
+**b · Retrieve.** A text query selects candidates within the project. The service checks visibility and validity at the requested time before it assembles a bounded brief. An [exact topic lookup](API_REFERENCE.md#saved-project-topics) can read SQLite directly without ranking. A failed database read must surface an error even when a search index is available.
+
+[Memcode](MEMCODE.md) uses the same service through its memory extension. Model preferences and terminal rendering stay in the agent. For implementation details see [system shape](#1-system-shape) and [data flows](#3-main-data-flows).
+
 > **Historical 1.11 architecture audit, 2026-11-05**
 >
 > The current implementation is feature-rich but boundary-fragile. The largest

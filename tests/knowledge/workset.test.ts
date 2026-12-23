@@ -478,6 +478,97 @@ describe('Task Workset', () => {
     expect(workset.budget.tokenCount).toBeLessThanOrEqual(132);
   });
 
+  it('keeps actionable references and live warnings ahead of individual stale paths', async () => {
+    const root = tempDir();
+    const ids = [];
+    for (const title of ['Gallery layout', 'Gallery entrance']) {
+      const { memory } = await createManualLongTermMemory({
+        dataDir: root, projectId: 'org/author', scope: 'user', portability: 'portable', kind: 'semantic',
+        title, applicability: 'When preparing a public exhibition',
+        content: 'Check the gallery with the venue manager before opening the exhibition to the public.',
+      });
+      await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'fixture' });
+      ids.push(memory.id);
+    }
+    const workset = await buildTaskWorkset({
+      dataDir: root, projectId: 'org/visitor', task: 'gallery', lens: 'general',
+      worktreeDirty: true, freshness: { suspect: 10, stale: 20 },
+      runtimeCautions: [{ kind: 'incomplete-scan', message: 'Incomplete scan. Check changed files.' }],
+      currentFacts: ['Git: local edits'], startHere: [], reliableMemory: [], verificationHints: [],
+      cautionMemory: [1, 2, 3].map(id => ({
+        id, status: 'stale', type: 'decision', title: 'Past design work that needs review before reuse',
+        path: 'src/components/obsolete/exhibit-' + id + '.ts',
+      })),
+    });
+    expect(workset.prompt).toContain('uncommitted changes');
+    expect(workset.prompt).toContain('Incomplete scan');
+    expect(workset.prompt).toContain('stale');
+    for (const id of ids) expect(workset.prompt).toContain('durable:' + id);
+    expect(workset.receipt.retrieval.durable).toMatchObject({ selected: 2, delivered: 2 });
+    expect(workset.budget.tokenCount).toBeLessThanOrEqual(180);
+  });
+
+  it('reserves room for live warnings and two task-specific references before unrelated history', async () => {
+    const root = tempDir();
+    const ids: string[] = [];
+    for (const title of ['Exhibit seating', 'Exhibit lighting']) {
+      const { memory } = await createManualLongTermMemory({
+        dataDir: root, projectId: 'org/author', scope: 'user', portability: 'portable', kind: 'semantic',
+        title, applicability: 'Only after the venue has approved the public exhibition',
+        content: 'Ask the coordinator before making any changes to the planned arrangements. '.repeat(5),
+      });
+      await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'fixture' });
+      ids.push(memory.id);
+    }
+    const history = 'Earlier discussions on another task in this workspace. '.repeat(8);
+    const render = (maxTokens: number) => buildTaskWorkset({
+      dataDir: root, projectId: 'org/visitor', task: 'exhibit', lens: 'general',
+      worktreeDirty: true, freshness: { suspect: 1, stale: 2 },
+      alwaysOn: { profile: [history, history], state: history, durable: [history, history] },
+      currentFacts: [], startHere: [], reliableMemory: [], verificationHints: [], cautionMemory: [], maxTokens,
+    });
+    const brief = await render(180);
+    expect(brief.prompt).toContain('uncommitted changes');
+    expect(brief.prompt).toContain('stale');
+    for (const id of ids) expect(brief.prompt).toContain('durable:' + id);
+    expect(brief.prompt).toContain('Read ref');
+    expect(brief.receipt.retrieval.durable).toMatchObject({ selected: 2, delivered: 2 });
+    expect(brief.budget.tokenCount).toBeLessThanOrEqual(180);
+    const tight = await render(96);
+    expect(tight.prompt).toContain('uncommitted changes');
+    expect(tight.receipt.omitted).toContainEqual(expect.objectContaining({ kind: 'durable-memory', reason: 'token-budget' }));
+    expect(tight.budget.tokenCount).toBeLessThanOrEqual(96);
+  });
+
+  it('shares a crowded brief between two distinguishable references without cutting a condition', async () => {
+    const root = tempDir();
+    const ids: string[] = [];
+    for (const label of ['展览座椅', '展览照明']) {
+      const { memory } = await createManualLongTermMemory({
+        dataDir: root, projectId: 'org/author', scope: 'user', portability: 'portable', kind: 'semantic',
+        title: label + '需要先复核场馆合同中对公共活动的全部限制', tags: ['event'],
+        applicability: '只用于公共活动的场馆审批', content: '只有获得场馆管理人员书面同意且管理员确认场地已经完成验收后才可以开放。',
+      });
+      await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'fixture' });
+      ids.push(memory.id);
+    }
+    const workset = await buildTaskWorkset({
+      dataDir: root, projectId: 'org/visitor', task: 'event ' + 'planning '.repeat(40), lens: 'general',
+      worktreeDirty: true, freshness: { suspect: 10, stale: 20 },
+      runtimeCautions: [{ kind: 'incomplete-scan', message: 'Incomplete scan. Check skipped code before making any changes to this project.' }],
+      currentFacts: [], startHere: [], reliableMemory: [], verificationHints: [], cautionMemory: [],
+    });
+    expect(workset.prompt).toContain('Incomplete scan');
+    expect(workset.prompt).toContain('uncommitted changes');
+    expect(workset.prompt).toContain('stale');
+    for (const id of ids) expect(workset.prompt).toContain('durable:' + id);
+    expect(workset.prompt).toContain('座椅');
+    expect(workset.prompt).toContain('照明');
+    expect(workset.prompt).toContain('Read ref');
+    expect(workset.prompt).not.toContain('可以开放');
+    expect(workset.budget.tokenCount).toBeLessThanOrEqual(180);
+  });
+
   it('keeps the instruction after a conditional introduction and its scope', async () => {
     const root = tempDir();
     const { memory } = await createManualLongTermMemory({

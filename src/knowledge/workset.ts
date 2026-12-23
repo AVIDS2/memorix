@@ -271,40 +271,44 @@ async function preferredWorkspace(projectId: string, dataDir: string): Promise<K
   return versioned ?? local;
 }
 
-function mapClaimCaution(kind: string): WorksetCaution | undefined {
+function mapClaimCaution(kind: string, compact: boolean): WorksetCaution | undefined {
   if (kind === 'claim-conflict') {
     return { kind, message: 'A task-matching claim conflicts with another active assertion.' };
   }
   if (kind === 'claim-needs-review') {
-    return { kind, message: 'A task-matching claim needs review before it is treated as current.' };
+    return { kind, message: compact ? 'Review matching claim before use.' : 'A task-matching claim needs review before it is treated as current.' };
   }
   return undefined;
 }
 
-function snapshotCautions(input: BuildTaskWorksetInput): WorksetCaution[] {
+function snapshotCautions(input: BuildTaskWorksetInput, compact: boolean): WorksetCaution[] {
   const cautions: WorksetCaution[] = [];
   if (input.worktreeDirty || input.snapshot?.worktreeState === 'dirty') {
     cautions.push({
       kind: 'dirty-worktree',
-      message: 'The Git worktree has uncommitted changes; current files outrank stored knowledge.',
+      message: compact ? 'Git has uncommitted changes. Trust current files.'
+        : 'The Git worktree has uncommitted changes; current files outrank stored knowledge.',
     });
   }
   if (input.snapshot?.incomplete) {
     cautions.push({
       kind: 'incomplete-scan',
-      message: 'The latest Code Memory scan is incomplete; inspect skipped or changed code directly.',
+      message: compact ? 'Incomplete scan. Inspect skipped or changed files.'
+        : 'The latest Code Memory scan is incomplete; inspect skipped or changed code directly.',
     });
   }
   if ((input.freshness?.suspect ?? 0) > 0) {
     cautions.push({
       kind: 'suspect-code-memory',
-      message: String(input.freshness!.suspect) + ' suspect code-memory link(s) need current-source verification.',
+      message: compact ? 'Verify ' + input.freshness!.suspect + ' suspect links against source.'
+        : String(input.freshness!.suspect) + ' suspect code-memory link(s) need current-source verification.',
     });
   }
   if ((input.freshness?.stale ?? 0) > 0) {
     cautions.push({
       kind: 'stale-code-memory',
-      message: String(input.freshness!.stale) + ' code-memory link(s) are stale and should not guide edits without rereading code.',
+      message: compact ? 'Recheck ' + input.freshness!.stale + ' stale links before edits.'
+        : String(input.freshness!.stale) + ' code-memory link(s) are stale and should not guide edits without rereading code.',
     });
   }
   return cautions;
@@ -615,6 +619,15 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     }
   }
 
+  // A portable rule may only apply to the current task. Keep live
+  // warnings ahead of it, but do not let unrelated history consume its
+  // last expandable reference.
+  const hasPortable = input.durableMemory.some(m => input.portableSources?.has(m.id));
+  if (hasPortable) {
+    if (input.cautions.length) appendCautions();
+    appendDurableMemory();
+  }
+
   // Always-on block: the small "who you are and what this workspace is
   // doing" context every brief carries, mirroring the memory-native feel of
   // a per-session MEMORY.md. Lines are pre-truncated by the caller; the
@@ -723,7 +736,7 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     }
   }
 
-  if (input.cautions.length > 0 || input.cautionMemory.length > 0) {
+  function appendCautions() {
     appendLine(lines, '', maxTokens, omitted, 'caution-heading');
     appendLine(lines, 'Cautions', maxTokens, omitted, 'caution-heading');
     for (const caution of input.cautions.slice(0, 6)) {
@@ -734,6 +747,11 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
         trust: 'source-backed',
       });
     }
+  }
+
+  if (!hasPortable && (input.cautions.length || input.cautionMemory.length)) appendCautions();
+  if (input.cautionMemory.length || (input.cautions.length && input.hiddenCautionMemoryCount)) {
+    if (hasPortable && input.cautionMemory.length) appendLine(lines, 'Historical cautions', maxTokens, omitted, 'caution-heading');
     for (const memory of input.cautionMemory.slice(0, 3)) {
       const location = memory.path
         ? memory.path + (memory.symbol ? '#' + memory.symbol : '')
@@ -834,11 +852,6 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     }
   }
 
-  // Preserve live cautions and project facts first. A governed preference
-  // should not lose its only expandable reference to optional file hints.
-  const hasPortable = input.durableMemory.some(m => input.portableSources?.has(m.id));
-  if (hasPortable) appendDurableMemory();
-
   if (input.startHere.length > 0) {
     appendLine(lines, '', maxTokens, omitted, 'start-heading');
     appendLine(lines, 'Start here', maxTokens, omitted, 'start-heading');
@@ -914,13 +927,17 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     const full = memories.map(memory =>
       '- ' + memory.kind + ' (' + memory.scope + ', ' + memory.state + '; ref durable:' + memory.id + '): ' + memory.summary);
     const compact = countTextTokens([...lines, ...full].join('\n')) > maxTokens;
-    const refs = memories.map(m => '- ' + m.scope + '/' + m.state + ' durable:' + m.id + ' ');
-    let room = maxTokens - countTextTokens([...lines, ...refs].join('\n'));
+    const scopedRefs = memories.map(m => '- ' + m.scope + '/' + m.state + ' durable:' + m.id + ' ');
+    const tight = hasPortable && compact && countTextTokens([...lines, ...scopedRefs].join('\n')) + memories.length * 12 > maxTokens;
+    const refs = tight ? memories.map(m => '- durable:' + m.id + ' ') : scopedRefs;
+    const reserve = tight ? Math.min(2, memories.length) : memories.length;
+    let room = maxTokens - countTextTokens([...lines, ...refs.slice(0, reserve)].join('\n'));
     for (const [index, memory] of memories.entries()) {
       const source = input.portableSources?.get(memory.id);
-      const share = Math.max(12, Math.floor(room / (memories.length - index)) - 1);
-      const excerpt = compact && source && countTextTokens(memory.summary) > share
-        ? renderLongTermMemorySummary(source, share)
+      const share = Math.max(tight ? 9 : 12, Math.floor(room / Math.max(1, reserve - index)) - 1);
+      const excerpt = compact && countTextTokens(memory.summary) > share
+        ? source ? renderLongTermMemorySummary(source, share)
+          : tight ? short('Read ref: ' + memory.title, share) : memory.summary
         : memory.summary;
       room -= countTextTokens(excerpt);
       appendLine(
@@ -1041,6 +1058,7 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     'You and this workspace',
     'Resume from prior work',
     'Cautions',
+    'Historical cautions',
     'Current project facts',
     'Project state',
     'Code changes since prior scan',
@@ -1094,7 +1112,6 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   const startedAt = Date.now();
   const task = input.task?.trim() ?? '';
   const maxTokens = Math.max(96, Math.min(Math.floor(input.maxTokens ?? 180), 320));
-  const cautions = [...(input.runtimeCautions ?? []), ...snapshotCautions(input)];
   const claimStore = new ClaimStore();
   await claimStore.init(input.dataDir);
   const selection = task
@@ -1106,10 +1123,6 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
       maxTokens: 68,
     })
     : { claims: [], cautions: [], tokenCount: 0, reasons: {} };
-  for (const caution of selection.cautions) {
-    const mapped = mapClaimCaution(caution);
-    if (mapped) cautions.push(mapped);
-  }
 
   const evidenceByClaim = new Map<string, ClaimEvidenceRef[]>();
   for (const claim of selection.claims) {
@@ -1182,6 +1195,13 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
       // Long-term memory is optional enrichment; a local identity or schema
       // problem must never block current source/code context delivery.
     }
+  }
+
+  const compact = portableSources.size > 0;
+  const cautions = [...(input.runtimeCautions ?? []), ...snapshotCautions(input, compact)];
+  for (const caution of selection.cautions) {
+    const mapped = mapClaimCaution(caution, compact);
+    if (mapped) cautions.push(mapped);
   }
 
   let workspace: KnowledgeWorkspace | undefined;

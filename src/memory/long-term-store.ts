@@ -6,6 +6,7 @@ import type {
   LongTermMemory,
   LongTermMemoryEvidence,
   LongTermMemoryEvent,
+  LongTermMemoryReader,
 } from './long-term-types.js';
 
 function optionalText(value: unknown): string | undefined {
@@ -109,6 +110,20 @@ export class LongTermMemoryStore {
     const rows = this.db.prepare(
       'SELECT * FROM long_term_memories' + where + ' ORDER BY updatedAt DESC, id LIMIT ?',
     ).all(...params, limit);
+    return rows.map(rowToMemory);
+  }
+
+  /** Preselect before applying the browse limit. The selector still checks
+   * every row and its live evidence before use and after asynchronous work. */
+  retrievalCandidates(reader: LongTermMemoryReader): LongTermMemory[] {
+    const rows = this.db.prepare(`
+      SELECT * FROM long_term_memories
+      WHERE state IN ('qualified', 'approved') AND (
+        (originProjectId = ? AND (scope = 'project' OR (scope = 'team' AND ? = 1)))
+        OR (scope = 'user' AND ownerId = ? AND (portability = 'portable' OR originProjectId = ?))
+      )
+      ORDER BY updatedAt DESC, id LIMIT 1000
+    `).all(reader.projectId, reader.isTeamMember === true ? 1 : 0, reader.ownerId ?? null, reader.projectId);
     return rows.map(rowToMemory);
   }
 

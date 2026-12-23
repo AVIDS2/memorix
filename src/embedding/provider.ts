@@ -146,6 +146,8 @@ export function validateEmbeddingInput(input: EmbeddingInput): EmbeddingInput {
 }
 
 export interface EmbeddingProvider {
+  /** True only for on-device or loopback providers. */
+  readonly local?: boolean;
   /** Provider name for logging/cache keys */
   readonly name: string;
   /** Vector dimensions (e.g., 384 for bge-small) */
@@ -169,6 +171,8 @@ export interface GetEmbeddingProviderOptions {
   allowNetworkProbe?: boolean;
   /** Bound a remote API dimension probe for a latency-sensitive caller. */
   requestTimeoutMs?: number;
+  /** Suppress new remote calls when enriching an existing lexical result. */
+  localOnly?: boolean;
   /** Share the caller's deadline with a cold API dimension probe. */
   signal?: AbortSignal;
   /** Disable retries while resolving a best-effort provider. */
@@ -395,6 +399,7 @@ function wrapProvider(candidate: EmbeddingProvider): EmbeddingProvider {
 
   return {
     name: candidate.name,
+    local: candidate.local ?? (kind === 'fastembed' || kind === 'transformers'),
     dimensions: candidate.dimensions,
     async embed(text: string, options?: EmbeddingRequestOptions): Promise<number[]> {
       try {

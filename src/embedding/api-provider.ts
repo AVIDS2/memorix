@@ -957,6 +957,7 @@ export interface APIEmbeddingProviderCreateOptions {
    * the provider. This keeps startup/cache hydration off the remote API path.
    */
   allowNetworkProbe?: boolean;
+  localOnly?: boolean;
   /** Bound the one-off remote dimension probe used on a cold API start. */
   requestTimeoutMs?: number;
   signal?: AbortSignal;
@@ -997,7 +998,16 @@ function parseBatchLimit(error: unknown): number | null {
   return null;
 }
 
+function loopbackEndpoint(baseUrl: string): boolean {
+  try {
+    return ['127.0.0.1', '[::1]', 'localhost'].includes(new URL(baseUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export class APIEmbeddingProvider implements EmbeddingProvider {
+  readonly local: boolean;
   readonly name: string;
   readonly dimensions: number;
   readonly supportedModalities: readonly EmbeddingModality[];
@@ -1009,6 +1019,7 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
 
   private constructor(config: APIEmbeddingConfig, detectedDimensions: number) {
     this.config = config;
+    this.local = loopbackEndpoint(config.baseUrl);
     this.cacheKeyNamespace = cacheNamespace(config);
     this.dimensions = detectedDimensions;
     this.name = `api-${config.model.replace(/\//g, '-')}`;
@@ -1024,7 +1035,7 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
   static async create(options: APIEmbeddingProviderCreateOptions): Promise<APIEmbeddingProvider | null>;
   static async create(options: APIEmbeddingProviderCreateOptions = {}): Promise<APIEmbeddingProvider | null> {
     const config = APIEmbeddingProvider.resolveConfig();
-    const allowNetworkProbe = options.allowNetworkProbe !== false;
+    const allowNetworkProbe = options.allowNetworkProbe !== false && (!options.localOnly || loopbackEndpoint(config.baseUrl));
 
     // Try cached dimensions first to avoid a network probe on cold start
     let probeDimensions = await loadCachedDims(config);

@@ -11,6 +11,7 @@ import {
 import { needsConfirmation } from './formation/evidence.js';
 import { canManageObservation } from './visibility.js';
 import { LongTermMemoryStore } from './long-term-store.js';
+import { hanEvidence, intentClauses, positiveClauses, standoutSimilarity } from './long-term-match.js';
 import {
   LONG_TERM_MEMORY_EVIDENCE_KINDS,
   LONG_TERM_MEMORY_EVIDENCE_RELATIONS,
@@ -155,8 +156,7 @@ function validationFreshnessScore(memory: LongTermMemory): number {
   return 0;
 }
 
-function scoreForTask(memory: LongTermMemory, task: string): { score: number; reason: string } | undefined {
-  const terms = taskTerms(task);
+function scoreForTask(memory: LongTermMemory, task: string, terms: string[]) {
   if (terms.length === 0) return undefined;
   const title = memory.title.toLocaleLowerCase('en-US');
   const content = memory.content.toLocaleLowerCase('en-US');
@@ -182,10 +182,10 @@ function scoreForTask(memory: LongTermMemory, task: string): { score: number; re
   score += validationFreshnessScore(memory);
   const kindLabel = memory.kind === 'procedural' ? 'procedure' : memory.kind === 'semantic' ? 'fact' : 'episode';
   const freshness = validationFreshnessScore(memory) > 0 ? '; recently validated' : '';
-  return { score, reason: kindLabel + ' matches ' + matched.slice(0, 3).join(', ') + freshness };
+  return { score, matches: matched.length, reason: kindLabel + ' matches ' + matched.slice(0, 3).join(', ') + freshness };
 }
 
-type LongTermEmbeddingProvider = Pick<EmbeddingProvider, 'embedBatch' | 'getCachedEmbeddings'>;
+type LongTermEmbeddingProvider = Pick<EmbeddingProvider, 'embedBatch' | 'getCachedEmbeddings' | 'local'>;
 
 function semanticText(memory: LongTermMemory): string {
   return sanitizeCredentials([
@@ -218,7 +218,6 @@ function cosineSimilarity(left: number[], right: number[]): number {
 }
 
 function semanticSelection(memory: LongTermMemory, similarity: number, task: string): { score: number; reason: string } | undefined {
-  if (similarity < MIN_SEMANTIC_SIMILARITY) return undefined;
   const kindLabel = memory.kind === 'procedural' ? 'procedure' : memory.kind === 'semantic' ? 'fact' : 'episode';
   const freshness = validationFreshnessScore(memory) > 0 ? '; recently validated' : '';
   return {
@@ -230,7 +229,8 @@ function semanticSelection(memory: LongTermMemory, similarity: number, task: str
 /** The cold limit bounds generation, not the number of cached candidates we can score. */
 async function semanticScores(
   task: string, eligible: LongTermMemory[], stillCurrent: (memory: LongTermMemory) => boolean,
-  report: DurableRetrievalDiagnostics, explicit?: LongTermEmbeddingProvider | null,
+  report: DurableRetrievalDiagnostics, clauses: Map<string, number>[], localOnly: boolean,
+  explicit?: LongTermEmbeddingProvider | null,
 ): Promise<Map<string, number>> {
   const scores = new Map<string, number>();
   const started = Date.now();
@@ -246,7 +246,7 @@ async function semanticScores(
       if (provider === undefined) {
         const { getEmbeddingProvider } = await import('../embedding/provider.js');
         check();
-        provider = await getEmbeddingProvider({ requestTimeoutMs: remaining(), retry: false, signal });
+        provider = await getEmbeddingProvider({ requestTimeoutMs: remaining(), retry: false, signal, localOnly });
       }
       check();
       report.initMs = Date.now() - started;
@@ -254,6 +254,8 @@ async function semanticScores(
         report.status = 'unavailable';
         return;
       }
+      const cacheOnly = localOnly && provider.local !== true && (explicit === undefined || provider.local === false);
+      if (cacheOnly) report.cacheOnly = true;
       const embed = (texts: string[]) => {
         check();
         return provider.embedBatch(texts, {
@@ -264,6 +266,7 @@ async function semanticScores(
       // Providers without a document cache cannot carry progress between calls.
       // Keep their single, bounded batch and the same revalidation contract.
       if (!provider.getCachedEmbeddings) {
+        if (cacheOnly) return;
         const batch = eligible.slice(0, MAX_SEMANTIC_CANDIDATES).filter(stillCurrent);
         if (!batch.length) return;
         report.stage = 'documents';
@@ -277,21 +280,53 @@ async function semanticScores(
       report.stage = 'cache';
       const candidates = eligible.filter(stillCurrent);
       if (!candidates.length) return;
-      const [cachedQuery, ...cached] = await provider.getCachedEmbeddings([task, ...candidates.map(semanticText)]);
+      const parts = provider.local ? intentClauses(task) : [];
+      const queries = [task, ...parts];
+      const documents = candidates.map(semanticText);
+      const scopes = parts.length ? candidates.map(m => m.applicability ? sanitizeCredentials(m.applicability) : '') : [];
+      const texts = [...new Set([...queries, ...documents, ...scopes].filter(Boolean))];
+      const cached = await provider.getCachedEmbeddings(texts);
       check();
-      report.cached = cached.filter(Boolean).length;
-      report.queryCached = Boolean(cachedQuery);
+      const vectors = new Map(texts.map((t, i) => [t, cached[i]] as const));
+      report.cached = documents.filter(t => vectors.get(t)).length;
+      report.queryCached = Boolean(vectors.get(task));
+      report.queryParts = parts.length;
       report.generated = 0;
       report.stage = 'query';
-      const query = cachedQuery ?? (await embed([task]))[0];
-      check();
-      if (!query?.length) throw new Error('Missing query vector');
-      const missing: LongTermMemory[] = [];
-      candidates.forEach((memory, i) => {
-        const vector = cached[i];
-        if (vector) scores.set(memory.id, cosineSimilarity(query, vector));
-        else missing.push(memory);
+      const fetchMissing = async (inputs: string[]) => {
+        const batch = [...new Set(inputs.filter(t => !vectors.get(t)))];
+        if (!batch.length || cacheOnly) return;
+        const result = await embed(batch);
+        check();
+        if (result.length !== batch.length || batch.some((_, i) => !result[i]?.length)) {
+          throw new Error('Incomplete embedding batch');
+        }
+        batch.forEach((t, i) => vectors.set(t, result[i]));
+      };
+      await fetchMissing(queries);
+      const query = vectors.get(task);
+      if (!query) return;
+      const partVectors = parts.map(t => vectors.get(t));
+      partVectors.forEach(() => clauses.push(new Map()));
+      const score = (i: number) => {
+        const vector = vectors.get(documents[i]);
+        if (!vector) return;
+        const id = candidates[i].id;
+        const scope = vectors.get(scopes[i]);
+        scores.set(id, cosineSimilarity(query, vector));
+        partVectors.forEach((part, index) => {
+          if (!part) return;
+          const full = cosineSimilarity(part, vector);
+          clauses[index].set(id, scope ? (full + cosineSimilarity(part, scope)) / 2 : full);
+        });
+      };
+      const missing: Array<{ index: number; text: string }> = [];
+      candidates.forEach((_, index) => {
+        score(index);
+        if (!vectors.get(documents[index])) missing.push({ index, text: documents[index] });
+        if (scopes[index] && !vectors.get(scopes[index])) missing.push({ index, text: scopes[index] });
       });
+      if (cacheOnly) return;
       report.stage = 'documents';
       // Start with a single document even on slow endpoints. Adapt to measured
       // throughput, leaving headroom rather than starting a likely timeout.
@@ -301,15 +336,14 @@ async function semanticScores(
         check();
         const count = Math.min(batchSize, MAX_SEMANTIC_CANDIDATES - i, missing.length - i);
         if (perDocument && remaining() < perDocument * count * 1.5) break;
-        const batch = missing.slice(i, i + count).filter(stillCurrent);
+        const batch = missing.slice(i, i + count).filter(item => stillCurrent(candidates[item.index]));
         i += count;
         if (!batch.length) continue;
         const before = Date.now();
-        const vectors = await embed(batch.map(semanticText));
-        check();
-        if (vectors.length !== batch.length) throw new Error('Incomplete batch');
-        batch.forEach((m, j) => scores.set(m.id, cosineSimilarity(query, vectors[j])));
-        report.generated += batch.length;
+        const previous = scores.size;
+        await fetchMissing(batch.map(item => item.text));
+        for (const { index } of batch) score(index);
+        report.generated += scores.size - previous;
         perDocument = (Date.now() - before) / batch.length;
         batchSize = Math.min(8, batchSize * 2);
       }
@@ -796,7 +830,7 @@ export async function selectLongTermMemoriesForTask(input: {
     ...(input.isTeamMember ? { isTeamMember: true } : {}),
   };
   const store = await createStore(input.dataDir);
-  const visible = store.list({ limit: 1_000 })
+  const visible = store.retrievalCandidates(reader)
     .filter(memory => isEligibleLongTermMemory(memory) && canReadLongTermMemory(memory, reader));
   const context = { reader, projectRoot: input.projectRoot };
   const refs = store.evidenceFor(visible.map(memory => memory.id));
@@ -808,36 +842,117 @@ export async function selectLongTermMemoriesForTask(input: {
       && canReadLongTermMemory(current, reader)
       && currentDurableSources(store, current, store.listEvidence(current.id), context);
   };
-  let selected = eligible
-    .map(memory => {
-      const ranked = scoreForTask(memory, task);
-      return ranked ? {
-        memory,
-        evidence: refs.get(memory.id)!,
-        score: ranked.score,
-        reason: ranked.reason,
-      } : undefined;
-    })
-    .filter((item): item is LongTermMemorySelection => Boolean(item))
-    .sort((left, right) => right.score - left.score || right.memory.updatedAt.localeCompare(left.memory.updatedAt) || left.memory.id.localeCompare(right.memory.id));
-
+  const { positive, restricted, excluded } = positiveClauses(task);
+  const terms = taskTerms(positive);
+  const evidence = hanEvidence(positive);
+  const exclusions = hanEvidence(excluded.join(' '));
+  const specified = /(?:就叫|就用|指定为|设为|设置为|固定为)\s*\S+/u.test(positive);
+  const ranked = eligible.filter(memory => {
+    if (!excluded.length) return true;
+    const scope = [memory.title, memory.applicability, ...memory.tags].join(' ').normalize('NFKC').toLowerCase();
+    return !excluded.some(action => scope.includes(action));
+  }).map(memory => {
+    const lexical = scoreForTask(memory, positive, terms);
+    const phrases = evidence(memory);
+    const exact = memory.title.normalize('NFKC').toLowerCase() === positive;
+    // An explicit value overrides an unspecified-value default for that
+    // subject. Do not infer a scope match from the value alone.
+    const condition = specified && phrases.corroborated ? memory.applicability ?? '' : '';
+    const requiresDefault = /未(?:被|明确)?(?:指定|提供|给出)/u.test(condition);
+    const explicitValue = /(?:明确|已经|已)(?:指定|给出|提供)/u.test(condition);
+    return { memory, lexical, phrases, exact, requiresDefault, explicitValue };
+  }).filter(item => !item.requiresDefault);
   const report: DurableRetrievalDiagnostics = {
     status: eligible.length ? 'lexical' : 'empty', eligible: eligible.length,
-    lexical: selected.length, belowThreshold: 0, truncated: 0, selected: 0,
+    lexical: ranked.filter(item => item.lexical || item.phrases.supported).length,
+    belowThreshold: 0, truncated: 0, selected: 0, suppressed: eligible.length - ranked.length,
   };
-  // Keyword matches remain the fast, deterministic primary route. Semantic
-  // fallback only runs when none matched, after scope and lifecycle filtering,
-  // so it cannot turn an unrelated global record into default context.
-  if (selected.length === 0 && eligible.length > 0) {
-    const scores = await semanticScores(task, eligible, stillCurrent, report, input.embeddingProvider);
-    selected = eligible.flatMap(memory => {
-      const similarity = scores.get(memory.id);
-      if (similarity === undefined || !stillCurrent(memory)) return [];
-      const ranked = semanticSelection(memory, similarity, task);
-      if (!ranked) report.belowThreshold++;
-      return ranked ? [{ memory, evidence: refs.get(memory.id)!, ...ranked }] : [];
-    }).sort((left, right) => right.score - left.score || right.memory.updatedAt.localeCompare(left.memory.updatedAt) || left.memory.id.localeCompare(right.memory.id));
+  // Exact lookups keep the fast path. Otherwise prioritize likely documents
+  // for warming without letting a single lexical hit veto other intents.
+  const enrich = positive && ranked.length && !ranked.some(item => item.exact)
+    && !(ranked.length === 1 && ranked[0].lexical);
+  const order = ranked.slice().sort((a, b) => b.phrases.priority - a.phrases.priority
+    || (b.lexical?.score ?? 0) - (a.lexical?.score ?? 0));
+  const clauses: Map<string, number>[] = [];
+  const originalTerms = taskTerms(task);
+  const localOnly = eligible.some(m => scoreForTask(m, task, originalTerms));
+  const scores = enrich
+    ? await semanticScores(task, order.map(item => item.memory), stillCurrent, report, clauses, localOnly, input.embeddingProvider)
+    : new Map<string, number>();
+  const current = ranked.filter(item => stillCurrent(item.memory));
+  const measured = current.flatMap(({ memory }) => scores.get(memory.id) ?? []);
+  const standout = standoutSimilarity(measured);
+  const best = Math.max(0, ...measured);
+  const strongest = current.find(item => scores.get(item.memory.id) === best);
+  const secondary = new Map<string, number>();
+  const parts = intentClauses(task);
+  for (const [index, clause] of clauses.entries()) {
+    const matches = current.filter(item => clause.has(item.memory.id))
+      .sort((a, b) => clause.get(b.memory.id)! - clause.get(a.memory.id)!);
+    const first = matches[0];
+    if (!first) continue;
+    const score = clause.get(first.memory.id)!;
+    if (score < MIN_SEMANTIC_SIMILARITY) continue;
+    // If the whole-task result already covers this action, a near tie
+    // should not bring in another rule about the same subject.
+    if (strongest && best >= MIN_SEMANTIC_SIMILARITY && first !== strongest
+      && (clause.get(strongest.memory.id) ?? 0) >= MIN_SEMANTIC_SIMILARITY) continue;
+    const cue = hanEvidence(parts[index])(first.memory);
+    if (!cue.corroborated && first !== strongest) continue;
+    if (strongest && best >= MIN_SEMANTIC_SIMILARITY && first !== strongest
+      && score < best && cue.hits.size < 2 && !first.phrases.supported) continue;
+    secondary.set(first.memory.id, Math.max(secondary.get(first.memory.id) ?? 0, score));
   }
+  const han = /\p{Script=Han}/u.test(positive);
+  let selected: LongTermMemorySelection[] = [];
+  for (const { memory, lexical, phrases, exact, explicitValue } of current) {
+    const full = scores.get(memory.id);
+    const part = secondary.get(memory.id);
+    const similarity = part === undefined ? full : Math.max(part, full ?? 0);
+    const literal = exact || explicitValue || (lexical && (!han || lexical.matches > 1 || terms.length === 1));
+    if (restricted && !literal && !phrases.supported
+      && (exclusions(memory).corroborated || (!part && !(full === best && best >= MIN_SEMANTIC_SIMILARITY && phrases.hits.size > 1)))) {
+      report.suppressed!++;
+      continue;
+    }
+    // Allow two equally strong preferences for the same action. Weaker
+    // neighbours must add evidence distinct from the leading match.
+    if (!literal && !part && strongest && full !== undefined && best > full && han
+      && !(memory.applicability && memory.applicability === strongest.memory.applicability && phrases.supported)) {
+      const novel = [...phrases.hits].filter(pair => !strongest.phrases.hits.has(pair)).length;
+      const dominated = 1 - full > 1.5 * (1 - best);
+      const shared = strongest.phrases.hits.size && !novel && !phrases.supported;
+      const covered = current.some(other => secondary.has(other.memory.id)
+        && [...phrases.focusHits].every(pair => other.phrases.focusHits.has(pair))
+        && [...phrases.hits].filter(pair => !other.phrases.hits.has(pair)).length < 2);
+      if ((best >= MIN_SEMANTIC_SIMILARITY && (shared ||
+          (dominated && novel < 2 && phrases.hits.size <= strongest.phrases.hits.size)))
+        || (covered && !phrases.focusHits.size && full < MIN_SEMANTIC_SIMILARITY)
+        || (covered && phrases.focusHits.size && full < best)
+        || (full < MIN_SEMANTIC_SIMILARITY && phrases.hits.size < 3)) {
+        report.suppressed!++;
+        continue;
+      }
+    }
+    const semantic = similarity !== undefined && (similarity >= MIN_SEMANTIC_SIMILARITY
+      || (similarity === standout && phrases.corroborated))
+      ? semanticSelection(memory, similarity, task) : undefined;
+    if (similarity !== undefined && !semantic) report.belowThreshold++;
+    if (!literal && !phrases.supported && !semantic) continue;
+    const phraseScore = phrases.supported || explicitValue ? Math.min(10, phrases.priority) : 0;
+    // Bounded contributions stop one verbose field or one incidental word
+    // dominating a second, independently supported intent.
+    const lexicalScore = Math.min(10, Math.max(literal ? lexical?.score ?? 0 : 0, phraseScore));
+    const score = exact ? 20 : Math.max(lexicalScore, semantic?.score ?? 0)
+      + (lexicalScore && semantic ? 1 : 0);
+    selected.push({
+      memory, evidence: refs.get(memory.id)!, score,
+      reason: [lexical?.reason, explicitValue ? 'explicit scope' : phrases.supported ? 'phrase match' : '',
+        semantic?.reason].filter(Boolean).join('; '),
+    });
+  }
+  selected.sort((left, right) => right.score - left.score
+    || right.memory.updatedAt.localeCompare(left.memory.updatedAt) || left.memory.id.localeCompare(right.memory.id));
 
   const limit = Math.max(1, Math.min(input.limit ?? 3, 5));
   report.truncated += Math.max(0, selected.length - limit);

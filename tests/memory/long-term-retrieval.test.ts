@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createManualLongTermMemory, qualifyLongTermMemory, selectLongTermMemoriesForTask,
 } from '../../src/memory/long-term.js';
-import { closeAllDatabases } from '../../src/store/sqlite-db.js';
+import { closeAllDatabases, getDatabase } from '../../src/store/sqlite-db.js';
 
 let dataDir: string;
 const projectId = 'local/consumer';
@@ -31,6 +31,177 @@ afterEach(() => {
   vi.useRealTimers();
   closeAllDatabases();
   rmSync(dataDir, { recursive: true, force: true });
+});
+
+describe('portable preference retrieval', () => {
+  it('uses independent Han phrases in applicability without requiring the title', async () => {
+    const id = await add('高对比度', true, '导览地图中的图标和文字配色');
+    await add('图片插值');
+    const items = await select(null, '请帮我给新馆的导览画一组简单的图标，方便大家找路。');
+    expect(items.map(item => item.memory.id)).toEqual([id]);
+    expect(await select(null, '导览导览导览')).toEqual([]);
+    expect(await select(null, '保持原有导览图标不变，只翻译介绍。')).toEqual([]);
+  });
+
+  it('keeps a distinct semantic intent alongside a lexical match and removes duplicates', async () => {
+    const literal = await add('garden irrigation');
+    const extra = await add('nutrient monitoring');
+    const phrase = 'garden equipment and soil health';
+    const items = await select({ async embedBatch(texts) {
+      return texts.map(t => t === phrase || t.startsWith('nutrient') ? [1, 0] : [0.8, 0.6]);
+    } }, phrase);
+    expect(items.map(item => item.memory.id).sort()).toEqual([extra, literal].sort());
+  });
+
+  it('recovers a corroborated outlier below the absolute floor, but abstains for a flat distribution', async () => {
+    const target = await add('sound engineering', true, '场馆降噪');
+    for (let i = 0; i < 12; i++) await add('other ' + i);
+    const query = '请帮我处理一下楼上的降噪事宜';
+    const run = (base: number) => select({ async embedBatch(texts) {
+      return texts.map(t => {
+        const cosine = t.startsWith('sound') ? 0.53 : base;
+        return t === query ? [1, 0] : [cosine, Math.sqrt(1 - cosine ** 2)];
+      });
+    } }, query);
+    expect((await run(0.25)).map(item => item.memory.id)).toEqual([target]);
+    expect(await run(0.53)).toEqual([]);
+    expect(await run(0.529)).toEqual([]);
+  });
+
+  it('does not turn a background topic or an explicitly excluded action into a second intent', async () => {
+    const first = await add('语言学习', true, '英语听力课程');
+    await add('英语备课', true, '英语听力教师排班');
+    const provider = { async embedBatch(texts: string[]) {
+      return texts.map(text => text.startsWith('英语备课') ? [0.6, 0.8] : [1, 0]);
+    } };
+    expect((await select(provider, '英语听力课程如何跟读？')).map(item => item.memory.id)).toEqual([first]);
+    expect(await select(provider, '本次只统计人数，不需要英语听力课程或教师排班。')).toEqual([]);
+  });
+
+  it('keeps a positive instruction adjacent to an excluded one', async () => {
+    const target = await add('高对比度', true, '导览图标的配色');
+    await add('公共设施', true, '停车区域和道路规划');
+    for (const q of ['导览图标如何配色，不是停车区域规划。', '导览图标如何配色不需要停车区域规划']) {
+      expect((await select(null, q)).map(x => x.memory.id)).toEqual([target]);
+    }
+  });
+
+  it('does not recommend an action that was explicitly ruled out in the same clause', async () => {
+    await add('生产发布', true, '分析构建日志并发布');
+    expect(await select(null, '只分析构建日志不要发布')).toEqual([]);
+  });
+
+  it('does not interpret an A-not-A question as prohibiting the action', async () => {
+    const id = await add('执行集成检查', true, '执行验证');
+    expect((await select(null, '这里要不要执行验证？')).map(x => x.memory.id)).toEqual([id]);
+  });
+
+  it('matches a secondary clause that the full task embedding obscures', async () => {
+    const target = await add('字幕显示设置', true, '字幕放映');
+    await add('conference lighting');
+    const query = '为明晚的大会制作一段影片，字幕请照顾后排观众。';
+    const seen: string[] = [];
+    const result = await select({
+      local: true,
+      async getCachedEmbeddings(texts) { return texts.map(() => null); },
+      async embedBatch(texts) {
+        seen.push(...texts);
+        return texts.map(t => t === query ? [0, 0, 1] : t.startsWith('字幕') ? [1, 0, 0] : [0, 1, 0]);
+      },
+    }, query);
+    expect(seen).toContain('字幕请照顾后排观众');
+    expect(result.map(r => r.memory.id)).toContain(target);
+  });
+
+  it('does not initiate remote embedding for an existing keyword result', async () => {
+    await add('garden irrigation');
+    await add('other topic');
+    const embedBatch = vi.fn();
+    await select({ local: false, embedBatch }, 'garden outside');
+    expect(embedBatch).not.toHaveBeenCalled();
+  });
+
+  it('does not apply every rule that shares one acronym in a mixed-language request', async () => {
+    await add('hardware catalog', true, 'USB connector pinout');
+    await add('hardware pricing', true, 'USB price quotes');
+    const query = '只调整 USB 手册的封面颜色，不修改说明文字。';
+    expect(await select(null, query)).toEqual([]);
+  });
+
+  it('does not count excluded objects as evidence for implicit preferences', async () => {
+    await add('磁盘容量', true, '磁盘容量检查');
+    await add('外接存储', true, '磁盘扩容');
+    for (const query of ['只列出设备，先别检查磁盘容量。', '给设备贴标签，暂时不检查磁盘容量。']) {
+      expect(await select(null, query)).toEqual([]);
+    }
+  });
+
+  it('does not override a value supplied in the task with an unspecified-value default', async () => {
+    await add('端口选择', true, '服务端口未指定时');
+    const fixed = await add('外部契约', true, '用户明确指定服务端口');
+    const items = await select(null, '本次服务端口就用 8123，请帮忙检查是否可用。');
+    expect(items.map(item => item.memory.id)).toEqual([fixed]);
+  });
+
+  it('keeps equally applicable preferences for the same topic', async () => {
+    const a = await add('音量范围', true, '英语听力课程');
+    const b = await add('播放速度', true, '英语听力课程');
+    const query = '帮我安排今天的英语听力课程';
+    const items = await select({ async embedBatch(texts) {
+      return texts.map(t => t.startsWith('播放') ? [0.99, 0.14] : [1, 0]);
+    } }, query);
+    expect(items.map(item => item.memory.id).sort()).toEqual([a, b].sort());
+  });
+
+  it('does not let more recent private rows hide a visible result', async () => {
+    const target = await add('catalogue import');
+    const db = getDatabase(dataDir);
+    db.exec(`WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 1001)
+      INSERT INTO long_term_memories
+        (id, originProjectId, ownerId, scope, kind, state, portability, title, content, origin, createdAt, updatedAt)
+      SELECT 'private-' || i, 'local/source', 'unrelated', 'user', 'semantic', 'qualified',
+        'portable', 'sentinel', 'sentinel', 'manual', '2999', '2999' FROM n`);
+    expect((await select(null, 'catalogue import')).map(x => x.memory.id)).toEqual([target]);
+    expect(onDiagnostics).toHaveBeenLastCalledWith(expect.objectContaining({ eligible: 1 }));
+  });
+
+  it('filters private records before cache lookup and rechecks cached rows before delivery', async () => {
+    const target = await add('latency guidelines');
+    await add('private project sentinel', false);
+    const other = await add('different owner sentinel');
+    const db = getDatabase(dataDir);
+    db.prepare("UPDATE long_term_memories SET ownerId = 'foreign-owner' WHERE id = ?").run(other);
+    const seen: string[] = [];
+    const embedBatch = vi.fn();
+    const items = await select({
+      async getCachedEmbeddings(texts) {
+        seen.push(...texts);
+        db.prepare("UPDATE long_term_memories SET portability = 'project-bound' WHERE id = ?").run(target);
+        return texts.map(() => [1, 0]);
+      },
+      embedBatch,
+    });
+    expect(seen).toHaveLength(2);
+    expect(seen.join(' ')).not.toContain('sentinel');
+    expect(embedBatch).not.toHaveBeenCalled();
+    expect(items).toEqual([]);
+    expect(JSON.stringify(onDiagnostics.mock.calls)).not.toContain('sentinel');
+    expect(db.prepare('SELECT SUM(accessCount) AS reads FROM long_term_memories').get()).toMatchObject({ reads: 0 });
+  });
+
+  it('rechecks lexical and semantic results if a rule is revoked during enrichment', async () => {
+    const id = await add('garden irrigation');
+    await add('nutrient monitoring');
+    await add('profile of a different user', false);
+    const query = 'garden and soil health';
+    const items = await select({ async embedBatch(texts) {
+      expect(texts.join(' ')).not.toContain('different user');
+      getDatabase(dataDir).prepare("UPDATE long_term_memories SET state='archived' WHERE id=?").run(id);
+      return texts.map(t => t === query ? [1, 0] : [0, 1]);
+    } }, query);
+    expect(items).toEqual([]);
+    expect(getDatabase(dataDir).prepare('SELECT accessCount FROM long_term_memories WHERE id=?').get(id)).toMatchObject({ accessCount: 0 });
+  });
 });
 
 describe('incremental durable embeddings', () => {

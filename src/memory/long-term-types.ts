@@ -142,6 +142,9 @@ export interface DurableRetrievalDiagnostics {
   deferred?: number;
   queryCached?: boolean;
   checkpointFailed?: boolean;
+  suppressed?: number;
+  queryParts?: number;
+  cacheOnly?: boolean;
   initMs?: number;
   elapsedMs?: number;
 }

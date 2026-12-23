@@ -88,17 +88,18 @@ jobs:
           PACKAGE_VERSION: ${{ steps.package-version.outputs.version }}
         run: |
           set -euo pipefail
-          # Registry visibility can lag a successful upload by several minutes.
-          for delay in 5 10 20 30 45 60 60 60 60 60 60 60 60 0; do
-            if npm view "memorix@$PACKAGE_VERSION" version 2>/dev/null | grep --quiet "^${PACKAGE_VERSION}$"; then
+          # v2.4.0 appeared 611 seconds after npm acknowledged the upload.
+          # Check immediately and every 30s for half an hour. Never re-upload here.
+          for ((attempt = 0; attempt <= 60; attempt++)); do
+            if npm view "memorix@$PACKAGE_VERSION" version --prefer-online --fetch-retries=0 2>/dev/null | grep -Fxq "$PACKAGE_VERSION"; then
               echo "memorix@$PACKAGE_VERSION is visible in npm."
               exit 0
             fi
-            if [ "$delay" -eq 0 ]; then break; fi
-            echo "memorix@$PACKAGE_VERSION is not visible yet; waiting ${delay}s."
-            sleep "$delay"
+            if (( attempt == 60 )); then break; fi
+            echo "memorix@$PACKAGE_VERSION is not visible yet. Retrying in 30s."
+            sleep 30
           done
-          echo "memorix@$PACKAGE_VERSION did not become visible in npm." >&2
+          echo "::error::memorix@$PACKAGE_VERSION is still unavailable. Once visible, dispatch publish.yml on $GITHUB_REF_NAME with publish_npm=false."
           exit 1
       - name: Install the official MCP Registry publisher
         env:

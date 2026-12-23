@@ -13,11 +13,13 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
-## v2.4.0 release scope
+## v2.4.0 released (2026-12-23)
 
 - [Personal TOML and model settings](docs/CONFIGURATION.md), [client configuration](docs/CLIENT_COMPATIBILITY.md) and independent thinking defaults. Memcode connects through the public agent interface.
 - Integrated #462 and #467–#472. HTTP tests cover ambiguous project selection (#473) and restored topic notices (#474). [Local benchmark data](docs/benchmarks/2.4.0.json) is independent of coding task accuracy.
-- Release verification targets the npm package, GitHub release and official MCP Registry entry. Desktop approvals and live provider billing are outside the offline suite.
+- [GitHub release](https://github.com/AVIDS2/memorix/releases/tag/v2.4.0) and [npm](https://www.npmjs.com/package/memorix/v/2.4.0) point to `d678d2e1af9720259bf609e8ec4f3def7917afbc`. The public tarball matches the [signed upload](https://github.com/AVIDS2/memorix/actions/runs/51250425890) with SHA-1 `78027ec58f4102c85410597502f0d99992af1372`.
+- npm visibility took 611 seconds, exceeding the original wait. A [registry-only run](https://github.com/AVIDS2/memorix/actions/runs/51252590621) verified the same tag and published the [official MCP record](https://registry.modelcontextprotocol.io/v0/servers/io.github.AVIDS2%2Fmemorix/versions/2.4.0). Both registries reported 2.4.0 as latest.
+- A fresh install from npm passed both README examples, including WorkBuddy setup and archive restoration. Desktop approvals and live provider billing are outside the offline suite.
 
 ## v2.3.1 release scope
 

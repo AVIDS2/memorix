@@ -983,6 +983,7 @@ async function attachCachedVectors(
           status: observation.status ?? 'active',
           visibility: observation.visibility ?? 'project',
           vector,
+          revision: getOptionalObservationStore()?.vectorRevision?.(observation),
         });
       }
       const id = makeOramaObservationId(batch[index].projectId, batch[index].id);

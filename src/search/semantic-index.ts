@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { EmbeddingProvider } from '../embedding/provider.js';
+import { acquireLock, releaseLock } from '../store/file-lock.js';
+import type { VectorRevision } from '../store/obs-store.js';
 
 export interface SemanticIndexProfile {
   key: string;
@@ -16,6 +18,8 @@ export interface SemanticVectorRecord {
   status: string;
   visibility?: string;
   vector: number[];
+  /** Process-local guard for canonical observations. Never serialized to Lance. */
+  revision?: VectorRevision;
 }
 
 export interface SemanticVectorHit {
@@ -240,14 +244,25 @@ async function optimizeState(state: SemanticIndexState): Promise<void> {
 
 async function mergeVectors(dataDir: string, profile: SemanticIndexProfile, records: SemanticVectorRecord[]): Promise<void> {
   if (records.length === 0) return;
-  const state = await getState(dataDir, profile, records);
-  if (!state?.table) return;
-  const rows = records.map(toLanceRow);
-  await state.table
-    .mergeInsert(['project_id', 'observation_id'])
-    .whenMatchedUpdateAll()
-    .whenNotMatchedInsertAll()
-    .execute(rows);
+  // Foreground writers do not hold the detached worker's lease. Serialize
+  // validation and publication across processes, never embedding or optimize.
+  const lock = records.some(record => record.revision) ? path.join(dataDir, '.vector-merge.lock') : null;
+  if (lock) await acquireLock(lock);
+  let state: SemanticIndexState | null;
+  try {
+    const current = records.filter(record => !record.revision || record.revision.isCurrent());
+    if (!current.length) return;
+    state = await getState(dataDir, profile, current);
+    if (!state?.table) return;
+    await state.table
+      .mergeInsert(['project_id', 'observation_id'])
+      .whenMatchedUpdateAll()
+      .whenNotMatchedInsertAll()
+      .execute(current.map(toLanceRow));
+    for (const record of current) record.revision?.markPersisted();
+  } finally {
+    if (lock) await releaseLock(lock);
+  }
   const key = stateKey(dataDir, profile);
   const mutationCount = (mutationCounts.get(key) ?? 0) + 1;
   if (mutationCount >= semanticOptimizeEvery()) {
@@ -281,6 +296,8 @@ export function upsertSemanticVector(
   profile: SemanticIndexProfile,
   record: SemanticVectorRecord,
 ): Promise<void> {
+  // A late embedding must not evict a newer row waiting in the same batch.
+  if (record.revision && !record.revision.isCurrent()) return Promise.resolve();
   const key = stateKey(dataDir, profile);
   let pending = pendingVectorBatches.get(key);
   if (!pending) {

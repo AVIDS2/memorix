@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { countTextTokens, truncateToTokenBudget } from '../compact/token-budget.js';
 import type { EmbeddingProvider } from '../embedding/provider.js';
-import { withTimeout } from '../timeout.js';
+import { withTimeoutSignal } from '../timeout.js';
 import { sanitizeCredentials } from './secret-filter.js';
 import type { Observation } from '../types.js';
 import { resolveLocalMemoryOwner } from './owner.js';
@@ -185,7 +185,7 @@ function scoreForTask(memory: LongTermMemory, task: string): { score: number; re
   return { score, reason: kindLabel + ' matches ' + matched.slice(0, 3).join(', ') + freshness };
 }
 
-type LongTermEmbeddingProvider = Pick<EmbeddingProvider, 'embedBatch'>;
+type LongTermEmbeddingProvider = Pick<EmbeddingProvider, 'embedBatch' | 'getCachedEmbeddings'>;
 
 function semanticText(memory: LongTermMemory): string {
   return sanitizeCredentials([
@@ -227,18 +227,100 @@ function semanticSelection(memory: LongTermMemory, similarity: number, task: str
   };
 }
 
-async function resolveSemanticProvider(explicit?: LongTermEmbeddingProvider | null): Promise<LongTermEmbeddingProvider | null> {
-  if (explicit !== undefined) return explicit;
+/** The cold limit bounds generation, not the number of cached candidates we can score. */
+async function semanticScores(
+  task: string, eligible: LongTermMemory[], stillCurrent: (memory: LongTermMemory) => boolean,
+  report: DurableRetrievalDiagnostics, explicit?: LongTermEmbeddingProvider | null,
+): Promise<Map<string, number>> {
+  const scores = new Map<string, number>();
+  const started = Date.now();
+  const remaining = () => SEMANTIC_RETRIEVAL_TIMEOUT_MS - (Date.now() - started);
+  report.stage = 'init';
   try {
-    const { getEmbeddingProvider } = await import('../embedding/provider.js');
-    return await withTimeout(
-      getEmbeddingProvider({ requestTimeoutMs: SEMANTIC_RETRIEVAL_TIMEOUT_MS, retry: false }),
-      SEMANTIC_RETRIEVAL_TIMEOUT_MS,
-      'Long-term semantic provider initialization',
-    );
-  } catch {
-    return null;
+    await withTimeoutSignal(async signal => {
+      const check = () => {
+        signal.throwIfAborted();
+        if (remaining() <= 0) throw new Error('Durable retrieval timed out');
+      };
+      let provider = explicit;
+      if (provider === undefined) {
+        const { getEmbeddingProvider } = await import('../embedding/provider.js');
+        check();
+        provider = await getEmbeddingProvider({ requestTimeoutMs: remaining(), retry: false, signal });
+      }
+      check();
+      report.initMs = Date.now() - started;
+      if (!provider) {
+        report.status = 'unavailable';
+        return;
+      }
+      const embed = (texts: string[]) => {
+        check();
+        return provider.embedBatch(texts, {
+          timeoutMs: remaining(), retry: false, signal, pinProvider: true, checkpoint: true,
+          onCheckpointFailure: () => { report.checkpointFailed = true; },
+        });
+      };
+      // Providers without a document cache cannot carry progress between calls.
+      // Keep their single, bounded batch and the same revalidation contract.
+      if (!provider.getCachedEmbeddings) {
+        const batch = eligible.slice(0, MAX_SEMANTIC_CANDIDATES).filter(stillCurrent);
+        if (!batch.length) return;
+        report.stage = 'documents';
+        const [query, ...vectors] = await embed([task, ...batch.map(semanticText)]);
+        check();
+        if (!query || vectors.length !== batch.length) throw new Error('Incomplete batch');
+        batch.forEach((m, i) => scores.set(m.id, cosineSimilarity(query, vectors[i])));
+        report.generated = batch.length;
+        return;
+      }
+      report.stage = 'cache';
+      const candidates = eligible.filter(stillCurrent);
+      if (!candidates.length) return;
+      const [cachedQuery, ...cached] = await provider.getCachedEmbeddings([task, ...candidates.map(semanticText)]);
+      check();
+      report.cached = cached.filter(Boolean).length;
+      report.queryCached = Boolean(cachedQuery);
+      report.generated = 0;
+      report.stage = 'query';
+      const query = cachedQuery ?? (await embed([task]))[0];
+      check();
+      if (!query?.length) throw new Error('Missing query vector');
+      const missing: LongTermMemory[] = [];
+      candidates.forEach((memory, i) => {
+        const vector = cached[i];
+        if (vector) scores.set(memory.id, cosineSimilarity(query, vector));
+        else missing.push(memory);
+      });
+      report.stage = 'documents';
+      // Start with a single document even on slow endpoints. Adapt to measured
+      // throughput, leaving headroom rather than starting a likely timeout.
+      let batchSize = 1;
+      let perDocument = 0;
+      for (let i = 0; i < Math.min(missing.length, MAX_SEMANTIC_CANDIDATES);) {
+        check();
+        const count = Math.min(batchSize, MAX_SEMANTIC_CANDIDATES - i, missing.length - i);
+        if (perDocument && remaining() < perDocument * count * 1.5) break;
+        const batch = missing.slice(i, i + count).filter(stillCurrent);
+        i += count;
+        if (!batch.length) continue;
+        const before = Date.now();
+        const vectors = await embed(batch.map(semanticText));
+        check();
+        if (vectors.length !== batch.length) throw new Error('Incomplete batch');
+        batch.forEach((m, j) => scores.set(m.id, cosineSimilarity(query, vectors[j])));
+        report.generated += batch.length;
+        perDocument = (Date.now() - before) / batch.length;
+        batchSize = Math.min(8, batchSize * 2);
+      }
+    }, SEMANTIC_RETRIEVAL_TIMEOUT_MS, 'Long-term semantic retrieval');
+    if (report.status !== 'unavailable') report.status = scores.size < eligible.length ? 'partial' : 'complete';
+  } catch (error) {
+    report.status = error instanceof Error && /time(?:d out|out)/i.test(error.message) ? 'timeout' : 'error';
   }
+  report.deferred = eligible.length - scores.size;
+  report.elapsedMs = Date.now() - started;
+  return scores;
 }
 
 function createStore(dataDir: string): Promise<LongTermMemoryStore> {
@@ -722,7 +804,7 @@ export async function selectLongTermMemoriesForTask(input: {
   // Provider initialization and embedding both yield to other writers.
   const stillCurrent = (memory: LongTermMemory) => {
     const current = store.get(memory.id);
-    return current && current.updatedAt === memory.updatedAt && isEligibleLongTermMemory(current)
+    return current !== undefined && current.updatedAt === memory.updatedAt && isEligibleLongTermMemory(current)
       && canReadLongTermMemory(current, reader)
       && currentDurableSources(store, current, store.listEvidence(current.id), context);
   };
@@ -747,49 +829,14 @@ export async function selectLongTermMemoriesForTask(input: {
   // fallback only runs when none matched, after scope and lifecycle filtering,
   // so it cannot turn an unrelated global record into default context.
   if (selected.length === 0 && eligible.length > 0) {
-    const started = Date.now();
-    report.stage = 'init';
-    report.status = 'unavailable';
-    const provider = await resolveSemanticProvider(input.embeddingProvider);
-    report.truncated = Math.max(0, eligible.length - MAX_SEMANTIC_CANDIDATES);
-    const candidates = eligible.slice(0, MAX_SEMANTIC_CANDIDATES).filter(stillCurrent);
-    if (provider && candidates.length > 0) {
-      report.stage = 'embedding';
-      try {
-        const vectors = await withTimeout(
-          provider.embedBatch([task, ...candidates.map(semanticText)], {
-            timeoutMs: SEMANTIC_RETRIEVAL_TIMEOUT_MS,
-            retry: false,
-          }),
-          SEMANTIC_RETRIEVAL_TIMEOUT_MS,
-          'Long-term semantic retrieval',
-        );
-        const query = vectors[0];
-        if (Array.isArray(query)) {
-          report.status = 'complete';
-          selected = candidates
-            .map((memory, index) => {
-              if (!stillCurrent(memory)) return;
-              const vector = vectors[index + 1];
-              const ranked = Array.isArray(vector)
-                ? semanticSelection(memory, cosineSimilarity(query, vector), task)
-                : undefined;
-              if (!ranked) report.belowThreshold++;
-              return ranked ? {
-                memory,
-                evidence: refs.get(memory.id)!,
-                score: ranked.score,
-                reason: ranked.reason,
-              } : undefined;
-            })
-            .filter((item): item is LongTermMemorySelection => Boolean(item))
-            .sort((left, right) => right.score - left.score || right.memory.updatedAt.localeCompare(left.memory.updatedAt) || left.memory.id.localeCompare(right.memory.id));
-        }
-      } catch (error) {
-        report.status = error instanceof Error && /time(?:d out|out)/i.test(error.message) ? 'timeout' : 'error';
-      }
-    }
-    report.elapsedMs = Date.now() - started;
+    const scores = await semanticScores(task, eligible, stillCurrent, report, input.embeddingProvider);
+    selected = eligible.flatMap(memory => {
+      const similarity = scores.get(memory.id);
+      if (similarity === undefined || !stillCurrent(memory)) return [];
+      const ranked = semanticSelection(memory, similarity, task);
+      if (!ranked) report.belowThreshold++;
+      return ranked ? [{ memory, evidence: refs.get(memory.id)!, ...ranked }] : [];
+    }).sort((left, right) => right.score - left.score || right.memory.updatedAt.localeCompare(left.memory.updatedAt) || left.memory.id.localeCompare(right.memory.id));
   }
 
   const limit = Math.max(1, Math.min(input.limit ?? 3, 5));

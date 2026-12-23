@@ -130,13 +130,19 @@ export interface CreateLongTermMemoryInput {
 
 /** Only report counts for the reader's eligible set. Never include rejected IDs or provider errors. */
 export interface DurableRetrievalDiagnostics {
-  status: 'idle' | 'empty' | 'lexical' | 'unavailable' | 'timeout' | 'error' | 'complete';
+  status: 'idle' | 'empty' | 'lexical' | 'unavailable' | 'timeout' | 'error' | 'partial' | 'complete';
   eligible: number;
   lexical: number;
   belowThreshold: number;
   truncated: number;
   selected: number;
-  stage?: 'init' | 'embedding';
+  stage?: 'init' | 'cache' | 'query' | 'documents';
+  cached?: number;
+  generated?: number;
+  deferred?: number;
+  queryCached?: boolean;
+  checkpointFailed?: boolean;
+  initMs?: number;
   elapsedMs?: number;
 }
 

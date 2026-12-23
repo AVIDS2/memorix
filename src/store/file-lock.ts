@@ -9,6 +9,7 @@
  */
 
 import { promises as fs } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
@@ -41,8 +42,9 @@ function canReclaimStaleLock(raw: string): boolean {
  * Uses O_WRONLY | O_CREAT | O_EXCL — fails if file already exists.
  * Handles stale locks from crashed processes.
  */
-export async function acquireLock(lockPath: string): Promise<void> {
+export async function acquireLock(lockPath: string, signal?: AbortSignal): Promise<void> {
   for (let i = 0; i < MAX_RETRIES; i++) {
+    signal?.throwIfAborted();
     try {
       const fd = await fs.open(lockPath, 'wx');
       await fd.writeFile(JSON.stringify({ pid: process.pid, time: Date.now() }));
@@ -64,12 +66,13 @@ export async function acquireLock(lockPath: string): Promise<void> {
         } catch {
           continue; // Lock disappeared — retry immediately
         }
-        await new Promise(r => setTimeout(r, RETRY_INTERVAL_MS));
+        await delay(RETRY_INTERVAL_MS, undefined, { signal });
       } else {
         throw err;
       }
     }
   }
+  signal?.throwIfAborted();
   // Last resort: reclaim only a stale lock whose recorded owner is no longer
   // alive. Never delete a long-running live writer's lock just because the
   // operation exceeded the retry window.

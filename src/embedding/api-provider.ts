@@ -7,7 +7,8 @@
 
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, constants as fsConstants } from 'node:fs';
-import { access, readFile, writeFile, mkdir, rename, stat, unlink } from 'node:fs/promises';
+import { access, appendFile, readFile, writeFile, mkdir, rename, stat, unlink } from 'node:fs/promises';
+import { acquireLock, releaseLock } from '../store/file-lock.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
@@ -55,6 +56,7 @@ const MAX_MIGRATION_VALUE_BYTES = 16 * 1024 * 1024;
 let cachePayloadBytes = 0;
 let cacheDimensions: number | null = null;
 let diskCacheEntryCount = 0;
+let snapshotSize = 0;
 let diskCacheDirty = false;
 let diskSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let diskCacheLoaded = false;
@@ -465,6 +467,7 @@ export function convertArrayCacheToJsonl(filePath: string, jsonlPath: string): P
 }
 
 async function loadCacheJsonl(filePath: string): Promise<number> {
+  snapshotSize = (await stat(filePath)).size;
   const rl = createInterface({
     input: createReadStream(filePath, { encoding: 'utf8' }),
     crlfDelay: Infinity,
@@ -596,6 +599,7 @@ export function resetApiEmbeddingCacheForTests(): void {
   cachePayloadBytes = 0;
   cacheDimensions = null;
   diskCacheEntryCount = 0;
+  snapshotSize = 0;
   diskCacheLoaded = false;
   diskCacheLoadPromise = null;
   diskCacheLoadCount = 0;
@@ -803,53 +807,104 @@ async function saveCachedDims(config: Pick<APIEmbeddingConfig, 'baseUrl' | 'mode
   await saveCachedVectorDimensions(config, dimensions);
 }
 
+// Use a separate cache lock so checkpointing never blocks project writes.
+async function withCacheWriter(write: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  await mkdir(cacheDir(), { recursive: true });
+  const lock = cacheJsonlFile() + '.lock';
+  await acquireLock(lock, signal);
+  try {
+    signal?.throwIfAborted();
+    await write();
+  } finally {
+    await releaseLock(lock);
+  }
+}
+
+async function checkpointBatch(rows: Array<{ h: string; v: number[] }>, options: EmbeddingRequestOptions): Promise<void> {
+  if (!rows.length) return;
+  try {
+    await withCacheWriter(async () => {
+      // Compact as usual when appending would exceed the existing entry budget.
+      if (diskCacheEntryCount + rows.length > maxEntriesForDimensions(cacheDimensions ?? DEFAULT_ASSUMED_DIMENSIONS)) {
+        diskCacheDirty = true;
+        await writeSnapshot();
+        return;
+      }
+      const payload = rows.map(row => JSON.stringify(row) + '\n').join('');
+      await appendFile(cacheJsonlFile(), payload, { mode: 0o600 });
+      snapshotSize += Buffer.byteLength(payload);
+      diskCacheEntryCount += rows.length;
+      await writeCacheStat({ version: 1, entryCount: diskCacheEntryCount, dimensions: cacheDimensions });
+    }, options.signal);
+  } catch {
+    // Keep the caller's result, but do not let an unpersisted cache hit
+    // prevent a future request from completing this checkpoint.
+    for (const { h, v } of rows) {
+      if (cache.get(h) !== v) continue;
+      cache.delete(h);
+      cachePayloadBytes -= payloadBytes(v);
+    }
+    options.onCheckpointFailure?.();
+    options.signal?.throwIfAborted();
+    console.error('[memorix] Could not checkpoint API embeddings');
+  }
+}
+
 export async function saveDiskCacheNow(): Promise<void> {
   if (!diskCacheDirty) return;
   try {
-    await mkdir(cacheDir(), { recursive: true });
-    const jsonlPath = cacheJsonlFile();
-    const existing = await resolveOnDiskCount(jsonlPath);
-    if (existing > 0 && cache.size < Math.ceil(existing * 0.5)) {
-      console.error(
-        `[memorix] Refusing to overwrite embedding cache (${existing} on disk vs ${cache.size} in memory)`,
-      );
-      diskCacheDirty = false;
-      return;
-    }
-    const tmpPath = `${jsonlPath}.tmp`;
-    await new Promise<void>((resolve, reject) => {
-      const out = createWriteStream(tmpPath);
-      const entries = cache.entries();
-      const writeBatch = (): void => {
-        for (let i = 0; i < 50; i++) {
-          const next = entries.next();
-          if (next.done) {
-            out.end();
-            return;
-          }
-          const [hash, vector] = next.value;
-          if (!out.write(`${JSON.stringify({ h: hash, v: vector })}\n`)) {
-            out.once('drain', writeBatch);
-            return;
-          }
-        }
-        setImmediate(writeBatch);
-      };
-      out.on('finish', resolve);
-      out.on('error', reject);
-      writeBatch();
-    });
-    await rename(tmpPath, jsonlPath);
-    diskCacheEntryCount = cache.size;
-    await writeCacheStat({
-      version: 1,
-      entryCount: cache.size,
-      dimensions: cacheDimensions,
-    });
-    diskCacheDirty = false;
+    await withCacheWriter(writeSnapshot);
   } catch {
     // Cache persistence is best-effort only.
   }
+}
+
+async function writeSnapshot(): Promise<void> {
+  const jsonlPath = cacheJsonlFile();
+  const existing = await resolveOnDiskCount(jsonlPath);
+  if (existing > 0 && cache.size < Math.ceil(existing * 0.5)) {
+    console.error(
+      `[memorix] Refusing to overwrite embedding cache (${existing} on disk vs ${cache.size} in memory)`,
+    );
+    diskCacheDirty = false;
+    return;
+  }
+  // Check for concurrent appends only after the existing shrink guard.
+  const disk = diskCacheLoaded ? await stat(jsonlPath).catch(() => null) : null;
+  if (disk && disk.size !== snapshotSize) await loadCacheJsonl(jsonlPath);
+  const tmpPath = `${jsonlPath}.tmp`;
+  await new Promise<void>((resolve, reject) => {
+    const out = createWriteStream(tmpPath, { mode: 0o600 });
+    const entries = cache.entries();
+    const writeBatch = (): void => {
+      for (let i = 0; i < 50; i++) {
+        const next = entries.next();
+        if (next.done) {
+          out.end();
+          return;
+        }
+        const [hash, vector] = next.value;
+        if (!out.write(`${JSON.stringify({ h: hash, v: vector })}\n`)) {
+          out.once('drain', writeBatch);
+          return;
+        }
+      }
+      setImmediate(writeBatch);
+    };
+    out.on('finish', resolve);
+    out.on('error', reject);
+    writeBatch();
+  });
+  await rename(tmpPath, jsonlPath);
+  snapshotSize = (await stat(jsonlPath)).size;
+  diskCacheEntryCount = cache.size;
+  await writeCacheStat({
+    version: 1,
+    entryCount: cache.size,
+    dimensions: cacheDimensions,
+  });
+  diskCacheDirty = false;
 }
 
 function scheduleDiskSave(): void {
@@ -904,6 +959,7 @@ export interface APIEmbeddingProviderCreateOptions {
   allowNetworkProbe?: boolean;
   /** Bound the one-off remote dimension probe used on a cold API start. */
   requestTimeoutMs?: number;
+  signal?: AbortSignal;
   /** Disable retries for a bounded, best-effort API initialization. */
   retry?: boolean;
 }
@@ -986,6 +1042,7 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
       if (!allowNetworkProbe) return null;
       probeDimensions = await APIEmbeddingProvider.probeAPI(config, {
         timeoutMs: options.requestTimeoutMs,
+        signal: options.signal,
         retry: options.retry,
       });
       console.error(`[memorix] API embedding: ${config.model} @ ${config.baseUrl} (${probeDimensions}d)`);
@@ -1176,7 +1233,7 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
     for (let i = 0; i < normalizedTexts.length; i++) {
       const hash = textHash(normalizedTexts[i], this.cacheKeyNamespace);
       const cached = cache.get(hash);
-      if (cached) {
+      if (cached?.length === this.dimensions) {
         results[i] = cached;
       } else {
         uncachedIndices.push(i);
@@ -1212,11 +1269,19 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
 
         this.trackUsage(response);
 
+        const checkpoint: Array<{ h: string; v: number[] }> = [];
         for (const item of response.data) {
           const originalIdx = chunkIndices[item.index];
+          if (originalIdx === undefined || !isNumberArray(item.embedding)
+            || item.embedding.length !== this.dimensions || !item.embedding.every(Number.isFinite)) {
+            throw new Error('Embedding API returned an invalid batch vector');
+          }
           results[originalIdx] = item.embedding;
-          cacheSet(textHash(normalizedTexts[originalIdx], this.cacheKeyNamespace), item.embedding);
+          const hash = textHash(normalizedTexts[originalIdx], this.cacheKeyNamespace);
+          cacheInsert(hash, item.embedding, !options?.checkpoint);
+          if (options?.checkpoint) checkpoint.push({ h: hash, v: item.embedding });
         }
+        if (options?.checkpoint) await checkpointBatch(checkpoint, options);
       } catch (error) {
         const providerLimit = parseBatchLimit(error);
         if (providerLimit !== null && chunkTexts.length > 1 && providerLimit < chunkTexts.length) {
@@ -1250,15 +1315,18 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
       await Promise.all(concurrentChunks.map((chunk) => processChunk(chunk.texts, chunk.indices)));
     }
 
-    scheduleDiskSave();
+    if (!options?.checkpoint) scheduleDiskSave();
     return results;
   }
 
   async getCachedEmbeddings(texts: string[]): Promise<(number[] | null)[]> {
     await ensureDiskCacheLoaded();
     return texts.map((text) => {
-      const hash = textHash(normalizeText(text), this.cacheKeyNamespace);
-      return cache.get(hash) ?? null;
+      const identity = isNativeGeminiEndpoint(this.config.baseUrl)
+        ? inputIdentity({ modality: 'text', text }, { intent: 'document' })
+        : normalizeText(text);
+      const vector = cache.get(textHash(identity, this.cacheKeyNamespace));
+      return vector?.length === this.dimensions ? vector : null;
     });
   }
 
@@ -1307,8 +1375,9 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
       throw new Error(`Expected ${this.dimensions}d, got ${embedding.length}d; dimension mismatch`);
     }
     this.trackUsage(response);
-    cacheSet(hash, embedding);
-    scheduleDiskSave();
+    cacheInsert(hash, embedding, !options.checkpoint);
+    if (options.checkpoint) await checkpointBatch([{ h: hash, v: embedding }], options);
+    else scheduleDiskSave();
     return embedding;
   }
 

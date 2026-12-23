@@ -1652,6 +1652,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
 
   // 近邻只补向量序。词法和 hybrid 自己的候选已经在窗口里，再搜一次会把
   // probe、个人可见性和会话去重的基线改掉。补进来的词法行仍走同一套可见性过滤。
+  const lexicalSupplements: MemorixDocument[] = [];
   if (hasQuery && originalQuery && projectIds && lanceOrderUsed) {
     const overlapTokens = queryOverlapTokens(originalQuery);
     const lexical = await searchPersistentLexically(options, projectIds, (options.limit ?? 20) * 3);
@@ -1669,6 +1670,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       if (options.source && doc.source !== options.source) continue;
       const candidateKey = makeEntryKey(doc.projectId, doc.observationId);
       if (intermediate.some((entry) => makeEntryKey(entry.projectId, entry.id) === candidateKey)) continue;
+      lexicalSupplements.push(doc);
       intermediate.push({
         id: doc.observationId,
         time: formatTime(doc.createdAt),
@@ -1879,10 +1881,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     const queryLower = originalQuery.toLowerCase();
     const queryTokens = queryLower.split(/\s+/).filter(t => t.length > 1);
     const entryMap = new Map(entries.map(e => [makeEntryKey(e.projectId, e.id), e]));
-    for (const hit of results.hits) {
-      const doc = hit.document as unknown as MemorixDocument;
+    const explain = (doc: MemorixDocument, mode: string) => {
       const entry = entryMap.get(makeEntryKey(doc.projectId, doc.observationId));
-      if (!entry) continue;
+      if (!entry) return;
 
       const fieldHits: string[] = [];
       const fields: [string, string][] = [
@@ -1893,7 +1894,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
         const valueLower = value.toLowerCase();
         if (queryTokens.some(t => valueLower.includes(t))) fieldHits.push(name);
       }
-      const reasons = labelMatchReasons(fieldHits, requestMode);
+      const reasons = labelMatchReasons(fieldHits, mode);
 
       // Prepend a single evidence-type tag (max 1) ahead of field-match labels.
       // Priority: git evidence > synthesized > core
@@ -1914,7 +1915,10 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       } else {
         entry.matchedFields = reasons;
       }
-    }
+    };
+    // Supplemental rows came from FTS even when the query used vector order.
+    for (const doc of lexicalSupplements) explain(doc, 'fulltext');
+    for (const hit of results.hits) explain(hit.document as unknown as MemorixDocument, requestMode);
   }
 
   // Apply token budget if specified (inspired by MemCP)

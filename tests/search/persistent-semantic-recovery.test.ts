@@ -21,6 +21,7 @@ vi.mock('../../src/embedding/provider.js', () => ({
 
 vi.mock('../../src/search/semantic-index.js', () => ({
   createSemanticIndexProfile: vi.fn(() => ({ key: 'recovery-test-provider:2', provider: 'recovery-test-provider', dimensions: 2 })),
+  semanticVectorKey: (project: string, id: number) => project + ':' + id,
   searchSemanticVectors: state.semanticHits,
   upsertSemanticVectors: vi.fn(async () => undefined),
 }));
@@ -96,6 +97,31 @@ describe('persistent semantic search recovery', () => {
 
     expect(entries[0]?.title).toBe('Maintenance search recovery');
     expect(calls).toBe(2);
+  });
+
+  it('explains lexical supplements without attributing them to vector search', async () => {
+    const vector = observation();
+    const lexical = { ...vector, id: 2, entityName: 'fixture', title: 'Maintenance', narrative: 'Recovery steps', concepts: [] };
+    const fuzzy = { ...lexical, id: 3, title: 'Maintenence', narrative: '', valueCategory: 'core' as const };
+    const hidden = { ...lexical, id: 4, visibility: 'personal' as const, createdByAgentId: 'owner' };
+    state.semanticHits.mockResolvedValue([{ observationId: vector.id, projectId: vector.projectId, distance: 0.01 }]);
+    const lookup = vi.spyOn(getObservationStore(), 'searchLexical').mockResolvedValue(
+      [vector, lexical, fuzzy, hidden].map((observation) => ({ observation, score: 1 })),
+    );
+    vi.stubEnv('MEMORIX_RETRIEVAL_ASCII', 'vector');
+    try {
+      const entries = await searchObservations({
+        query: 'maintenance recovery', projectId: vector.projectId, limit: 10, trackAccess: false,
+        reader: { projectId: vector.projectId, agentId: 'reader' },
+      });
+      expect(entries.map(e => e.id).sort()).toEqual([1, 2, 3]);
+      expect(entries.find(e => e.id === 1)?.matchedFields).toContain('vector');
+      expect(entries.find(e => e.id === 2)?.matchedFields).toEqual(['title', 'narrative']);
+      expect(entries.find(e => e.id === 3)?.matchedFields).toEqual(['core', 'fuzzy']);
+    } finally {
+      lookup.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it.each(['hybrid', 'vector'])('rejects a mislabelled vector before hydrating canonical memory (%s)', async (strategy) => {

@@ -18,6 +18,7 @@ import {
   LONG_TERM_MEMORY_PORTABILITIES,
   LONG_TERM_MEMORY_SCOPES,
   type CreateLongTermMemoryInput,
+  type DurableRetrievalDiagnostics,
   type LongTermMemory,
   type LongTermMemoryEvidence,
   type LongTermMemoryEvidenceInput,
@@ -701,6 +702,7 @@ export async function selectLongTermMemoriesForTask(input: {
   limit?: number;
   /** Tests and bounded integrations may provide an already-ready provider. Null disables semantic fallback. */
   embeddingProvider?: LongTermEmbeddingProvider | null;
+  onDiagnostics?: (report: DurableRetrievalDiagnostics) => void;
 }): Promise<LongTermMemorySelection[]> {
   const task = input.task?.trim();
   if (!task) return [];
@@ -737,13 +739,22 @@ export async function selectLongTermMemoriesForTask(input: {
     .filter((item): item is LongTermMemorySelection => Boolean(item))
     .sort((left, right) => right.score - left.score || right.memory.updatedAt.localeCompare(left.memory.updatedAt) || left.memory.id.localeCompare(right.memory.id));
 
+  const report: DurableRetrievalDiagnostics = {
+    status: eligible.length ? 'lexical' : 'empty', eligible: eligible.length,
+    lexical: selected.length, belowThreshold: 0, truncated: 0, selected: 0,
+  };
   // Keyword matches remain the fast, deterministic primary route. Semantic
   // fallback only runs when none matched, after scope and lifecycle filtering,
   // so it cannot turn an unrelated global record into default context.
   if (selected.length === 0 && eligible.length > 0) {
+    const started = Date.now();
+    report.stage = 'init';
+    report.status = 'unavailable';
     const provider = await resolveSemanticProvider(input.embeddingProvider);
+    report.truncated = Math.max(0, eligible.length - MAX_SEMANTIC_CANDIDATES);
     const candidates = eligible.slice(0, MAX_SEMANTIC_CANDIDATES).filter(stillCurrent);
     if (provider && candidates.length > 0) {
+      report.stage = 'embedding';
       try {
         const vectors = await withTimeout(
           provider.embedBatch([task, ...candidates.map(semanticText)], {
@@ -755,6 +766,7 @@ export async function selectLongTermMemoriesForTask(input: {
         );
         const query = vectors[0];
         if (Array.isArray(query)) {
+          report.status = 'complete';
           selected = candidates
             .map((memory, index) => {
               if (!stillCurrent(memory)) return;
@@ -762,6 +774,7 @@ export async function selectLongTermMemoriesForTask(input: {
               const ranked = Array.isArray(vector)
                 ? semanticSelection(memory, cosineSimilarity(query, vector), task)
                 : undefined;
+              if (!ranked) report.belowThreshold++;
               return ranked ? {
                 memory,
                 evidence: refs.get(memory.id)!,
@@ -772,14 +785,17 @@ export async function selectLongTermMemoriesForTask(input: {
             .filter((item): item is LongTermMemorySelection => Boolean(item))
             .sort((left, right) => right.score - left.score || right.memory.updatedAt.localeCompare(left.memory.updatedAt) || left.memory.id.localeCompare(right.memory.id));
         }
-      } catch {
-        // Semantic enrichment is optional. A slow or unavailable provider must
-        // preserve the normal keyword-only retrieval path.
+      } catch (error) {
+        report.status = error instanceof Error && /time(?:d out|out)/i.test(error.message) ? 'timeout' : 'error';
       }
     }
+    report.elapsedMs = Date.now() - started;
   }
 
-  selected = selected.slice(0, Math.max(1, Math.min(input.limit ?? 3, 5)));
+  const limit = Math.max(1, Math.min(input.limit ?? 3, 5));
+  report.truncated += Math.max(0, selected.length - limit);
+  selected = selected.slice(0, limit);
+  input.onDiagnostics?.({ ...report, selected: selected.length });
   store.markAccess(selected.map(item => item.memory.id));
   return selected;
 }

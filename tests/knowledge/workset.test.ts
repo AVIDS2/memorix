@@ -430,6 +430,7 @@ describe('Task Workset', () => {
     ]);
     expect(workset.prompt).toContain('Durable memory');
     expect(workset.prompt).toContain('Verify package before release');
+    expect(workset.receipt.retrieval.durable).toMatchObject({ selected: 1, delivered: 1 });
     expect(workset.prompt).toContain('durable:' + durable.memory.id);
     expect(workset.receipt.selected).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'durable-memory', id: 'durable:' + durable.memory.id }),
@@ -478,6 +479,7 @@ describe('Task Workset', () => {
       freshness: { suspect: 0, stale: 0 },
     });
 
+    expect(workset.receipt.retrieval.durable).toMatchObject({ selected: 1, delivered: 0 });
     expect(workset.durableMemory).toHaveLength(0);
     expect(workset.prompt).not.toContain('Package publishing procedure');
     expect(workset.evidenceIds).not.toContain('durable:' + durable.memory.id);

@@ -25,7 +25,7 @@ import type { KnowledgeClaim, ClaimEvidenceRef } from './types.js';
 import type { KnowledgePageRecord, KnowledgeWorkspace } from './workspace-types.js';
 import type { WorkflowSelection } from './workflow-types.js';
 import type { ObservationReader } from '../types.js';
-import type { LongTermMemory, LongTermMemoryEvidence } from '../memory/long-term-types.js';
+import type { DurableRetrievalDiagnostics, LongTermMemory, LongTermMemoryEvidence } from '../memory/long-term-types.js';
 import type { TaskContinuityLedger } from './task-continuity.js';
 import type { RetrievalDerivedViews } from '../search/derived-view-receipt.js';
 
@@ -1106,6 +1106,9 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
 
   let durableMemory: WorksetLongTermMemory[] = [];
   let durableEvidence: LongTermMemoryEvidence[] = [];
+  let durable: DurableRetrievalDiagnostics = {
+    status: 'idle', eligible: 0, lexical: 0, belowThreshold: 0, truncated: 0, selected: 0,
+  };
   let outcomeStore: OutcomeStore | undefined;
   try {
     outcomeStore = new OutcomeStore();
@@ -1124,6 +1127,7 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   if (task) {
     try {
       const selected = await selectLongTermMemoriesForTask({
+        onDiagnostics: report => { durable = report; },
         projectRoot: input.projectRoot,
         dataDir: input.dataDir,
         projectId: input.projectId,
@@ -1149,6 +1153,7 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
       }));
       durableEvidence = selected.flatMap(item => item.evidence);
     } catch {
+      durable.status = 'error';
       // Long-term memory is optional enrichment; a local identity or schema
       // problem must never block current source/code context delivery.
     }
@@ -1315,6 +1320,10 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
       : {}),
     fallbackUsed: Boolean(input.retrieval?.fallbackReason),
     ...(input.retrieval?.fallbackReason ? { fallbackReason: input.retrieval.fallbackReason } : {}),
+    durable: {
+      ...durable,
+      delivered: rendered.selected.filter(item => item.kind === 'durable-memory' && item.id?.startsWith('durable:')).length,
+    },
     candidateCount: governed.plan.decisions.length,
     selectedCount: rendered.selected.length,
     omittedCount: omittedReceipt.reduce((total, omission) => total + omission.count, 0),

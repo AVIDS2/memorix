@@ -1,4 +1,5 @@
 import type { RetrievalDerivedViews } from '../search/derived-view-receipt.js';
+import type { DurableRetrievalDiagnostics } from '../memory/long-term-types.js';
 
 /**
  * Shared metadata contract for every bounded context delivery surface.
@@ -44,6 +45,7 @@ export interface ContextReceiptRetrieval {
   selectedCount: number;
   omittedCount: number;
   derivedViews?: RetrievalDerivedViews;
+  durable?: DurableRetrievalDiagnostics & { delivered: number };
 }
 
 export interface ContextReceiptSelection {

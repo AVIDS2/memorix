@@ -33,7 +33,7 @@ export function positiveClauses(task: string): { positive: string; restricted: b
 export function intentClauses(task: string): string[] {
   const parts = task.split(CLAUSE_BOUNDARY).map(part => part.trim())
     .filter(part => /\p{Script=Han}/u.test(part) && part.length >= 5
-      && !/^(?:别|不|无需|禁止)/u.test(part) && !positiveClauses(part).restricted);
+      && !/^(?:别|不|无需|禁止|(?:暂时|目前|还)?没有)/u.test(part) && !positiveClauses(part).restricted);
   return parts.length > 1 || positiveClauses(task).restricted ? [...new Set(parts)].slice(0, 3) : [];
 }
 
@@ -43,7 +43,7 @@ export function hanEvidence(task: string): (memory: LongTermMemory) => {
   priority: number; supported: boolean; corroborated: boolean; hits: Set<string>; focusHits: Set<string>;
 } {
   const runs = (task.slice(0, 1024).match(/\p{Script=Han}{2,}/gu) ?? []).map(run => [...run]);
-  const generic = new Set(['这个', '那个', '我们', '项目', '需要', '可以', '一下', '帮我', '之前', '一个', '今天']);
+  const generic = new Set(['这个', '那个', '我们', '项目', '仓库', '需要', '可以', '一下', '帮我', '之前', '一个', '今天']);
   return memory => {
     const hits = new Set<string>();
     const focusHits = new Set<string>();
@@ -85,4 +85,35 @@ export function standoutSimilarity(scores: number[]): number | undefined {
   const best = sorted[0];
   // Tukey upper fence plus a margin relative to the remaining cosine distance.
   if (best > 0 && best > upper + 1.5 * spread && best - sorted[1] > (1 - best) / 10) return best;
+}
+
+/** A short field can express an action more precisely than its long
+ * explanation. Keep the evidence separate until the reader is rechecked. */
+export interface ClauseMatch {
+  document?: number;
+  title?: number;
+  scope?: number;
+}
+
+export function distinctFieldMatch(
+  matches: Map<string, ClauseMatch>, minimum: number,
+): { id: string; score: number } | undefined {
+  const ranked = (field: keyof ClauseMatch) => [...matches]
+    .filter(([, hit]) => hit[field] !== undefined)
+    .sort(([, a], [, b]) => b[field]! - a[field]!);
+  const titles = ranked('title');
+  const scopes = ranked('scope');
+  const docs = ranked('document');
+  for (const [field, list] of [['title', titles], ['scope', scopes]] as const) {
+    if (list.length < 2) continue;
+    const [id, hit] = list[0];
+    const score = hit[field]!;
+    if (hit.title === undefined || hit.scope === undefined) continue;
+    if (score < minimum || score - list[1][1][field]! <= (1 - score) / 10) continue;
+    const both = titles[0]?.[0] === id && scopes[0]?.[0] === id;
+    const supported = docs[0]?.[0] === id && docs.length > 1
+      && hit.document! > docs[1][1].document!;
+    if ((both && (hit.title + hit.scope) / 2 >= minimum)
+      || (supported && standoutSimilarity(list.map(([, value]) => value[field]!)) === score)) return { id, score };
+  }
 }

@@ -11,7 +11,7 @@ import {
 import { needsConfirmation } from './formation/evidence.js';
 import { canManageObservation } from './visibility.js';
 import { LongTermMemoryStore } from './long-term-store.js';
-import { hanEvidence, intentClauses, positiveClauses, standoutSimilarity } from './long-term-match.js';
+import { distinctFieldMatch, hanEvidence, intentClauses, positiveClauses, standoutSimilarity, type ClauseMatch } from './long-term-match.js';
 import {
   LONG_TERM_MEMORY_EVIDENCE_KINDS,
   LONG_TERM_MEMORY_EVIDENCE_RELATIONS,
@@ -183,7 +183,7 @@ function scoreForTask(memory: LongTermMemory, task: string, terms: string[]) {
   score += validationFreshnessScore(memory);
   const kindLabel = memory.kind === 'procedural' ? 'procedure' : memory.kind === 'semantic' ? 'fact' : 'episode';
   const freshness = validationFreshnessScore(memory) > 0 ? '; recently validated' : '';
-  return { score, matches: matched.length, reason: kindLabel + ' matches ' + matched.slice(0, 3).join(', ') + freshness };
+  return { score, matched, reason: kindLabel + ' matches ' + matched.slice(0, 3).join(', ') + freshness };
 }
 
 type LongTermEmbeddingProvider = Pick<EmbeddingProvider, 'embedBatch' | 'getCachedEmbeddings' | 'local'>;
@@ -230,7 +230,7 @@ function semanticSelection(memory: LongTermMemory, similarity: number, task: str
 /** The cold limit bounds generation, not the number of cached candidates we can score. */
 async function semanticScores(
   task: string, eligible: LongTermMemory[], stillCurrent: (memory: LongTermMemory) => boolean,
-  report: DurableRetrievalDiagnostics, clauses: Map<string, number>[], localOnly: boolean,
+  report: DurableRetrievalDiagnostics, clauses: Map<string, ClauseMatch>[], localOnly: boolean,
   explicit?: LongTermEmbeddingProvider | null,
 ): Promise<Map<string, number>> {
   const scores = new Map<string, number>();
@@ -285,7 +285,9 @@ async function semanticScores(
       const queries = [task, ...parts];
       const documents = candidates.map(semanticText);
       const scopes = parts.length ? candidates.map(m => m.applicability ? sanitizeCredentials(m.applicability) : '') : [];
-      const texts = [...new Set([...queries, ...documents, ...scopes].filter(Boolean))];
+      const titles = parts.length > 1 ? candidates.map(m =>
+        m.portability === 'portable' && m.applicability ? sanitizeCredentials(m.title) : '') : [];
+      const texts = [...new Set([...queries, ...documents, ...scopes, ...titles].filter(Boolean))];
       const cached = await provider.getCachedEmbeddings(texts);
       check();
       const vectors = new Map(texts.map((t, i) => [t, cached[i]] as const));
@@ -310,17 +312,26 @@ async function semanticScores(
       const query = vectors.get(task);
       if (!query) return;
       parts.forEach(() => clauses.push(new Map()));
+      const confirm = new Set<string>();
       const score = (i: number) => {
         const vector = vectors.get(documents[i]);
-        if (!vector) return;
         const id = candidates[i].id;
         const scope = vectors.get(scopes[i]);
-        if (!scores.has(id)) scores.set(id, cosineSimilarity(query, vector));
+        const title = vectors.get(titles[i]);
+        if (vector && !scores.has(id)) scores.set(id, cosineSimilarity(query, vector));
         parts.forEach((text, index) => {
           const part = vectors.get(text);
           if (!part) return;
-          const full = cosineSimilarity(part, vector);
-          clauses[index].set(id, scope ? (full + cosineSimilarity(part, scope)) / 2 : full);
+          const titleScore = title ? cosineSimilarity(part, title) : undefined;
+          if (titleScore !== undefined && titleScore >= MIN_SEMANTIC_SIMILARITY) {
+            if (!scope) confirm.add(scopes[i]);
+            if (!vector) confirm.add(documents[i]);
+          }
+          clauses[index].set(id, {
+            ...(vector && { document: cosineSimilarity(part, vector) }),
+            ...(scope && { scope: cosineSimilarity(part, scope) }),
+            ...(titleScore !== undefined && { title: titleScore }),
+          });
         });
       };
       if (parts.some(t => !vectors.get(t))) {
@@ -330,7 +341,7 @@ async function semanticScores(
       const pending = new Map<string, number[]>();
       candidates.forEach((_, index) => {
         score(index);
-        for (const text of [documents[index], scopes[index]]) {
+        for (const text of [titles[index], scopes[index], documents[index]]) {
           if (!text || vectors.get(text)) continue;
           const indices = pending.get(text) ?? [];
           indices.push(index);
@@ -340,17 +351,27 @@ async function semanticScores(
       if (cacheOnly) return;
       // One embedding can serve multiple records, each with its own live
       // source check. Repeated text must not consume the cold budget twice.
-      const missing = [...pending];
+      // Spread the first half of the cold budget across short titles. As
+      // soon as a clause matches, check its scope and body in the next batch.
+      const previews = titles.filter(Boolean).slice(0, MAX_SEMANTIC_CANDIDATES / 2);
       report.stage = 'documents';
       // Start with a single document even on slow endpoints. Adapt to measured
       // throughput, leaving headroom rather than starting a likely timeout.
       let batchSize = 1;
       let perDocument = 0;
-      for (let i = 0; i < Math.min(missing.length, MAX_SEMANTIC_CANDIDATES);) {
+      for (let i = 0; pending.size && i < MAX_SEMANTIC_CANDIDATES;) {
         check();
-        const count = Math.min(batchSize, MAX_SEMANTIC_CANDIDATES - i, missing.length - i);
+        const count = Math.min(batchSize, MAX_SEMANTIC_CANDIDATES - i, pending.size);
         if (perDocument && remaining() < perDocument * count * 1.5) break;
-        const batch = missing.slice(i, i + count).filter(([, indices]) => indices.some(j => stillCurrent(candidates[j])));
+        const queue = new Set([...confirm, ...previews, ...pending.keys()]);
+        const batch: [string, number[]][] = [];
+        for (const text of queue) {
+          const indices = pending.get(text);
+          if (!indices) continue;
+          pending.delete(text);
+          if (indices.some(j => stillCurrent(candidates[j]))) batch.push([text, indices]);
+          if (batch.length === count) break;
+        }
         i += count;
         if (!batch.length) continue;
         const before = Date.now();
@@ -855,6 +876,7 @@ export async function selectLongTermMemoriesForTask(input: {
       && canReadLongTermMemory(current, reader)
       && currentDurableSources(store, current, store.listEvidence(current.id), context);
   };
+  const literalTask = task.normalize('NFKC').toLowerCase();
   const { positive, restricted, excluded } = positiveClauses(task);
   const terms = taskTerms(positive);
   const evidence = hanEvidence(positive);
@@ -863,7 +885,7 @@ export async function selectLongTermMemoriesForTask(input: {
   const match = (memory: LongTermMemory, refs: LongTermMemoryEvidence[]) => {
     const lexical = scoreForTask(memory, positive, terms);
     const phrases = evidence(memory);
-    const exact = memory.title.normalize('NFKC').toLowerCase() === positive;
+    const exact = memory.title.normalize('NFKC').toLowerCase() === literalTask;
     // An explicit value overrides an unspecified-value default for that
     // subject. Do not infer a scope match from the value alone.
     const condition = specified && phrases.corroborated ? memory.applicability ?? '' : '';
@@ -886,7 +908,7 @@ export async function selectLongTermMemoriesForTask(input: {
       localOnly ||= Boolean(scoreForTask(memory, task, originalTerms));
       const item = match(memory, sources);
       const scope = [memory.title, memory.applicability, ...memory.tags].join(' ').normalize('NFKC').toLowerCase();
-      if (item.requiresDefault || excluded.some(action => scope.includes(action))) {
+      if (!item.exact && (item.requiresDefault || excluded.some(action => scope.includes(action)))) {
         suppressed++;
         continue;
       }
@@ -906,13 +928,14 @@ export async function selectLongTermMemoriesForTask(input: {
   };
   // Exact lookups keep the fast path. Otherwise prioritize likely documents
   // for warming without letting a single lexical hit veto other intents.
-  const enrich = positive && ranked.length && !ranked.some(item => item.exact)
+  const literalLookup = ranked.some(item => item.exact);
+  const enrich = positive && ranked.length && !literalLookup
     && !(ranked.length === 1 && ranked[0].lexical);
-  const clauses: Map<string, number>[] = [];
+  const clauses: Map<string, ClauseMatch>[] = [];
   const scores = enrich
     ? await semanticScores(task, ranked.map(item => item.memory), stillCurrent, report, clauses, localOnly, input.embeddingProvider)
     : new Map<string, number>();
-  const current = ranked.filter(item => stillCurrent(item.memory));
+  const current = ranked.filter(item => (!literalLookup || item.exact) && stillCurrent(item.memory));
   const measured = current.flatMap(({ memory }) => scores.get(memory.id) ?? []);
   const standout = standoutSimilarity(measured);
   const best = Math.max(0, ...measured);
@@ -920,8 +943,24 @@ export async function selectLongTermMemoriesForTask(input: {
   const soleStrongHit = measured.filter(score => score >= MIN_SEMANTIC_SIMILARITY).length === 1;
   let positiveWins = 0;
   const secondary = new Map<string, number>();
+  const recovered = new Map<string, number>();
   const parts = intentClauses(task);
-  for (const [index, clause] of clauses.entries()) {
+  for (const [index, fields] of clauses.entries()) {
+    const clause = new Map<string, number>();
+    const visible = new Map<string, ClauseMatch>();
+    for (const { memory } of current) {
+      const hit = fields.get(memory.id);
+      if (!hit) continue;
+      visible.set(memory.id, hit);
+      if (hit.document !== undefined) clause.set(memory.id,
+        hit.scope === undefined ? hit.document : (hit.document + hit.scope) / 2);
+    }
+    // Short fields are a fallback for diluted compound tasks. Do not
+    // broaden an already confident whole-task result with topic neighbours.
+    if (parts.length > 1 && !specified && best < MIN_SEMANTIC_SIMILARITY) {
+      const independent = distinctFieldMatch(visible, MIN_SEMANTIC_SIMILARITY);
+      if (independent) recovered.set(independent.id, Math.max(recovered.get(independent.id) ?? 0, independent.score));
+    }
     const matches = current.filter(item => clause.has(item.memory.id))
       .sort((a, b) => clause.get(b.memory.id)! - clause.get(a.memory.id)!);
     const first = matches[0];
@@ -943,12 +982,23 @@ export async function selectLongTermMemoriesForTask(input: {
     secondary.set(first.memory.id, Math.max(secondary.get(first.memory.id) ?? 0, score));
   }
   const han = /\p{Script=Han}/u.test(positive);
+  const leadingTerms = strongest?.lexical?.matched;
   let selected: LongTermMemorySelection[] = [];
   for (const { memory, refs, lexical, phrases, exact, explicitValue } of current) {
     const full = scores.get(memory.id);
-    const part = secondary.get(memory.id);
+    const part = (secondary.size ? secondary : recovered).get(memory.id);
     const similarity = part === undefined ? full : Math.max(part, full ?? 0);
-    const literal = exact || explicitValue || (lexical && (!han || lexical.matches > 1 || terms.length === 1));
+    const literal = exact || explicitValue || (lexical && (!han || lexical.matched.length > 1 || terms.length === 1));
+    // Several shared technical terms can all describe the same subject.
+    // Keep a near tie, a distinct clause, or evidence specific to this rule.
+    if (han && literal && lexical && !exact && !explicitValue && !part && strongest && leadingTerms
+      && full !== undefined && best >= MIN_SEMANTIC_SIMILARITY && best - full > (1 - best) / 10
+      && lexical.matched.some(term => /[a-z0-9]/u.test(term))
+      && lexical.matched.every(term => leadingTerms.includes(term))
+      && (!phrases.supported || [...phrases.hits].every(hit => strongest.phrases.hits.has(hit)))) {
+      report.suppressed!++;
+      continue;
+    }
     // One shared topic word is insufficient when the request also says
     // what not to do, unless independent positive clauses agree on it.
     const positiveWinner = full === best && best >= MIN_SEMANTIC_SIMILARITY
@@ -965,13 +1015,15 @@ export async function selectLongTermMemoriesForTask(input: {
       const novel = [...phrases.hits].filter(pair => !strongest.phrases.hits.has(pair)).length;
       const dominated = 1 - full > 1.5 * (1 - best);
       const shared = strongest.phrases.hits.size && !novel && !phrases.supported;
+      // An incidental word in the body is not a separate action when a
+      // stronger clause winner already covers all of the applicability cues.
       const covered = current.some(other => secondary.has(other.memory.id)
+        && (other.phrases.supported || phrases.focusHits.size || full < MIN_SEMANTIC_SIMILARITY)
         && [...phrases.focusHits].every(pair => other.phrases.focusHits.has(pair))
         && [...phrases.hits].filter(pair => !other.phrases.hits.has(pair)).length < 2);
       if ((best >= MIN_SEMANTIC_SIMILARITY && (shared ||
           (dominated && novel < 2 && phrases.hits.size <= strongest.phrases.hits.size)))
-        || (covered && !phrases.focusHits.size && full < MIN_SEMANTIC_SIMILARITY)
-        || (covered && phrases.focusHits.size && full < best)
+        || covered
         || (full < MIN_SEMANTIC_SIMILARITY && phrases.hits.size < 3)) {
         report.suppressed!++;
         continue;
@@ -990,7 +1042,7 @@ export async function selectLongTermMemoriesForTask(input: {
       + (lexicalScore && semantic ? 1 : 0);
     selected.push({
       memory, evidence: refs, score,
-      reason: [lexical?.reason, explicitValue ? 'explicit scope' : phrases.supported ? 'phrase match' : '',
+      reason: [exact ? 'exact title' : lexical?.reason, explicitValue ? 'explicit scope' : phrases.supported ? 'phrase match' : '',
         semantic?.reason].filter(Boolean).join('; '),
     });
   }
@@ -1027,7 +1079,19 @@ export function renderLongTermMemorySummary(memory: LongTermMemory, maxTokens = 
       excerpt += part;
     }
     if (excerpt) return 'Read ref “' + excerpt + '…”';
-    return truncateToTokenBudget('Read ref: ' + clean(memory.title), maxTokens);
+    const title = clean(memory.title);
+    const label = 'Read ref: ' + title;
+    // A space-delimited truncation can erase the entire Han title. Keep a
+    // recognizable label, not an unqualified fragment of the instruction.
+    if (/^\p{Script=Han}/u.test(title) && countTextTokens(label) > maxTokens) {
+      const prefix = [...title].slice(0, maxTokens * 2);
+      while (prefix.length) {
+        const preview = 'Read ref: ' + prefix.join('') + '…';
+        if (countTextTokens(preview) <= maxTokens) return preview;
+        prefix.pop();
+      }
+    }
+    return truncateToTokenBudget(label, maxTokens);
   }
   return truncateToTokenBudget(safe, maxTokens);
 }

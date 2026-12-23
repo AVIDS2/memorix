@@ -34,6 +34,15 @@ afterEach(() => {
 });
 
 describe('portable preference retrieval', () => {
+  it('recognizes literal rule titles before interpreting their prohibitions as exclusions', async () => {
+    const title = '场地布置，禁止占用消防通道';
+    const id = await add(title);
+    await add('场地布置和海报配色');
+    const embedBatch = vi.fn();
+    expect((await select({ embedBatch }, title)).map(x => x.memory.id)).toEqual([id]);
+    expect(embedBatch).not.toHaveBeenCalled();
+  });
+
   it('uses independent Han phrases in applicability without requiring the title', async () => {
     const id = await add('高对比度', true, '导览地图中的图标和文字配色');
     await add('图片插值');
@@ -158,6 +167,53 @@ describe('portable preference retrieval', () => {
     expect(result.map(r => r.memory.id)).toContain(target);
   });
 
+  it('does not add a weaker neighbour based on a single incidental word in the body', async () => {
+    const first = await add('门票设计', true, '门票图案');
+    const second = await add('场馆照明', true, '场馆灯光');
+    const { memory } = await createManualLongTermMemory({
+      dataDir, projectId: 'local/source', scope: 'user', kind: 'semantic',
+      portability: 'portable', title: '场地开放', content: '没有确认前不开放。',
+    });
+    await qualifyLongTermMemory({ dataDir, id: memory.id, reason: 'fixture' });
+    const query = '先设计门票图案，检查场馆照明有没有问题。';
+    const selected = await select({
+      local: true,
+      async getCachedEmbeddings(texts) { return texts.map(() => null); },
+      async embedBatch(texts) {
+        return texts.map(t => {
+          if (t === query) return [1, 0, 0];
+          if (t.startsWith('先设计')) return [0, 1, 0];
+          if (t.startsWith('检查')) return [0, 0, 1];
+          if (t.startsWith('门票')) return [0.75, Math.sqrt(1 - 0.75 ** 2), 0];
+          if (t.startsWith('场馆')) return [0.70, 0, Math.sqrt(1 - 0.70 ** 2)];
+          return [0.65, -Math.sqrt(1 - 0.65 ** 2), 0];
+        });
+      },
+    }, query);
+    expect(selected.map(s => s.memory.id).sort()).toEqual([first, second].sort());
+  });
+
+  it('retains a distinct clause when independent fields agree despite a diluted document vector', async () => {
+    const target = await add('座位预留', true, '只用于线下展览');
+    await add('展览策划', true, '展览前安排活动');
+    const query = '筹备展览的活动，有人带孩子想坐在一起。';
+    const relevant = '有人带孩子想坐在一起';
+    const provider = {
+      local: true,
+      async getCachedEmbeddings(texts: string[]) { return texts.map(() => null); },
+      async embedBatch(texts: string[]) {
+        return texts.map(t => {
+          if (t === query || t === '筹备展览的活动') return [0, 1, 0];
+          if (t === relevant) return [1, 0, 0];
+          const cosine = t === '座位预留' ? 0.72 : t === '只用于线下展览' ? 0.61 : t.startsWith('座位预留') ? 0.42 : 0.25;
+          return [cosine, 0, Math.sqrt(1 - cosine ** 2)];
+        });
+      },
+    };
+    expect((await select(provider, query)).map(r => r.memory.id)).toContain(target);
+    expect((await select(provider, '筹备展览的活动，不要预留座位。')).map(r => r.memory.id)).not.toContain(target);
+  });
+
   it('does not initiate remote embedding for an existing keyword result', async () => {
     await add('garden irrigation');
     await add('other topic');
@@ -171,6 +227,22 @@ describe('portable preference retrieval', () => {
     await add('hardware pricing', true, 'USB price quotes');
     const query = '只调整 USB 手册的封面颜色，不修改说明文字。';
     expect(await select(null, query)).toEqual([]);
+  });
+
+  it('does not reuse a pair of technical terms as evidence for a weaker neighbouring rule', async () => {
+    const target = await add('USB MIDI recording');
+    const other = await add('USB MIDI routing');
+    const separate = await add('USB MIDI with XLR');
+    const query = 'USB MIDI XLR 录音设置应该怎样安排';
+    const items = await select({
+      async embedBatch(texts) {
+        return texts.map(t => t === query ? [1, 0]
+          : t.startsWith('USB MIDI recording') ? [0.9, Math.sqrt(1 - 0.9 ** 2)] : [0.6, 0.8]);
+      },
+    }, query);
+    expect(items.map(item => item.memory.id)).not.toContain(other);
+    expect(items.map(item => item.memory.id).sort()).toEqual([target, separate].sort());
+    expect((await select(null, query)).map(item => item.memory.id)).toContain(other);
   });
 
   it('does not count excluded objects as evidence for implicit preferences', async () => {
@@ -267,6 +339,29 @@ describe('portable preference retrieval', () => {
 });
 
 describe('incremental durable embeddings', () => {
+  it('checks short titles across the cold pool before spending the budget on unrelated bodies', async () => {
+    const id = await add('reserved seating', true, 'family tickets');
+    for (let i = 0; i < 18; i++) await add('unrelated ' + i, true, 'other subject ' + i);
+    const query = '筹备展览的活动，有人带孩子想坐在一起。';
+    const requests: string[] = [];
+    const selected = await select({
+      local: true,
+      async getCachedEmbeddings(texts) { return texts.map(() => null); },
+      async embedBatch(texts) {
+        requests.push(...texts);
+        return texts.map(t => {
+          if (t === query || t === '筹备展览的活动') return [0, 1, 0];
+          if (t === '有人带孩子想坐在一起') return [1, 0, 0];
+          const cosine = t === 'reserved seating' ? 0.82 : t === 'family tickets' ? 0.74 : 0.25;
+          return [cosine, 0, Math.sqrt(1 - cosine ** 2)];
+        });
+      },
+    }, query);
+    expect(requests.length).toBeLessThanOrEqual(3 + 48);
+    expect(new Set(requests).size).toBe(requests.length);
+    expect(selected.map(s => s.memory.id)).toEqual([id]);
+  });
+
   it('retains warm whole-task results when optional clause embedding times out', async () => {
     const target = await add('accessible tours');
     const query = '带家人逛博物馆，有轮椅怎么参观？';

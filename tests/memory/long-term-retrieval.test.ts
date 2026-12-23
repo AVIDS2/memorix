@@ -267,6 +267,27 @@ describe('portable preference retrieval', () => {
 });
 
 describe('incremental durable embeddings', () => {
+  it('retains warm whole-task results when optional clause embedding times out', async () => {
+    const target = await add('accessible tours');
+    const query = '带家人逛博物馆，有轮椅怎么参观？';
+    const missing: string[] = [];
+    const items = await select({
+      local: true,
+      async getCachedEmbeddings(texts) {
+        return texts.map(t => t === query || t.startsWith('accessible tours') ? [1, 0] : null);
+      },
+      async embedBatch(texts) {
+        missing.push(...texts);
+        throw new Error('Embedding API timeout');
+      },
+    }, query);
+    expect(missing).toEqual(['带家人逛博物馆', '有轮椅怎么参观']);
+    expect(items.map(item => item.memory.id)).toEqual([target]);
+    expect(onDiagnostics).toHaveBeenLastCalledWith(expect.objectContaining({
+      status: 'timeout', stage: 'query', queryCached: true, cached: 1, generated: 0, selected: 1,
+    }));
+  });
+
   it('keeps completed batches after a failure and resumes only missing documents', async () => {
     for (let i = 0; i < 12; i++) await add('latency ' + i);
     const cache = new Map<string, number[]>();

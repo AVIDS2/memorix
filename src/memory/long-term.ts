@@ -304,23 +304,29 @@ async function semanticScores(
         }
         batch.forEach((t, i) => vectors.set(t, result[i]));
       };
-      await fetchMissing(queries);
+      // Cold queries still share one request. If only optional clauses
+      // are missing, score warm evidence before the next cancellable call.
+      if (!report.queryCached) await fetchMissing(queries);
       const query = vectors.get(task);
       if (!query) return;
-      const partVectors = parts.map(t => vectors.get(t));
-      partVectors.forEach(() => clauses.push(new Map()));
+      parts.forEach(() => clauses.push(new Map()));
       const score = (i: number) => {
         const vector = vectors.get(documents[i]);
         if (!vector) return;
         const id = candidates[i].id;
         const scope = vectors.get(scopes[i]);
-        scores.set(id, cosineSimilarity(query, vector));
-        partVectors.forEach((part, index) => {
+        if (!scores.has(id)) scores.set(id, cosineSimilarity(query, vector));
+        parts.forEach((text, index) => {
+          const part = vectors.get(text);
           if (!part) return;
           const full = cosineSimilarity(part, vector);
           clauses[index].set(id, scope ? (full + cosineSimilarity(part, scope)) / 2 : full);
         });
       };
+      if (parts.some(t => !vectors.get(t))) {
+        candidates.forEach((_, i) => score(i));
+        await fetchMissing(parts);
+      }
       const pending = new Map<string, number[]>();
       candidates.forEach((_, index) => {
         score(index);

@@ -1880,6 +1880,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   if (hasQuery && originalQuery) {
     const queryLower = originalQuery.toLowerCase();
     const queryTokens = queryLower.split(/\s+/).filter(t => t.length > 1);
+    // Allow one sentence terminator only for a whole-field literal. ASCII
+    // punctuation can be significant in identifiers, patterns and paths.
+    const sentenceLiteral = queryLower.trim().match(/^([\p{L}\p{N}_]{2,})[。！？]$/u)?.[1];
     const entryMap = new Map(entries.map(e => [makeEntryKey(e.projectId, e.id), e]));
     const explain = (doc: MemorixDocument, mode: string) => {
       const entry = entryMap.get(makeEntryKey(doc.projectId, doc.observationId));
@@ -1892,7 +1895,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       ];
       for (const [name, value] of fields) {
         const valueLower = value.toLowerCase();
-        if (queryTokens.some(t => valueLower.includes(t))) fieldHits.push(name);
+        if (valueLower === sentenceLiteral || queryTokens.some(t => valueLower.includes(t))) fieldHits.push(name);
       }
       const reasons = labelMatchReasons(fieldHits, mode);
 

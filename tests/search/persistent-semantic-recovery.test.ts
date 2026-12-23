@@ -124,6 +124,38 @@ describe('persistent semantic search recovery', () => {
     }
   });
 
+  it.each([
+    ['缓存过期？', '缓存过期', 'title'],
+    ['缓存过期。', '缓存过期', 'title'],
+    ['缓存过期！', '缓存过期', 'title'],
+    ['处理缓存过期？', '缓存过期', 'fuzzy'],
+    ['缓存过期？', '处理缓存过期', 'fuzzy'],
+    ['缓存过期？', '蓝牙音频', 'fuzzy'],
+    ['键？', '键', 'fuzzy'],
+    ['C++', 'C', 'fuzzy'],
+    ['C#', 'C', 'fuzzy'],
+    ['HTTP_PROXY?', 'HTTP_PROXY?', 'title'],
+    ['HTTP_PROXY?', 'HTTP_PROXY', 'fuzzy'],
+    ['C++？', 'C++', 'fuzzy'],
+    ['name?', 'name', 'fuzzy'],
+    ['/api/cache?', '/api/cache', 'fuzzy'],
+    ['cache?.ts', 'cache.ts', 'fuzzy'],
+    ['cache.*?', 'cache', 'fuzzy'],
+  ])('explains the complete literal %s against %s', async (query, title, expected) => {
+    const seed = observation();
+    const lexical = { ...seed, id: 2, title, entityName: '', narrative: '', concepts: [], facts: [] };
+    state.semanticHits.mockResolvedValue([{ observationId: seed.id, projectId: seed.projectId, distance: 0.01 }]);
+    const lookup = vi.spyOn(getObservationStore(), 'searchLexical').mockResolvedValue([{ observation: lexical, score: 1 }]);
+    vi.stubEnv('MEMORIX_RETRIEVAL_CJK', 'vector');
+    try {
+      const entries = await searchObservations({ query, projectId: seed.projectId, limit: 3, trackAccess: false });
+      expect(entries.find(e => e.id === lexical.id)?.matchedFields).toEqual([expected]);
+    } finally {
+      lookup.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.each(['hybrid', 'vector'])('rejects a mislabelled vector before hydrating canonical memory (%s)', async (strategy) => {
     state.semanticHits.mockResolvedValue([
       { observationId: 1, projectId: 'different-project', distance: 0.01 },

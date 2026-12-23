@@ -17,6 +17,95 @@ It also exposes a CLI for terminal workflows. The CLI is not a raw mirror of MCP
 
 ---
 
+## Capability guide
+
+| Capability | What it does | Entry point |
+| --- | --- | --- |
+| **Memory Autopilot** | Bounded, task-lensed Workset (bugfix, feature, release, onboarding, refactor) with start files, current facts, cautions, and compact JSON receipts | `memorix context "..." --brief-json`, `memorix resume "..."`, `memorix_project_context` |
+| **Observation & Bi-Temporal Memory** | Searchable facts, fixes, gotchas, and decisions with `validFrom` / `validUntil` / `supersededBy` lifecycle | `memorix memory`, MCP memory tools |
+| **Curated Long-Term Memory** | Reviewed episodic, semantic, and procedural memory with evidence provenance; only explicit `user + portable` items cross local projects | `memorix memory long-term` |
+| **Sleep-Time Reflection** | Non-destructive, idempotent idle consolidation that promotes recurring patterns into long-term candidates and marks stale evidence cards | Automatic via `memorix background start` |
+| **Auditable Markdown Projection** | Deterministic, privacy-filtered Markdown tree (`INDEX.md`, `entities/`, `observations/`, `long-term/`) with YAML frontmatter & `[[wikilinks]]` | `memorix memory project-md [--out <dir>] [--dry-run]` |
+| **Code Memory & Git Memory** | Local code snapshots, TypeScript/JS symbol graph, file-to-memory freshness, and commit-derived engineering facts | `memorix codegraph`, `memorix ingest commit`, git hook |
+| **Reasoning & Knowledge Workspace** | Design rationale, trade-offs, review-gated claims, Markdown pages, and canonical project workflows | `memorix reasoning`, `memorix knowledge` |
+| **Agent Setup & Doctor** | One-command setup for 21 tools (plugins, extensions, MCP, hooks, rules, skills) plus drift detection and repair | `memorix setup --agent <agent> --global`, `memorix doctor agents` |
+| **Resident IPC Hooks & Skills** | Low-latency Named Pipe / UDS hook capture with automatic fallback, plus reusable skills promoted from durable lessons | `memorix hooks`, `memorix skills` |
+| **Workbench, Dashboard & HTTP** | Interactive terminal TUI, local Web Dashboard, and shared HTTP MCP control plane with preview-first maintenance | `memorix workbench`, `memorix dashboard`, `memorix background start` |
+| **Orchestration & Team Locks** | Multi-worker task planning, worktree isolation, file locks, inbox messaging, and verification gates | `memorix orchestrate`, `memorix team`, `memorix lock` |
+| **Built-in `memcode`, CLI & SDK** | Bundled `memcode` terminal agent with its memory extension, operator CLI, and typed `createMemoryClient()` SDK | `memorix`, `memcode`, `memorix/sdk` |
+| **Optional Multi-Device Sync** | Privacy-filtered event relay (GitHub JSONL, filesystem, S3, or Postgres) keeping local SQLite canonical | `memorix sync store status\|push\|pull` |
+
+## TypeScript SDK
+
+Run this as an ES module in a Git checkout with `memorix` installed as a dependency.
+The write is deliberate. It saves a project convention that another assistant can retrieve.
+
+```ts
+import { createMemoryClient } from 'memorix/sdk';
+
+const client = await createMemoryClient({ projectRoot: process.cwd() });
+try {
+  const result = await client.store({
+    entityName: 'build',
+    type: 'decision',
+    title: 'Test cache',
+    narrative: 'LAB_CACHE=/mnt/fast/cache',
+    topicKey: 'env/LAB_CACHE',
+  });
+  if (result.restoredFrom) console.log('Previous status', result.restoredFrom);
+  console.log(await client.search({ query: 'LAB_CACHE' }));
+} finally {
+  await client.close();
+}
+```
+
+## CLI recipes
+
+Run individual commands as needed. Inspect a Markdown export with `--dry-run` before writing files. Replace example paths and identifiers with your own.
+
+```bash
+# Task-lensed Memory Autopilot & continuation
+memorix --cwd /path/to/repo context "debug flaky sse reconnect" --brief-json
+memorix --cwd /path/to/repo resume "continue release checklist"
+
+# Search, store, and inspect memories
+memorix memory search --query "release blocker"
+memorix reasoning search --query "why sqlite"
+
+# Project SQLite memory into an auditable Markdown + [[wikilinks]] tree
+memorix memory project-md --dry-run
+memorix memory project-md --out ./.memorix/projection
+
+# Curated long-term memory lifecycle
+memorix memory long-term add --kind procedural --scope user --portability portable \
+  --title "Release verification" --text "Run full tests and packed-package smoke before publishing."
+memorix memory long-term approve --id "$MEMORY_ID" --reason "Verified operator preference"
+
+# Git Memory & interactive Terminal Control Plane
+memorix git-hook
+memorix ingest log --count 20
+memorix workbench
+```
+
+### Auditable Markdown Projection (`memorix memory project-md`)
+
+```text
+.memorix/projection/
+├── INDEX.md
+├── .projection-manifest.json
+├── entities/
+│   └── auth-gateway-a89f3dbe.md
+├── observations/
+│   └── obs-42-bearer-tokens.md
+└── long-term/
+    ├── semantic/
+    │   └── ltm-9c2a-api-auth.md
+    └── procedural/
+        └── ltm-4f1b-release-gate.md
+```
+
+<sub>Deterministic YAML frontmatter, <code>valid_from</code> / <code>valid_until</code> / <code>superseded_by</code> tables, Evidence provenance, and bidirectional <code>[[wikilinks]]</code>. Repeat runs skip unchanged files and never delete your hand-written notes.</sub>
+
 ## 1. CLI vs MCP
 
 Use **MCP** when:
@@ -138,7 +227,7 @@ To retire a convention, pass its numeric ID to `memorix memory resolve --id 42`
 or call `memorix_resolve` with `{"ids":[42]}`. This keeps the record for
 history. Missing, inactive, out-of-date and unauthorized topics produce
 the same no-match response. The CLI exits nonzero. A later authorized
-write with the same key reactivates the record.
+write with the same key reactivates the record. In the CLI, `memorix memory store --json` includes `restoredFrom` on reactivation. The SDK exposes the same optional field on the store result. A plain CLI or MCP receipt says, for example, `restored from archived`. Use a different key if the previous record should stay archived.
 
 ### Memory Autopilot, Code State, and Context Packs
 
@@ -462,7 +551,7 @@ Workflow selections alone never verify individual records.
 
 ### Review linked source files
 
-Source builds after 2.2.0 support opt-in source checks from the local CLI.
+The CLI supports opt-in source checks.
 Start with a project-visible observation that has an up-to-date evidence card
 and explicit project-relative `filesModified` paths. Use a local numeric ID
 or a delivery receipt for this project.
@@ -558,7 +647,7 @@ Interactive use asks for confirmation. Non-interactive use requires `--yes`.
 This operation retains the archive and audit trail. Use the appropriate
 uninstall or data management procedure for permanent deletion.
 
-In a source build after 2.2.0, the command snapshots eligible IDs in a
+The command snapshots eligible IDs in a
 connection-local SQLite table after confirmation. It checks the original
 project and creation time at the point of each write. Records created after
 the snapshot are outside this run. Updates to the same record with the same
@@ -1013,6 +1102,8 @@ Behavior:
 - coordination-specific outputs such as agent ID, watermark, and available tasks appear only when the session explicitly joins that coordination state
 
 In HTTP service mode, pass `projectRoot` as the absolute workspace or repo root whenever the client knows it. `projectRoot` is the detection anchor; project identity still comes from Git.
+
+If the supplied parent directory is outside a repository, Memorix checks its immediate Git subdirectories. With one match the response names the selected repository. With multiple matches it returns an error listing up to ten candidates. Retry with one exact `projectRoot`. No session is bound to an arbitrary child.
 
 Every successful `memorix_session_start` response also includes a machine-readable
 `structuredContent.binding` receipt. It contains `version`, `state`, `source`,

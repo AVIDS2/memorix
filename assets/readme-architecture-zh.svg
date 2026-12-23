@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 464" width="1080" height="464" role="img" aria-labelledby="title">
+<title id="title">Memorix · 写入记忆 / 召回上下文</title>
+<rect width="1080" height="464" fill="#ffffff"/>
+<g font-family="Arial, Helvetica, 'Microsoft YaHei', 'PingFang SC', sans-serif">
+<path d="M22 232H1058" stroke="#d4dde6" stroke-width="1.5"/>
+<text x="22" y="36" text-anchor="start" font-size="32" font-weight="700" fill="#142236">a</text>
+<text x="65" y="36" text-anchor="start" font-size="25" font-weight="600" fill="#142236">写入记忆</text>
+<g transform="translate(150 101)" fill="none" stroke="#165da8" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-32-23H32V13H-6L-19 24V13H-32Z M-21-11H19M-21 1H8"/></g>
+<text x="150" y="167" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">输入</text>
+<text x="150" y="198" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">MCP · CLI · SDK · Hooks</text>
+<g transform="translate(210 101)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" /><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<g transform="translate(410 101)" fill="none" stroke="#165da8" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-13-20H32M-13 0H21M-13 20H30 M-35-21l5 5 9-10 M-35-1l5 5 9-10 M-35 19l5 5 9-10"/></g>
+<text x="410" y="167" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">记忆服务</text>
+<text x="410" y="198" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">确认项目与可见范围</text>
+<g transform="translate(470 101)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" /><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<g transform="translate(670 101)" fill="none" stroke="#165da8" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><ellipse cy="-20" rx="29" ry="8"/><path d="M-29-20V20A29 8 0 0 0 29 20V-20M-29 0A29 8 0 0 0 29 0"/></g>
+<text x="670" y="167" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">SQLite</text>
+<text x="670" y="198" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">同一事务保存记录和任务</text>
+<g transform="translate(730 101)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" stroke-dasharray="7 6"/><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<text x="800" y="86" text-anchor="middle" font-size="18" font-weight="400" fill="#48596a">异步更新</text>
+<g transform="translate(930 101)" fill="none" stroke="#165da8" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-32-19H-8M-32 0H-15M-32 19H-2M3-19H30M-4 0H30M9 19H30"/><path stroke-dasharray="2 6" d="M-30-11H30M-30 9H30"/></g>
+<text x="930" y="167" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">检索索引</text>
+<text x="930" y="198" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">可从原始记录重建</text>
+<text x="22" y="268" text-anchor="start" font-size="32" font-weight="700" fill="#142236">b</text>
+<text x="65" y="268" text-anchor="start" font-size="25" font-weight="600" fill="#142236">召回上下文</text>
+<g transform="translate(150 333)" fill="none" stroke="#007968" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><circle cx="-6" cy="-5" r="21"/><path d="M9 10L26 27M-6-18V-5L4 0"/></g>
+<text x="150" y="399" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">查询</text>
+<text x="150" y="430" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">指定项目与查询时间</text>
+<g transform="translate(210 333)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" /><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<g transform="translate(410 333)" fill="none" stroke="#007968" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-34-19H-5M-34 0H-12M-34 19H9M14 7L32 25"/><circle cx="7" cy="-6" r="15"/></g>
+<text x="410" y="399" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">查找候选记录</text>
+<text x="410" y="430" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">词法或混合检索</text>
+<g transform="translate(470 333)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" /><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<g transform="translate(670 333)" fill="none" stroke="#007968" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-32-24H32L7 4V20L-7 27V4ZM-14-12H14"/></g>
+<text x="670" y="399" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">核对原始记录</text>
+<text x="670" y="430" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">检查权限与有效期</text>
+<g transform="translate(730 333)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" /><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<g transform="translate(930 333)" fill="none" stroke="#007968" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-21-26H21V26H-21ZM-10-14H10M-10-2H10M-10 10H4"/></g>
+<text x="930" y="399" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">返回给助手</text>
+<text x="930" y="430" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">按 Token 预算组织上下文</text>
+</g>
+</svg>

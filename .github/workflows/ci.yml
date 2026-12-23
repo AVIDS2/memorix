@@ -8,15 +8,39 @@ on:
   workflow_dispatch:
 
 jobs:
+  platforms:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      tree: ${{ steps.source.outputs.tree }}
+      mac: ${{ steps.proof.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: source
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: Check for a successful macOS run on the identical merged tree
+        if: github.event_name == 'push'
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-macos-proof.mjs "${{ steps.source.outputs.tree }}"
+
   test:
+    needs: platforms
+    name: test (${{ matrix.os }}, ${{ matrix.node-version }})${{ matrix.os == 'macos-latest' && format(' [{0}]', needs.platforms.outputs.tree) || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
+      fail-fast: false
       matrix:
-        # The CLI launches child processes and serves HTTP on every supported
-        # desktop platform. Keep macOS in the normal release gate rather than
-        # treating it as an unverified compatibility target.
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # PRs and manual runs always exercise macOS. Only an exact PR
+        # result lets a main push avoid queueing the same Apple runner twice.
+        os: ${{ fromJSON(needs.platforms.outputs.mac == 'verified' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
         node-version: [22]
     steps:
       - uses: actions/checkout@v7

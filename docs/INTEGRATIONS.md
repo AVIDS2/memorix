@@ -108,26 +108,17 @@ npm install -g memorix
 memorix init --global
 ```
 
-Then install the agent integration you use:
+Choose one of the [agent setup commands](SETUP.md#agent-setup-commands).
+The WorkBuddy desktop client and CodeBuddy Code have separate installers.
+For example, to preview the desktop configuration, install it and verify the user scope, run
 
-```bash
-memorix setup --agent claude --global
-memorix setup --agent codex --global
-memorix setup --agent copilot --global
-memorix setup --agent cursor --global
-memorix setup --agent pi --global
-memorix setup --agent gemini-cli --global
-memorix setup --agent opencode --global
-memorix setup --agent windsurf --global
-memorix setup --agent kiro --global
-memorix setup --agent antigravity --global
-memorix setup --agent trae --global
-memorix setup --agent openclaw --global
-memorix setup --agent hermes --global
-memorix setup --agent codebuddy --global
-memorix setup --agent omp --global
-memorix setup --agent dsh --global
+```sh
+memorix setup --agent workbuddy --global --dry-run
+memorix setup --agent workbuddy --global
+memorix doctor agents --agent workbuddy --scope global
 ```
+
+A successful local check confirms the generated configuration. Open the host to approve the server if needed and [verify it in a fresh session](CLIENT_COMPATIBILITY.md#workbuddy).
 
 Use `memorix setup --agent all --global` only when you intentionally want every supported agent integration generated for the current machine/user scope.
 

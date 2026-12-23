@@ -2,7 +2,9 @@
 
 [Current architecture charter](../ARCHITECTURE_CHARTER.md) · Ownership, interfaces and release checks.
 
-Use this page as the fastest path to the right Memorix document.
+First visit? [Install for your coding agent](SETUP.md#agent-setup-commands), [check that the host can find Memorix](CLIENT_COMPATIBILITY.md) and [save a setting](API_REFERENCE.md#saved-project-topics).
+
+Already using Memorix? [Preview a model configuration import](CONFIGURATION.md#moving-model-settings-into-one-file), [export Markdown](API_REFERENCE.md#cli-recipes) or [check storage health](AGENT_OPERATOR_PLAYBOOK.md#10-does-doctor-report-degraded-or-unavailable-storage).
 
 The public docs are organized by user intent:
 
@@ -73,7 +75,7 @@ The public docs are organized by user intent:
 | MCP / CLI commands | [API_REFERENCE.md](API_REFERENCE.md) |
 | MCP protocol discovery and compatibility boundaries | [API_REFERENCE.md](API_REFERENCE.md), [1.3.3 MCP Compatibility](1.3.3-MULTIMODAL-MEDIA-AND-MCP-COMPAT.md), and [1.8.0 Release Specification](1.8.0-RELEASE-CANDIDATE-SPEC.md) |
 | Plugin, rules, hooks, skills, and MCP support matrix | [INTEGRATIONS.md](INTEGRATIONS.md) |
-| TypeScript SDK | [../README.md#sdk](../README.md#sdk) |
+| TypeScript SDK | [TypeScript SDK examples](API_REFERENCE.md#typescript-sdk) |
 | Workspace and rules sync | [API_REFERENCE.md § Workspace and Rules](API_REFERENCE.md#8-workspace-and-rules-tools) |
 | Project skills and mini-skill promotion | [API_REFERENCE.md § Skills](API_REFERENCE.md#7-skills-and-promotion-tools) |
 | Hook architecture | [hooks-architecture.md](hooks-architecture.md) |
@@ -138,14 +140,13 @@ Historical/deep-reference documents may describe older designs. If they conflict
 
 ## Current Product Line
 
-The released baseline is **2.2.0**. The current [Memcode fork](MEMCODE.md)
+For the release version and changes, see the [changelog](../CHANGELOG.md). The current [Memcode fork](MEMCODE.md)
 loads one turn-scoped Pi memory extension. [Experience review](API_REFERENCE.md#experience-review)
 uses the shared feedback log for verification, corrections and undo. SQLite remains the canonical local
 store. Multi-device sync requires explicit relay configuration. See the
-[changelog](../CHANGELOG.md) for changes after this baseline and the
 [1.8.0 specification](1.8.0-RELEASE-CANDIDATE-SPEC.md) for historical criteria.
 
-The current baseline has:
+### Common entry points
 
 - `memorix setup --agent <agent> --global` is the default agent integration command
 - `memorix serve` is the manual stdio MCP server for external agents

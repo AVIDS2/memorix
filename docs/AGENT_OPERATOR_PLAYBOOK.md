@@ -123,7 +123,7 @@ memorix serve
 
 when the MCP client launches Memorix directly from the current workspace and stdio transport is enough.
 
-Stdio MCP defaults to `--mode micro` and exposes only the core project-context/search/detail/store tools. Use `--mode lite` for sessions, timeline, reasoning, transfer, and retention tools; `--mode team` for coordination tools; and `--mode full` only for advanced or compatibility surfaces.
+Manual stdio defaults to `--mode micro` with 8 tools, including `memorix_session_start`. Generated stdio entries use `--mode lite` with 21 tools, including timeline and reasoning. Use `--mode team` for coordination and `--mode full` for advanced or compatibility tools.
 
 Prefer:
 
@@ -648,6 +648,8 @@ memorix git-hook --force
 
 ## 8. What an Agent Should Do at Session Start
 
+Prefer an exact Git root. When a parent contains multiple repositories, retry with the intended checkout as `projectRoot`. Check the [binding receipt](API_REFERENCE.md#memorix_session_start) before using project-specific context.
+
 In HTTP service mode:
 
 1. Use `memorix_search` / `memorix_detail` when prior project context would materially help the task.
@@ -846,7 +848,7 @@ not a memory-loss condition. If Memorix instead reports that SQLite is
 unavailable, confirm the installed Node version satisfies the package engine
 and include the exact error when filing an issue.
 
-## 10. Does `doctor` report degraded or unavailable storage?
+### 10. Does `doctor` report degraded or unavailable storage?
 
 Treat this as a real storage failure, not as an empty project. The active
 SQLite backend is the source of truth for observations, sessions, and

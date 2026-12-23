@@ -1,136 +1,42 @@
-<svg width="1200" height="470" viewBox="0 0 1200 470" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="archTitle archDesc">
-  <title id="archTitle">Memorix v2.0 Architecture</title>
-  <desc id="archDesc">Cross-agent local-first temporal memory kernel with Native MCP v2, Resident Hook IPC, Canonical SQLite, Bi-Temporal Invalidation, Sleep-Time Reflection, and Auditable Markdown Projection.</desc>
-  <defs>
-    <linearGradient id="canvasBg" x1="0" y1="0" x2="1200" y2="470" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FAF9FC"/>
-      <stop offset="1" stop-color="#F1EDF8"/>
-    </linearGradient>
-    <linearGradient id="kernelGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop stop-color="#6F56B0"/>
-      <stop offset="1" stop-color="#4F3A87"/>
-    </linearGradient>
-    <linearGradient id="accentBar" x1="0" y1="0" x2="1" y2="0">
-      <stop stop-color="#7C63BA"/>
-      <stop offset="1" stop-color="#0EA5E9"/>
-    </linearGradient>
-    <filter id="cardShadow" x="-15%" y="-15%" width="130%" height="140%">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#5B4694" flood-opacity="0.1"/>
-    </filter>
-    <marker id="arrowPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1 L 8 5 L 0 9 z" fill="#7C63BA"/>
-    </marker>
-    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1 L 8 5 L 0 9 z" fill="#0284C7"/>
-    </marker>
-  </defs>
-
-  <rect width="1200" height="470" rx="18" fill="url(#canvasBg)" stroke="#DFD7EE" stroke-width="1.5"/>
-
-  <!-- Header -->
-  <rect x="32" y="24" width="6" height="28" rx="3" fill="url(#accentBar)"/>
-  <text x="48" y="42" fill="#2E2346" font-family="Aptos Display, Segoe UI, system-ui, sans-serif" font-size="18" font-weight="700">Memorix v2.0 · Cross-Agent &amp; Embodied Temporal Memory Architecture</text>
-  <text x="1166" y="42" text-anchor="end" fill="#6F6387" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="600">SQLite Canonical · Zero Lock-In · Local-First</text>
-
-  <!-- Column 1: Agents -->
-  <g filter="url(#cardShadow)">
-    <rect x="32" y="74" width="218" height="364" rx="14" fill="#FFFFFF" stroke="#E2DAEE"/>
-  </g>
-  <text x="52" y="102" fill="#5D4894" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.2">18+ CODING AGENTS</text>
-  <g font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13" font-weight="600" fill="#32284A">
-    <rect x="48" y="118" width="186" height="34" rx="8" fill="#F6F3FB" stroke="#E7DFF3"/>
-    <text x="62" y="139">Claude Code · Codex</text>
-    <rect x="48" y="162" width="186" height="34" rx="8" fill="#F6F3FB" stroke="#E7DFF3"/>
-    <text x="62" y="183">Cursor · Windsurf · Kiro</text>
-    <rect x="48" y="206" width="186" height="34" rx="8" fill="#F6F3FB" stroke="#E7DFF3"/>
-    <text x="62" y="227">Antigravity · Gemini CLI</text>
-    <rect x="48" y="250" width="186" height="34" rx="8" fill="#F6F3FB" stroke="#E7DFF3"/>
-    <text x="62" y="271">Copilot · OpenCode · Trae</text>
-    <rect x="48" y="294" width="186" height="34" rx="8" fill="#F6F3FB" stroke="#E7DFF3"/>
-    <text x="62" y="315">Grok · Pi · OpenClaw · OMP</text>
-    <rect x="48" y="338" width="186" height="34" rx="8" fill="#F6F3FB" stroke="#E7DFF3"/>
-    <text x="62" y="359">CodeBuddy · Hermes · DSH</text>
-    <rect x="48" y="382" width="186" height="38" rx="8" fill="#EDF7FE" stroke="#BAE6FD"/>
-    <text x="62" y="406" fill="#0369A1">memcode · Python/ROS2 IPC</text>
-  </g>
-
-  <!-- Column 2: Fast Transport Layer -->
-  <g filter="url(#cardShadow)">
-    <rect x="294" y="74" width="214" height="108" rx="14" fill="#FFFFFF" stroke="#D9CEF0"/>
-    <rect x="294" y="202" width="214" height="108" rx="14" fill="#FFFFFF" stroke="#BAE6FD"/>
-    <rect x="294" y="330" width="214" height="108" rx="14" fill="#FFFFFF" stroke="#E2DAEE"/>
-  </g>
-  <text x="312" y="100" fill="#5D4894" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1">NATIVE MCP v2</text>
-  <text x="312" y="124" fill="#2A2040" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13.5" font-weight="700">Direct v2 Runtime</text>
-  <text x="312" y="146" fill="#63587A" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">stdio &amp; HTTP · 2026 Core</text>
-  <text x="312" y="165" fill="#63587A" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">micro (8) / lite (21) profiles</text>
-
-  <text x="312" y="228" fill="#0284C7" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1">RESIDENT HOOK &amp; MEMORY IPC</text>
-  <text x="312" y="252" fill="#2A2040" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13.5" font-weight="700">Named Pipe / Unix Socket</text>
-  <text x="312" y="274" fill="#63587A" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">10.7 KB stub · Python/ROS2 client</text>
-  <text x="312" y="293" fill="#63587A" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">Zero-loss fallback when idle</text>
-
-  <text x="312" y="356" fill="#5D4894" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1">OPERATOR SURFACES</text>
-  <text x="312" y="380" fill="#2A2040" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13.5" font-weight="700">CLI · TUI · Dashboard · SDK</text>
-  <text x="312" y="402" fill="#63587A" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">memorix context / workbench</text>
-  <text x="312" y="421" fill="#63587A" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">createMemoryClient() TS SDK</text>
-
-  <!-- Column 3: Memory Kernel -->
-  <g filter="url(#cardShadow)">
-    <rect x="554" y="74" width="276" height="364" rx="16" fill="url(#kernelGrad)"/>
-  </g>
-  <text x="576" y="106" fill="#E3D9FA" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.2">TEMPORAL MEMORY KERNEL</text>
-
-  <rect x="572" y="124" width="240" height="84" rx="11" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.28"/>
-  <text x="588" y="149" fill="#FFFFFF" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="14" font-weight="700">Canonical SQLite Store</text>
-  <text x="588" y="171" fill="#EBE4FA" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">Git Repo or Device Anchor (Zero-Git)</text>
-  <text x="588" y="190" fill="#D4C7F2" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5">ACID Outbox · SQLITE_BUSY retry</text>
-
-  <rect x="572" y="224" width="240" height="90" rx="11" fill="#FFFFFF" fill-opacity="0.14" stroke="#7DD3FC" stroke-opacity="0.55"/>
-  <text x="588" y="249" fill="#FFFFFF" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="14" font-weight="700">Bi-Temporal Validity</text>
-  <text x="588" y="271" fill="#EBE4FA" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">validFrom · validUntil · supersededBy</text>
-  <text x="588" y="291" fill="#BAE6FD" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5">Filters stale facts · supports asOf queries</text>
-
-  <rect x="572" y="330" width="240" height="88" rx="11" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.28"/>
-  <text x="588" y="355" fill="#FFFFFF" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="14" font-weight="700">RetrievalFacade &amp; Policy</text>
-  <text x="588" y="377" fill="#EBE4FA" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="12">Recency decay · admission weighting</text>
-  <text x="588" y="397" fill="#D4C7F2" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5">Bounded token Workset &amp; receipts</text>
-
-  <!-- Column 4: Derived Views & Sleep-Time -->
-  <g filter="url(#cardShadow)">
-    <rect x="876" y="74" width="292" height="82" rx="12" fill="#FFFFFF" stroke="#E2DAEE"/>
-    <rect x="876" y="168" width="292" height="82" rx="12" fill="#FFFFFF" stroke="#E2DAEE"/>
-    <rect x="876" y="262" width="292" height="82" rx="12" fill="#FFFFFF" stroke="#D8CCF0"/>
-    <rect x="876" y="356" width="292" height="82" rx="12" fill="#FFFFFF" stroke="#BAE6FD"/>
-  </g>
-
-  <text x="894" y="99" fill="#5D4894" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing="1">REBUILDABLE HYBRID SEARCH</text>
-  <text x="894" y="121" fill="#2A2040" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13.5" font-weight="700">Orama · CJK FTS5 · LanceDB</text>
-  <text x="894" y="141" fill="#63587A" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5">Managed via DerivedViewLifecycle</text>
-
-  <text x="894" y="193" fill="#5D4894" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing="1">EVIDENCE &amp; CODE PROVENANCE</text>
-  <text x="894" y="215" fill="#2A2040" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13.5" font-weight="700">CodeGraph · Git Memory · Cards</text>
-  <text x="894" y="235" fill="#63587A" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5">Links memories to live files &amp; commits</text>
-
-  <text x="894" y="287" fill="#6D4EC2" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing="1">SLEEP-TIME REFLECTION</text>
-  <text x="894" y="309" fill="#2A2040" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13.5" font-weight="700">Idle Background Consolidation</text>
-  <text x="894" y="329" fill="#63587A" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5">Clusters patterns → Long-Term · marks stale</text>
-
-  <text x="894" y="381" fill="#0284C7" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11" font-weight="800" letter-spacing="1">TRANSPARENT PROJECTION</text>
-  <text x="894" y="403" fill="#2A2040" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="13.5" font-weight="700">Auditable Markdown &amp; [[wikilinks]]</text>
-  <text x="894" y="423" fill="#63587A" font-family="Aptos, Segoe UI, system-ui, sans-serif" font-size="11.5">memorix memory project-md · Obsidian/Git ready</text>
-
-  <!-- Connectors -->
-  <path d="M250 128 H290" stroke="#7C63BA" stroke-width="2" marker-end="url(#arrowPurple)"/>
-  <path d="M250 256 H290" stroke="#0284C7" stroke-width="2" marker-end="url(#arrowBlue)"/>
-  <path d="M250 384 H290" stroke="#7C63BA" stroke-width="2" marker-end="url(#arrowPurple)"/>
-
-  <path d="M508 128 H550" stroke="#7C63BA" stroke-width="2" marker-end="url(#arrowPurple)"/>
-  <path d="M508 256 H550" stroke="#0284C7" stroke-width="2" marker-end="url(#arrowBlue)"/>
-  <path d="M508 384 H550" stroke="#7C63BA" stroke-width="2" marker-end="url(#arrowPurple)"/>
-
-  <path d="M830 115 H872" stroke="#7C63BA" stroke-width="2" marker-end="url(#arrowPurple)"/>
-  <path d="M830 209 H872" stroke="#7C63BA" stroke-width="2" marker-end="url(#arrowPurple)"/>
-  <path d="M830 303 H872" stroke="#7C63BA" stroke-width="2" marker-end="url(#arrowPurple)"/>
-  <path d="M830 397 H872" stroke="#0284C7" stroke-width="2" marker-end="url(#arrowBlue)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 464" width="1080" height="464" role="img" aria-labelledby="title">
+<title id="title">Memorix · Writing a memory / Retrieving context</title>
+<rect width="1080" height="464" fill="#ffffff"/>
+<g font-family="Arial, Helvetica, 'Microsoft YaHei', 'PingFang SC', sans-serif">
+<path d="M22 232H1058" stroke="#d4dde6" stroke-width="1.5"/>
+<text x="22" y="36" text-anchor="start" font-size="32" font-weight="700" fill="#142236">a</text>
+<text x="65" y="36" text-anchor="start" font-size="25" font-weight="600" fill="#142236">Writing a memory</text>
+<g transform="translate(150 101)" fill="none" stroke="#165da8" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-32-23H32V13H-6L-19 24V13H-32Z M-21-11H19M-21 1H8"/></g>
+<text x="150" y="167" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">Input</text>
+<text x="150" y="198" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">MCP · CLI · SDK · Hooks</text>
+<g transform="translate(210 101)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" /><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<g transform="translate(410 101)" fill="none" stroke="#165da8" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-13-20H32M-13 0H21M-13 20H30 M-35-21l5 5 9-10 M-35-1l5 5 9-10 M-35 19l5 5 9-10"/></g>
+<text x="410" y="167" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">Memory service</text>
+<text x="410" y="198" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">Project and visibility</text>
+<g transform="translate(470 101)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" /><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<g transform="translate(670 101)" fill="none" stroke="#165da8" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><ellipse cy="-20" rx="29" ry="8"/><path d="M-29-20V20A29 8 0 0 0 29 20V-20M-29 0A29 8 0 0 0 29 0"/></g>
+<text x="670" y="167" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">SQLite</text>
+<text x="670" y="198" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">Commit record and jobs</text>
+<g transform="translate(730 101)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" stroke-dasharray="7 6"/><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<text x="800" y="86" text-anchor="middle" font-size="18" font-weight="400" fill="#48596a">Async</text>
+<g transform="translate(930 101)" fill="none" stroke="#165da8" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-32-19H-8M-32 0H-15M-32 19H-2M3-19H30M-4 0H30M9 19H30"/><path stroke-dasharray="2 6" d="M-30-11H30M-30 9H30"/></g>
+<text x="930" y="167" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">Search indexes</text>
+<text x="930" y="198" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">Rebuildable views</text>
+<text x="22" y="268" text-anchor="start" font-size="32" font-weight="700" fill="#142236">b</text>
+<text x="65" y="268" text-anchor="start" font-size="25" font-weight="600" fill="#142236">Retrieving context</text>
+<g transform="translate(150 333)" fill="none" stroke="#007968" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><circle cx="-6" cy="-5" r="21"/><path d="M9 10L26 27M-6-18V-5L4 0"/></g>
+<text x="150" y="399" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">Query</text>
+<text x="150" y="430" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">Project and point in time</text>
+<g transform="translate(210 333)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" /><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<g transform="translate(410 333)" fill="none" stroke="#007968" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-34-19H-5M-34 0H-12M-34 19H9M14 7L32 25"/><circle cx="7" cy="-6" r="15"/></g>
+<text x="410" y="399" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">Candidate search</text>
+<text x="410" y="430" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">Lexical or hybrid</text>
+<g transform="translate(470 333)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" /><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<g transform="translate(670 333)" fill="none" stroke="#007968" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-32-24H32L7 4V20L-7 27V4ZM-14-12H14"/></g>
+<text x="670" y="399" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">Validation</text>
+<text x="670" y="430" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">Visibility and validity</text>
+<g transform="translate(730 333)"><path d="M0 0H130" stroke="#48596a" stroke-width="2" /><path d="M128-6L140 0L128 6Z" fill="#48596a"/></g>
+<g transform="translate(930 333)" fill="none" stroke="#007968" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"><path d="M-21-26H21V26H-21ZM-10-14H10M-10-2H10M-10 10H4"/></g>
+<text x="930" y="399" text-anchor="middle" font-size="23" font-weight="600" fill="#142236">Agent context</text>
+<text x="930" y="430" text-anchor="middle" font-size="19" font-weight="400" fill="#48596a">Within a token budget</text>
+</g>
 </svg>

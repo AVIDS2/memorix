@@ -9,16 +9,26 @@ npm run benchmark:suite
 
 ## v2.4.0 local run (2026-12-23)
 
-[Raw JSON](benchmarks/2.4.0.json) from Windows x64, Node 24.11.0. Other build tasks ran concurrently. The hook comparison runs the same CLI event ten times per mode on one machine. Each chart panel starts at zero and has its own scale.
+[Raw JSON](benchmarks/2.4.0.json) from Windows x64, Node 24.11.0. Other build tasks ran concurrently. The hook comparison runs the same CLI event ten times per mode on one machine. Panels show different quantities. Compare values only within a panel.
 
-| Measurement | Result |
-| --- | ---: |
-| Cold hook launcher, median | 351.73 ms |
-| CLI hook with a resident service, median | 78.66 ms |
-| Specific lexical lookup across 1,000 records, P95 | 2.79 ms |
-| Broad lexical query, P95 | 9.86 ms |
-| Full history of 150 observations | ~10,267 tokens |
-| Brief for one query | ~165 tokens |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme-benchmarks-dark.svg">
+  <img src="../assets/readme-benchmarks.svg" alt="Hook time, lexical retrieval, estimated context size and current versus historical decisions" width="100%">
+</picture>
+
+| Panel | Measurement | Result |
+| --- | --- | ---: |
+| a | Cold hook, median [min, max] | 351.73 [335.78, 387.84] ms |
+| a | Resident service, median [min, max] | 78.66 [75.88, 92.83] ms |
+| b | Specific lookup, P50 / P95 / P99 | 1.28 / 2.79 / 3.46 ms |
+| b | Broad query, P50 / P95 / P99 | 7.21 / 9.86 / 13.39 ms |
+| c | 150 observations / one query brief | ~10,267 / ~165 tokens |
+| d | Current / historical decision hits | 30 of 30 / 30 of 30 |
+
+**a** shows the observed range of ten runs per path, without a confidence interval. The P95 values were 387.84 ms cold and 92.83 ms resident.
+**b** uses 100 queries of each type over 1,000 records. P50 is the median. P95 and P99 describe the slow tail of this run.
+**c** compares a full dump to the brief for a single query.
+**d** queries 30 pairs of superseding decisions now and as of 2026-03-01. Each cell counts queries that retrieved that type of decision. This synthetic fixture does not measure performance on software repair tasks.
 
 The brief drops unrelated text. Its size alone says nothing about whether the agent can solve the task. Token estimates divide character counts by four. The two hook paths include process startup. The direct IPC wire time in the JSON excludes that cost.
 

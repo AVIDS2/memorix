@@ -834,6 +834,11 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     }
   }
 
+  // Preserve live cautions and project facts first. A governed preference
+  // should not lose its only expandable reference to optional file hints.
+  const hasPortable = input.durableMemory.some(m => input.portableSources?.has(m.id));
+  if (hasPortable) appendDurableMemory();
+
   if (input.startHere.length > 0) {
     appendLine(lines, '', maxTokens, omitted, 'start-heading');
     appendLine(lines, 'Start here', maxTokens, omitted, 'start-heading');
@@ -900,7 +905,9 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     }
   }
 
-  if (input.durableMemory.length > 0) {
+  if (!hasPortable && input.durableMemory.length > 0) appendDurableMemory();
+
+  function appendDurableMemory() {
     appendLine(lines, '', maxTokens, omitted, 'durable-memory-heading');
     appendLine(lines, 'Durable memory', maxTokens, omitted, 'durable-memory-heading');
     const memories = input.durableMemory.slice(0, 3);
@@ -908,13 +915,14 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
       '- ' + memory.kind + ' (' + memory.scope + ', ' + memory.state + '; ref durable:' + memory.id + '): ' + memory.summary);
     const compact = countTextTokens([...lines, ...full].join('\n')) > maxTokens;
     const refs = memories.map(m => '- ' + m.scope + '/' + m.state + ' durable:' + m.id + ' ');
-    const room = maxTokens - countTextTokens([...lines, ...refs].join('\n'));
-    const share = Math.max(12, Math.floor(room / memories.length) - 1);
+    let room = maxTokens - countTextTokens([...lines, ...refs].join('\n'));
     for (const [index, memory] of memories.entries()) {
       const source = input.portableSources?.get(memory.id);
+      const share = Math.max(12, Math.floor(room / (memories.length - index)) - 1);
       const excerpt = compact && source && countTextTokens(memory.summary) > share
         ? renderLongTermMemorySummary(source, share)
         : memory.summary;
+      room -= countTextTokens(excerpt);
       appendLine(
         lines,
         compact ? refs[index] + excerpt : full[index],

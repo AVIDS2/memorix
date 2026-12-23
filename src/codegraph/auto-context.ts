@@ -781,8 +781,8 @@ export function formatAutoProjectContextSummary(context: AutoProjectContext): st
     lines.push('', 'Durable memory');
     for (const memory of context.workset.durableMemory.slice(0, 3)) {
       lines.push(
-        '- ' + memory.kind + ' (' + memory.scope + ', ' + memory.state + '): '
-          + compactContinuationText(memory.summary, 28),
+        '- ' + memory.kind + ' (' + memory.scope + ', ' + memory.state + '; ref durable:' + memory.id + '): '
+          + memory.summary,
       );
     }
   }

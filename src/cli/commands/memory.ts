@@ -540,12 +540,15 @@ export default defineCommand({
             }
 
             case 'show': {
-              const detail = await getLongTermMemoryDetail({ dataDir, id: memoryId(), ...sourceContext });
+              const ref = memoryId();
+              const id = ref.replace(/^durable:/i, '');
+              const detail = await getLongTermMemoryDetail({ dataDir, id, activeOnly: ref !== id, ...sourceContext });
               emitResult(
                 { project, ...detail },
                 [
                   `${detail.memory.id} [${detail.memory.state}/${detail.memory.kind}/${detail.memory.scope}]`,
                   detail.memory.title,
+                  ...(detail.memory.applicability ? ['Applies to: ' + detail.memory.applicability] : []),
                   detail.memory.content,
                   `Evidence: ${detail.evidence.length}`,
                   `Audit events: ${detail.events.length}`,

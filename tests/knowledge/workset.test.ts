@@ -7,7 +7,8 @@ import { writeClaim } from '../../src/knowledge/claims.js';
 import { applyKnowledgeProposal, compileKnowledgeWorkspace } from '../../src/knowledge/wiki.js';
 import { initializeKnowledgeWorkspace } from '../../src/knowledge/workspace.js';
 import { buildTaskWorkset } from '../../src/knowledge/workset.js';
-import { createManualLongTermMemory, qualifyLongTermMemory } from '../../src/memory/long-term.js';
+import { createManualLongTermMemory, qualifyLongTermMemory, renderLongTermMemorySummary } from '../../src/memory/long-term.js';
+import { countTextTokens } from '../../src/compact/token-budget.js';
 import { recordWorkflowRun, writeCanonicalWorkflow } from '../../src/knowledge/workflows.js';
 import { OutcomeStore } from '../../src/knowledge/outcome-store.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
@@ -436,6 +437,45 @@ describe('Task Workset', () => {
       expect.objectContaining({ kind: 'durable-memory', id: 'durable:' + durable.memory.id }),
     ]));
     expect(workset.budget.tokenCount).toBeLessThanOrEqual(workset.budget.maxTokens);
+  });
+
+  it('never skips an approval condition to fit the rest of an instruction', async () => {
+    const root = tempDir();
+    const { memory } = await createManualLongTermMemory({
+      dataDir: root, projectId: 'org/source', scope: 'user', portability: 'portable', kind: 'procedural',
+      title: 'Publish', applicability: '发布工作', content: '只有获得明确批准时，才可以发布。未经批准不得发布。',
+    });
+    for (const budget of [12, 16, 20, 24, 64]) {
+      const summary = renderLongTermMemorySummary(memory, budget);
+      expect(countTextTokens(summary)).toBeLessThanOrEqual(budget);
+      if (summary.includes('才可以发布')) expect(summary).toContain('只有获得明确批准时');
+      if (!summary.includes(memory.content)) expect(summary).toContain('Read ref');
+      const english = renderLongTermMemorySummary({
+        ...memory, applicability: 'Shared drafts',
+        content: 'Publish only if approved. Do not publish previews or embargoed versions.',
+      }, budget);
+      if (!english.includes('embargoed')) expect(english).toContain('Read ref');
+    }
+  });
+
+  it('keeps a portable rule accessible ahead of optional path suggestions in a busy project', async () => {
+    const root = tempDir();
+    const { memory } = await createManualLongTermMemory({
+      dataDir: root, projectId: 'org/source', scope: 'user', portability: 'portable', kind: 'semantic',
+      title: 'Poster', applicability: 'Public venue', content: 'Mark all accessible entrances in purple.',
+    });
+    await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'fixture' });
+    const workset = await buildTaskWorkset({
+      projectId: 'org/consumer', dataDir: root, task: 'poster', lens: 'general',
+      currentFacts: ['Uncommitted changes on main'], worktreeDirty: true,
+      startHere: Array.from({ length: 5 }, (_, i) => 'packages/design/internal/components/venues/public/render/entrance-' + i + '.ts'),
+      reliableMemory: [], cautionMemory: [], verificationHints: [], freshness: { suspect: 0, stale: 0 }, maxTokens: 132,
+    });
+    expect(workset.prompt).toContain('Uncommitted changes');
+    expect(workset.prompt).toContain('durable:' + memory.id);
+    expect(workset.prompt).toContain('purple');
+    expect(workset.receipt.retrieval.durable).toMatchObject({ selected: 1, delivered: 1 });
+    expect(workset.budget.tokenCount).toBeLessThanOrEqual(132);
   });
 
   it('keeps the instruction after a conditional introduction and its scope', async () => {

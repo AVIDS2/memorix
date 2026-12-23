@@ -797,11 +797,14 @@ export async function getLongTermMemoryDetail(input: {
   dataDir: string;
   id: string;
   reader: LongTermMemoryReader;
+  /** Brief references are live recommendations. Direct audit reads may inspect history. */
+  activeOnly?: boolean;
 }): Promise<{ memory: LongTermMemory; evidence: LongTermMemoryEvidence[]; events: ReturnType<LongTermMemoryStore['listEvents']> }> {
   const store = await createStore(input.dataDir);
   const memory = store.get(input.id);
   const evidence = memory ? store.listEvidence(memory.id) : [];
-  if (!memory || !canReadLongTermMemory(memory, input.reader) || !currentDurableSources(store, memory, evidence, input)) {
+  if (!memory || (input.activeOnly && !isEligibleLongTermMemory(memory))
+    || !canReadLongTermMemory(memory, input.reader) || !currentDurableSources(store, memory, evidence, input)) {
     throw new Error('Long-term memory was not found in the active scope.');
   }
   store.markAccess([memory.id]);
@@ -974,20 +977,17 @@ export function renderLongTermMemorySummary(memory: LongTermMemory, maxTokens = 
     const scope = clean(memory.applicability ?? memory.title);
     const scoped = scope + ': ' + rule;
     if (countTextTokens(scoped) <= maxTokens) return scoped;
-    const parts = rule.split(/(?<=[，。；！？])|(?<=[.!?;])\s+/u).filter(Boolean);
-    // An introductory condition (e.g. "when doing X,") is not an instruction.
-    const start = parts.findIndex(part => !/(?:时|时候|情况下|之前|之后)[，,]$|^(?:如果|当|若|仅当).+[，,]$/u.test(part));
-    const prefix = start > 0 ? '…' : '';
-    const pieces = parts.slice(Math.max(0, start));
-    for (const heading of [scope + ': ' + prefix, '…']) {
-      let excerpt = '';
-      for (const part of pieces) {
-        const candidate = heading + excerpt + part + '…';
-        if (countTextTokens(candidate) > maxTokens) break;
-        excerpt += part;
-      }
-      if (excerpt) return heading + excerpt + '…';
+    // Never start midway through a rule. A skipped clause can contain
+    // the condition which authorises the next action. Quote a contiguous
+    // preview and require expansion before relying on any partial rule.
+    const parts = rule.split(/(?<=[，、。；！？])|(?<=[.!?;])(?=\s)/u);
+    let excerpt = '';
+    for (const part of parts) {
+      if (countTextTokens('Read ref “' + excerpt + part + '…”') > maxTokens) break;
+      excerpt += part;
     }
+    if (excerpt) return 'Read ref “' + excerpt + '…”';
+    return truncateToTokenBudget('Read ref: ' + clean(memory.title), maxTokens);
   }
   return truncateToTokenBudget(safe, maxTokens);
 }

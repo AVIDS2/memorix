@@ -438,6 +438,69 @@ describe('Task Workset', () => {
     expect(workset.budget.tokenCount).toBeLessThanOrEqual(workset.budget.maxTokens);
   });
 
+  it('keeps the instruction after a conditional introduction and its scope', async () => {
+    const root = tempDir();
+    const { memory } = await createManualLongTermMemory({
+      dataDir: root, projectId: 'org/source', scope: 'user', portability: 'portable', kind: 'semantic',
+      title: 'Poster', applicability: '仅限线下展览',
+      content: '准备第一版草稿时，请使用横向排版，保留原有标注并检查字体。线上版不适用。',
+    });
+    await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'checked' });
+    const workset = await buildTaskWorkset({
+      projectId: 'org/consumer', dataDir: root, task: 'poster', lens: 'general',
+      currentFacts: [], startHere: [], reliableMemory: [], cautionMemory: [], verificationHints: [],
+      worktreeDirty: false, freshness: { suspect: 0, stale: 0 }, maxTokens: 180,
+    });
+    expect(workset.prompt).toContain('仅限线下展览');
+    expect(workset.prompt).toContain('横向排版');
+    expect(workset.prompt).toContain('线上版不适用');
+    expect(workset.prompt).toContain('durable:' + memory.id);
+  });
+
+  it('retains readable portable rules and complete references in a tight brief', async () => {
+    const root = tempDir();
+    const rules = ['使用紫色三角形标注重点，图片需要保留原始尺寸和透明度。', '优先导出 SVG 文件，其他格式只用于预览和校验。'];
+    const ids = [];
+    for (const [i, content] of rules.entries()) {
+      const { memory } = await createManualLongTermMemory({
+        dataDir: root, projectId: 'org/source', scope: 'user', portability: 'portable', kind: 'semantic',
+        title: 'Diagram ' + i, applicability: '在所有项目制作供外部读者阅读的插图时使用的偏好', content,
+      });
+      await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'checked' });
+      ids.push(memory.id);
+    }
+    const workset = await buildTaskWorkset({
+      projectId: 'org/consumer', dataDir: root, task: 'diagram', lens: 'general',
+      currentFacts: [], startHere: [], reliableMemory: [], cautionMemory: [], verificationHints: [],
+      worktreeDirty: false, freshness: { suspect: 0, stale: 0 }, maxTokens: 140,
+    });
+    expect(workset.prompt).toContain('紫色三角形');
+    expect(workset.prompt).toContain('SVG');
+    for (const id of ids) expect(workset.prompt).toContain('durable:' + id);
+    expect(workset.receipt.retrieval.durable).toMatchObject({ selected: 2, delivered: 2 });
+    expect(workset.budget.tokenCount).toBeLessThanOrEqual(140);
+  });
+
+  it('shares a crowded prompt between matches before omitting one', async () => {
+    const root = tempDir();
+    for (const [i, content] of ['优先使用冷色，浅色背景也要清晰。', '标出原点，图例放在画面外侧。'].entries()) {
+      const { memory } = await createManualLongTermMemory({
+        dataDir: root, projectId: 'org/source', scope: 'user', portability: 'portable', kind: 'semantic',
+        title: 'Chart ' + i, applicability: '给他人展示趋势图', content,
+      });
+      await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'checked' });
+    }
+    const workset = await buildTaskWorkset({
+      projectId: 'org/consumer', dataDir: root, task: 'chart', lens: 'general',
+      currentFacts: ['Branch main, remote configured and working tree clean'], startHere: [],
+      reliableMemory: [], cautionMemory: [], verificationHints: [],
+      worktreeDirty: false, freshness: { suspect: 0, stale: 0 }, maxTokens: 132,
+    });
+    expect(workset.prompt).toContain('冷色');
+    expect(workset.prompt).toContain('原点');
+    expect(workset.budget.tokenCount).toBeLessThanOrEqual(132);
+  });
+
   it('does not inject durable memory after its latest verified workflow outcome failed', async () => {
     const root = tempDir();
     const durable = await createManualLongTermMemory({

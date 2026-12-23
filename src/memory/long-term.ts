@@ -965,5 +965,29 @@ export async function selectLongTermMemoriesForTask(input: {
 export function renderLongTermMemorySummary(memory: LongTermMemory, maxTokens = 22): string {
   const source = [memory.title, memory.applicability, memory.content].filter(Boolean).join(': ');
   const safe = sanitizeCredentials(source).replace(/\s+/g, ' ').trim();
-  return countTextTokens(safe) <= maxTokens ? safe : truncateToTokenBudget(safe, maxTokens);
+  if (countTextTokens(safe) <= maxTokens) return safe;
+  if (memory.scope === 'user' && memory.portability === 'portable') {
+    // Prefer a complete scoped instruction. When it won't fit, make it
+    // explicit that the linked rule is an excerpt, including any omissions.
+    const clean = (value: string) => sanitizeCredentials(value).replace(/\s+/g, ' ').trim();
+    const rule = clean(memory.content);
+    const scope = clean(memory.applicability ?? memory.title);
+    const scoped = scope + ': ' + rule;
+    if (countTextTokens(scoped) <= maxTokens) return scoped;
+    const parts = rule.split(/(?<=[，。；！？])|(?<=[.!?;])\s+/u).filter(Boolean);
+    // An introductory condition (e.g. "when doing X,") is not an instruction.
+    const start = parts.findIndex(part => !/(?:时|时候|情况下|之前|之后)[，,]$|^(?:如果|当|若|仅当).+[，,]$/u.test(part));
+    const prefix = start > 0 ? '…' : '';
+    const pieces = parts.slice(Math.max(0, start));
+    for (const heading of [scope + ': ' + prefix, '…']) {
+      let excerpt = '';
+      for (const part of pieces) {
+        const candidate = heading + excerpt + part + '…';
+        if (countTextTokens(candidate) > maxTokens) break;
+        excerpt += part;
+      }
+      if (excerpt) return heading + excerpt + '…';
+    }
+  }
+  return truncateToTokenBudget(safe, maxTokens);
 }

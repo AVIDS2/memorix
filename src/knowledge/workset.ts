@@ -519,6 +519,8 @@ function governOptionalArtifacts(input: {
  */
 export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'budget' | 'receipt'> & {
   budget?: Partial<TaskWorkset['budget']>;
+  /** For fitting authorized excerpts only. Never serialized with the Workset. */
+  portableSources?: ReadonlyMap<string, LongTermMemory>;
 }): {
   prompt: string;
   tokenCount: number;
@@ -901,10 +903,21 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
   if (input.durableMemory.length > 0) {
     appendLine(lines, '', maxTokens, omitted, 'durable-memory-heading');
     appendLine(lines, 'Durable memory', maxTokens, omitted, 'durable-memory-heading');
-    for (const memory of input.durableMemory.slice(0, 3)) {
+    const memories = input.durableMemory.slice(0, 3);
+    const full = memories.map(memory =>
+      '- ' + memory.kind + ' (' + memory.scope + ', ' + memory.state + '; ref durable:' + memory.id + '): ' + memory.summary);
+    const compact = countTextTokens([...lines, ...full].join('\n')) > maxTokens;
+    const refs = memories.map(m => '- ' + m.scope + '/' + m.state + ' durable:' + m.id + ' ');
+    const room = maxTokens - countTextTokens([...lines, ...refs].join('\n'));
+    const share = Math.max(12, Math.floor(room / memories.length) - 1);
+    for (const [index, memory] of memories.entries()) {
+      const source = input.portableSources?.get(memory.id);
+      const excerpt = compact && source && countTextTokens(memory.summary) > share
+        ? renderLongTermMemorySummary(source, share)
+        : memory.summary;
       appendLine(
         lines,
-        '- ' + memory.kind + ' (' + memory.scope + ', ' + memory.state + '; ref durable:' + memory.id + '): ' + memory.summary,
+        compact ? refs[index] + excerpt : full[index],
         maxTokens,
         omitted,
         'durable-memory',
@@ -1105,6 +1118,7 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   }));
 
   let durableMemory: WorksetLongTermMemory[] = [];
+  const portableSources = new Map<string, LongTermMemory>();
   let durableEvidence: LongTermMemoryEvidence[] = [];
   let durable: DurableRetrievalDiagnostics = {
     status: 'idle', eligible: 0, lexical: 0, belowThreshold: 0, truncated: 0, selected: 0,
@@ -1139,6 +1153,9 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
       const durableQuality = outcomeStore
         ? outcomeStore.latestForCandidates(input.projectId, 'durable-memory', selected.map(item => item.memory.id))
         : new Map();
+      for (const { memory } of selected) {
+        if (memory.scope === 'user' && memory.portability === 'portable') portableSources.set(memory.id, memory);
+      }
       durableMemory = selected.map(item => ({
         id: item.memory.id,
         kind: item.memory.kind,
@@ -1147,7 +1164,7 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
         quality: qualityFromOutcome(durableQuality.get(item.memory.id))
           ?? (item.memory.state === 'approved' ? 'verified' : 'probationary'),
         title: item.memory.title,
-        summary: renderLongTermMemorySummary(item.memory, 20),
+        summary: renderLongTermMemorySummary(item.memory, portableSources.has(item.memory.id) ? 64 : 20),
         evidenceRefs: item.evidence.map(evidence => evidence.id),
         reason: item.reason,
       }));
@@ -1307,6 +1324,7 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   };
   const rendered = renderTaskWorksetPrompt({
     ...base,
+    portableSources,
     budget: { maxTokens },
   });
   const omittedReceipt = receiptOmissions(rendered.omittedItems, base.hiddenCautionMemoryCount);

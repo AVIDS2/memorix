@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -163,6 +163,25 @@ describe.skipIf(process.platform === 'darwin' && process.arch === 'x64')('persis
     expect(stats?.rowCount).toBe(25);
     expect(stats?.version ?? 99).toBeLessThan(10);
     expect((await listSemanticVectorIds(dataDir, profile))?.size).toBe(25);
+  });
+
+  it.each([true, false])('observes backfill by a separate connection (existing table: %s)', async (preload) => {
+    dataDir = await mkdtemp(path.join(tmpdir(), 'memorix-semantic-reader-'));
+    const profile = createSemanticIndexProfile({ name: 'external-writer', dimensions: 3 });
+    const record = { observationId: 1, projectId: 'project-alpha', status: 'active', vector: [1, 0, 0] };
+    if (preload) await upsertSemanticVectors(dataDir, profile, [record]);
+    expect((await listSemanticVectorKeys(dataDir, profile))?.size ?? 0).toBe(preload ? 1 : 0);
+
+    // Load the same module with its own connection cache, like the detached worker.
+    vi.resetModules();
+    const writer = await import('../../src/search/semantic-index.js');
+    try {
+      await writer.upsertSemanticVectors(dataDir, profile, [{ ...record, observationId: 2 }]);
+      const after = await listSemanticVectorKeys(dataDir, profile);
+      expect(after?.has(semanticVectorKey(record.projectId, 2))).toBe(true);
+    } finally {
+      await writer.closeSemanticIndexes();
+    }
   });
 
   it('repairs persisted tables without an embedding provider', async () => {

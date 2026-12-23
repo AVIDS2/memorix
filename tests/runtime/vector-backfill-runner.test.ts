@@ -123,7 +123,11 @@ describe('detached vector backfill runner', () => {
     try { unlinkSync(lockPath); } catch { /* released by close handler */ }
   });
 
-  it('awaits missing-vector detection during executeVectorBackfill before draining jobs', async () => {
+  it.each([
+    { enabled: true, available: true, required: true },
+    { enabled: false, available: true, required: false },
+    { enabled: true, available: false, required: false },
+  ])('awaits detection with persistent index state $enabled/$available', async ({ enabled, available, required }) => {
     const events: string[] = [];
     const prepareSearchIndex = vi.fn(async (options?: { awaitMissingVectors?: boolean }) => {
       events.push(`prepareSearchIndex:${String(options?.awaitMissingVectors)}`);
@@ -148,6 +152,10 @@ describe('detached vector backfill runner', () => {
       initObservations: vi.fn().mockResolvedValue(undefined),
       prepareSearchIndex,
     }));
+    vi.doMock('../../src/search/semantic-index.js', () => ({
+      semanticIndexEnabled: () => enabled,
+      isSemanticIndexAvailable: vi.fn().mockResolvedValue(available),
+    }));
     vi.doMock('../../src/runtime/maintenance-jobs.js', () => ({
       MaintenanceJobStore: vi.fn(function MaintenanceJobStoreMock() { return {}; }),
       MaintenanceJobWorker: vi.fn(function MaintenanceJobWorkerMock() { return { runOnce }; }),
@@ -163,13 +171,17 @@ describe('detached vector backfill runner', () => {
       const { executeVectorBackfill } = await import('../../src/runtime/vector-backfill-runner.js');
       const result = await executeVectorBackfill(request);
       expect(result).toEqual({ state: 'idle' });
-      expect(prepareSearchIndex).toHaveBeenCalledWith({ awaitMissingVectors: true });
+      expect(prepareSearchIndex).toHaveBeenCalledWith({
+        awaitMissingVectors: true,
+        requirePersistentVectors: required,
+      });
       expect(events).toEqual(['prepareSearchIndex:true', 'worker.runOnce']);
     } finally {
       vi.doUnmock('../../src/config/yaml-loader.js');
       vi.doUnmock('../../src/config/dotenv-loader.js');
       vi.doUnmock('../../src/store/obs-store.js');
       vi.doUnmock('../../src/memory/observations.js');
+      vi.doUnmock('../../src/search/semantic-index.js');
       vi.doUnmock('../../src/runtime/maintenance-jobs.js');
       vi.doUnmock('../../src/runtime/maintenance-targets.js');
       vi.doUnmock('../../src/runtime/project-maintenance.js');

@@ -115,8 +115,16 @@ export async function isSemanticIndexAvailable(): Promise<boolean> {
   return (await loadLanceDb()) !== null;
 }
 
-function semanticIndexEnabled(): boolean {
+export function semanticIndexEnabled(): boolean {
   return process.env.MEMORIX_SEMANTIC_INDEX !== 'off' && process.env.MEMORIX_SEMANTIC_INDEX !== 'orama';
+}
+
+async function openExistingTable(connection: SemanticIndexState['connection'], profile: SemanticIndexProfile) {
+  const names = typeof connection.tableNames === 'function'
+    ? await connection.tableNames()
+    : (await connection.listTables()).tables;
+  const name = tableName(profile);
+  return names.includes(name) ? connection.openTable(name) : null;
 }
 
 async function openState(dataDir: string, profile: SemanticIndexProfile): Promise<SemanticIndexState | null> {
@@ -124,12 +132,9 @@ async function openState(dataDir: string, profile: SemanticIndexProfile): Promis
   const lance = await loadLanceDb();
   if (!lance) return null;
 
-  const connection = await lance.connect(indexRoot(dataDir));
-  const names = typeof connection.tableNames === 'function'
-    ? await connection.tableNames()
-    : (await connection.listTables()).tables;
-  const name = tableName(profile);
-  const table = names.includes(name) ? await connection.openTable(name) : null;
+  // A detached backfill worker commits through its own connection.
+  const connection = await lance.connect(indexRoot(dataDir), { readConsistencyInterval: 0 });
+  const table = await openExistingTable(connection, profile);
   return { key: stateKey(dataDir, profile), dataDir, profile, connection, table };
 }
 
@@ -155,12 +160,21 @@ async function getState(
 ): Promise<SemanticIndexState | null> {
   const key = stateKey(dataDir, profile);
   let statePromise = statePromises.get(key);
+  const cached = Boolean(statePromise);
   if (!statePromise) {
     statePromise = openState(dataDir, profile);
     statePromises.set(key, statePromise);
   }
   const state = await statePromise;
-  if (!state || state.table || !seed || seed.length === 0) return state;
+  if (!state || state.table) return state;
+  if (!seed?.length) {
+    // A reader opened before the first external write has no table to refresh.
+    if (cached) {
+      const table = await openExistingTable(state.connection, profile);
+      if (table) state.table ??= table;
+    }
+    return state;
+  }
 
   // A write queue serializes table creation, so this branch is only reached by
   // the first writer for a profile.

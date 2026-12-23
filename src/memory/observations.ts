@@ -1647,7 +1647,7 @@ export async function waitForMissingVectorDetection(): Promise<void> {
 }
 
 export async function prepareSearchIndex(
-  options: { skipCachedVectors?: boolean; awaitMissingVectors?: boolean } = {},
+  options: { skipCachedVectors?: boolean; awaitMissingVectors?: boolean; requirePersistentVectors?: boolean } = {},
 ): Promise<number> {
   if (searchIndexPrepared) {
     if (options.awaitMissingVectors) await waitForMissingVectorDetection();
@@ -1712,7 +1712,8 @@ export async function prepareSearchIndex(
         // Queue ALL statuses for vector backfill — status filtering happens at query time,
         // not at index time. Omitting non-active observations here would permanently
         // exclude resolved/archived memories from hybrid search after restart.
-        if (!hasObservationVector(obs.projectId, obs.id) && !persistedSemanticIds?.has(semanticVectorKey(obs.projectId, obs.id))) {
+        if ((options.requirePersistentVectors || !hasObservationVector(obs.projectId, obs.id))
+          && !persistedSemanticIds?.has(semanticVectorKey(obs.projectId, obs.id))) {
           markVectorMissing(obs.id, obs.projectId);
           projectsWithMissingVectors.add(obs.projectId);
         }
@@ -1904,6 +1905,9 @@ export async function backfillVectorEmbeddings(options: {
     }
 
     if (embeddings) {
+      // Keep Orama writes sequential, but let the persistent queue coalesce
+      // records before waiting for the batch to commit.
+      const writes: Promise<void>[] = [];
       for (let index = 0; index < candidates.length; index++) {
         const { id, observation: obs } = candidates[index];
         const embedding = embeddings[index];
@@ -1961,22 +1965,26 @@ export async function backfillVectorEmbeddings(options: {
             embedding,
           };
           await insertObservation(doc);
-          if (projectDir) {
-            queueSemanticVectorSafely(projectDir, {
-              observationId: id,
-              projectId: obs.projectId,
-              status: doc.status,
-              visibility: doc.visibility,
-              vector: embedding,
-            });
-          }
-          clearVectorMissing(id);
-          succeeded++;
+          const write = projectDir ? queueSemanticVector(projectDir, {
+            observationId: id,
+            projectId: obs.projectId,
+            status: doc.status,
+            visibility: doc.visibility,
+            vector: embedding,
+          }, { requirePersistence: true }) : Promise.resolve();
+          writes.push(write.then(() => {
+            clearVectorMissing(id);
+            succeeded++;
+          }, (error) => {
+            recordFailure(vectorBackfillError(error));
+            failed++;
+          }));
         } catch (error) {
           recordFailure(vectorBackfillError(error));
           failed++;
         }
       }
+      await Promise.all(writes);
     }
   } finally {
     vectorBackfillRunning = false;

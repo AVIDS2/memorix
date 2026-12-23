@@ -18,6 +18,7 @@ import { prepareSearchIndex, initObservations } from '../memory/observations.js'
 import { sanitizeCredentials } from '../memory/secret-filter.js';
 import { initObservationStore } from '../store/obs-store.js';
 import { closeAllDatabases } from '../store/sqlite-db.js';
+import { isSemanticIndexAvailable, semanticIndexEnabled } from '../search/semantic-index.js';
 import { MaintenanceJobStore, MaintenanceJobWorker } from './maintenance-jobs.js';
 import { MaintenanceTargetStore, type MaintenanceTarget } from './maintenance-targets.js';
 import { createProjectMaintenanceHandler } from './project-maintenance.js';
@@ -252,7 +253,8 @@ export async function executeVectorBackfill(request: VectorBackfillRequest) {
   loadDotenv(request.projectRoot);
   await initObservationStore(request.dataDir);
   await initObservations(request.dataDir, { forceCorpusLoad: true });
-  await prepareSearchIndex({ awaitMissingVectors: true });
+  const requirePersistentVectors = semanticIndexEnabled() && await isSemanticIndexAvailable();
+  await prepareSearchIndex({ awaitMissingVectors: true, requirePersistentVectors });
 
   const queue = new MaintenanceJobStore(request.dataDir);
   const targets = new MaintenanceTargetStore(request.dataDir);

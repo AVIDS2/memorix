@@ -28,6 +28,7 @@ vi.mock('../../src/store/orama-store.js', () => ({
   isEmbeddingEnabled: vi.fn().mockReturnValue(false),
   hasObservationVector: vi.fn().mockReturnValue(false),
   getPersistentSemanticVectorIds: vi.fn().mockResolvedValue(null),
+  queueSemanticVector: vi.fn().mockResolvedValue(undefined),
   getLastSearchMode: vi.fn().mockReturnValue('fulltext'),
   searchObservations: vi.fn().mockResolvedValue([]),
   makeOramaObservationId: (projectId: string, id: number) => `obs-${projectId}-${id}`,
@@ -367,6 +368,137 @@ describe('Vector Stability', () => {
     expect(getVectorMissingIds()).not.toContain(observation.id);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(resolvePendingVectorBackfill).not.toHaveBeenCalled();
+  });
+
+  it('keeps a backfill pending until the persistent vector write succeeds', async () => {
+    const oramaStore = await import('../../src/store/orama-store.js');
+    const embeddingProvider = await import('../../src/embedding/provider.js');
+    const vector = [0.1, 0.2, 0.3];
+    vi.mocked(oramaStore.generateEmbedding).mockResolvedValue(null);
+    vi.mocked(oramaStore.getVectorDimensions).mockReturnValue(3);
+    vi.mocked(embeddingProvider.isEmbeddingExplicitlyDisabled).mockReturnValue(false);
+    vi.mocked(embeddingProvider.getEmbeddingProvider).mockResolvedValue({
+      name: 'fake-provider', dimensions: 3, embed: vi.fn(),
+      embedBatch: vi.fn().mockResolvedValue([vector]),
+    });
+    const write = vi.mocked(oramaStore.queueSemanticVector);
+    write.mockRejectedValueOnce(new Error('fake persistent write failure'));
+
+    const { initObservations, storeObservation, backfillVectorEmbeddings, getVectorMissingIds } =
+      await import('../../src/memory/observations.js');
+    mockStore.loadAll.mockResolvedValue([]);
+    await initObservations('/tmp/memorix-persistent-failure');
+    const { observation } = await storeObservation({
+      entityName: 'fake-persist', type: 'gotcha', title: 'Synthetic vector',
+      narrative: 'Persistence is initially unavailable.', projectId: 'test/persist-failure',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getVectorMissingIds('test/persist-failure')).toContain(observation.id);
+
+    const failed = await backfillVectorEmbeddings({ projectId: 'test/persist-failure' });
+    expect(failed).toMatchObject({ attempted: 1, succeeded: 0, failed: 1 });
+    expect(getVectorMissingIds('test/persist-failure')).toContain(observation.id);
+    const retried = await backfillVectorEmbeddings({ projectId: 'test/persist-failure' });
+    expect(retried).toMatchObject({ attempted: 1, succeeded: 1, failed: 0 });
+    expect(getVectorMissingIds('test/persist-failure')).not.toContain(observation.id);
+  });
+
+  it('does not report a backfill as successful while the persistent write is pending', async () => {
+    const oramaStore = await import('../../src/store/orama-store.js');
+    const embeddingProvider = await import('../../src/embedding/provider.js');
+    vi.mocked(oramaStore.generateEmbedding).mockResolvedValue(null);
+    vi.mocked(oramaStore.getVectorDimensions).mockReturnValue(3);
+    vi.mocked(embeddingProvider.isEmbeddingExplicitlyDisabled).mockReturnValue(false);
+    vi.mocked(embeddingProvider.getEmbeddingProvider).mockResolvedValue({
+      name: 'fake-provider', dimensions: 3, embed: vi.fn(),
+      embedBatch: vi.fn().mockResolvedValue([[0.1, 0.2, 0.3]]),
+    });
+    let completeWrite!: () => void;
+    vi.mocked(oramaStore.queueSemanticVector).mockImplementationOnce(() =>
+      new Promise<void>((resolve) => { completeWrite = resolve; }));
+    const { initObservations, storeObservation, backfillVectorEmbeddings, getVectorMissingIds } =
+      await import('../../src/memory/observations.js');
+    mockStore.loadAll.mockResolvedValue([]);
+    await initObservations('/tmp/memorix-persistent-delay');
+    const { observation } = await storeObservation({
+      entityName: 'fake-delay', type: 'gotcha', title: 'Synthetic pending write',
+      narrative: 'The persistent write has not completed.', projectId: 'test/persist-delay',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    let settled = false;
+    const result = backfillVectorEmbeddings({ projectId: 'test/persist-delay' }).then((value) => {
+      settled = true;
+      return value;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    expect(getVectorMissingIds('test/persist-delay')).toContain(observation.id);
+    expect(oramaStore.queueSemanticVector).toHaveBeenCalledWith(
+      '/tmp/memorix-persistent-delay', expect.objectContaining({ observationId: observation.id }),
+      { requirePersistence: true },
+    );
+    completeWrite();
+    await expect(result).resolves.toMatchObject({ attempted: 1, succeeded: 1, failed: 0 });
+    expect(getVectorMissingIds('test/persist-delay')).not.toContain(observation.id);
+  });
+
+  it('queues a whole backfill batch before waiting and retains only failed writes', async () => {
+    const oramaStore = await import('../../src/store/orama-store.js');
+    const embeddingProvider = await import('../../src/embedding/provider.js');
+    vi.mocked(oramaStore.generateEmbedding).mockResolvedValue(null);
+    vi.mocked(oramaStore.getVectorDimensions).mockReturnValue(3);
+    vi.mocked(embeddingProvider.isEmbeddingExplicitlyDisabled).mockReturnValue(false);
+    vi.mocked(embeddingProvider.getEmbeddingProvider).mockResolvedValue({
+      name: 'fake-provider', dimensions: 3, embed: vi.fn(),
+      embedBatch: vi.fn().mockResolvedValue([[1, 0, 0], [0, 1, 0]]),
+    });
+    const { initObservations, storeObservation, backfillVectorEmbeddings, getVectorMissingIds } =
+      await import('../../src/memory/observations.js');
+    mockStore.loadAll.mockResolvedValue([]);
+    await initObservations('/tmp/memorix-persistent-batch');
+    const projectId = 'test/persist-batch';
+    for (const name of ['first', 'second']) {
+      await storeObservation({
+        entityName: name, type: 'gotcha', title: 'Synthetic write ' + name,
+        narrative: 'Persistent batch ' + name, projectId,
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const ids = getVectorMissingIds(projectId);
+    expect(ids).toHaveLength(2);
+    let complete!: () => void;
+    const writes = vi.mocked(oramaStore.queueSemanticVector);
+    writes.mockImplementationOnce(() => new Promise<void>((resolve) => { complete = resolve; }));
+    writes.mockRejectedValueOnce(new Error('second write failed'));
+    const result = backfillVectorEmbeddings({ projectId });
+    await new Promise((resolve) => setImmediate(resolve));
+    const queued = writes.mock.calls.length;
+    complete();
+    await expect(result).resolves.toMatchObject({ attempted: 2, succeeded: 1, failed: 1 });
+    expect(getVectorMissingIds(projectId)).toEqual([ids[1]]);
+    expect(queued).toBe(2);
+  });
+
+  it('detects a missing persistent vector even when a cached vector is already in Orama', async () => {
+    const oramaStore = await import('../../src/store/orama-store.js');
+    const embeddingProvider = await import('../../src/embedding/provider.js');
+    const { initObservations, storeObservation, prepareSearchIndex, getVectorMissingIds } =
+      await import('../../src/memory/observations.js');
+    mockStore.loadAll.mockResolvedValue([]);
+    vi.mocked(embeddingProvider.isEmbeddingExplicitlyDisabled).mockReturnValue(false);
+    vi.mocked(oramaStore.generateEmbedding).mockResolvedValue(null);
+    vi.mocked(oramaStore.hydrateIndexForStartup).mockResolvedValue(1);
+    vi.mocked(oramaStore.hasObservationVector).mockReturnValue(true);
+    vi.mocked(oramaStore.getPersistentSemanticVectorIds).mockResolvedValue(new Set());
+    await initObservations('/tmp/memorix-persistent-restart');
+    const { observation } = await storeObservation({
+      entityName: 'cached-only', type: 'gotcha', title: 'Synthetic cache-only vector',
+      narrative: 'The persistent vector is missing.', projectId: 'test/persist-restart',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await prepareSearchIndex({ awaitMissingVectors: true, requirePersistentVectors: true });
+    expect(getVectorMissingIds('test/persist-restart')).toContain(observation.id);
   });
 
   it('backfill keeps items queued when the generated embedding dimensions do not match the index', async () => {

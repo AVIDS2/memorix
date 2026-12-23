@@ -29,6 +29,8 @@ Check [package.json](../package.json) and the [changelog](../CHANGELOG.md) for t
 
 Regenerate the bilingual wordmark and architecture drawings with `python scripts/render-readme-art.py`. The SVGs embed the original `assets/logo.png` without resampling. See [benchmark reproduction](BENCHMARKS.md) for the separate data plots.
 
+CI runs the full Linux, Windows and macOS matrix on pull requests and manual dispatches. On a push to main, the `platforms` job looks for a successful macOS test of the identical Git tree on the merged PR. Its summary links to the original job when that result is reused. A changed tree, missing proof or API error triggers a fresh macOS run. Use a manual CI run to retest the same tree on fresh runners.
+
 Contributors should assume the following areas are part of the current release line:
 
 - shared memory across MCP clients, CLI, SDK, dashboard, hooks, and memcode

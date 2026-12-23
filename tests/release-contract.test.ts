@@ -48,10 +48,17 @@ describe('release contract', () => {
     expect(packageJson.scripts?.prepublishOnly).not.toContain('sync:plugin-release');
   });
 
-  it('links both READMEs to human-facing Registry and Toplist pages', async () => {
+  it('links the bilingual header badges to the matching public listings', async () => {
     for (const readme of ['README.md', 'README.zh-CN.md']) {
       const content = await readFile(path.join(repoRoot, readme), 'utf-8');
-      expect(content).toContain('https://registry.modelcontextprotocol.io/?q=io.github.AVIDS2%2Fmemorix');
+      const header = content.split('\n---')[0];
+      for (const [badge, url] of [
+        ['registry', 'https://registry.modelcontextprotocol.io/?q=io.github.AVIDS2%2Fmemorix'],
+        ['glama', 'https://glama.ai/mcp/servers/AVIDS2/memorix'],
+        ['context7', 'https://context7.com/avids2/memorix'],
+      ]) {
+        expect(header).toContain(`<a href="${url}"><img src="assets/tags/link-${badge}.svg"`);
+      }
       expect(content).toContain('https://mcptoplist.com/badge/io.github.AVIDS2%2Fmemorix.svg');
       expect(content).toContain('https://mcptoplist.com/server/io.github.AVIDS2%2Fmemorix');
       expect(content).not.toContain('registry.modelcontextprotocol.io/v0/servers?search=');

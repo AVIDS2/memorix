@@ -22,6 +22,7 @@ export type LLMProviderId =
   | 'morse'
   | 'atlascloud'
   | 'atlara'
+  | 'hopscotch'
   | 'litellm'
   | 'custom';
 
@@ -120,6 +121,14 @@ export const PROVIDER_REGISTRY: Readonly<Record<LLMProviderId, LLMProviderSpec>>
     defaultBaseUrl: 'https://api.atlara.ai/v1',
     defaultModel: 'DeepSeek-V4.1-Flash',
     apiKeyEnv: 'ATLARA_API_KEY',
+    usesPresetKeyOnly: true,
+    openaiCompatible: true,
+  },
+  hopscotch: {
+    id: 'hopscotch',
+    defaultBaseUrl: 'https://api.hopscotchlabs.ai/v1',
+    defaultModel: 'z-ai/glm-5.3',
+    apiKeyEnv: 'HOPSCOTCH_API_KEY',
     usesPresetKeyOnly: true,
     openaiCompatible: true,
   },

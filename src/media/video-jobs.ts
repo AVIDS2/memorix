@@ -1,3 +1,4 @@
+import { getMediaConfig } from '../config/media-config.js';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -71,7 +72,7 @@ function safeError(error: unknown): string {
 }
 
 function requireConfiguredApiKey(region: 'global' | 'cn'): void {
-  const value = region === 'cn' ? process.env.MINIMAX_CN_API_KEY : process.env.MINIMAX_API_KEY;
+  const value = region === 'cn' ? getMediaConfig().cnKey : getMediaConfig().globalKey;
   if (!value?.trim()) throw new Error(region === 'cn' ? 'MINIMAX_CN_API_KEY is required' : 'MINIMAX_API_KEY is required');
 }
 

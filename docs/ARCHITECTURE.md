@@ -1,5 +1,7 @@
 # Memorix Architecture
 
+[Current architecture charter](../ARCHITECTURE_CHARTER.md) · Ownership, interfaces and release checks.
+
 Memorix is an open-source cross-agent memory layer for coding agents via MCP.
 
 The 2.x MCP runtime lives in `src/server/server-runtime.ts` and

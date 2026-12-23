@@ -1,3 +1,5 @@
+import type { ThinkingLevel } from './toml-loader.js';
+import { getMediaConfig } from './media-config.js';
 import { homedir } from 'node:os';
 import { existsSync } from 'node:fs';
 import { detectProject } from '../project/detector.js';
@@ -24,6 +26,7 @@ export interface ResolvedLaneOptions {
 
 export interface ResolvedMemorixConfig {
   agent: {
+    thinking?: ThinkingLevel;
     provider?: string;
     model?: string;
     baseUrl?: string;
@@ -38,6 +41,8 @@ export interface ResolvedMemorixConfig {
     autoCleanup?: boolean;
     syncAdvisory?: boolean;
     llm: {
+      thinking?: ThinkingLevel;
+      enabled?: boolean;
       provider?: string;
       model?: string;
       baseUrl?: string;
@@ -141,7 +146,7 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
   const openRouterMemoryLlmApiKey = isOpenRouterMemoryLane(normalizedMemoryLlmProvider, memoryLlmBaseUrl)
     ? process.env.OPENROUTER_API_KEY
     : undefined;
-  const memoryLlmApiKey = first(
+  const memoryLlmApiKey = toml.memory?.llm?.enabled === false ? undefined : first(
     process.env.MEMORIX_LLM_API_KEY,
     process.env.MEMORIX_API_KEY,
     toml.memory?.llm?.api_key,
@@ -155,6 +160,7 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
 
   const resolved: ResolvedMemorixConfig = {
     agent: {
+      thinking: toml.agent?.thinking ?? 'off',
       provider: first(
         process.env.MEMORIX_AGENT_PROVIDER,
         process.env.MEMORIX_AGENT_LLM_PROVIDER,
@@ -197,6 +203,8 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
       autoCleanup: firstBool(toml.memory?.auto_cleanup, yaml.behavior?.autoCleanup),
       syncAdvisory: firstBool(toml.memory?.sync_advisory, yaml.behavior?.syncAdvisory),
       llm: {
+        thinking: toml.memory?.llm?.thinking ?? 'off',
+        enabled: toml.memory?.llm?.enabled,
         provider: memoryLlmProvider,
         model: memoryLlmModel,
         baseUrl: memoryLlmBaseUrl,
@@ -254,8 +262,8 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
       dashboard: firstBool(toml.server?.dashboard, yaml.server?.dashboard),
       dashboardPort: firstNumber(toml.server?.dashboard_port, yaml.server?.dashboardPort),
       port: firstNumber(toml.server?.port, yaml.server?.port),
-      mcpMediaGeneration: process.env.MEMORIX_MCP_MEDIA_GENERATION === '1',
-      mcpMediaTranscription: process.env.MEMORIX_MCP_MEDIA_TRANSCRIPTION === '1',
+      mcpMediaGeneration: getMediaConfig(homeDir).generation,
+      mcpMediaTranscription: getMediaConfig(homeDir).transcription,
     },
     sources: {
       toml: getExistingConfigSources([
@@ -368,6 +376,10 @@ function getEnvSourceNames(): string[] {
     'MEMORIX_USER_ID',
     'MEMORIX_MCP_MEDIA_GENERATION',
     'MEMORIX_MCP_MEDIA_TRANSCRIPTION',
+    'MEMORIX_TRANSCRIPTION_PROVIDER', 'MEMORIX_TRANSCRIPTION_MODEL',
+    'MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_REGION',
+    'MINIMAX_IMAGE_MODEL', 'MINIMAX_IMAGE_BASE_URL', 'MINIMAX_VIDEO_MODEL', 'MINIMAX_VIDEO_BASE_URL',
+    'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GROQ_API_KEY',
     'OPENROUTER_API_KEY',
     'REQUESTY_API_KEY',
     'API_ROUTE_API_KEY',
@@ -376,6 +388,7 @@ function getEnvSourceNames(): string[] {
     'MORSE_API_KEY',
     'ATLASCLOUD_API_KEY',
     'ATLARA_API_KEY',
+    'HOPSCOTCH_API_KEY',
   ].filter((name) => process.env[name]);
 }
 

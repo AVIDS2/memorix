@@ -166,6 +166,8 @@ function getAgentLabel(agent: string): string {
     omp: 'Oh-my-Pi',
     trae: 'Trae',
     dsh: 'DeepSeek Harness',
+    cline: 'Cline CLI',
+    devin: 'Devin Local',
     workbuddy: 'WorkBuddy',
     grok: 'Grok Build',
   };
@@ -188,6 +190,8 @@ function getAgentHint(agent: string): string {
     omp: 'Oh-my-Pi package hooks; use `memorix setup --agent omp`',
     trae: '.trae/rules/project_rules.md (rules only, no hooks system)',
     dsh: '~/.dsh/cordis.patch.yml MCP row via `memorix setup --agent dsh` (no hooks system)',
+    cline: 'MCP via memorix setup --agent cline --global',
+    devin: 'MCP via memorix setup --agent devin',
     workbuddy: '~/.workbuddy/mcp.json MCP row via `memorix setup --agent workbuddy` (no hooks system)',
     grok: '~/.grok/hooks/memorix.json (own file, not RuleSync dest)',
     codex: 'Codex plugin hooks; use `memorix setup --agent codex`',

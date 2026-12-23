@@ -1,5 +1,7 @@
 # Memorix 全局治理与长期迭代计划 (`plan/`)
 
+**v2.4.0**　统一[个人配置与思考等级](../docs/CONFIGURATION.md)，完善[编程工具接入](../docs/CLIENT_COMPATIBILITY.md)，验证项目绑定、主题恢复和代码索引。发布记录见 [ACTIVE_WORK](../ACTIVE_WORK.md)。
+
 **当前主线**　[07 · 可验证工程经验与跨助手协作](07-verified-engineering-experience.md) 负责目标、验证顺序与实施登记。基线为 v2.2.0。历史计划中的完成状态仅适用于当时的交付范围。
 
 **v2.2.0 发布范围**（2026-12-19）聚焦 [MemCode 记忆扩展](../docs/MEMCODE.md#automatic-memory-modes)，

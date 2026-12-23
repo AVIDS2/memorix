@@ -9,10 +9,10 @@ import {
 describe('integration capability registry', () => {
   it('covers every supported agent exactly once', () => {
     const entries = getAgentIntegrationEntries();
-    expect(entries).toHaveLength(19);
-    expect(new Set(entries.map(entry => entry.agent)).size).toBe(19);
+    expect(entries).toHaveLength(21);
+    expect(new Set(entries.map(entry => entry.agent)).size).toBe(21);
     expect(entries.map(entry => entry.agent)).toContain('qwen');
-    expect(getSetupAgentTargets()).not.toContain('qwen');
+    expect(getSetupAgentTargets()).toEqual(expect.arrayContaining(['workbuddy', 'qwen', 'cline', 'devin']));
   });
 
   it('gives every agent a complete capability manifest', () => {
@@ -40,8 +40,8 @@ describe('integration capability registry', () => {
     }
     expect(getAgentIntegrationEntries().find(entry => entry.agent === 'qwen')?.capabilities.lifecycle).toMatchObject({
       install: true,
-      repair: false,
-      doctor: false,
+      repair: true,
+      doctor: true,
       uninstall: true,
     });
   });

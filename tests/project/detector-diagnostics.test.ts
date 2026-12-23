@@ -9,7 +9,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { execSync } from 'node:child_process';
 import { detectProject, detectProjectWithDiagnostics, findGitInSubdirs } from '../../src/project/detector.js';
 
@@ -48,13 +48,31 @@ describe('detectProjectWithDiagnostics', () => {
     expect(result.failure!.detail).toContain('not a directory');
   });
 
-  it('returns no_git or git_safe_directory for a directory without .git', () => {
+  it('returns no_git for a directory without .git', () => {
     const dir = makeTempDir();
     const result = detectProjectWithDiagnostics(dir);
     expect(result.project).toBeNull();
     expect(result.failure).not.toBeNull();
-    // On Windows, git CLI may report safe.directory instead of "not a git repo"
-    expect(['no_git', 'git_safe_directory']).toContain(result.failure!.reason);
+    expect(result.failure!.reason).toBe('no_git');
+    expect(result.failure!.detail).toContain('No git repository found');
+  });
+
+  it('still returns git_safe_directory when git reports dubious ownership', () => {
+    const dir = makeTempDir();
+    const bin = makeTempDir('memorix-fake-git-');
+    const message = "fatal: detected dubious ownership in repository";
+    writeFileSync(join(bin, 'git.cmd'), `@echo ${message} 1>&2\r\n@exit /b 128\r\n`);
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "${message}" >&2\nexit 128\n`, { mode: 0o755 });
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
+    const originalPath = process.env[pathKey];
+    process.env[pathKey] = `${bin}${delimiter}${originalPath ?? ''}`;
+    try {
+      const result = detectProjectWithDiagnostics(dir);
+      expect(result.project).toBeNull();
+      expect(result.failure!.reason).toBe('git_safe_directory');
+    } finally {
+      process.env[pathKey] = originalPath;
+    }
   });
 
   it('detects a real git repo (this repo)', () => {

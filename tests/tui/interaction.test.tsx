@@ -816,6 +816,26 @@ vi.mock('node:fs', () => ({
 import { ConfigureView } from '../../src/cli/tui/ConfigureView.js';
 
 describe('ConfigureView', () => {
+  async function chooseConfigItem(lastFrame: () => string | undefined, stdin: { write: (s: string) => void }, label: string) {
+    const lines = (lastFrame() ?? '').split('\n');
+    const steps = lines.findIndex(line => line.includes(label)) - lines.findIndex(line => line.includes('LLM Enhanced Mode'));
+    expect(steps).toBeGreaterThanOrEqual(0);
+    for (let i = 0; i < steps; i++) { stdin.write('\x1B[B'); await tick(80); }
+    expect(lastFrame()?.split('\n').find(line => line.includes(label))).toContain('>');
+  }
+
+  it.each(['Memory thinking', 'Memcode thinking'])('offers six choices for %s with off selected', async label => {
+    const { lastFrame, stdin, unmount } = render(<ConfigureView onBack={() => {}} />);
+    try {
+      await chooseConfigItem(lastFrame, stdin, label);
+      stdin.write('\r');
+      await waitForCondition(() => lastFrame()?.includes('xhigh') ?? false);
+      const frame = lastFrame()!;
+      expect(frame).toMatch(/>\s+off/);
+      for (const level of ['minimal', 'low', 'medium', 'high', 'xhigh']) expect(frame).toContain(level);
+    } finally { unmount(); }
+  });
+
   it('renders the main menu with all options', () => {
     const { lastFrame, unmount } = render(
       <ConfigureView onBack={() => {}} />,
@@ -849,8 +869,7 @@ describe('ConfigureView', () => {
     await tick(200);
     const frame = lastFrame()!;
     const lines = frame.split('\n');
-    const embLine = lines.find(l => l.includes('Embedding Provider'));
-    expect(embLine).toContain('>');
+    expect(lines.find(l => l.includes('Memory thinking'))).toContain('>');
     unmount();
   });
 
@@ -858,8 +877,7 @@ describe('ConfigureView', () => {
     const { lastFrame, stdin, unmount } = render(
       <ConfigureView onBack={() => {}} />,
     );
-    // Navigate to "Show Current Config" (index 3)
-    for (let i = 0; i < 3; i++) { stdin.write('\x1B[B'); await tick(); }
+    await chooseConfigItem(lastFrame, stdin, 'Show Current Config');
     stdin.write('\r');
     await waitForCondition(() => (lastFrame() ?? '').includes('Current Configuration'));
     const frame = lastFrame()!;
@@ -873,7 +891,7 @@ describe('ConfigureView', () => {
     const { lastFrame, stdin, unmount } = render(
       <ConfigureView onBack={() => {}} />,
     );
-    for (let i = 0; i < 3; i++) { stdin.write('\x1B[B'); await tick(); }
+    await chooseConfigItem(lastFrame, stdin, 'Show Current Config');
     stdin.write('\r');
     await waitForCondition(() => (lastFrame() ?? '').includes('Current Configuration'));
     expect(lastFrame()).toContain('Current Configuration');
@@ -885,7 +903,7 @@ describe('ConfigureView', () => {
 
   it('Esc from main menu calls onBack', async () => {
     const onBack = vi.fn();
-    const { stdin, unmount } = render(
+    const { lastFrame, stdin, unmount } = render(
       <ConfigureView onBack={onBack} />,
     );
     stdin.write('\x1B');
@@ -912,16 +930,17 @@ describe('ConfigureView', () => {
     expect(frame).toContain('Morse');
     expect(frame).toContain('Atlas Cloud');
     expect(frame).toContain('Atlara');
+    expect(frame).toContain('Hopscotch');
     expect(frame).toContain('Disable LLM');
     unmount();
   });
 
   it('Enter on "Back to Home" calls onBack', async () => {
     const onBack = vi.fn();
-    const { stdin, unmount } = render(
+    const { lastFrame, stdin, unmount } = render(
       <ConfigureView onBack={onBack} />,
     );
-    for (let i = 0; i < 4; i++) { stdin.write('\x1B[B'); await tick(80); }
+    await chooseConfigItem(lastFrame, stdin, 'Back to Home');
     stdin.write('\r');
     await waitForCondition(() => onBack.mock.calls.length > 0);
     expect(onBack).toHaveBeenCalled();

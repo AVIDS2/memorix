@@ -11,6 +11,11 @@ Memorix is a TypeScript project built around:
 - layered retrieval: SQLite FTS5, optional LanceDB semantic index, and Orama fallback
 - dashboard and HTTP service
 
+The Orama tokenizer indexes individual Han characters (including supplementary
+ideographs such as 𠮷) and adjacent pairs. Keep the character test used for
+fuzzy matching in sync with the tokenizer. The regression cases are in
+`tests/search/orama-cjk-tokenizer.test.ts`.
+
 ## Current Development Baseline
 
 For HTTP session lifecycle changes, build the CLI and run

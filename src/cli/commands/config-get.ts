@@ -43,7 +43,7 @@ function snakeToCamel(value: string): string {
 }
 
 function formatValue(value: unknown, key: string): string {
-  if (typeof value === 'string') return shouldRedactKey(key) ? '<redacted>' : value;
+  if (typeof value === 'string') return String(redactSensitiveValues(value, key));
   if (typeof value === 'number' || typeof value === 'boolean') {
     return shouldRedactKey(key) ? '<redacted>' : String(value);
   }
@@ -61,6 +61,12 @@ function redactSensitiveValues(value: unknown, keyPath: string): unknown {
       out[k] = redactSensitiveValues(v, childKey);
     }
     return out;
+  }
+  if (typeof value === 'string' && /(?:baseUrl|base_url)$/i.test(keyPath)) {
+    try {
+      const url = new URL(value);
+      if (url.username || url.password || url.search || url.hash) return url.origin + '/<redacted>';
+    } catch { return '<invalid URL>'; }
   }
   if (value !== undefined && shouldRedactKey(keyPath)) {
     return '<redacted>';

@@ -8,14 +8,14 @@ const resolveMemorixProjectContext = vi.hoisted(() => vi.fn());
 const resolveObservations = vi.hoisted(() => vi.fn());
 
 vi.mock("../src/core/memorix-resolve.ts", () => ({
-	importFromMemorix: async (specifier: string) => {
-		if (specifier === "store/obs-store.js") {
-			return { getObservationStore: () => ({ getById: async (id: number) => ({ projectId: id === 42 ? "AVIDS2/memorix" : "other" }) }) };
+	memoryService: async (specifier: string) => {
+		if (specifier === "reader") {
+			return { getById: async (id: number) => ({ projectId: id === 42 ? "AVIDS2/memorix" : "other" }) };
 		}
-		if (specifier === "compact/engine.js") {
+		if (specifier === "retrieval") {
 			return { compactSearch };
 		}
-		if (specifier === "memory/observations.js") {
+		if (specifier === "records") {
 			return {
 				initObservations,
 				ensureFreshObservations,

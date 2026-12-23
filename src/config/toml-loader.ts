@@ -2,8 +2,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { getGlobalConfigTomlPath, getProjectConfigTomlPath } from './config-paths.js';
 
+export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const;
+export type ThinkingLevel = typeof THINKING_LEVELS[number];
+
 export interface MemorixTomlConfig {
   agent?: {
+    thinking?: ThinkingLevel;
     provider?: string;
     model?: string;
     base_url?: string;
@@ -15,6 +19,8 @@ export interface MemorixTomlConfig {
     auto_cleanup?: boolean;
     sync_advisory?: boolean;
     llm?: {
+      thinking?: ThinkingLevel;
+      enabled?: boolean;
       provider?: string;
       model?: string;
       base_url?: string;
@@ -60,7 +66,26 @@ export interface MemorixTomlConfig {
     external_command?: string;
     external_timeout_ms?: number;
   };
+  media?: {
+    minimax?: {
+      region?: string;
+      api_key?: string;
+      cn_api_key?: string;
+      image_model?: string;
+      image_base_url?: string;
+      video_model?: string;
+      video_base_url?: string;
+    };
+    transcription?: {
+      provider?: string;
+      model?: string;
+      openai_api_key?: string;
+      groq_api_key?: string;
+    };
+  };
   server?: {
+    mcp_media_generation?: boolean;
+    mcp_media_transcription?: boolean;
     transport?: 'stdio' | 'http';
     mcp_url?: string;
     dashboard?: boolean;
@@ -120,7 +145,7 @@ function mergeTomlConfig(base: MemorixTomlConfig, override: MemorixTomlConfig): 
   };
 }
 
-function parseTomlConfig(content: string, filePath: string): MemorixTomlConfig {
+export function parseTomlConfig(content: string, filePath: string): MemorixTomlConfig {
   const root: Record<string, unknown> = {};
   let current: Record<string, unknown> = root;
 
@@ -145,7 +170,13 @@ function parseTomlConfig(content: string, filePath: string): MemorixTomlConfig {
     current[key] = parseTomlValue(assignment[2].trim(), filePath, index + 1);
   }
 
-  return root as MemorixTomlConfig;
+  const config = root as MemorixTomlConfig;
+  for (const [name, lane] of [['agent', config.agent], ['memory.llm', config.memory?.llm]] as const) {
+    if (lane?.thinking !== undefined && !THINKING_LEVELS.includes(lane.thinking)) {
+      throw new Error(`Invalid ${name}.thinking in ${filePath}. Choose ${THINKING_LEVELS.join(', ')}.`);
+    }
+  }
+  return config;
 }
 
 const FORBIDDEN_TOML_KEYS = new Set(['__proto__', 'constructor', 'prototype']);

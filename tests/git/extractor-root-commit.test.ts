@@ -13,8 +13,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getCommitInfo } from '../../src/git/extractor.js';
-import { shouldFilterCommit } from '../../src/git/noise-filter.js';
+import { getCommitInfo, getRecentCommits, ingestCommit } from '../../src/git/extractor.js';
+import { filterCommits, shouldFilterCommit } from '../../src/git/noise-filter.js';
 
 function git(cwd: string, ...args: string[]): void {
   execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'pipe' });
@@ -31,7 +31,7 @@ function makeRepo(): string {
 function commitFile(dir: string, name: string, content: string, message: string): void {
   writeFileSync(join(dir, name), content);
   git(dir, 'add', '--', name);
-  git(dir, 'commit', '-q', '-m', message);
+  git(dir, 'commit', '-q', '--allow-empty-message', '-m', message);
 }
 
 describe('getCommitInfo: root commit', () => {
@@ -66,6 +66,29 @@ describe('getCommitInfo: root commit', () => {
     const commit = getCommitInfo(dir, 'HEAD');
     expect(commit.filesChanged).toEqual(['b.ts']);
     expect(commit.insertions).toBe(1);
+  });
+});
+
+describe('commits with an empty message', () => {
+  it('filters a trivial change without interrupting the rest of the batch', () => {
+    const dir = makeRepo();
+    commitFile(dir, 'a.ts', 'one\ntwo\nthree\n', 'feat: add examples');
+    commitFile(dir, 'b.ts', 'four\n', '');
+
+    const commits = getRecentCommits(dir, 2);
+    const { kept, skipped } = filterCommits(commits);
+    expect(skipped.map(({ commit }) => commit.subject)).toEqual(['']);
+    expect(kept.map(commit => commit.subject)).toEqual(['feat: add examples']);
+  });
+
+  it('uses the short hash for the memory title and preserves the empty Git subject', () => {
+    const dir = makeRepo();
+    commitFile(dir, 'a.ts', 'one\ntwo\nthree\n', '');
+
+    const commit = getCommitInfo(dir);
+    expect(shouldFilterCommit(commit).skip).toBe(false);
+    expect(ingestCommit(commit).title).toBe(`Commit ${commit.shortHash}`);
+    expect(commit.subject).toBe('');
   });
 });
 

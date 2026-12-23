@@ -21,6 +21,17 @@ describe('Orama CJK tokenizer', () => {
     await resetDb();
   });
 
+  it('indexes supplementary Han characters without splitting surrogate pairs', async () => {
+    const tokenizer = createSearchTokenizer();
+    expect(tokenizer.tokenize('𠮷野家')).toEqual(expect.arrayContaining(['𠮷', '𠮷野', '野家']));
+    expect(resolveSearchFuzzyTolerance('𠮷', 'balanced')).toBeUndefined();
+
+    const database = await create({ schema: { title: 'string' }, components: { tokenizer } });
+    await insert(database, { title: '𠮷野家' });
+    await insert(database, { title: '吉野家' });
+    expect(search(database, { term: '𠮷', properties: ['title'] })).toMatchObject({ count: 1 });
+  });
+
   it('indexes and searches CJK exact text and substrings', async () => {
     const tokenizer = createSearchTokenizer();
     const database = await create({

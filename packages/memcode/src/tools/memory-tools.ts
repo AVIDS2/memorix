@@ -8,28 +8,25 @@
 import { projectTransfer } from "../memory/memory-prefetch.ts";
 import { Type } from "typebox";
 import type { AgentToolResult, ToolDefinition } from "../core/extensions/types.ts";
-import { importFromMemorix } from "../core/memorix-resolve.ts";
+import { memoryService } from "../core/memorix-resolve.ts";
 import { formatMemorixRuntimeStatus, getMemorixRuntimeContext, resolveMemorixProjectContext } from "../memory/memorix-runtime-context.ts";
 
-// Dynamic imports for memorix core — uses file:// URLs for Windows ESM compatibility
+// Resolve the public, versioned agent services lazily.
 async function getCompactSearch() {
-	const mod = await importFromMemorix("compact/engine.js");
+	const mod = await memoryService("retrieval");
 	return mod.compactSearch;
 }
 async function getNormalizeMemoryBrowseQuery() {
-	const mod = await importFromMemorix("compact/engine.js");
+	const mod = await memoryService("retrieval");
 	return mod.normalizeMemoryBrowseQuery;
 }
 async function getCompactDetail() {
-	const mod = await importFromMemorix("compact/engine.js");
+	const mod = await memoryService("retrieval");
 	return mod.compactDetail;
 }
 async function getStoreObservation() {
-	const mod = await importFromMemorix("memory/observations.js");
+	const mod = await memoryService("records");
 	return mod.storeObservation;
-}
-async function getGraphContextModule() {
-	return importFromMemorix("memory/graph-context.js");
 }
 
 interface PreparedMemoryProject {
@@ -46,7 +43,7 @@ async function prepareMemoryProject(cwd: string, options: { searchIndex?: boolea
 	try {
 		const project = await resolveMemorixProjectContext(cwd);
 		if (project.dataDir) {
-			const observationsMod = await importFromMemorix("memory/observations.js");
+			const observationsMod = await memoryService("records");
 			await observationsMod.initObservations?.(project.dataDir);
 			await observationsMod.ensureFreshObservations?.({ loadCorpus: false });
 			if (options.searchIndex) {
@@ -119,13 +116,13 @@ function isBroadMemoryBrowseQuery(query: string): boolean {
 }
 
 async function buildGraphContextToolResult(cwd: string, query: string, limit?: number): Promise<AgentToolResult<unknown>> {
-	const [project, { readProjectGraphContext }, graphContextMod] = await Promise.all([
+	const [project, graphContextMod] = await Promise.all([
 		resolveMemorixProjectContext(cwd),
-		importFromMemorix("memory/project-graph-context.js"),
-		getGraphContextModule(),
+		memoryService("graph"),
 	]);
 	const { canonicalId: projectId, rootPath, dataDir } = project;
-	const packet = await readProjectGraphContext({ projectId, rootPath, dataDir, query, limit });
+	if (!dataDir || !rootPath) throw new Error("Graph context requires a project and workspace.");
+	const packet = await graphContextMod.readProjectGraphContext({ projectId, rootPath, dataDir, query, limit });
 	const formatted = graphContextMod.formatGraphContextPrompt
 		? graphContextMod.formatGraphContextPrompt(packet)
 		: `## Memory Context Packet\n\n${packet.summary}`;
@@ -282,7 +279,7 @@ export const memorixStoreTool: ToolDefinition<typeof storeParams> = {
 	async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 		try {
 			if (params.topicKey !== undefined) {
-				const { validateTopicKey } = await importFromMemorix("memory/topic-detail.js");
+				const { validateTopicKey } = await memoryService("topics");
 				validateTopicKey(params.topicKey);
 			}
 			const storeObservation = await getStoreObservation();
@@ -373,7 +370,7 @@ export const memorixDetailTool: ToolDefinition<typeof detailParams> = {
 				if (params.ids || params.refs || params.typedRefs) throw new Error("Use either topicKey or observation refs.");
 				const { projectId, dataDir } = await prepareMemoryProject(ctx.cwd);
 				if (!dataDir) throw new Error("No project memory store available.");
-				const { readTopicDetail } = await importFromMemorix("memory/topic-detail.js");
+				const { readTopicDetail } = await memoryService("topics");
 				const topic = await readTopicDetail(projectId, params.topicKey, { projectId });
 				return {
 					content: [{ type: "text", text: topic?.formatted ?? "No readable active memory found for this topic." }],
@@ -471,7 +468,7 @@ export const memorixGraphContextTool: ToolDefinition<typeof graphContextParams> 
 				if (!params.taskId?.trim() || params.taskId.length > 120) return unavailable;
 				const project = await resolveMemorixProjectContext(ctx.cwd);
 				if (!project.rootPath || !project.dataDir || !project.canonicalId) return unavailable;
-				const { readContinuityBrief } = await importFromMemorix("knowledge/continuity-brief.js");
+				const { readContinuityBrief } = await memoryService("continuity");
 				const text = await readContinuityBrief({
 					projectId: project.canonicalId, dataDir: project.dataDir, root: project.rootPath,
 					taskId: params.taskId, conditions: params.conditions,

@@ -1,5 +1,7 @@
 # Memorix Documentation
 
+[Current architecture charter](../ARCHITECTURE_CHARTER.md) · Ownership, interfaces and release checks.
+
 Use this page as the fastest path to the right Memorix document.
 
 The public docs are organized by user intent:
@@ -18,6 +20,7 @@ The public docs are organized by user intent:
 | You want to... | Read this |
 | --- | --- |
 | Install Memorix and run one-command agent setup | [SETUP.md](SETUP.md) |
+| Connect WorkBuddy and other MCP clients | [CLIENT_COMPATIBILITY.md](CLIENT_COMPATIBILITY.md) |
 | Configure provider keys, model lanes, and project overrides | [CONFIGURATION.md](CONFIGURATION.md) |
 | Connect an IDE or AI coding agent manually over MCP | [SETUP.md](SETUP.md#4-manual-mcp-client-setup) |
 | Understand plugin, rules, hooks, skills, and MCP support | [INTEGRATIONS.md](INTEGRATIONS.md) |

@@ -616,6 +616,50 @@ describe('HTTP Transport', () => {
     expect(textB).not.toContain('http-project-a');
   });
 
+  it('names the only nested repository and refuses an ambiguous parent (#473)', async () => {
+    const outer = path.join(testDir, 'multi-root');
+    const alpha = path.join(outer, 'alpha');
+    await createFakeGitRepo(alpha, 'https://github.com/example/nested-alpha.git');
+    const bind = async (session: string, projectRoot: string) => {
+      const res = await mcpPost({ jsonrpc: '2.0', id: 317, method: 'tools/call',
+        params: { name: 'memorix_session_start', arguments: { projectRoot } } }, session);
+      return CallToolResultSchema.parse(res.json.result);
+    };
+    const session = await initSession();
+    const single = await bind(session, outer);
+    expect(single.isError).toBeFalsy();
+    expect(single.content[0].text).toContain(alpha);
+    expect((await bind(session, outer)).isError).toBeFalsy();
+    await createFakeGitRepo(path.join(outer, 'zeta'), 'https://github.com/example/nested-zeta.git');
+    const ambiguous = await bind(await initSession(), outer);
+    expect(ambiguous.isError).toBe(true);
+    expect(ambiguous.content[0].text).toMatch(/alpha.*zeta/s);
+    expect((await bind(session, outer)).isError).toBe(true);
+    expect((await bind(session, alpha)).isError).toBeFalsy();
+  });
+
+  it('tells the caller when a named update restores an archived memory (#474)', async () => {
+    const session = await initSession();
+    let id = 321;
+    async function call(name: string, args: Record<string, unknown>) {
+      const res = await mcpPost({ jsonrpc: '2.0', id: id++, method: 'tools/call', params: { name, arguments: args } }, session);
+      const result = CallToolResultSchema.parse(res.json.result);
+      expect(result.isError).toBeFalsy();
+      return String(result.content[0].text);
+    }
+    await call('memorix_session_start', { projectRoot: projectADir });
+    const settings = { entityName: 'build', topicKey: 'build/cache-474', type: 'decision',
+      title: 'Build cache directory', narrative: 'Use volume A for local build cache.' };
+    const first = await call('memorix_store', settings);
+    const obs = Number(first.match(/observation #(\d+)/i)?.[1]);
+    expect(obs).toBeGreaterThan(0);
+    await call('memorix_resolve', { ids: [obs], status: 'archived' });
+    const restored = await call('memorix_store', { ...settings, narrative: 'Use volume B for local build cache.' });
+    expect(restored).toContain('restored from archived');
+    expect(restored).toContain('#' + obs);
+    expect(await call('memorix_store', { ...settings, narrative: 'Use volume C for local build cache.' })).not.toContain('restored');
+  });
+
   it('should fail binding when projectRoot has no git repo', async () => {
     const noGitDir = path.join(testDir, 'no-git-here');
     await fs.mkdir(noGitDir, { recursive: true });

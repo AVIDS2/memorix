@@ -11,13 +11,10 @@ import type {
 	UserBashEvent,
 	ToolResultEvent,
 } from "../core/extensions/types.ts";
-import { importFromMemorix } from "../core/memorix-resolve.ts";
+import { memoryService } from "../core/memorix-resolve.ts";
 
 type NativeHookEvent =
 	| "session_start"
-	| "session_before_compact"
-	| "session_compact"
-	| "session_shutdown"
 	| "user_prompt"
 	| "post_edit"
 	| "post_command"
@@ -45,9 +42,10 @@ interface NativeHookInput {
 	raw: Record<string, unknown>;
 }
 
+type HookCapture = Awaited<ReturnType<import("memorix/agent").AgentCapabilities["capture"]>>;
 interface HookObservation {
 	entityName: string;
-	type: string;
+	type: Parameters<HookCapture["saveHook"]>[0]["type"];
 	title: string;
 	narrative: string;
 	facts?: string[];
@@ -89,9 +87,9 @@ export interface MemorixHookBridgeStatus {
 		entityName: string;
 		at: string;
 	};
-	counts: Partial<Record<NativeHookEvent | "user_bash", number>>;
+	counts: Partial<Record<NativeHookEvent | "session_shutdown" | "user_bash", number>>;
 	recentEvents: Array<{
-		event: NativeHookEvent | "user_bash";
+		event: NativeHookEvent | "session_shutdown" | "user_bash";
 		at: string;
 		detail: string;
 		stored?: boolean;
@@ -173,15 +171,15 @@ function shouldSkipTool(toolName: string): boolean {
 
 async function defaultProcessHook(input: NativeHookInput): Promise<{ observation: HookObservation | null; output: HookOutput }> {
 	if (input.event === "pre_compact" || input.event === "post_compact") {
-		const { captureCompactionCheckpoint } = await importFromMemorix("memory/compaction.js");
+		const { captureCompactionCheckpoint } = await memoryService("capture");
 		if (input.compaction) {
-			const { sanitizeCredentials } = await importFromMemorix("memory/secret-filter.js");
+			const { sanitizeCredentials } = await memoryService("capture");
 			input.compaction.summary = sanitizeCredentials(input.compaction.summary).slice(0, 4000);
 		}
 		await captureCompactionCheckpoint(input);
 		return { observation: null, output: { continue: true } };
 	}
-	const { handleHookEvent } = await importFromMemorix("hooks/handler.js");
+	const { handleHookEvent } = await memoryService("capture");
 	return handleHookEvent(input);
 }
 
@@ -189,32 +187,8 @@ async function defaultStoreObservation(
 	observation: HookObservation,
 	metadata: { cwd: string; sessionId: string },
 ): Promise<void> {
-	const { detectProject } = await importFromMemorix("project/detector.js");
-	const { getProjectDataDir } = await importFromMemorix("store/persistence.js");
-	const { initAliasRegistry, registerAlias } = await importFromMemorix("project/aliases.js");
-	const { initObservationStore } = await importFromMemorix("store/obs-store.js");
-	const { initMiniSkillStore } = await importFromMemorix("store/mini-skill-store.js");
-	const { initSessionStore } = await importFromMemorix("store/session-store.js");
-	const { initObservations, storeObservation } = await importFromMemorix("memory/observations.js");
-
-	const rawProject = detectProject(metadata.cwd || process.cwd());
-	if (!rawProject) {
-		throw new Error("No .git found for native hook storage");
-	}
-
-	const dataDir = await getProjectDataDir(rawProject.id);
-	initAliasRegistry(dataDir);
-	const projectId = await registerAlias(rawProject);
-	await initObservationStore(dataDir);
-	await initMiniSkillStore(dataDir);
-	await initSessionStore(dataDir);
-	await initObservations(dataDir);
-	await storeObservation({
-		...observation,
-		projectId,
-		sessionId: metadata.sessionId,
-		sourceDetail: "hook",
-	});
+	const { saveHook } = await memoryService("capture");
+	await saveHook(observation, metadata);
 }
 
 export function createMemorixHookBridge(options: MemorixHookBridgeOptions = {}): MemorixHookBridge {
@@ -225,7 +199,7 @@ export function createMemorixHookBridge(options: MemorixHookBridgeOptions = {}):
 	let tail = Promise.resolve();
 	let queued = 0;
 
-	function record(ctx: ExtensionContext, event: NativeHookEvent, detail: string) {
+	function record(ctx: ExtensionContext, event: NativeHookEvent | "session_shutdown", detail: string) {
 		const sessionId = getSessionId(ctx);
 		if (status.cwd !== ctx.cwd || status.sessionId !== sessionId) {
 			status = { ...getMemorixHookBridgeStatus(), active: true, cwd: ctx.cwd, sessionId };

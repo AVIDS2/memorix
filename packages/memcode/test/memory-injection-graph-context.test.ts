@@ -1,21 +1,20 @@
 import { beforeEach, expect, test, vi } from "vitest";
 const { transfer, search, rows } = vi.hoisted(() => ({ transfer: vi.fn(), search: vi.fn(), rows: new Map<number, any>() }));
 vi.mock("../src/core/memorix-resolve.ts", () => ({
-	importFromMemorix: async (name: string) => {
+	memoryService: async (name: string) => {
 		switch(name) {
-			case "memory/experience-transfer.js": return { prepareTransfer: () => transfer };
-			case "memory/observations.js": return { initObservations: vi.fn(), prepareSearchIndex: vi.fn() };
-			case "compact/engine.js": return { compactSearch: search };
-			case "memory/feedback.js": return { MemoryFeedbackStore: class {
-				async init() {}
+			case "transfer": return { prepareTransfer: () => transfer };
+			case "records": return { initObservations: vi.fn(), prepareSearchIndex: vi.fn() };
+			case "retrieval": return { compactSearch: search };
+			case "feedback": return { openFeedback: async () => ({
 				currentProjectObservation(project: string, id: string, root: string) {
 					const row = rows.get(Number(id));
 					return row?.held || root !== "/workspace/A" || row?.projectId !== project ? undefined : row;
 				}
-			} };
-			case "compact/token-budget.js": return { countTextTokens: (s: string) => s.length };
-			case "memory/secret-filter.js": return { redactCredentials: (s: string) => s.replace("sensitive", "[redacted]") };
-			case "core/retrieval-policy.js": return { isValidAtTimestamp: (r: any) => !r.validUntil };
+			}) };
+			case "recall": return { countTextTokens: (s: string) => s.length,
+				redactCredentials: (s: string) => s.replace("sensitive", "[redacted]"),
+				isValidAtTimestamp: (r: any) => !r.validUntil };
 			default: throw Error("Unexpected graph or corpus access: " + name);
 		}
 	}

@@ -116,6 +116,8 @@ function getAgentLabel(agent: string): string {
     'gemini-cli': 'Gemini CLI',
     trae: 'Trae',
     dsh: 'DeepSeek Harness',
+    cline: 'Cline CLI',
+    devin: 'Devin Local',
     workbuddy: 'WorkBuddy',
     grok: 'Grok Build',
   };
@@ -136,6 +138,8 @@ function getAgentHint(agent: string): string {
     'gemini-cli': 'settings + GEMINI.md',
     trae: 'rules',
     dsh: 'MCP patch + AGENTS.md + skills',
+    cline: 'MCP via memorix setup --agent cline --global',
+    devin: 'MCP via memorix setup --agent devin',
     workbuddy: 'MCP + AGENTS.md',
     grok: 'hooks file (~/.grok/hooks/memorix.json)',
   };

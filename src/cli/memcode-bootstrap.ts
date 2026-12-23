@@ -58,6 +58,12 @@ function ensureBundledMemcodePackageDir(packageRoot: string): void {
   }
 }
 
+export class MemcodeNotInstalled extends Error {
+  constructor() {
+    super('Install the matching @memorix/memcode package to use the coding agent. Memory commands work independently.');
+  }
+}
+
 export async function importBundledMemcode(
   startDir: string = dirname(fileURLToPath(import.meta.url)),
 ): Promise<MemcodeCliModule> {
@@ -75,6 +81,12 @@ export async function importBundledMemcode(
     }
   }
 
-  // Source-checkout fallback for local development before the root dist exists.
+  // A split installation can omit the agent. Never mask a broken installed agent.
+  try {
+    import.meta.resolve('@memorix/memcode');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ERR_MODULE_NOT_FOUND') throw new MemcodeNotInstalled();
+    throw error;
+  }
   return import('@memorix/memcode');
 }

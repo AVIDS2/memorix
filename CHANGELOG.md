@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-23
+
+### Added
+- Inspect model preferences with `memorix config models`. Preview existing Memorix model overrides with `memorix config migrate --global --models`. Add `--apply` to fill missing user TOML fields when no conflicts exist.
+- Set independent thinking preferences for Memcode and memory. New defaults prefer off. Saved native settings and restored session choices still work.
+- Added Cline CLI and Devin Local setup. WorkBuddy supports global MCP-only setup. Qwen Code supports MCP alongside hooks. Updated Claude Code, Copilot and Cursor configuration.
+- Added the optional Hopscotch memory preset (#462). Memcode uses the public agent interface for its memory extension.
+
+### Fixed
+- Reject ambiguous parent directories when starting a project session and name the single selected child (#473). Topic updates report when they restore an archived record (#474).
+- Handle empty Git messages (#467), supplementary Han characters (#468), plain-folder Git diagnostics (#469), dev builds (#470), unreadable CodeGraph directories (#471) and explicit CLI roots for ingestion and purge (#472).
+
+### Upgrade
+- Existing environment overrides still win. There is no automatic credential migration. Review [configuration and privacy](docs/CONFIGURATION.md) and [client-specific paths](docs/CLIENT_COMPATIBILITY.md) before changing existing setups.
+
 ## [2.3.1] - 2026-12-22
 
 ### Fixed

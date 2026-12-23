@@ -17,7 +17,7 @@
 import { defineCommand, runMain } from 'citty';
 import * as p from '@clack/prompts';
 import { getCliVersion } from './version.js';
-import { importBundledMemcode } from './memcode-bootstrap.js';
+import { importBundledMemcode, MemcodeNotInstalled } from './memcode-bootstrap.js';
 import { installCliPipeErrorGuard } from './pipe-errors.js';
 import { normalizeCliInvocation } from './invocation.js';
 import { printCliGuideForHelp, renderCliGuide } from './command-guide.js';
@@ -212,6 +212,7 @@ const main = defineCommand({
     config: () => Promise.resolve(defineCommand({
       meta: { name: 'config', description: 'Inspect Memorix TOML configuration' },
       subCommands: {
+        models: () => import('./commands/config-models.js').then(m => m.default),
         path: () => import('./commands/config-path.js').then(m => m.default),
         get: () => import('./commands/config-get.js').then(m => m.default),
         migrate: () => import('./commands/config-migrate.js').then(m => m.default),
@@ -318,6 +319,11 @@ const main = defineCommand({
         await runCli(process.argv.slice(2));
         return;
       } catch (err) {
+        if (err instanceof MemcodeNotInstalled) {
+          const { startWorkbench } = await import('./workbench.js');
+          await startWorkbench();
+          return;
+        }
         console.error('Failed to start memcode:', err instanceof Error ? err.message : err);
         process.exit(1);
       }

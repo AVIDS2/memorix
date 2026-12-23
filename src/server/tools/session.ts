@@ -55,6 +55,7 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
       // Phase 4a: clear agent identity — must not bleed from prior session_start
       ctx.setCurrentAgentId(undefined);
 
+      let nestedRoot: string | undefined;
       // ── Explicit project binding via projectRoot ──────────────────────
       // If the caller provides projectRoot, attempt to switch/bind to that project
       // BEFORE checking whether the project is resolved. This is the primary
@@ -85,10 +86,24 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
               }
             }
           } else {
-            const { findGitInSubdirs } = await import('../../project/detector.js');
-            const subGit = findGitInSubdirs(explicitRoot);
-            if (subGit) {
-              bound = await switchProject(subGit, 'explicit-project-root');
+            const { gitSubdirectories } = await import('../../project/detector.js');
+            const children = gitSubdirectories(explicitRoot);
+            if (children.length > 1) {
+              const list = children.slice(0, 10).map(dir => JSON.stringify(dir)).join('\n');
+              return {
+                isError: true as const,
+                content: [{ type: 'text' as const, text:
+                  `Cannot bind session to project. Found ${children.length} repositories. Pass one exact projectRoot.\n${list}` }],
+              };
+            }
+            if (children.length === 1) {
+              nestedRoot = children[0];
+              bound = await switchProject(nestedRoot, 'explicit-project-root');
+              if (!bound && ctx.projectResolved) {
+                const selected = diagnose(nestedRoot).project;
+                const { registerAlias } = await import('../../project/aliases.js');
+                bound = !!selected && (await registerAlias(selected)) === ctx.project.id;
+              }
             }
           }
         }
@@ -127,7 +142,7 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
 
       const llmStatus = isLLMEnabled()
         ? `LLM enhanced mode: ${getLLMConfig()?.provider}/${getLLMConfig()?.model} (fact extraction + auto-dedup active)`
-        : 'LLM mode: off (set MEMORIX_LLM_API_KEY to enable enhanced memory quality)';
+        : 'LLM mode: off (configure [memory.llm] in ~/.memorix/config.toml)';
 
       const shouldJoinTeam = !!joinTeam;
       // Phase 4a: Explicit team join only
@@ -215,6 +230,7 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
         `[OK] Session started: ${result.session.id}`,
         `Project: ${ctx.project.name} (${ctx.project.id})`,
         `Binding: ${bindingReceipt.state} via ${bindingReceipt.source}`,
+        nestedRoot ? `Selected nested repository: ${nestedRoot}` : '',
         result.session.agent ? `Agent: ${result.session.agent}` : '',
         registeredAgent ? `Agent ID: ${registeredAgent.agent_id} (instance: ${registeredAgent.instance_id})` : '',
         !registeredAgent ? 'Coordination identity: not joined (memory/session context only)' : '',

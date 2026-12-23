@@ -21,7 +21,7 @@
 import { join } from "node:path";
 import type { AgentMessage } from "@memorix/agent-core";
 import type { AssistantMessage, TextContent } from "@memorix/ai";
-import { importFromMemorix } from "../core/memorix-resolve.ts";
+import { memoryService } from "../core/memorix-resolve.ts";
 
 // ─── Configuration ──────────────────────────────────────────────────
 
@@ -160,9 +160,7 @@ export async function storeMemoryFromTurn(
 	const entityName = deriveEntityName(fullText);
 
 	try {
-		// Import storeObservation from memorix core.
-		// Uses importFromMemorix() with file:// URLs for Windows ESM compatibility.
-		const { storeObservation } = await importFromMemorix("memory/observations.js");
+		const { storeObservation } = await memoryService("records");
 
 		await storeObservation({
 			entityName,

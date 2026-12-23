@@ -44,6 +44,8 @@ export type AgentName =
   | 'trae'
   | 'dsh'
   | 'workbuddy'
+  | 'devin'
+  | 'cline'
   | 'pi'
   | 'omp'
   | 'grok'
@@ -69,6 +71,8 @@ export const AGENT_SUPPORT_TIER: Record<AgentName, SupportTier> = {
   trae: 'community',
   dsh: 'community',
   workbuddy: 'community',
+  devin: 'community',
+  cline: 'community',
   pi: 'community',
   omp: 'community',
   antigravity: 'community',

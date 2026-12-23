@@ -1,3 +1,4 @@
+import { getMediaConfig } from '../config/media-config.js';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { text as consumeStreamText } from 'node:stream/consumers';
@@ -107,14 +108,14 @@ function requiredString(value: string | undefined, label: string): string {
 }
 
 function resolveRegion(value: MiniMaxRegion | undefined): MiniMaxRegion {
-  const configured = value ?? process.env.MINIMAX_REGION?.trim().toLowerCase();
+  const configured = value ?? getMediaConfig().region?.trim().toLowerCase();
   if (!configured || configured === 'global') return 'global';
   if (configured === 'cn') return 'cn';
   throw new Error('MiniMax region must be "global" or "cn"');
 }
 
 export function resolveImageModel(value: string | undefined): MiniMaxImageModel {
-  const model = value?.trim() || process.env.MINIMAX_IMAGE_MODEL?.trim() || 'image-01';
+  const model = value?.trim() || getMediaConfig().imageModel?.trim() || 'image-01';
   if ((IMAGE_MODELS as readonly string[]).includes(model)) return model as MiniMaxImageModel;
   throw new Error(`Unsupported MiniMax image model: ${model}. Supported models: ${IMAGE_MODELS.join(', ')}`);
 }
@@ -136,7 +137,7 @@ function resolveBaseUrl(value: string | undefined): string | undefined {
 
 function resolveVideoBaseUrl(region: MiniMaxRegion, value: string | undefined): string {
   const configured = value?.trim()
-    || process.env.MINIMAX_VIDEO_BASE_URL?.trim()
+    || getMediaConfig().videoUrl?.trim()
     || (region === 'cn' ? 'https://api.minimaxi.com' : 'https://api.minimax.io');
   let parsed: URL;
   try {
@@ -182,7 +183,7 @@ export function normalizeMiniMaxVideoRequest(input: MiniMaxVideoGenerationReques
   ratio: MiniMaxVideoRatio;
 } {
   const region = resolveRegion(input.region);
-  const model = input.model ?? (process.env.MINIMAX_VIDEO_MODEL?.trim() as MiniMaxVideoModel | undefined) ?? 'MiniMax-H3';
+  const model = input.model ?? (getMediaConfig().videoModel?.trim() as MiniMaxVideoModel | undefined) ?? 'MiniMax-H3';
   if (model !== 'MiniMax-H3') throw new Error(`Unsupported MiniMax video model: ${model}`);
   const prompt = normalizePrompt(input.prompt);
   const resolution = input.resolution ?? '2K';
@@ -230,7 +231,7 @@ function videoRequestConfig(input: MiniMaxVideoGenerationRequest): {
   return {
     ...normalized,
     apiKey: requiredString(
-      input.apiKey ?? (normalized.region === 'cn' ? process.env.MINIMAX_CN_API_KEY : process.env.MINIMAX_API_KEY),
+      input.apiKey ?? (normalized.region === 'cn' ? getMediaConfig().cnKey : getMediaConfig().globalKey),
       normalized.region === 'cn' ? 'MINIMAX_CN_API_KEY' : 'MINIMAX_API_KEY',
     ),
     baseUrl: resolveVideoBaseUrl(normalized.region, input.baseUrl),
@@ -591,10 +592,10 @@ export async function generateMiniMaxImages(
   const provider = region === 'cn' ? 'minimax-cn' : 'minimax';
   const model = resolveImageModel(input.model);
   const apiKey = requiredString(
-    input.apiKey ?? (region === 'cn' ? process.env.MINIMAX_CN_API_KEY : process.env.MINIMAX_API_KEY),
+    input.apiKey ?? (region === 'cn' ? getMediaConfig().cnKey : getMediaConfig().globalKey),
     region === 'cn' ? 'MINIMAX_CN_API_KEY' : 'MINIMAX_API_KEY',
   );
-  const baseUrl = resolveBaseUrl(input.baseUrl ?? process.env.MINIMAX_IMAGE_BASE_URL);
+  const baseUrl = resolveBaseUrl(input.baseUrl ?? getMediaConfig().imageUrl);
   const h3 = isMiniMaxH3ImageModel(model);
   const timeoutMs = input.timeoutMs ?? (h3 ? MINIMAX_H3_IMAGE_TIMEOUT_MS : DEFAULT_IMAGE_TIMEOUT_MS);
   const minTimeout = h3 ? MINIMAX_H3_IMAGE_TIMEOUT_MS : 1_000;

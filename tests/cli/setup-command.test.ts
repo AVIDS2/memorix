@@ -1049,7 +1049,7 @@ describe('setup MCP config installer', () => {
       const result = await installMcpConfig({ agent: 'claude', projectRoot: tmpDir, mcp: 'stdio' });
       const config = JSON.parse(await fs.readFile(result.configPath, 'utf-8'));
 
-      expect(result.configPath).toBe(path.join(tmpDir, '.claude', 'settings.json'));
+      expect(result.configPath).toBe(path.join(tmpDir, '.mcp.json'));
       expect(config.mcpServers.memorix).toMatchObject({
         command: 'memorix',
         args: ['serve', '--mode', 'lite'],

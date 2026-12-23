@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-22
+**Last updated:** 2026-12-23
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -12,6 +12,12 @@
 tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
+
+## v2.4.0 release scope
+
+- [Personal TOML and model settings](docs/CONFIGURATION.md), [client configuration](docs/CLIENT_COMPATIBILITY.md) and independent thinking defaults. Memcode connects through the public agent interface.
+- Integrated #462 and #467–#472. HTTP tests cover ambiguous project selection (#473) and restored topic notices (#474). [Local benchmark data](docs/benchmarks/2.4.0.json) is independent of coding task accuracy.
+- Release verification targets the npm package, GitHub release and official MCP Registry entry. Desktop approvals and live provider billing are outside the offline suite.
 
 ## v2.3.1 release scope
 

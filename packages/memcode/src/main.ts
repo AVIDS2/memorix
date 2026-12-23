@@ -689,6 +689,7 @@ async function resolveProjectTrusted(options: {
 }
 
 export interface MainOptions {
+	getThinkingDefault?: (cwd: string) => ReturnType<SettingsManager["getDefaultThinkingLevel"]>;
 	extensionFactories?: ExtensionFactory[];
 }
 
@@ -829,6 +830,7 @@ export async function main(args: string[], options?: MainOptions) {
 			? false
 			: (cachedProjectTrust ?? parsed.projectTrustOverride ?? (!hasTrustInputs || trustStore.get(cwd) === true));
 		const runtimeSettingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
+		if (options?.getThinkingDefault) runtimeSettingsManager.setThinkingFallback(options.getThinkingDefault(cwd));
 		const services = await createAgentSessionServices({
 			cwd,
 			agentDir,

@@ -692,7 +692,7 @@ export async function storeObservation(input: {
    * exposed through the SDK input surface.
    */
   onPersisted?: (observation: Observation) => void | Promise<void>;
-}): Promise<{ observation: Observation; upserted: boolean }> {
+}): Promise<{ observation: Observation; upserted: boolean; restoredFrom?: Observation['status'] }> {
   const now = new Date().toISOString();
 
   // ── Central secret sanitization — strip credential values before any persistence ──
@@ -727,8 +727,7 @@ export async function storeObservation(input: {
       if (input.visibilityReader && !canManageObservation(existing, input.visibilityReader)) {
         throw new Error('Cannot update a memory outside this session\'s write scope.');
       }
-      const observation = await upsertObservation(existing, input, now);
-      return { observation, upserted: true };
+      return upsertObservation(existing, input, now);
     }
   }
 
@@ -958,8 +957,7 @@ export async function storeObservation(input: {
 
   // If the lock discovered a topicKey duplicate on disk, delegate to upsert
   if (upsertedInsideLock) {
-    const updated = await upsertObservation(observation, input, now);
-    return { observation: updated, upserted: true };
+    return upsertObservation(observation, input, now);
   }
 
   // The normal persistent path invokes the callback inside the SQLite
@@ -1019,7 +1017,7 @@ async function upsertObservation(
     onPersisted?: (observation: Observation) => void | Promise<void>;
   },
   now: string,
-): Promise<Observation> {
+): Promise<{ observation: Observation; upserted: true; restoredFrom?: Observation['status'] }> {
   // ── Central secret sanitization ──
   input = { ...input, title: sanitizeCredentials(input.title), narrative: sanitizeCredentials(input.narrative), facts: input.facts?.map(sanitizeCredentials) };
 
@@ -1065,6 +1063,7 @@ async function upsertObservation(
     ...(input.executionOutcome !== undefined ? { executionOutcome: input.executionOutcome } : {}),
   });
 
+  let previousStatus = existing.status;
   let updated = applyUpdate(existing);
   let derivedJobsCommitted = false;
   if (projectDir) {
@@ -1077,6 +1076,7 @@ async function upsertObservation(
       if (current.topicKey !== existing.topicKey || !canManageObservation(current, input.visibilityReader)) {
         throw new Error('Cannot update a memory outside the current write scope.');
       }
+      previousStatus = current.status;
       updated = applyUpdate(current);
       updated.writeGeneration = (await tx.getGeneration()) + 1;
       await tx.update(updated);
@@ -1155,7 +1155,10 @@ async function upsertObservation(
     doc,
   });
 
-  return updated;
+  return {
+    observation: updated, upserted: true,
+    ...(previousStatus && previousStatus !== 'active' ? { restoredFrom: previousStatus } : {}),
+  };
 }
 
 /**

@@ -1,9 +1,11 @@
+import { getCopilotConfigPath } from '../../config/client-paths.js';
+import { StandardJsonAdapter } from './standard-json.js';
 import type { MCPConfigAdapter, MCPServerEntry } from '../../types.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * VS Code Copilot MCP config adapter.
+ * Legacy VS Code Local harness adapter.
  *
  * Supports two config locations / formats:
  *
@@ -101,5 +103,16 @@ export class CopilotMCPAdapter implements MCPConfigAdapter {
     } else {
       return join(home, '.config', 'Code', 'User', 'settings.json');
     }
+  }
+}
+
+/** Native Copilot harness. Older VS Code entries are scan-only. */
+export class CopilotNativeMCPAdapter extends StandardJsonAdapter {
+  readonly source = 'copilot' as const;
+  protected readonly httpType = 'http';
+  protected readonly stdioType = 'stdio';
+
+  getConfigPath(projectRoot?: string) {
+    return projectRoot ? join(projectRoot, '.mcp.json') : getCopilotConfigPath();
   }
 }

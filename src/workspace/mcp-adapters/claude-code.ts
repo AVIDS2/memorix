@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 /**
  * Claude Code MCP config adapter.
- * Format: JSON file at ~/.claude.json or project-level .claude/settings.json
+ * Format: JSON file at ~/.claude.json or project-level .mcp.json
  * Structure: { mcpServers: { [name]: { command, args, env?, url? } } }
  */
 export class ClaudeCodeMCPAdapter implements MCPConfigAdapter {
@@ -19,6 +19,7 @@ export class ClaudeCodeMCPAdapter implements MCPConfigAdapter {
         command: entry.command ?? '',
         args: entry.args ?? [],
         ...(entry.env && Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
+        ...(entry.headers ? { headers: entry.headers } : {}),
         ...(entry.url ? { url: entry.url } : {}),
         ...(entry.alwaysLoad === true ? { alwaysLoad: true } : {}),
       }));
@@ -32,8 +33,11 @@ export class ClaudeCodeMCPAdapter implements MCPConfigAdapter {
     for (const s of servers) {
       const entry: Record<string, any> = {};
       if (s.url) {
+        entry.type = 'http';
         entry.url = s.url;
+        if (s.headers) entry.headers = s.headers;
       } else {
+        entry.type = 'stdio';
         entry.command = s.command;
         entry.args = s.args;
       }
@@ -50,7 +54,7 @@ export class ClaudeCodeMCPAdapter implements MCPConfigAdapter {
 
   getConfigPath(projectRoot?: string): string {
     if (projectRoot) {
-      return join(projectRoot, '.claude', 'settings.json');
+      return join(projectRoot, '.mcp.json');
     }
     return join(homedir(), '.claude.json');
   }

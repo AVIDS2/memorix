@@ -7,6 +7,23 @@ npm run build
 npm run benchmark:suite
 ```
 
+## v2.4.0 local run (2026-12-23)
+
+[Raw JSON](benchmarks/2.4.0.json) from Windows x64, Node 24.11.0. Other build tasks ran concurrently. The hook comparison runs the same CLI event ten times per mode on one machine. Each chart panel starts at zero and has its own scale.
+
+| Measurement | Result |
+| --- | ---: |
+| Cold hook launcher, median | 351.73 ms |
+| CLI hook with a resident service, median | 78.66 ms |
+| Specific lexical lookup across 1,000 records, P95 | 2.79 ms |
+| Broad lexical query, P95 | 9.86 ms |
+| Full history of 150 observations | ~10,267 tokens |
+| Brief for one query | ~165 tokens |
+
+The brief drops unrelated text. Its size alone says nothing about whether the agent can solve the task. Token estimates divide character counts by four. The two hook paths include process startup. The direct IPC wire time in the JSON excludes that cost.
+
+To regenerate the charts, install Matplotlib in a separate Python environment. Run `python scripts/plot-readme-benchmark.py docs/benchmarks/2.4.0.json --cjk-font /path/to/chinese-font.ttf`. Omit the font option for English only. To measure your machine, save `node scripts/benchmark-suite.mjs --json` to a separate file.
+
 ## Local engineering check (2026-12-19, source revision 339c800)
 
 One Windows x64 run on Node 24.11.0 with other tests running concurrently.

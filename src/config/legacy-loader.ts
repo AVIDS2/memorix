@@ -24,10 +24,12 @@ export interface MemorixConfig {
   };
 }
 
+let cachedHome: string | undefined;
 let cachedConfig: MemorixConfig | null = null;
 
 export function loadFileConfig(homeDir = homedir()): MemorixConfig {
-  if (cachedConfig !== null) return cachedConfig;
+  if (cachedConfig !== null && homeDir === cachedHome) return cachedConfig;
+  cachedHome = homeDir;
 
   const configPath = getLegacyConfigJsonPath(homeDir);
   try {

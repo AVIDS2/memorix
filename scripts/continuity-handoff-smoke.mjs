@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const base = 'b63fdc365323594ad7d379c3c7770e55caac33f8'; // AVIDS2/memorix v2.2.0
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const cli = process.argv.includes('--installed')
-  ? join(process.cwd(), 'node_modules/memorix/dist/cli/index.js')
+  ? join(process.cwd(), 'node_modules', process.argv.includes('--split') ? '@memorix/runtime' : 'memorix', 'dist/cli/index.js')
   : join(repo, 'dist/cli/index.js');
 const root = mkdtempSync(join(tmpdir(), 'memorix-handoff-'));
 const cwd = join(root, 'checkout');
@@ -44,8 +44,8 @@ function graphJob(pid, id) {
   }
 }
 
-async function withMcpClient(test, mode = 'lite') {
-  const child = spawn(process.execPath, [cli, 'serve', '--cwd', cwd, '--mode', mode], {
+async function withMcpClient(test, mode = 'lite', args = ['serve', '--cwd', cwd, '--mode', mode]) {
+  const child = spawn(process.execPath, [cli, ...args], {
     ...options, timeout: 0, stdio: ['pipe', 'pipe', 'inherit'],
   });
   const closed = once(child, 'close');
@@ -499,7 +499,88 @@ async function checkNamedSetting() {
   console.log('Verified CLI and MCP topic lookup, in-place update and retirement across processes.');
 }
 
+function checkModelImport() {
+  // Use a fresh user profile so the MCP handoff cannot provide any settings.
+  const home = join(root, 'model-user');
+  mkdirSync(home);
+  const clean = { ...env, HOME: home, USERPROFILE: home };
+  delete clean.MEMORIX_EMBEDDING;
+  const fixture = {
+    MEMORIX_LLM_MODEL: 'example', MEMORIX_LLM_BASE_URL: 'https://example.invalid/v1?token=private-query',
+    MEMORIX_API_KEY: 'fixture-secret-one', MEMORIX_EMBEDDING: 'api',
+    MEMORIX_EMBEDDING_MODEL: 'vector', MEMORIX_EMBEDDING_BASE_URL: 'https://example.invalid/v2',
+    MEMORIX_EMBEDDING_API_KEY: 'fixture-secret-two',
+  };
+  function config(args, overrides, status = 0) {
+    const result = spawnSync(process.execPath, [cli, 'config', ...args], {
+      ...options, cwd: home, env: { ...clean, ...overrides },
+    });
+    assert.equal(result.status, status);
+    assert.doesNotMatch(result.stdout + result.stderr, /fixture-secret|private-query/);
+    return JSON.parse(result.stdout);
+  }
+  const preview = ['migrate', '--global', '--models'];
+  const apply = [...preview, '--apply'];
+  const file = join(home, '.memorix/config.toml');
+  assert.equal(config(preview, fixture).pending.length, 7);
+  assert.equal(existsSync(file), false);
+  assert.equal(config(apply, fixture).written, true);
+  const saved = readFileSync(file, 'utf8');
+  assert.equal(config(apply, fixture).matching.length, 7);
+  assert.deepEqual(config(apply, { ...fixture, MEMORIX_LLM_MODEL: 'changed', MEMORIX_AGENT_MODEL: 'new' }, 1).conflicts, ['memory.llm.model']);
+  assert.equal(readFileSync(file, 'utf8'), saved);
+  const report = config(['models', '--json'], {});
+  for (const key of ['memory.llm.model', 'memory.llm.base_url', 'memory.llm.api_key', 'embedding.provider',
+    'embedding.model', 'embedding.base_url', 'embedding.api_key']) {
+    assert.equal(report.models.find(row => row.key === key)?.source, 'config.toml', key);
+  }
+  console.log('Model preview, import, conflict handling, redaction and fresh shell passed.');
+}
+
+async function checkClientSettings() {
+  execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
+  const command = (...args) => execFileSync(process.execPath, [cli, ...args], options);
+  const topicKey = 'environment/cache';
+  for (const [agent, file, global] of [
+    ['workbuddy', join(root, '.workbuddy/mcp.json'), true],
+    ['qwen', join(cwd, '.qwen/settings.json'), false],
+    ['devin', join(cwd, '.devin/mcp_config.json'), false],
+    ['cline', join(root, '.cline/data/settings/cline_mcp_settings.json'), true],
+    ['copilot', join(cwd, '.mcp.json'), false],
+    ['claude', join(cwd, '.mcp.json'), false],
+    ['cursor', join(cwd, '.cursor/mcp.json'), false],
+  ]) {
+    const args = ['setup', '--agent', agent, '--mcp', 'stdio', ...(global ? ['--global'] : [])];
+    command(...args);
+    const text = readFileSync(file, 'utf8');
+    command(...args);
+    assert.equal(readFileSync(file, 'utf8'), text, agent + ' changed on repeated setup');
+    const { memorix } = JSON.parse(text).mcpServers;
+    assert.equal(memorix.command, 'memorix');
+    assert.deepEqual(memorix.args, ['serve', '--mode', 'lite']);
+    const { agents } = run('doctor', 'agents', '--agent', agent, '--scope', global ? 'global' : 'project');
+    assert.equal(agents.entries[0]?.mcp.status, 'ok', agent + ' MCP doctor');
+    if (agent === 'workbuddy') {
+      assert.equal(agents.summary.ok, 1);
+      assert.equal(existsSync(join(root, 'AGENTS.md')), false);
+      await withMcpClient(async call => {
+        await call('memorix_store', { entityName: 'environment', title: 'Shared cache', type: 'decision',
+          topicKey, narrative: 'LAB_CACHE uses the secondary volume' });
+      }, 'lite', memorix.args);
+    } else if (agent === 'qwen') {
+      assert.ok(JSON.parse(text).hooks);
+      await withMcpClient(async call => {
+        assert.match(await call('memorix_detail', { topicKey }), /secondary volume/);
+      }, 'lite', memorix.args);
+    }
+    console.log(agent + ' CLI settings and repeat setup passed');
+  }
+  console.log('WorkBuddy to Qwen cross-process MCP handoff passed.');
+  checkModelImport();
+}
+
 async function runHandoff() {
+  if (process.argv.includes('--clients')) return checkClientSettings();
   if (process.argv.includes('--topic')) return checkNamedSetting();
   if (process.argv.includes('--user-path')) return checkUserPath();
   if (process.argv.includes('--transfer')) return checkTransfer();

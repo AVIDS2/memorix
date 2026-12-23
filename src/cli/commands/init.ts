@@ -11,18 +11,16 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import {
-  getEnvTemplateTarget,
   getInitConfigFilename,
   getInitProjectConfigFilename,
   getInitScopeDescription,
   getInitTargetDir,
   resolveInitScope,
-  shouldOfferDotenv,
   type InitScope,
 } from './init-shared.js';
 import { discoverLiteLLMModels, LITELLM_DEFAULT_BASE_URL, type LiteLLMModels } from '../../llm/litellm.js';
 
-type InitLlmProvider = 'none' | 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'atlara' | 'litellm' | 'custom';
+type InitLlmProvider = 'none' | 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'atlara' | 'hopscotch' | 'litellm' | 'custom';
 type InitEmbeddingProvider = 'off' | 'api' | 'fastembed' | 'litellm';
 type InitInjectMode = 'minimal' | 'full' | 'silent';
 
@@ -107,7 +105,6 @@ export default defineCommand({
     const isGlobal = scope === 'global';
     const targetDir = getInitTargetDir(scope, process.cwd(), homedir());
     const targetPath = path.join(targetDir, isGlobal ? getInitConfigFilename() : getInitProjectConfigFilename());
-    const envPath = path.join(targetDir, '.env');
 
     p.log.info(getInitScopeDescription(scope));
 
@@ -136,6 +133,7 @@ export default defineCommand({
         { value: 'morse', label: 'Morse', hint: 'open-weight inference' },
         { value: 'atlascloud', label: 'Atlas Cloud', hint: 'DeepSeek V3.2' },
         { value: 'atlara', label: 'Atlara', hint: 'local-first API' },
+        { value: 'hopscotch', label: 'Hopscotch', hint: 'LLM router' },
         { value: 'litellm', label: 'LiteLLM', hint: 'your self-hosted proxy' },
         { value: 'custom', label: 'Custom', hint: 'OpenAI-compatible endpoint' },
       ],
@@ -212,95 +210,10 @@ export default defineCommand({
       liteLLM,
     });
 
-    const envLines: string[] = [
-      '# Memorix compatibility environment variables',
-      '# Prefer ~/.memorix/config.toml or <git-root>/memorix.toml for normal setup.',
-      '',
-    ];
-
-    if (llmProvider !== 'none') {
-      envLines.push('# LLM API key');
-      if (llmProvider === 'openai' || llmProvider === 'custom' || llmProvider === 'atlascloud' || llmProvider === 'apiroute' || llmProvider === 'cheaperinference' || llmProvider === 'runcrate' || llmProvider === 'morse' || llmProvider === 'atlara') {
-        envLines.push('MEMORIX_LLM_API_KEY=sk-your-key-here');
-      } else if (llmProvider === 'anthropic') {
-        envLines.push('MEMORIX_LLM_API_KEY=sk-ant-your-key-here');
-      } else if (llmProvider === 'openrouter') {
-        envLines.push('MEMORIX_LLM_API_KEY=sk-or-your-key-here');
-      } else if (llmProvider === 'requesty') {
-        envLines.push('MEMORIX_LLM_API_KEY=rqsty-your-key-here');
-      } else if (llmProvider === 'litellm') {
-        envLines.push('# Only when the proxy has a master or virtual key:');
-        envLines.push('# LITELLM_API_KEY=sk-your-proxy-key');
-      }
-      if (llmProvider === 'custom') {
-        envLines.push('# MEMORIX_LLM_BASE_URL=http://localhost:11434/v1');
-      }
-      envLines.push('');
-    }
-
-    if (embeddingProvider === 'api') {
-      envLines.push('# Embedding API key');
-      envLines.push('# Independent from MEMORIX_LLM_API_KEY; use your embedding provider key here.');
-      envLines.push('# MEMORIX_EMBEDDING_API_KEY=sk-your-key-here');
-      envLines.push('# MEMORIX_EMBEDDING_BASE_URL=https://api.openai.com/v1');
-      envLines.push('');
-    }
-
-    envLines.push('# Optional HTTP rerank (Cohere-compatible POST {base_url}/rerank)');
-    envLines.push('# MEMORIX_RERANK_PROVIDER=http');
-    envLines.push('# MEMORIX_RERANK_MODEL=rerank-model');
-    envLines.push('# MEMORIX_RERANK_BASE_URL=https://api.example.com/v1');
-    envLines.push('# MEMORIX_RERANK_API_KEY=  # required when BASE_URL is not the memory LLM endpoint');
-    envLines.push('');
-    envLines.push('# Optional memory LLM simple key (does not apply to embedding or agent lanes)');
-    envLines.push('# MEMORIX_API_KEY=sk-your-key-here');
-    envLines.push('');
-    envLines.push('# Compatibility variables (lowest priority)');
-    envLines.push('# OPENAI_API_KEY=sk-...');
-    envLines.push('# ANTHROPIC_API_KEY=sk-ant-...');
-    envLines.push('# OPENROUTER_API_KEY=sk-or-...');
-    envLines.push('# REQUESTY_API_KEY=rqsty-...');
-    envLines.push('# API_ROUTE_API_KEY=sk-...');
-    envLines.push('# CHEAPER_INFERENCE_API_KEY=ci_live_...');
-    envLines.push('# RUNCRATE_API_KEY=...');
-    envLines.push('# MORSE_API_KEY=...');
-    envLines.push('# ATLARA_API_KEY=sk-...');
-    envLines.push('# LITELLM_API_KEY=sk-...');
-    envLines.push('');
-
     mkdirSync(targetDir, { recursive: true });
-    writeFileSync(targetPath, tomlContent, 'utf-8');
-    p.log.success(`Created ${targetPath}`);
-
-    if (shouldOfferDotenv(scope)) {
-      const envExamplePath = getEnvTemplateTarget(targetDir, {
-        hasDotenvExample: existsSync(path.join(targetDir, '.env.example')),
-      });
-      const envContent = envLines.join('\n');
-      if (existsSync(envExamplePath)) {
-        const overwriteEnvTemplate = await p.confirm({
-          message: `${envExamplePath} already exists. Overwrite it?`,
-          initialValue: false,
-        });
-        if (p.isCancel(overwriteEnvTemplate) || !overwriteEnvTemplate) {
-          p.outro('Cancelled.');
-          return;
-        }
-      }
-      writeFileSync(envExamplePath, envContent, 'utf-8');
-      p.log.success(`Created ${envExamplePath}`);
-
-      const createEnv = !existsSync(envPath)
-        ? await p.confirm({
-          message: `Create .env from ${path.basename(envExamplePath)} now? (you can fill in keys later)`,
-          initialValue: true,
-        })
-        : false;
-      if (!p.isCancel(createEnv) && createEnv) {
-        writeFileSync(envPath, envContent, 'utf-8');
-        p.log.success(`Created ${envPath}`);
-      }
-    }
+    writeFileSync(targetPath, tomlContent, { encoding: 'utf8', mode: 0o600 });
+    p.log.success('Created ' + targetPath);
+    p.log.info('Set private api_key values in ~/.memorix/config.toml. Run memorix config models to check overrides.');
 
     console.log('');
     p.log.info('Primary config:');
@@ -345,6 +258,7 @@ export function buildInitTomlConfig(options: {
 
   lines.push('[agent]');
   lines.push('# Optional memcode coding-agent lane.');
+  lines.push('# thinking = "off" # off, minimal, low, medium, high, xhigh');
   lines.push('# Leave unset to use memcode login/model settings or the memory.llm fallback.');
   lines.push('# provider = "deepseek"');
   lines.push('# model = "deepseek-chat"');
@@ -356,6 +270,8 @@ export function buildInitTomlConfig(options: {
 
   if (options.llmProvider !== 'none') {
     lines.push('[memory.llm]');
+    lines.push('# thinking = "off" # off, minimal, low, medium, high, xhigh');
+    lines.push('# enabled = false # disable memory model calls even when an API key is present');
     lines.push(`provider = "${options.llmProvider === 'custom' ? 'openai' : options.llmProvider}"`);
     if (options.llmProvider === 'openai') {
       lines.push('model = "gpt-4o-mini"');
@@ -377,6 +293,8 @@ export function buildInitTomlConfig(options: {
       lines.push('model = "deepseek-ai/deepseek-v3.2"');
     } else if (options.llmProvider === 'atlara') {
       lines.push('model = "DeepSeek-V4.1-Flash"');
+    } else if (options.llmProvider === 'hopscotch') {
+      lines.push('model = "z-ai/glm-5.3"');
     } else if (options.llmProvider === 'litellm') {
       lines.push('# A model alias from your proxy\'s config. The key comes from LITELLM_API_KEY and is optional.');
       lines.push(options.liteLLM?.chatModel
@@ -421,7 +339,7 @@ export function buildInitTomlConfig(options: {
   lines.push('# base_url inherits [memory.llm] when unset.');
   if (isGlobal) {
     lines.push('# Bearer inherits the memory LLM key only when that endpoint matches.');
-    lines.push('# A different rerank URL needs MEMORIX_RERANK_API_KEY.');
+    lines.push('# api_key = "..." # dedicated key for a different endpoint');
   }
   lines.push('');
 
@@ -446,5 +364,12 @@ export function buildInitTomlConfig(options: {
   lines.push('dashboard_port = 3210');
   lines.push('');
 
+  if (isGlobal) {
+    lines.push('# mcp_media_generation = false', '# mcp_media_transcription = false', '',
+      '# [media.minimax]', '# region = "global"', '# api_key = "..."', '# cn_api_key = "..."',
+      '# image_model = "image-01"', '# video_model = "MiniMax-H3"', '',
+      '# [media.transcription]', '# provider = "openai"', '# model = "gpt-4o-transcribe"',
+      '# openai_api_key = "..."', '# groq_api_key = "..."', '');
+  }
   return lines.join('\n');
 }

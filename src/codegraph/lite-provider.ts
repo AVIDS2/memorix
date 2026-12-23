@@ -1,7 +1,7 @@
 import { refreshPinnedSources } from '../memory/source-review.js';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import type { CodeEdge, CodeFile, CodeStateSnapshot, CodeSymbol } from './types.js';
 import { collectCodeStateSnapshot } from './code-state.js';
 import { makeCodeEdgeId, makeCodeFileId, makeCodeSymbolId, normalizeCodePath } from './ids.js';
@@ -222,16 +222,48 @@ function isPythonVirtualenvDir(dir: string): boolean {
   return existsSync(join(dir, 'pyvenv.cfg'));
 }
 
-function walk(root: string, exclude: string[], maxFiles: number): string[] {
+interface WalkResult {
+  paths: string[];
+  unreadableDirs: string[];
+}
+
+function rootScanError(root: string, error: unknown): Error {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  const detail = error instanceof Error ? error.message : String(error);
+  if (code === 'ENOENT') return new Error(`CodeGraph scan root does not exist: ${root}`);
+  if (code === 'ENOTDIR') return new Error(`CodeGraph scan root is not a directory: ${root}`);
+  return new Error(`CodeGraph scan root is not readable: ${root} (${detail})`);
+}
+
+function isDeletedDirectory(dir: string, error: unknown): boolean {
+  const errno = error as NodeJS.ErrnoException | null;
+  if (errno?.code !== 'ENOENT' && errno?.code !== 'ENOTDIR') return false;
+  if (typeof errno.path === 'string' && resolve(errno.path) === resolve(dir)) return true;
+  try {
+    statSync(dir);
+    return false;
+  } catch (statError) {
+    const code = (statError as NodeJS.ErrnoException | null)?.code;
+    return code === 'ENOENT' || code === 'ENOTDIR';
+  }
+}
+
+function walk(root: string, exclude: string[], maxFiles: number): WalkResult {
   const out: string[] = [];
-  const visit = (dir: string) => {
-    if (out.length >= maxFiles) return;
+  const unreadableDirs: string[] = [];
+  const visit = (dir: string, isRoot: boolean) => {
+    if (!isRoot && out.length >= maxFiles) return;
     let entries: Dirent<string>[];
     try {
       entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      if (isRoot) throw rootScanError(root, error);
+      if (isDeletedDirectory(dir, error)) return;
+      unreadableDirs.push(normalizeCodePath(relative(root, dir)));
       return;
     }
+    // Even at maxFiles === 0 the root itself must be proven enumerable.
+    if (out.length >= maxFiles) return;
 
     for (const entry of entries) {
       const abs = join(dir, entry.name);
@@ -241,7 +273,7 @@ function walk(root: string, exclude: string[], maxFiles: number): string[] {
         if (entry.name === '.git' || entry.name === '.worktrees' || entry.name === '.tmp' || entry.name === 'node_modules') continue;
         if (rel === '.claude/worktrees' || rel.startsWith('.claude/worktrees/')) continue;
         if (isPythonVirtualenvDir(abs)) continue;
-        visit(abs);
+        visit(abs, false);
         if (out.length >= maxFiles) return;
         continue;
       }
@@ -251,8 +283,14 @@ function walk(root: string, exclude: string[], maxFiles: number): string[] {
       if (out.length >= maxFiles) return;
     }
   };
-  visit(root);
-  return out;
+  visit(root, true);
+  return { paths: out, unreadableDirs };
+}
+
+function isPathUnderDirectory(filePath: string, directory: string): boolean {
+  const path = normalizeCodePath(filePath);
+  const dir = normalizeCodePath(directory).replace(/\/+$/, '');
+  return dir.length > 0 && (path === dir || path.startsWith(`${dir}/`));
 }
 
 function lineOf(text: string, index: number): number {
@@ -380,12 +418,12 @@ export async function indexProjectLite(options: LiteIndexOptions): Promise<LiteI
   const maxFiles = options.maxFiles ?? 5000;
   const maxFileBytes = resolveMaxFileBytes(options.maxFileBytes);
   const indexedAt = new Date().toISOString();
-  const paths = walk(options.projectRoot, exclude, maxFiles);
+  const { paths, unreadableDirs } = walk(options.projectRoot, exclude, maxFiles);
   const files: CodeFile[] = [];
   const symbols: CodeSymbol[] = [];
   const edges: CodeEdge[] = [];
   let skippedOversizedFiles = 0;
-  let unreadableFiles = 0;
+  let unreadableFiles = unreadableDirs.length;
 
   for (const abs of paths) {
     let stat: ReturnType<typeof statSync>;
@@ -425,7 +463,7 @@ export async function refreshProjectLite(
   const maxFileBytes = resolveMaxFileBytes(options.maxFileBytes);
   const indexedAt = new Date().toISOString();
   options.checkpoint?.();
-  const paths = walk(options.projectRoot, exclude, maxFiles);
+  const { paths, unreadableDirs } = walk(options.projectRoot, exclude, maxFiles);
   const startingSnapshot = store.latestSnapshot(options.projectId)?.id;
   const existingByPath = new Map(store.listFiles(options.projectId).map((file) => [file.path, file]));
   const changedPaths = new Set<string>();
@@ -433,9 +471,13 @@ export async function refreshProjectLite(
   const metadataOnly: CodeFile[] = [];
   const seenPaths = new Set<string>();
   const oversizedExistingFileIds = new Set<string>();
+  const unreadablePaths = new Set<string>();
+  const pathsWithUnchangedMetadata = new Set<string>();
   let unchangedFiles = 0;
   let skippedOversizedFiles = 0;
-  let unreadableFiles = 0;
+  let unreadableFiles = unreadableDirs.length;
+  const isUnreadablePath = (filePath: string) =>
+    unreadablePaths.has(filePath) || unreadableDirs.some(dir => isPathUnderDirectory(filePath, dir));
 
   let scanned = 0;
   for (const abs of paths) {
@@ -448,6 +490,7 @@ export async function refreshProjectLite(
       stat = statSync(abs);
     } catch {
       unreadableFiles++;
+      unreadablePaths.add(rel);
       continue;
     }
     const existing = existingByPath.get(rel);
@@ -460,19 +503,25 @@ export async function refreshProjectLite(
       continue;
     }
     if (existing && existing.mtimeMs === mtimeMs && existing.sizeBytes === sizeBytes) {
+      pathsWithUnchangedMetadata.add(rel);
       unchangedFiles++;
       continue;
     }
 
     const attempt = indexFileLite(options.projectId, options.projectRoot, abs, indexedAt, stat);
     if (!attempt.delta) {
-      if (attempt.unreadable) unreadableFiles++;
+      if (attempt.unreadable) {
+        unreadableFiles++;
+        unreadablePaths.add(rel);
+      }
       continue;
     }
     const delta = attempt.delta;
     if (existing?.contentHash === delta.file.contentHash) {
       metadataOnly.push(delta.file);
       unchangedFiles++;
+      // A previous scan deferred semantic work while this file was unreadable.
+      if (existing.mtimeMs === undefined) changedPaths.add(rel);
     } else {
       changed.push(delta);
       changedPaths.add(rel);
@@ -487,6 +536,7 @@ export async function refreshProjectLite(
       ? []
       : [...existingByPath.values()]
         .filter((file) => !seenPaths.has(file.path))
+        .filter((file) => !isUnreadablePath(file.path))
         .map((file) => file.id)),
   ])];
   const removed = new Set(removedFileIds);
@@ -513,9 +563,30 @@ export async function refreshProjectLite(
   const currentFiles = [...next.values()].map(file => ({ file, key: Buffer.from(file.path) }))
     .sort((a, b) => Buffer.compare(a.key, b.key)).map(entry => entry.file);
   const full = !store.hasRetainedSemanticSymbols(options.projectId, replaced);
-  const semanticPaths = currentFiles
-    .filter(file => isSemanticLanguage(file.language) && (full || affectedSemanticPaths.has(file.path)))
-    .map(file => file.path);
+  const semanticPaths: string[] = [];
+  for (const file of currentFiles) {
+    if (!isSemanticLanguage(file.language) || (!full && !affectedSemanticPaths.has(file.path))) continue;
+    if (isUnreadablePath(file.path)) continue;
+    if (pathsWithUnchangedMetadata.has(file.path)) {
+      // A dependency change can select a file that the Lite pass did not read.
+      try {
+        readFileSync(join(options.projectRoot, file.path));
+      } catch {
+        unreadablePaths.add(file.path);
+        unreadableFiles++;
+        unchangedFiles--;
+        continue;
+      }
+    }
+    semanticPaths.push(file.path);
+  }
+  const unreadableFilesInStore = currentFiles.filter(file => isUnreadablePath(file.path));
+  const unreadableExistingFileIds = unreadableFilesInStore.map(file => file.id);
+  for (const file of unreadableFilesInStore) {
+    if (isSemanticLanguage(file.language) && file.mtimeMs !== undefined) {
+      metadataOnly.push({ ...file, mtimeMs: undefined });
+    }
+  }
   let semantic: ReturnType<typeof buildTypeScriptSemanticIndex> | undefined;
   let compilationError: unknown;
   if (semanticPaths.length) {
@@ -529,7 +600,8 @@ export async function refreshProjectLite(
     });
     try {
       semantic = (options.semanticIndexer ?? buildTypeScriptSemanticIndex)({
-        projectId: options.projectId, projectRoot: options.projectRoot, files: currentFiles,
+        projectId: options.projectId, projectRoot: options.projectRoot,
+        files: currentFiles.filter(file => !isUnreadablePath(file.path)),
         exclude, includePaths: semanticPaths, checkpoint,
       });
     } catch (error) {
@@ -560,15 +632,22 @@ export async function refreshProjectLite(
   // Last safe pause point. Finish graph, snapshot and source checks as a unit
   // from here on, even if the owner receives EOF during a write.
   options.checkpoint?.();
+  try {
+    readdirSync(options.projectRoot, { withFileTypes: true });
+  } catch (error) {
+    throw rootScanError(options.projectRoot, error);
+  }
   if (store.latestSnapshot(options.projectId)?.id !== startingSnapshot) {
     throw new Error('CodeGraph snapshot changed during scan. Retry the refresh against the newer snapshot.');
   }
-  store.applyFileDeltas(options.projectId, { changed, metadataOnly, removedFileIds });
+  store.applyFileDeltas(options.projectId, {
+    changed, metadataOnly, removedFileIds, preserveEdgesFromFileIds: unreadableExistingFileIds,
+  });
   let semanticSummary: LiteRefreshResult['semantic'];
   if (semanticPaths.length > 0) {
     try {
       if (!semantic) throw compilationError;
-      store.replaceSemanticSlice(options.projectId, semanticPaths, semantic);
+      store.replaceSemanticSlice(options.projectId, semanticPaths, semantic, unreadableExistingFileIds);
       semanticSummary = {
         state: semantic.parserErrors > 0 ? 'partial' : 'ready',
         parsedFiles: semantic.parsedFiles,
@@ -581,7 +660,7 @@ export async function refreshProjectLite(
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      store.markSemanticSliceFailed(options.projectId, semanticPaths, message);
+      store.markSemanticSliceFailed(options.projectId, semanticPaths, message, unreadableExistingFileIds);
       semanticSummary = {
         state: 'failed',
         parsedFiles: 0,

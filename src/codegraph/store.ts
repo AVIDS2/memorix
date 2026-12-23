@@ -24,6 +24,11 @@ export interface CodeGraphFileDelta {
   edges: CodeEdge[];
 }
 
+// Compiler edges can identify their source by symbol instead of file.
+const EDGE_SOURCE_FILE = `COALESCE(fromFileId, (
+  SELECT fileId FROM code_symbols WHERE projectId = code_edges.projectId AND id = fromSymbolId
+), '')`;
+
 function rowToFile(row: any): CodeFile {
   return {
     id: row.id,
@@ -394,11 +399,13 @@ export class CodeGraphStore {
       changed: CodeGraphFileDelta[];
       metadataOnly?: CodeFile[];
       removedFileIds?: string[];
+      preserveEdgesFromFileIds?: string[];
     },
   ): void {
     const changed = input.changed.filter((delta) => delta.file.projectId === projectId);
     const metadataOnly = (input.metadataOnly ?? []).filter((file) => file.projectId === projectId);
     const removedFileIds = input.removedFileIds ?? [];
+    const preservedFileIds = JSON.stringify(input.preserveEdgesFromFileIds ?? []);
     if (changed.length === 0 && metadataOnly.length === 0 && removedFileIds.length === 0) {
       this.reconcileLocalImportTargets(projectId);
       return;
@@ -421,10 +428,12 @@ export class CodeGraphStore {
       UPDATE code_edges
       SET toFileId = NULL
       WHERE projectId = ? AND toFileId = ? AND type = 'imports'
+        AND ${EDGE_SOURCE_FILE} NOT IN (SELECT value FROM json_each(?))
     `);
     const deleteOtherIncomingEdgesForFile = this.db.prepare(`
       DELETE FROM code_edges
       WHERE projectId = ? AND toFileId = ? AND type != 'imports'
+        AND ${EDGE_SOURCE_FILE} NOT IN (SELECT value FROM json_each(?))
     `);
     const deleteSymbolsForFile = this.db.prepare(`DELETE FROM code_symbols WHERE projectId = ? AND fileId = ?`);
     const deleteFile = this.db.prepare(`DELETE FROM code_files WHERE projectId = ? AND id = ?`);
@@ -465,8 +474,8 @@ export class CodeGraphStore {
       for (const fileId of removedFileIds) {
         staleRefsForFile.run(staleAt, projectId, fileId, projectId, fileId);
         deleteEdgesFromFile.run(projectId, fileId);
-        clearImportTargetsForFile.run(projectId, fileId);
-        deleteOtherIncomingEdgesForFile.run(projectId, fileId);
+        clearImportTargetsForFile.run(projectId, fileId, '[]');
+        deleteOtherIncomingEdgesForFile.run(projectId, fileId, '[]');
         deleteSymbolsForFile.run(projectId, fileId);
         deleteFile.run(projectId, fileId);
       }
@@ -475,8 +484,8 @@ export class CodeGraphStore {
         const fileId = delta.file.id;
         staleRefsForFile.run(staleAt, projectId, fileId, projectId, fileId);
         deleteEdgesFromFile.run(projectId, fileId);
-        clearImportTargetsForFile.run(projectId, fileId);
-        deleteOtherIncomingEdgesForFile.run(projectId, fileId);
+        clearImportTargetsForFile.run(projectId, fileId, preservedFileIds);
+        deleteOtherIncomingEdgesForFile.run(projectId, fileId, preservedFileIds);
         deleteSymbolsForFile.run(projectId, fileId);
         writeFile(delta.file);
 
@@ -744,6 +753,7 @@ export class CodeGraphStore {
     projectId: string,
     affectedPaths: string[],
     input: { symbols: CodeSymbol[]; edges: CodeEdge[]; diagnostics?: Array<{ path: string; message: string }> },
+    preserveFromFileIds: string[] = [],
   ): void {
     const normalizedPaths = [...new Set(affectedPaths.map(normalizeCodePath).filter(Boolean))];
     if (normalizedPaths.length === 0) return;
@@ -751,6 +761,7 @@ export class CodeGraphStore {
     const fileIds = fileRows.map(file => file.id);
     const placeholders = fileIds.map(() => '?').join(', ');
     if (fileIds.length === 0) return;
+    const preservedFileIds = JSON.stringify(preserveFromFileIds);
     const staleRefs = this.db.prepare(`
       UPDATE observation_code_refs SET status = 'stale', updatedAt = ?
       WHERE projectId = ? AND (fileId IN (${placeholders}) OR symbolId IN (
@@ -763,7 +774,16 @@ export class CodeGraphStore {
         AND (fromFileId IN (${placeholders}) OR toFileId IN (${placeholders})
           OR fromSymbolId IN (SELECT id FROM code_symbols WHERE projectId = ? AND fileId IN (${placeholders}))
           OR toSymbolId IN (SELECT id FROM code_symbols WHERE projectId = ? AND fileId IN (${placeholders})))
+        AND ${EDGE_SOURCE_FILE} NOT IN (SELECT value FROM json_each(?))
     `);
+    const deleteDanglingPreservedEdges = preserveFromFileIds.length > 0 ? this.db.prepare(`
+      DELETE FROM code_edges
+      WHERE projectId = ? AND (source IS NULL OR source IN ('lite-regex', 'typescript-compiler'))
+        AND ${EDGE_SOURCE_FILE} IN (SELECT value FROM json_each(?))
+        AND toSymbolId IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM code_symbols WHERE projectId = code_edges.projectId AND id = toSymbolId
+        )
+    `) : undefined;
     const deleteSymbols = this.db.prepare(`DELETE FROM code_symbols WHERE projectId = ? AND fileId IN (${placeholders})`);
     const updateFile = this.db.prepare('UPDATE code_files SET source = ?, parserError = ? WHERE projectId = ? AND id = ?');
     const insertSymbol = this.db.prepare(`
@@ -783,7 +803,7 @@ export class CodeGraphStore {
     const tx = this.db.transaction(() => {
       const now = new Date().toISOString();
       staleRefs.run(now, projectId, ...fileIds, projectId, ...fileIds);
-      deleteEdges.run(projectId, ...fileIds, ...fileIds, projectId, ...fileIds, projectId, ...fileIds);
+      deleteEdges.run(projectId, ...fileIds, ...fileIds, projectId, ...fileIds, projectId, ...fileIds, preservedFileIds);
       deleteSymbols.run(projectId, ...fileIds);
       for (const file of fileRows) {
         const diagnostic = diagnosticsByPath.get(file.path);
@@ -822,12 +842,13 @@ export class CodeGraphStore {
           source: edge.source ?? 'typescript-compiler',
         });
       }
+      deleteDanglingPreservedEdges?.run(projectId, preservedFileIds);
     });
     tx();
   }
 
   /** Record a semantic refresh failure without presenting the old facts as current. */
-  markSemanticSliceFailed(projectId: string, affectedPaths: string[], message: string): void {
+  markSemanticSliceFailed(projectId: string, affectedPaths: string[], message: string, preserveFromFileIds: string[] = []): void {
     const normalizedPaths = [...new Set(affectedPaths.map(normalizeCodePath).filter(Boolean))];
     const fileRows = this.listFiles(projectId).filter(file => normalizedPaths.includes(file.path));
     const fileIds = fileRows.map(file => file.id);
@@ -854,10 +875,11 @@ export class CodeGraphStore {
       : undefined;
     const affectedEdgeClause = fileIds.length > 0
       ? `
-        OR fromFileId IN (${filePlaceholders})
-        OR toFileId IN (${filePlaceholders})
-        OR fromSymbolId IN (SELECT id FROM code_symbols WHERE projectId = ? AND fileId IN (${filePlaceholders}))
-        OR toSymbolId IN (SELECT id FROM code_symbols WHERE projectId = ? AND fileId IN (${filePlaceholders}))
+        OR ((fromFileId IN (${filePlaceholders})
+          OR toFileId IN (${filePlaceholders})
+          OR fromSymbolId IN (SELECT id FROM code_symbols WHERE projectId = ? AND fileId IN (${filePlaceholders}))
+          OR toSymbolId IN (SELECT id FROM code_symbols WHERE projectId = ? AND fileId IN (${filePlaceholders})))
+          AND ${EDGE_SOURCE_FILE} NOT IN (SELECT value FROM json_each(?)))
       `
       : '';
     const deleteEdges = this.db.prepare(`
@@ -887,6 +909,7 @@ export class CodeGraphStore {
           ...fileIds,
           projectId,
           ...fileIds,
+          JSON.stringify(preserveFromFileIds),
         );
       }
       deleteEdges.run(...edgeParams);

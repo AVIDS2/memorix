@@ -1,3 +1,4 @@
+import { getMediaConfig } from '../../config/media-config.js';
 import { z } from 'zod/v4';
 import { sanitizeCredentials } from '../../memory/secret-filter.js';
 import type { ServerContext, ToolRegistrar } from '../server-context.js';
@@ -24,8 +25,8 @@ export function registerMediaTools(registrar: ToolRegistrar, ctx: ServerContext)
   // The advertised schema matches what the operator actually enabled: a
   // closed gate means the action does not exist for the agent, not that it
   // exists and throws. The handler keeps its own runtime checks as well.
-  const mediaGenerationEnabled = process.env.MEMORIX_MCP_MEDIA_GENERATION === '1';
-  const mediaTranscriptionEnabled = process.env.MEMORIX_MCP_MEDIA_TRANSCRIPTION === '1';
+  const mediaGenerationEnabled = getMediaConfig().generation;
+  const mediaTranscriptionEnabled = getMediaConfig().transcription;
   const mediaGenerationOrTranscription = mediaGenerationEnabled || mediaTranscriptionEnabled;
 
   registrar.registerTool(
@@ -126,8 +127,8 @@ export function registerMediaTools(registrar: ToolRegistrar, ctx: ServerContext)
       const result = (value: Record<string, unknown>) => ({
         content: [{ type: 'text' as const, text: JSON.stringify(value) }],
       });
-      const mcpGenerationEnabled = process.env.MEMORIX_MCP_MEDIA_GENERATION === '1';
-      const mcpTranscriptionEnabled = process.env.MEMORIX_MCP_MEDIA_TRANSCRIPTION === '1';
+      const mcpGenerationEnabled = getMediaConfig().generation;
+      const mcpTranscriptionEnabled = getMediaConfig().transcription;
 
       try {
         const { MediaStore } = await import('../../media/media-store.js');

@@ -7,6 +7,7 @@
 
 import { defineCommand } from 'citty';
 import * as p from '@clack/prompts';
+import { enterEnvProjectRoot } from './operator-shared.js';
 
 type IngestableCommit = {
   hash: string;
@@ -81,6 +82,13 @@ export default defineCommand({
   },
   run: async ({ args }) => {
     const os = await import('node:os');
+    try {
+      enterEnvProjectRoot();
+    } catch (err) {
+      console.error(`Failed to ingest log: ${err instanceof Error ? err.message : String(err)}`);
+      process.exitCode = 1;
+      return;
+    }
     let cwd: string;
     try { cwd = process.cwd(); } catch { cwd = os.homedir(); }
 

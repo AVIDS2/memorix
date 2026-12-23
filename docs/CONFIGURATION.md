@@ -13,6 +13,35 @@ for compatibility, but new setup flows and docs use TOML.
 
 ---
 
+## Moving model settings into one file
+
+Local text search works without any model key. For models, keep the settings you use in `~/.memorix/config.toml`. Use `[memory.llm]` for memory formation, `[agent]` for Memcode, `[embedding]` for vectors and `[rerank]` for optional reranking. Set `enabled = false` under `[memory.llm]` to disable LLM formation even with credentials present. The interactive settings editor updates selected fields in the user TOML file. Global init no longer scaffolds an extra `.env`.
+
+1. Run `memorix config models` or `memorix config models --json` in the checkout you care about. Inspect each setting's source and the environment variable names. The CLI hides key values and shows only the origin of endpoint URLs.
+2. Run `memorix config migrate --global --models` for a **read-only** preview. Review `pending`, `matching` and `conflicts`. Only supported, explicit Memorix model overrides from the process are eligible. Files loaded by the Memorix dotenv loader, generic provider keys, media keys, and inherited model defaults are excluded.
+3. To save the missing settings, including API keys in plain text in the user file, run `memorix config migrate --global --models --apply`. A conflict prevents the entire write. No existing field is overwritten. Running the same import twice with unchanged inputs makes no further edits.
+4. Remove redundant overrides from your own shell, launcher or CI configuration **only after checking the file**. The importer leaves those settings intact. Restart any running MCP hosts and use `memorix config models` again to check the active source.
+
+Do not put personal credentials into a shared project file or MCP entry. [Client setup](CLIENT_COMPATIBILITY.md) handles how the host starts Memorix independently of which models Memorix uses.
+
+## Thinking levels
+
+In the configuration panel choose **Memcode thinking** for coding or **Memory thinking** for background memory work. These are separate user defaults. In TOML, add the key to each existing table. Do not repeat a table header.
+
+```toml
+[agent]
+thinking = "off"
+
+[memory.llm]
+thinking = "off"
+```
+
+Both settings default to `off`. The accepted names are `off`, `minimal`, `low`, `medium`, `high` and `xhigh`. A typo is a configuration error. No additional environment variable is needed. The settings do not enable a disabled model or affect embeddings and reranking.
+
+- In [Memcode](MEMCODE.md), run `/thinking` to see the current model's actual choices. Enter changes the current session. Ctrl+S saves a native Memcode default. For one launch, use `memcode --thinking high`. An explicit CLI or scoped model choice, restored session level or saved Memcode default takes priority over the TOML fallback. The project TOML overrides the user TOML. The agent clamps the preference to the model's supported levels, using the lowest available level when it cannot turn thinking off.
+- `memorix config models` shows TOML preferences and their sources. A model may enforce reasoning or only support an on/off switch. Changing a preference does not change open sessions. Restart persistent hosts after editing.
+- Background HTTP requests adapt to recognized model and endpoint combinations. Supported [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) models use `reasoning_effort`. Selected [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode) models use the thinking toggle and mapped effort. Hybrid [Qwen](https://www.alibabacloud.com/help/en/model-studio/deep-thinking) models use `enable_thinking` on DashScope. Selected [Claude](https://platform.claude.com/docs/en/build-with-claude/effort) models use adaptive thinking and effort controls. [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) uses `reasoning.effort` for explicit effort and selected routes that accept `none`. Unknown gateways retain their existing parameters and provider defaults. An `off` preference cannot guarantee zero reasoning tokens.
+
 ## Minimal Example
 
 Run:
@@ -90,10 +119,10 @@ override models, switches, and behavior there, but do not commit credentials.
 
 ## Resolution Order
 
-Memorix resolves configuration in this order:
+Memorix normally resolves explicit overrides in this order. Provider-specific keys can also serve as fallbacks after saved settings. Check the active source with `memorix config models`.
 
 1. explicit CLI flags
-2. process environment variables
+2. process environment variables, then eligible project `.env`, then user `~/.memorix/.env`
 3. project `<git-root>/memorix.toml`
 4. global `~/.memorix/config.toml`
 5. legacy compatibility files
@@ -360,6 +389,45 @@ does not enable paid background memory processing. Embeddings and memcode's
 model registry are unchanged. The default model also accepts images, so image
 analysis works with the preset default.
 
+### Hopscotch memory preset
+
+[Hopscotch](https://hopscotchlabs.ai) is an OpenAI-compatible LLM router. It
+is available in `memorix init` and the configuration TUI as an optional memory
+LLM preset.
+
+```toml
+[memory.llm]
+provider = "hopscotch"
+model = "z-ai/glm-5.3"
+```
+
+The preset uses `https://api.hopscotchlabs.ai/v1` and the existing
+OpenAI-compatible chat completion transport. It was tested with the default
+model `z-ai/glm-5.3`. Set `HOPSCOTCH_API_KEY` or `MEMORIX_LLM_API_KEY`, or
+store `api_key` in your private global config. Keep credentials out of project
+TOML. Explicit `model` and `base_url` overrides still apply. Requests are
+billed to your Hopscotch account, so memory processing with this preset may
+incur charges. Model IDs and current details are in the upstream docs:
+https://docs.hopscotchlabs.ai/integrations/overview.
+
+`HOPSCOTCH_API_KEY` is used only when this memory preset is selected, and the
+preset does not borrow other providers' keys. Setting the key alone does not
+enable paid background memory processing.
+
+When `[agent]` is omitted, memcode's agent lane falls back to `[memory.llm]`,
+so it also uses Hopscotch, this model and the same key. The fallback is per
+field: an `[agent]` section that sets only `model` still inherits the memory
+provider, base URL and key. To keep the agent on a different provider,
+configure `[agent]` (or the `MEMORIX_AGENT_*` variables) with its own
+`provider`, `model`, `base_url` and `api_key`; those settings are kept as
+configured.
+
+This preset covers chat models. Hopscotch also serves embeddings at
+`/v1/embeddings`, but this preset does not configure embeddings, and memcode's
+model registry is unchanged. The default model is text-only, so image analysis
+needs an explicitly selected vision model (for example
+`google-aistudio/gemini-4-neon`).
+
 ### OrcaRouter custom endpoint
 
 OrcaRouter works through the generic OpenAI-compatible gateway path. Keep the
@@ -438,9 +506,9 @@ model = "qwen/qwen3-embedding-8b"
 base_url = "https://openrouter.ai/api/v1"
 ```
 
-Then set `OPENROUTER_API_KEY` in your shell, user environment, or `.env`. You
-can still set `MEMORIX_EMBEDDING_API_KEY` when you want an explicit embedding
-key override; it takes priority over `OPENROUTER_API_KEY`.
+Set `api_key` under `[embedding]` in the user TOML file. For CI,
+`MEMORIX_EMBEDDING_API_KEY` overrides that value. The provider-specific
+`OPENROUTER_API_KEY` is a fallback for the OpenRouter endpoint.
 
 When `base_url` points at OpenRouter and no `model` is configured, Memorix
 defaults to `qwen/qwen3-embedding-8b` (4096 dimensions) instead of the
@@ -530,8 +598,27 @@ with a multimodal model — for example `qwen/qwen3-vl-8b-instruct` via
 
 ### Controlled MiniMax media
 
-MiniMax generation is separate from the text embedding lane. Set one of these
-outside Git only when you deliberately use image or video generation:
+Configure optional media in the **user** TOML file. Merge the switches into any existing `[server]` table. They default to off. Enabling either allows the agent to request potentially billable work.
+
+```toml
+[media.minimax]
+region = "global"
+# api_key = "..."
+# cn_api_key = "..."
+# Optional image_model, video_model, image_base_url and video_base_url
+
+[media.transcription]
+provider = "openai"
+# openai_api_key = "..."
+# For Groq use provider = "groq" and groq_api_key
+# model = "..."
+
+[server]
+mcp_media_generation = false
+mcp_media_transcription = false
+```
+
+MiniMax generation is separate from text embeddings. Existing overrides still work:
 
 - `MINIMAX_API_KEY` for the global endpoint
 - `MINIMAX_CN_API_KEY` for the China endpoint
@@ -539,7 +626,7 @@ outside Git only when you deliberately use image or video generation:
 - optional image/video model and endpoint overrides for self-managed routing
 
 The CLI is the normal generation path. `memorix_media` can import, attach, and
-inspect assets through MCP, but MCP generation is off by default. Set
+inspect assets through MCP. Set `server.mcp_media_generation = true` in user TOML or
 `MEMORIX_MCP_MEDIA_GENERATION=1` only after you intentionally allow an agent to
 create provider-billed output. The default OpenRouter text embedder remains
 text-only; Memorix produces a media vector only when a provider explicitly
@@ -551,16 +638,15 @@ creating an oversized chat-completions request.
 
 ### Controlled audio transcription
 
-Audio-to-text is a separate, opt-in derivative lane. Set the matching provider
-credential outside Git:
+For audio, use the user settings above or the matching environment variables below.
 
 - `OPENAI_API_KEY` with `MEMORIX_TRANSCRIPTION_PROVIDER=openai`
 - `GROQ_API_KEY` with `MEMORIX_TRANSCRIPTION_PROVIDER=groq`
 - optional `MEMORIX_TRANSCRIPTION_MODEL=<provider model>`
 
 The conservative source limit is 25 MiB. The CLI is enabled when a credential
-is present; MCP-originated transcription remains disabled unless
-`MEMORIX_MCP_MEDIA_TRANSCRIPTION=1` is set after reviewing provider billing.
+is present. MCP transcription requires `server.mcp_media_transcription = true` in user TOML
+or `MEMORIX_MCP_MEDIA_TRANSCRIPTION=1`.
 
 ### Controlled PDF text derivation
 
@@ -768,11 +854,12 @@ Useful commands:
 
 ```bash
 memorix config path
+memorix config models
 memorix config get agent.model
 memorix status
 ```
 
-To create one global file from existing local settings:
+For a **new** user file only, the legacy conversion below serializes resolved settings, including credentials. Run it outside shared checkouts. For the narrower preview and import into an existing file use [model migration](#moving-model-settings-into-one-file).
 
 ```bash
 memorix config migrate --global

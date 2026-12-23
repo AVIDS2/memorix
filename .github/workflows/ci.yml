@@ -26,6 +26,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Exercise client setup and WorkBuddy to Qwen MCP handoff
+        if: runner.os == 'Linux'
+        run: npm run test:clients
       - name: Verify offline workspace resets and Git inputs
         if: runner.os == 'Linux'
         run: |
@@ -98,6 +101,7 @@ jobs:
       - run: npm ci
       # Root source imports the private @memorix/* workspaces through their
       # published dist/type entrypoints, so typecheck needs those artifacts.
+      - run: npm run build:runtime
       - run: npm run build:workspaces
       - run: npm run lint
 

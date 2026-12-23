@@ -9,8 +9,8 @@
 <h1 align="center">Memorix</h1>
 
 <p align="center">
-  <strong>面向 AI Coding Agent 的本地优先、代码证据驱动的时序记忆内核。</strong><br>
-  在 Claude Code 记下项目决策，换到 Codex 继续做，用 WorkBuddy 查回当时的依据。
+  <strong>换个编程助手，项目上下文也能接着用。</strong><br>
+  在 Claude Code 记下项目决策，换到 Codex 或 WorkBuddy 也能查回来。记忆默认保存在本机。
 </p>
 
 <p align="center">
@@ -22,9 +22,10 @@
 </p>
 
 <p align="center">
-  <a href="https://registry.modelcontextprotocol.io/?q=io.github.AVIDS2%2Fmemorix">已收录至官方 MCP Registry</a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://mcptoplist.com/server/io.github.AVIDS2%2Fmemorix"><img src="https://mcptoplist.com/badge/io.github.AVIDS2%2Fmemorix.svg" alt="在 MCP Toplist 查看 Memorix" height="20"></a>
+  <a href="https://registry.modelcontextprotocol.io/?q=io.github.AVIDS2%2Fmemorix"><img src="assets/tags/link-registry.svg" height="22" alt="官方 MCP Registry 收录" title="查看 Memorix 在 MCP 官方注册中心的发布记录"></a>
+  <a href="https://glama.ai/mcp/servers/AVIDS2/memorix"><img src="assets/tags/link-glama.svg" height="22" alt="Glama 工具定义质量评分" title="查看 Glama 的 MCP 工具定义质量评分"></a>
+  <a href="https://context7.com/avids2/memorix"><img src="assets/tags/link-context7.svg" height="22" alt="Context7 文档索引" title="在 Context7 检索 Memorix 文档"></a>
+  <a href="https://mcptoplist.com/server/io.github.AVIDS2%2Fmemorix"><img src="https://mcptoplist.com/badge/io.github.AVIDS2%2Fmemorix.svg" alt="在 MCP Toplist 查看 Memorix" height="22" title="查看实时热度与活跃度排名"></a>
 </p>
 
 <p align="center">
@@ -405,11 +406,13 @@ npm test
 
 ## 社区生态
 
-基于 Memorix 构建的桌面与 Shell 集成：
+社区开发者基于 Memorix 构建的工具
 
 - [omarchy-memorix](https://github.com/mbot11/omarchy-memorix) — 原生 [Omarchy](https://omarchy.org) 状态栏组件：展示记忆池统计、实时全局搜索、按项目分布、近期记忆与 workbench 快捷启动器。直接只读访问 `~/.memorix/data`，无守护进程、无遥测。
 
-如果你也基于 Memorix 做出了好东西，欢迎提 PR 列在这里。
+- [DSH Memorix Panel](https://github.com/biubiu23333333/dsh-memorix-panel) 支持在 DSH 网页界面里浏览、新建、归档和恢复记忆。
+
+[收录平台与徽章说明](docs/ECOSYSTEM.md#中文说明) · 如果你也开发了相关工具，欢迎提 PR 补充。
 
 <h2 id="鸣谢"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-acknowledgements.svg"><img src="assets/tags/section-acknowledgements.svg" alt="鸣谢" height="32" /></picture></h2>
 

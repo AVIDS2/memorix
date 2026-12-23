@@ -9,8 +9,8 @@
 <h1 align="center">Memorix</h1>
 
 <p align="center">
-  <strong>Local-first temporal memory kernel for AI coding agents.</strong><br>
-  Save a decision in Claude Code, pick it up in Codex, and check its source in WorkBuddy.
+  <strong>Switch coding agents without losing project context.</strong><br>
+  Save a decision in Claude Code. Find it in Codex or WorkBuddy. Your memory stays local by default.
 </p>
 
 <p align="center">
@@ -22,20 +22,21 @@
 </p>
 
 <p align="center">
-  <a href="https://registry.modelcontextprotocol.io/?q=io.github.AVIDS2%2Fmemorix">Official MCP Registry</a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://mcptoplist.com/server/io.github.AVIDS2%2Fmemorix"><img src="https://mcptoplist.com/badge/io.github.AVIDS2%2Fmemorix.svg" alt="View Memorix on MCP Toplist" height="20"></a>
+  <a href="https://registry.modelcontextprotocol.io/?q=io.github.AVIDS2%2Fmemorix"><img src="assets/tags/link-registry.svg" height="22" alt="Official MCP Registry" title="View the official MCP Registry entry"></a>
+  <a href="https://glama.ai/mcp/servers/AVIDS2/memorix"><img src="assets/tags/link-glama.svg" height="22" alt="Glama tool definition quality score" title="Inspect the MCP tools and their descriptions on Glama"></a>
+  <a href="https://context7.com/avids2/memorix"><img src="assets/tags/link-context7.svg" height="22" alt="Context7 documentation" title="Look up Memorix documentation on Context7"></a>
+  <a href="https://mcptoplist.com/server/io.github.AVIDS2%2Fmemorix"><img src="https://mcptoplist.com/badge/io.github.AVIDS2%2Fmemorix.svg" alt="View Memorix on MCP Toplist" height="22" title="Live popularity and activity ranking"></a>
 </p>
 
 <p align="center">
-  <a href="https://mem.rglens.com">Website</a> &middot;
+  <a href="https://mem.rglens.com">Site</a> &middot;
   <a href="README.zh-CN.md">中文文档</a> &middot;
   <a href="#works-with-your-agent">Agents</a> &middot;
   <a href="#install">Install</a> &middot;
   <a href="#quick-start">Quick Start</a> &middot;
   <a href="#benchmarks">Benchmarks</a> &middot;
   <a href="#architecture">Architecture</a> &middot;
-  <a href="#memory-model">Memory Model</a> &middot;
+  <a href="#memory-model">Memory</a> &middot;
   <a href="#memcode-bundled-terminal-agent">memcode</a> &middot;
   <a href="ACTIVE_WORK.md">Active Work</a> &middot;
   <a href="#docs">Docs</a>
@@ -405,11 +406,13 @@ npm test
 
 ## Community
 
-Desktop and shell integrations built on Memorix:
+Community integrations built on Memorix:
 
 - [omarchy-memorix](https://github.com/mbot11/omarchy-memorix) — a native [Omarchy](https://omarchy.org) shell bar widget: pool stats, live global search, per-project breakdown, recent memories, and a workbench launcher. Read-only over `~/.memorix/data`; no daemons, no telemetry.
 
-Built something on top of Memorix? Open a PR to list it here.
+- [DSH Memorix Panel](https://github.com/biubiu23333333/dsh-memorix-panel) lets you browse, create, archive and restore memories in the DSH web interface.
+
+[Registry listings and how to read the badges](docs/ECOSYSTEM.md) · Built something on top of Memorix? Open a PR to list it here.
 
 <h2 id="acknowledgements"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-acknowledgements.svg"><img src="assets/tags/section-acknowledgements.svg" alt="Acknowledgements" height="32" /></picture></h2>
 

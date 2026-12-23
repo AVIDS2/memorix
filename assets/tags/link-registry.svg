@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="22" viewBox="0 0 184 22" role="img" aria-labelledby="title">
+  <title id="title">MCP Registry · Official</title>
+  <rect width="184" height="22" rx="4" fill="#10182d"/>
+  <path d="M118 0H180q4 0 4 4v14q0 4-4 4H118Z" fill="#1462ad"/>
+  <path transform="translate(7 3)" d="M2 4.8 8 1.5l6 3.3v6.4l-6 3.3-6-3.3zM2 4.8 8 8l6-3.2M8 8v6.5" fill="none" stroke="#78caff" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round"/>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="11.5" font-weight="600" fill="white">
+    <text x="31" y="15">MCP Registry</text>
+    <text x="151" y="15" text-anchor="middle" letter-spacing=".25">Official</text>
+  </g>
+</svg>

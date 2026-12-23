@@ -21,6 +21,7 @@ import { defineCommand } from 'citty';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { getClineConfigPath, getCopilotConfigPath } from '../../config/client-paths.js';
 
 // ── MCP config paths (documented, not modified) ────────────────────
 
@@ -250,6 +251,19 @@ export function getMCPConfigEntries(home: string, cwd: string): MCPConfigEntry[]
     detected: checkDshPatch(dshPatchPath),
     note: 'Remove the memory-memorix insert row from this patch file.',
   });
+
+  for (const [agent, file, kind] of [
+    ['Cline CLI', getClineConfigPath(home), 'global'],
+    ['Devin Local', path.join(home, '.config', 'devin', 'mcp_config.json'), 'global'],
+    ['Devin Local', path.join(cwd, '.devin', 'mcp_config.json'), 'project'],
+    ['Qwen Code', path.join(home, '.qwen', 'settings.json'), 'global'],
+    ['Qwen Code', path.join(cwd, '.qwen', 'settings.json'), 'project'],
+    ['GitHub Copilot', getCopilotConfigPath(home), 'global'],
+    ['Shared MCP (Claude Code / Copilot)', path.join(cwd, '.mcp.json'), 'project'],
+  ] as const) {
+    entries.push({ agent, path: file, kind, format: 'json', detected: checkJSON(file),
+      note: 'Remove only mcpServers.memorix after checking other clients that share this file.' });
+  }
 
   // WorkBuddy — global
   const workbuddyCfg = path.join(home, '.workbuddy', 'mcp.json');

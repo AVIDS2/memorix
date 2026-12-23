@@ -83,8 +83,7 @@ describe('ClaudeCodeMCPAdapter', () => {
     describe('getConfigPath', () => {
         it('should return project-level path with projectRoot', () => {
             const p = adapter.getConfigPath('/my/project');
-            expect(p).toContain('.claude');
-            expect(p).toContain('settings.json');
+            expect(p).toBe(['', 'my', 'project', '.mcp.json'].join(sep));
         });
 
         it('should return user-level path without projectRoot', () => {

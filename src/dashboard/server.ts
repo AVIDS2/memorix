@@ -22,8 +22,6 @@ import { loadDotenv } from '../config/dotenv-loader.js';
 import { resetDotenv } from '../config/dotenv-loader.js';
 import { initProjectRoot } from '../config/yaml-loader.js';
 import { clearProjectRoot } from '../config/yaml-loader.js';
-import { getResolvedConfig } from '../config/resolved-config.js';
-import { getDashboardMemoryKeyEnvs } from '../config/provider-registry.js';
 import { scopeKnowledgeGraphToProject } from '../memory/graph-scope.js';
 import { projectObservationRetention, summarizeRetentionProjections } from '../memory/retention.js';
 import { canManageObservation, filterReadableObservations } from '../memory/visibility.js';
@@ -39,7 +37,6 @@ import {
     sendDashboardExportResponse,
     serveDashboardStaticAsset,
 } from './shared-routes.js';
-import { resolveDashboardKeySource } from './config-provenance.js';
 
 // MIME types for static file serving
 const MIME_TYPES: Record<string, string> = {
@@ -580,122 +577,8 @@ async function handleApi(
             }
 
             case '/config': {
-                // Config provenance — shows where each config value comes from
-                const os = await import('node:os');
-                const { existsSync } = await import('node:fs');
-                const { join } = await import('node:path');
-
-                // Use the real project root from dashboard state, not process.cwd()
-                const configProjectRoot = effectiveProjectRoot;
-                // This is the same TOML-first chain used by status and runtime lanes.
-                // Do not fall back to user config if a bound project cannot resolve.
-                const resolved = getResolvedConfig({ projectRoot: configProjectRoot });
-
-                // Check which config files exist
-                const files: Record<string, { exists: boolean; path: string; unavailable?: boolean }> = {
-                    'project memorix.yml': { exists: false, path: '', unavailable: !configProjectRoot },
-                    'user memorix.yml': { exists: false, path: '' },
-                    'project memorix.toml': { exists: false, path: '', unavailable: !configProjectRoot },
-                    'user config.toml': { exists: false, path: '' },
-                    'project .env': { exists: false, path: '', unavailable: !configProjectRoot },
-                    'user .env': { exists: false, path: '' },
-                    'legacy config.json': { exists: false, path: '' },
-                };
-                try {
-                    const home = os.homedir();
-                    const paths: Record<string, string | null> = {
-                        'project memorix.yml': configProjectRoot ? join(configProjectRoot, 'memorix.yml') : null,
-                        'user memorix.yml': join(home, '.memorix', 'memorix.yml'),
-                        'project memorix.toml': configProjectRoot ? join(configProjectRoot, 'memorix.toml') : null,
-                        'user config.toml': join(home, '.memorix', 'config.toml'),
-                        'project .env': configProjectRoot ? join(configProjectRoot, '.env') : null,
-                        'user .env': join(home, '.memorix', '.env'),
-                        'legacy config.json': join(home, '.memorix', 'config.json'),
-                    };
-                    for (const [key, fpath] of Object.entries(paths)) {
-                        if (fpath === null) {
-                            files[key] = { exists: false, path: 'unavailable', unavailable: true };
-                        } else {
-                            files[key] = { exists: existsSync(fpath), path: fpath };
-                        }
-                    }
-                } catch { /* best effort */ }
-
-                // Config values with provenance
-                const values: Array<{ key: string; value: string; source: string; sensitive?: boolean }> = [];
-
-                // LLM
-                const tomlSource = configProjectRoot && files['project memorix.toml'].exists
-                    ? 'memorix.toml'
-                    : files['user config.toml'].exists ? 'config.toml' : 'default';
-                const legacySource = files['project memorix.yml'].exists || files['user memorix.yml'].exists
-                    ? 'memorix.yml'
-                    : files['legacy config.json'].exists ? 'config.json' : 'default';
-                const configSource = resolved.sources.toml.length > 0 ? tomlSource
-                    : resolved.sources.legacy.length > 0 ? legacySource : 'default';
-                const source = (envKey: string): string => resolveDashboardKeySource({
-                    value: process.env[envKey] ?? '',
-                    envKeys: [envKey],
-                    configSource,
-                });
-
-                if (resolved.memory.llm.provider) values.push({ key: 'llm.provider', value: resolved.memory.llm.provider, source: source('MEMORIX_LLM_PROVIDER') });
-
-                if (resolved.memory.llm.model) values.push({ key: 'llm.model', value: resolved.memory.llm.model, source: source('MEMORIX_LLM_MODEL') });
-
-                const llmKey = resolved.memory.llm.apiKey;
-                const memoryKeyEnv = getDashboardMemoryKeyEnvs(resolved.memory.llm.provider, resolved.memory.llm.baseUrl);
-                if (llmKey) {
-                    const src = resolveDashboardKeySource({ value: llmKey, envKeys: memoryKeyEnv, configSource });
-                    values.push({ key: 'llm.apiKey', value: '****' + llmKey.slice(-4), source: src, sensitive: true });
-                } else {
-                    values.push({ key: 'llm.apiKey', value: 'not set', source: 'none' });
-                }
-
-                if (resolved.agent.provider) {
-                    values.push({ key: 'agent.provider', value: resolved.agent.provider, source: source('MEMORIX_AGENT_PROVIDER') });
-                }
-
-                if (resolved.agent.model) {
-                    values.push({ key: 'agent.model', value: resolved.agent.model, source: source('MEMORIX_AGENT_MODEL') });
-                }
-
-                const agentKey = resolved.agent.apiKey;
-                if (agentKey) {
-                    const src = resolveDashboardKeySource({
-                        value: agentKey,
-                        envKeys: ['MEMORIX_AGENT_API_KEY', 'MEMORIX_AGENT_LLM_API_KEY'],
-                        configSource,
-                    });
-                    values.push({ key: 'agent.apiKey', value: '****' + agentKey.slice(-4), source: src, sensitive: true });
-                } else {
-                    values.push({
-                        key: 'agent.apiKey',
-                        value: 'fallback to llm.apiKey',
-                        source: llmKey
-                            ? resolveDashboardKeySource({ value: llmKey, envKeys: memoryKeyEnv, configSource })
-                            : 'default',
-                    });
-                }
-
-                // Embedding
-                values.push({ key: 'embedding.provider', value: resolved.embedding.provider || 'off', source: source('MEMORIX_EMBEDDING') });
-                if (resolved.embedding.model) values.push({ key: 'embedding.model', value: resolved.embedding.model, source: source('MEMORIX_EMBEDDING_MODEL') });
-
-                if (resolved.rerank.provider !== 'off') {
-                    values.push({ key: 'rerank.provider', value: resolved.rerank.provider, source: source('MEMORIX_RERANK_PROVIDER') });
-                    if (resolved.rerank.model) values.push({ key: 'rerank.model', value: resolved.rerank.model, source: source('MEMORIX_RERANK_MODEL') });
-                }
-
-                // Git
-                values.push({ key: 'git.autoHook', value: String(resolved.git.autoHook ?? false), source: configSource });
-                values.push({ key: 'git.skipMergeCommits', value: String(resolved.git.skipMergeCommits ?? true), source: configSource });
-
-                // Server
-                values.push({ key: 'server.transport', value: resolved.server.transport || 'stdio', source: configSource });
-                values.push({ key: 'server.dashboard', value: String(resolved.server.dashboard ?? true), source: configSource });
-
-                sendJson(res, { files, values });
+                const { configReport } = await import('../config/report.js');
+                sendJson(res, configReport(effectiveProjectRoot ?? null));
                 break;
             }
 

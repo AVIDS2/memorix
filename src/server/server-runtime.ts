@@ -270,7 +270,7 @@ export async function createMemorixRuntime(
     if (llmConfig) {
       console.error(`[memorix] LLM enhanced mode: ${llmConfig.provider}/${llmConfig.model}`);
     } else {
-      console.error(`[memorix] LLM mode: off (set MEMORIX_LLM_API_KEY or OPENAI_API_KEY to enable)`);
+      console.error(`[memorix] LLM mode: off (optional [memory.llm] in ~/.memorix/config.toml)`);
     }
 
     if (logPrefix === 'startup') {

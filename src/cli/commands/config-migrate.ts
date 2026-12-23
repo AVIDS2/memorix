@@ -13,6 +13,8 @@ export default defineCommand({
     description: 'Write a TOML config from existing compatibility config',
   },
   args: {
+    models: { type: 'boolean', description: 'Preview importing Memorix model variables into global TOML' },
+    apply: { type: 'boolean', description: 'Write missing model values after reviewing the preview' },
     global: {
       type: 'boolean',
       description: 'Write ~/.memorix/config.toml instead of project memorix.toml',
@@ -21,6 +23,18 @@ export default defineCommand({
   },
   run: async ({ args }) => {
     const isGlobal = Boolean(args.global);
+    if (args.models || args.apply) {
+      if (!isGlobal || !args.models) {
+        p.log.error('Use memorix config migrate --global --models [--apply].');
+        process.exitCode = 1;
+        return;
+      }
+      const { importModelSettings } = await import('../../config/model-import.js');
+      const result = importModelSettings(Boolean(args.apply));
+      console.log(JSON.stringify(result, null, 2));
+      if (args.apply && result.conflicts.length) process.exitCode = 1;
+      return;
+    }
     const project = isGlobal ? null : detectProject(process.cwd());
     if (!isGlobal && !project) {
       p.log.error('Not inside a git project. Use `memorix config migrate --global` for global config.');
@@ -31,7 +45,14 @@ export default defineCommand({
     const resolved = getResolvedConfig({ projectRoot: project?.rootPath ?? null });
     const content = serializeResolvedConfigToToml(resolved, { includeSecrets: isGlobal });
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content, 'utf8');
+    try {
+      writeFileSync(target, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      p.log.error('Existing TOML kept at ' + target + '. Edit it directly or run memorix config models.');
+      process.exitCode = 1;
+      return;
+    }
     p.log.info(`Wrote ${target}`);
   },
 });
@@ -48,6 +69,7 @@ export function serializeResolvedConfigToToml(
   ];
 
   writeSection(lines, 'agent', {
+    thinking: config.agent.thinking,
     provider: config.agent.provider,
     model: config.agent.model,
     base_url: config.agent.baseUrl,
@@ -55,6 +77,8 @@ export function serializeResolvedConfigToToml(
   });
 
   writeSection(lines, 'memory.llm', {
+    enabled: config.memory.llm.enabled,
+    thinking: config.memory.llm.thinking,
     provider: config.memory.llm.provider,
     model: config.memory.llm.model,
     base_url: config.memory.llm.baseUrl,
@@ -113,6 +137,6 @@ function writeSection(lines: string[], name: string, values: Record<string, stri
 
 function formatTomlValue(value: string | number | boolean | string[]): string {
   if (Array.isArray(value)) return `[${value.map((entry) => formatTomlValue(entry)).join(', ')}]`;
-  if (typeof value === 'string') return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  if (typeof value === 'string') return JSON.stringify(value);
   return String(value);
 }

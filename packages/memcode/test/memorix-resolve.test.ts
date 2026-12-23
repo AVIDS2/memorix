@@ -1,69 +1,49 @@
 import { afterEach, describe, expect, test } from "vitest";
-import {
-	resolveMemorixModuleRoot,
-	importFromMemorix,
-	resetMemorixModuleRootForTests,
-} from "../src/core/memorix-resolve.ts";
+import { memoryService, resetMemorixModuleRootForTests } from "../src/core/memorix-resolve.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-describe("importFromMemorix", () => {
+describe("versioned agent port", () => {
 	let tempRoot: string | undefined;
-
+	const original = process.env.MEMORIX_PACKAGE_ROOT;
 	afterEach(() => {
-		delete process.env.MEMORIX_PACKAGE_ROOT;
+		if (original) process.env.MEMORIX_PACKAGE_ROOT = original;
+		else delete process.env.MEMORIX_PACKAGE_ROOT;
 		resetMemorixModuleRootForTests();
-		if (tempRoot) {
-			rmSync(tempRoot, { recursive: true, force: true });
-			tempRoot = undefined;
+		if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
+		tempRoot = undefined;
+	});
+
+	function fixture(version: number) {
+		tempRoot = mkdtempSync(join(tmpdir(), "agent-port-"));
+		writeFileSync(join(tempRoot, "package.json"), JSON.stringify({
+			name: "memorix", type: "module", exports: { "./agent": "./moved.js" },
+		}));
+		mkdirSync(join(tempRoot, "src", "memory"), { recursive: true });
+		writeFileSync(join(tempRoot, "src", "memory", "observations.ts"), 'throw Error("private source loaded")');
+		writeFileSync(join(tempRoot, "moved.js"), "export const version=" + version +
+			"; const state={}; export const capabilities={records:async()=>state,reader:async()=>state}");
+		process.env.MEMORIX_PACKAGE_ROOT = tempRoot;
+	}
+
+	test("honors public exports and shares one module graph across services", async () => {
+		fixture(1);
+		expect(await memoryService("records")).toBe(await memoryService("reader"));
+	});
+	test("rejects incompatible versions without falling through to another runtime", async () => {
+		fixture(2);
+		await expect(memoryService("records")).rejects.toThrow("Incompatible");
+	});
+	test("rejects unregistered services and private paths", async () => {
+		fixture(1);
+		for (const key of ["constructor", "memory/observations.js"]) {
+			await expect(memoryService(key as "reader")).rejects.toThrow("Unsupported");
 		}
 	});
-
-	test("resolves built js subpaths to root TypeScript source files in the repo workspace", async () => {
-		const mod = await importFromMemorix("hooks/types.js");
-
-		expect(mod.AGENT_SUPPORT_TIER.codex).toBe("extended");
+	test("loads the real compiled API from the workspace", async () => {
+		delete process.env.MEMORIX_PACKAGE_ROOT;
+		expect((await memoryService("retrieval")).compactSearch).toBeTypeOf("function");
+		expect(await memoryService("records")).not.toHaveProperty("getAllObservations");
 	});
-
-	test("shares state between root imports and transitive .js imports", async () => {
-		tempRoot = mkdtempSync(join(tmpdir(), "memorix-module-state-"));
-		const memory = join(tempRoot, "src", "memory");
-		mkdirSync(memory, { recursive: true });
-		writeFileSync(join(memory, "observations.ts"), "export { store } from './state.js';");
-		writeFileSync(join(memory, "state.ts"), "export const store = {};");
-		process.env.MEMORIX_PACKAGE_ROOT = tempRoot;
-		const observations = await importFromMemorix("memory/observations.js");
-		const state = await importFromMemorix("memory/state.js");
-		expect(state.store).toBeDefined();
-		expect(observations.store).toBe(state.store);
-	});
-
-	test("prefers configured TypeScript sources over stale sibling js files", async () => {
-		tempRoot = mkdtempSync(join(tmpdir(), "memorix-source-precedence-"));
-		mkdirSync(join(tempRoot, "src", "memory"), { recursive: true });
-		writeFileSync(join(tempRoot, "src", "memory", "observations.ts"), "export const marker = 'fresh-source';");
-		writeFileSync(join(tempRoot, "src", "memory", "observations.js"), "export const marker = 'stale-sidecar';");
-
-		process.env.MEMORIX_PACKAGE_ROOT = tempRoot;
-		resetMemorixModuleRootForTests();
-
-		const mod = await importFromMemorix("memory/observations.js");
-
-		expect(mod.marker).toBe("fresh-source");
-	});
-
-	test("uses MEMORIX_PACKAGE_ROOT src files for npm-installed root package layouts", () => {
-		tempRoot = mkdtempSync(join(tmpdir(), "memorix-installed-root-"));
-		mkdirSync(join(tempRoot, "src", "memory"), { recursive: true });
-		writeFileSync(join(tempRoot, "src", "memory", "observations.ts"), "export const marker = 'src';");
-
-		process.env.MEMORIX_PACKAGE_ROOT = tempRoot;
-		resetMemorixModuleRootForTests();
-
-		const root = resolveMemorixModuleRoot();
-
-		expect(root).toEqual({ kind: "src", root: join(tempRoot, "src") });
-	});
-
 });

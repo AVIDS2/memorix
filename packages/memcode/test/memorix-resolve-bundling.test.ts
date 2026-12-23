@@ -1,14 +1,15 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
+import { expect, test } from "vitest";
 
-describe("memorix module resolver bundling", () => {
-	test("uses the static jiti entry so bundled native hooks do not look for ../dist/babel.cjs", () => {
-		const testDir = dirname(fileURLToPath(import.meta.url));
-		const source = readFileSync(join(testDir, "../src/core/memorix-resolve.ts"), "utf8");
-
-		expect(source).toContain('import("jiti/static")');
-		expect(source).not.toContain('import("jiti")');
-	});
+test("agent hosts cannot reach into the memory runtime by path", () => {
+	const root = join(dirname(fileURLToPath(import.meta.url)), "../src");
+	const violations = readdirSync(root, { recursive: true, encoding: "utf8" })
+		.filter((file) => /\.tsx?$/.test(file))
+		.filter((file) => {
+			const source = readFileSync(join(root, file), "utf8");
+			return /importFromMemorix|native-memory\.js|["'](?:memorix|@memorix\/runtime)\/(?:src|dist|store|memory)\/|["'](?:store|memory|hooks|compact|knowledge|project)\/[\w-]+\.js["']/.test(source);
+		});
+	expect(violations).toEqual([]);
 });

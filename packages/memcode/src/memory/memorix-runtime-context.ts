@@ -1,4 +1,4 @@
-import { importFromMemorix } from "../core/memorix-resolve.ts";
+import { memoryService } from "../core/memorix-resolve.ts";
 import { getMemorixHookBridgeStatus, type MemorixHookBridgeStatus } from "./memorix-hook-bridge.ts";
 
 export interface MemorixRuntimeContext {
@@ -125,30 +125,7 @@ function toRetentionDocument(obs: ObservationLike) {
 }
 
 export async function resolveMemorixProjectContext(cwd: string): Promise<MemorixRuntimeContext["project"]> {
-	const { detectProject } = await importFromMemorix("project/detector.js");
-	const { getProjectDataDir } = await importFromMemorix("store/persistence.js");
-	const { initAliasRegistry, registerAlias, resolveAliases } = await importFromMemorix("project/aliases.js");
-
-	const detected = detectProject(cwd);
-	const detectedId = detected?.id ?? cwd;
-	const dataDir = await getProjectDataDir(detectedId);
-	initAliasRegistry(dataDir);
-
-	let canonicalId = detectedId;
-	if (detected) {
-		canonicalId = await registerAlias(detected, dataDir);
-	}
-	const aliases = await resolveAliases(canonicalId, dataDir);
-
-	return {
-		cwd,
-		detectedId,
-		canonicalId,
-		aliases,
-		rootPath: detected?.rootPath,
-		gitRemote: detected?.gitRemote,
-		dataDir,
-	};
+	return (await memoryService("project")).projectContext(cwd);
 }
 
 export async function* visibleProjectPages(
@@ -171,12 +148,12 @@ export async function getMemorixRuntimeContext(
 ): Promise<MemorixRuntimeContext> {
 	const mode = options.mode ?? "full";
 	const project = await resolveMemorixProjectContext(cwd);
+	if (!project.dataDir) throw new Error("Project memory unavailable");
 
-	const observationsMod = await importFromMemorix("memory/observations.js");
+	const observationsMod = await memoryService("records");
 	await observationsMod.initObservations?.(project.dataDir);
 	await observationsMod.ensureFreshObservations?.({ loadCorpus: false });
-	const { getObservationStore } = await importFromMemorix("store/obs-store.js");
-	const store = getObservationStore();
+	const store = await memoryService("reader");
 	const ids = new Set([project.canonicalId, ...project.aliases]);
 	let totalCount = 0;
 	let activeCount = 0;
@@ -184,7 +161,7 @@ export async function getMemorixRuntimeContext(
 	const bySourceDetail: Record<string, number> = {};
 	const byValueCategory: Record<string, number> = {};
 	const retention = { active: 0, stale: 0, archiveCandidates: 0, immune: 0 };
-	const retentionMod = mode === "full" ? await importFromMemorix("memory/retention.js").catch(() => null) : null;
+	const retentionMod = mode === "full" ? await memoryService("retention").catch(() => null) : null;
 	for (const id of ids) {
 		if (mode === "footer") {
 			totalCount += await store.countByProject(id, { visibility: "project" });
@@ -211,11 +188,10 @@ export async function getMemorixRuntimeContext(
 	}
 	if (!retentionMod?.getRetentionSummary) retention.active = activeCount;
 
-	const oramaMod = await importFromMemorix("store/orama-store.js");
-	const configMod = await importFromMemorix("config.js");
+	const configMod = await memoryService("embedding");
 	const configuredEmbeddingMode = configMod.getEmbeddingMode?.() ?? process.env.MEMORIX_EMBEDDING ?? "off";
 	const configuredEmbeddingModel = configMod.getEmbeddingModel?.() ?? process.env.MEMORIX_EMBEDDING_MODEL;
-	const configuredEmbeddingApiKey = configMod.getEmbeddingApiKey?.();
+	const configuredEmbeddingApiKey = configMod.hasEmbeddingKey();
 	let searchIndexPrepared = false;
 	if (mode === "full" && activeCount > 0 && typeof observationsMod.prepareSearchIndex === "function") {
 		try {
@@ -225,12 +201,7 @@ export async function getMemorixRuntimeContext(
 			searchIndexPrepared = false;
 		}
 	}
-	let searchIndexStatus = observationsMod.getSearchIndexStatus?.(project.canonicalId) ?? {
-		embeddingEnabled: Boolean(oramaMod.isEmbeddingEnabled?.()),
-		vectorDimensions: oramaMod.getVectorDimensions?.() ?? null,
-		lastSearchMode: oramaMod.getLastSearchMode?.(project.canonicalId) ?? "fulltext",
-		prepared: searchIndexPrepared,
-	};
+	let searchIndexStatus = observationsMod.getSearchIndexStatus(project.canonicalId);
 	const indexVectorDimensions = searchIndexStatus.vectorDimensions ?? null;
 	const embeddingProvider =
 		configuredEmbeddingMode === "off"
@@ -264,20 +235,9 @@ export async function getMemorixRuntimeContext(
 		configuredEmbeddingMode !== "off" &&
 		Boolean(searchIndexStatus.embeddingEnabled) &&
 		vectorsReady;
-	if (shouldProbeSearch && (typeof observationsMod.probeSearchIndex === "function" || typeof oramaMod.searchObservations === "function")) {
+	if (shouldProbeSearch) {
 		try {
-			if (typeof observationsMod.probeSearchIndex === "function") {
-				searchMode = await observationsMod.probeSearchIndex(project.canonicalId);
-			} else {
-				await oramaMod.searchObservations({
-					query: "semantic memory retrieval status",
-					projectId: project.canonicalId,
-					limit: 1,
-					status: "all",
-					trackAccess: false,
-				});
-				searchMode = oramaMod.getLastSearchMode?.(project.canonicalId) ?? searchMode;
-			}
+			searchMode = await observationsMod.probeSearchIndex(project.canonicalId);
 			searchProbed = true;
 		} catch {
 			searchIndexStatus = observationsMod.getSearchIndexStatus?.(project.canonicalId) ?? searchIndexStatus;
@@ -287,8 +247,7 @@ export async function getMemorixRuntimeContext(
 	}
 	searchIndexStatus = observationsMod.getSearchIndexStatus?.(project.canonicalId) ?? searchIndexStatus;
 
-	const llmMod = await importFromMemorix("llm/provider.js");
-	const llmConfig = llmMod.initLLM?.({ scope: "memory" }) ?? llmMod.getLLMConfig?.() ?? null;
+	const llmConfig = await memoryService("provider");
 
 	return {
 		project,

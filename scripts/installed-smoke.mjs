@@ -1,9 +1,8 @@
 // Exercise the package manager's actual launchers from outside the checkout.
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { createInterface } from 'node:readline';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { checkMemcodeRpc } from './memcode-rpc-probe.mjs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,43 +49,29 @@ try {
   assert.equal(JSON.parse(hook).decision, 'allow');
   assert.equal(run('memcode', ['--version']).trim(), pkg.version);
   assert.throws(() => run('memcode', ['--upstream', '--version']), /was retired/);
-  {
-    const requests = [{ id: 'probe', type: 'get_commands' }, { id: 'state', type: 'get_state' }];
-    requests.push({ id: 'hooks', type: 'prompt', message: '/memory hooks' },
-      { id: 'memory', type: 'prompt', message: '/memory status' });
-    // Keep stdin open until asynchronous extension commands have finished.
-    const child = spawn(process.execPath, [join(installed, pkg.bin.memcode),
-      '--mode', 'rpc', '--offline', '--no-session', '--no-extensions', '--no-skills'],
-      { cwd: dir, env, windowsHide: true, timeout: 45_000, stdio: ['pipe', 'pipe', 'inherit'] });
-    const closed = once(child, 'close');
-    const events = [];
-    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-    const responses = lines[Symbol.asyncIterator]();
-    try {
-      for (const request of requests) {
-        child.stdin.write(JSON.stringify(request) + '\n');
-        for (;;) {
-          const { value, done } = await responses.next();
-          assert.ok(!done, `RPC closed before ${request.id}`);
-          const event = JSON.parse(value);
-          events.push(event);
-          if (event.id === request.id) {
-            assert.equal(event.success, true, request.id);
-            break;
-          }
-        }
-      }
-    } finally {
-      child.stdin.end();
-      await closed;
-      lines.close();
-    }
-    assert.equal(child.exitCode, 0);
-    assert.ok(events.some(event => event.id === 'state' && event.success));
-    assert.ok(events.some(event => event.method === 'notify' && event.message?.includes('Native Hooks')));
-    assert.ok(events.some(event => event.method === 'notify' && event.message?.includes('## Memorix Status')));
-    assert.ok(events.some(event => event.id === 'probe' && event.data?.commands.filter(cmd => cmd.name === 'memory').length === 1));
+  await checkMemcodeRpc(join(installed, pkg.bin.memcode), dir, env);
+
+  // Offline RPC reads the effective level after model capability clamping.
+  // No prompt, network call, or provider credential is needed.
+  function checkThinking(model, expected, ...flags) {
+    const response = run('memcode', ['--mode', 'rpc', '--offline', '--no-session', '--no-extensions', '--no-skills',
+      '--model', 'openai/' + model, ...flags], '{"type":"get_state","id":"level"}\n');
+    const state = response.trim().split(/\r?\n/).map(line => JSON.parse(line)).find(event => event.id === 'level')?.data;
+    assert.equal(state?.model?.id, model);
+    assert.equal(state.thinkingLevel, expected);
   }
+  checkThinking('gpt-5.4', 'off');
+  checkThinking('gpt-5-mini', 'minimal');
+  mkdirSync(join(dir, '.memorix'), { recursive: true });
+  writeFileSync(join(dir, '.memorix/config.toml'), '[agent]\nthinking = "low"\n[memory.llm]\nthinking = "high"\n');
+  checkThinking('gpt-5.4', 'low');
+  writeFileSync(join(dir, 'memorix.toml'), '[agent]\nthinking = "medium"\n');
+  checkThinking('gpt-5.4', 'medium');
+  checkThinking('gpt-4o', 'off');
+  checkThinking('gpt-5.4', 'high', '--thinking', 'high');
+  writeFileSync(join(dir, '.agent/settings.json'), '{"defaultThinkingLevel":"high"}');
+  checkThinking('gpt-5.4', 'high');
+  checkThinking('gpt-5.4', 'off', '--thinking', 'off');
   console.log(`Installed CLI, MCP, hook and the Memcode fork passed (Memorix ${pkg.version}).`);
 } finally {
   rmSync(dir, { force: true, recursive: true, maxRetries: 5 });

@@ -43,6 +43,12 @@ const injectedKeys = new Set<string>();
  * the host environment or the operator's global `~/.memorix/.env`.
  */
 const PROTECTED_PROJECT_ENV_KEYS = new Set([
+  'MEMORIX_MCP_MEDIA_GENERATION',
+  'MEMORIX_MCP_MEDIA_TRANSCRIPTION',
+  'MINIMAX_IMAGE_BASE_URL',
+  'MINIMAX_VIDEO_BASE_URL',
+  'CLINE_MCP_SETTINGS_PATH',
+  'COPILOT_HOME',
   'MEMORIX_HTTP_ALLOW_UNAUTHENTICATED_BIND',
   'MEMORIX_CODEGRAPH_EXTERNAL_COMMAND',
   'MEMORIX_AUTO_UPDATE',
@@ -182,3 +188,18 @@ export function getLoadedEnvValue(key: string): string | undefined {
 // MINIMAX_VIDEO_BASE_URL    — MiniMax video endpoint override
 // MINIMAX_VIDEO_MODEL       — MiniMax video model override
 // MEMORIX_MCP_MEDIA_GENERATION — Set to 1 only to allow billed MiniMax generation through MCP
+
+/** Restore the caller's project after a synchronous, read-only dashboard lookup. */
+export function withDotenvScope<T>(read: () => T): T {
+  const active = dotenvLoaded;
+  const root = dotenvProjectRoot;
+  const home = dotenvHomeDir;
+  try {
+    return read();
+  } finally {
+    if (!active) resetDotenv();
+    else if (home && (home !== dotenvHomeDir || root !== dotenvProjectRoot)) {
+      loadDotenv(root ?? undefined, { userHomeDir: home });
+    }
+  }
+}

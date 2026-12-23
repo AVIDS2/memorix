@@ -341,7 +341,7 @@ export default defineCommand({
           if (!isLLMEnabled()) {
             emitResult(
               { project, available: false, usedLLM: false },
-              'LLM not configured. Set MEMORIX_LLM_API_KEY or OPENAI_API_KEY to enable intelligent dedup.\n\nTip: use `memorix memory consolidate --action preview` for similarity-based consolidation without LLM.',
+              'LLM not configured. Configure [memory.llm] in ~/.memorix/config.toml or set MEMORIX_LLM_API_KEY to enable intelligent dedup.\n\nTip: use `memorix memory consolidate --action preview` for similarity-based consolidation without LLM.',
               asJson,
             );
             return;

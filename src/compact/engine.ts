@@ -210,7 +210,7 @@ export async function compactTimeline(
  * legacy bare numbers and ObservationRef objects.
  */
 export async function compactDetail(
-  idsOrRefs: number[] | ObservationRef[] | string[],
+  idsOrRefs: Array<number | ObservationRef | string>,
   options: { reader?: ObservationReader } = {},
 ): Promise<{
   documents: MemorixDocument[];

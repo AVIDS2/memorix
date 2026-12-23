@@ -78,6 +78,9 @@ const SKILLS_DIRS: Record<AgentTarget, string[]> = {
     kiro: ['.kiro/skills'],
     opencode: ['.opencode/skills'],
     trae: ['.trae/skills'],
+    workbuddy: [],
+    qwen: ['.qwen/skills'],
+    devin: ['.devin/skills'],
 };
 
 /** Types with high signal for skill generation */

@@ -127,7 +127,7 @@ export function registerSessionTools(registrar: ToolRegistrar, ctx: ServerContex
 
       const llmStatus = isLLMEnabled()
         ? `LLM enhanced mode: ${getLLMConfig()?.provider}/${getLLMConfig()?.model} (fact extraction + auto-dedup active)`
-        : 'LLM mode: off (set MEMORIX_LLM_API_KEY to enable enhanced memory quality)';
+        : 'LLM mode: off (configure [memory.llm] in ~/.memorix/config.toml)';
 
       const shouldJoinTeam = !!joinTeam;
       // Phase 4a: Explicit team join only

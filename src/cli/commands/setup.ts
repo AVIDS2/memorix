@@ -21,7 +21,7 @@ import { ClaudeCodeMCPAdapter } from '../../workspace/mcp-adapters/claude-code.j
 import { CodexMCPAdapter } from '../../workspace/mcp-adapters/codex.js';
 import { CursorMCPAdapter } from '../../workspace/mcp-adapters/cursor.js';
 import { WindsurfMCPAdapter } from '../../workspace/mcp-adapters/windsurf.js';
-import { CopilotMCPAdapter } from '../../workspace/mcp-adapters/copilot.js';
+import { CopilotNativeMCPAdapter } from '../../workspace/mcp-adapters/copilot.js';
 import { AntigravityMCPAdapter } from '../../workspace/mcp-adapters/antigravity.js';
 import { GeminiCLIMCPAdapter } from '../../workspace/mcp-adapters/gemini-cli.js';
 import { OpenClawMCPAdapter } from '../../workspace/mcp-adapters/openclaw.js';
@@ -32,6 +32,9 @@ import { KiroMCPAdapter } from '../../workspace/mcp-adapters/kiro.js';
 import { OpenCodeMCPAdapter } from '../../workspace/mcp-adapters/opencode.js';
 import { TraeMCPAdapter } from '../../workspace/mcp-adapters/trae.js';
 import { DshMCPAdapter } from '../../workspace/mcp-adapters/dsh.js';
+import { QwenMCPAdapter } from '../../workspace/mcp-adapters/qwen.js';
+import { ClineMCPAdapter } from '../../workspace/mcp-adapters/cline.js';
+import { DevinMCPAdapter } from '../../workspace/mcp-adapters/devin.js';
 import { WorkbuddyMCPAdapter } from '../../workspace/mcp-adapters/workbuddy.js';
 import { CodeBuddyMCPAdapter } from '../../workspace/mcp-adapters/codebuddy.js';
 import { GrokMCPAdapter } from '../../workspace/mcp-adapters/grok.js';
@@ -207,8 +210,9 @@ export function buildSetupPlan(options: {
     : options.mcp ?? 'stdio';
   const actions: SetupAction[] = [];
   const isPackageOwnedAgent = options.agent !== 'all' && PACKAGE_OWNED_INTEGRATION_AGENTS.has(options.agent);
-  const includeHooks = options.hooks ?? true;
-  const includeRules = options.rules ?? true;
+  const mcpOnly = options.agent === 'cline' || options.agent === 'devin';
+  const includeHooks = !mcpOnly && options.agent !== 'workbuddy' && (options.hooks ?? true);
+  const includeRules = !mcpOnly && !(options.agent === 'workbuddy' && options.global) && (options.rules ?? true);
 
   if (mcp === 'stdio') actions.push('mcp-stdio');
   if (mcp === 'http') actions.push('http-control-plane');
@@ -381,7 +385,7 @@ function relativePosix(from: string, to: string): string {
   return rel;
 }
 
-export type McpConfigAgent = Exclude<AgentName, 'qwen' | 'memcode'>;
+export type McpConfigAgent = Exclude<AgentName, 'memcode'>;
 
 export function getMcpAdapter(agent: McpConfigAgent): MCPConfigAdapter {
   const adapters: Record<McpConfigAgent, MCPConfigAdapter> = {
@@ -390,7 +394,7 @@ export function getMcpAdapter(agent: McpConfigAgent): MCPConfigAdapter {
     codebuddy: new CodeBuddyMCPAdapter(),
     cursor: new CursorMCPAdapter(),
     windsurf: new WindsurfMCPAdapter(),
-    copilot: new CopilotMCPAdapter(),
+    copilot: new CopilotNativeMCPAdapter(),
     antigravity: new AntigravityMCPAdapter(),
     'gemini-cli': new GeminiCLIMCPAdapter(),
     openclaw: new OpenClawMCPAdapter(),
@@ -401,6 +405,9 @@ export function getMcpAdapter(agent: McpConfigAgent): MCPConfigAdapter {
     opencode: new OpenCodeMCPAdapter(),
     trae: new TraeMCPAdapter(),
     dsh: new DshMCPAdapter(),
+    qwen: new QwenMCPAdapter(),
+    cline: new ClineMCPAdapter(),
+    devin: new DevinMCPAdapter(),
     workbuddy: new WorkbuddyMCPAdapter(),
     grok: new GrokMCPAdapter(),
   };
@@ -561,11 +568,31 @@ function mergeJsonMcpConfig(existingContent: string | null, generatedContent: st
     const generatedValue = generated[key];
     if (generatedValue && typeof generatedValue === 'object' && !Array.isArray(generatedValue)) {
       const existingValue = existing[key];
+      if (existingValue !== undefined && (!existingValue || typeof existingValue !== 'object' || Array.isArray(existingValue))) {
+        throw new Error('Refusing to replace invalid ' + key + ' in ' + configPath);
+      }
       const existingRecord = existingValue && typeof existingValue === 'object' && !Array.isArray(existingValue)
         ? existingValue as Record<string, unknown>
         : {};
       const generatedRecord = generatedValue as Record<string, unknown>;
       const mergedRecord = { ...existingRecord, ...generatedRecord };
+
+      // Preserve host-specific options and user tool restrictions on repeated setup.
+      if (key === 'mcpServers' && generatedRecord.memorix && existingRecord.memorix) {
+        const old = existingRecord.memorix;
+        if (typeof old !== 'object' || Array.isArray(old)) throw new Error('Invalid memorix server entry in ' + configPath);
+        const kept = { ...old } as Record<string, unknown>;
+        for (const field of ['type', 'command', 'args', 'url', 'httpUrl', 'serverUrl']) delete kept[field];
+        const replacement = generatedRecord.memorix as Record<string, unknown>;
+        if (replacement.command) delete kept.headers;
+        else {
+          delete kept.env;
+          delete kept.cwd;
+          if (!['url', 'httpUrl', 'serverUrl'].some(field => replacement[field] && replacement[field] === (old as Record<string, unknown>)[field])) delete kept.headers;
+        }
+        for (const field of Object.keys(replacement)) delete kept[field];
+        mergedRecord.memorix = { ...kept, ...replacement };
+      }
 
       if (key === 'mcp') {
         const existingServers = existingRecord.servers;
@@ -680,7 +707,8 @@ export async function removeLegacyCodexMemorixMcpConfig(
   let existingContent: string;
   try {
     existingContent = await readFile(configPath, 'utf-8');
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return { configPath, removed: false };
   }
 
@@ -883,7 +911,8 @@ export async function installMcpConfig(options: {
   let existingContent: string | null = null;
   try {
     existingContent = await readFile(configPath, 'utf-8');
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     existingContent = null;
   }
 
@@ -897,7 +926,7 @@ export async function installMcpConfig(options: {
         : mergeJsonMcpConfig(existingContent, generated, configPath);
 
   await mkdir(path.dirname(configPath), { recursive: true });
-  await writeFile(configPath, content, 'utf-8');
+  if (existingContent !== content) await writeFile(configPath, content, { encoding: 'utf-8', mode: 0o600 });
 
   return { agent: options.agent, configPath, transport: options.mcp };
 }
@@ -1053,7 +1082,8 @@ export async function installPluginPackage(options: PluginInstallOptions): Promi
   }
 
   if (options.agent === 'copilot') {
-    const pluginPath = path.join(home, '.copilot', 'plugins', 'local', 'memorix');
+    const { getCopilotConfigPath } = await import('../../config/client-paths.js');
+    const pluginPath = path.join(path.dirname(getCopilotConfigPath(home)), 'plugins', 'local', 'memorix');
     await copyDir(source, pluginPath);
     if (!includeHooks) await stripHookCaptureFromPlugin(pluginPath, 'copilot');
     await writeOfficialSkills(path.join(pluginPath, 'skills'));
@@ -1193,7 +1223,8 @@ export async function installHermesPluginPackage(
   let existingContent: string | null = null;
   try {
     existingContent = await readFile(configPath, 'utf-8');
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     existingContent = null;
   }
   await mkdir(path.dirname(configPath), { recursive: true });
@@ -1836,7 +1867,7 @@ export default defineCommand({
   args: {
     agent: {
       type: 'string',
-      description: 'Target agent (claude, codex, codebuddy, opencode, cursor, windsurf, copilot, gemini-cli, antigravity, openclaw, hermes, omp, kiro, trae, dsh, pi, grok, all)',
+      description: 'Target agent (' + [...SUPPORTED_SETUP_AGENTS, 'all'].join(', ') + ')',
       required: false,
     },
     mcp: {
@@ -1900,20 +1931,10 @@ export default defineCommand({
       const selected = await p.select({
         message: 'Install Memorix for which agent?',
         options: [
-          { value: 'claude', label: 'Claude Code', hint: 'plugin package + hooks + MCP' },
-          { value: 'codex', label: 'Codex', hint: 'plugin package + marketplace + MCP' },
-          { value: 'copilot', label: 'GitHub Copilot CLI', hint: 'plugin package + hooks + MCP' },
-          { value: 'cursor', label: 'Cursor', hint: 'MCP + rules + skills' },
-          { value: 'grok', label: 'Grok Build', hint: 'hooks file; MCP host-owned unless --mcp http' },
-          { value: 'gemini-cli', label: 'Gemini CLI', hint: 'extension + MCP' },
-          { value: 'openclaw', label: 'OpenClaw', hint: 'bundle + hook pack + skills + MCP' },
-          { value: 'hermes', label: 'Hermes Agent', hint: 'plugin + hooks + commands + skills + MCP' },
-          { value: 'omp', label: 'Oh-my-Pi', hint: 'package + extension + command + MCP' },
-          { value: 'pi', label: 'Pi coding agent', hint: 'package + extension + skills + MCP (Pi 1.0+)' },
-          { value: 'dsh', label: 'DeepSeek Harness', hint: 'MCP patch + AGENTS.md + skills' },
-          { value: 'opencode', label: 'OpenCode', hint: 'local plugin + AGENTS.md + MCP' },
-          { value: 'windsurf', label: 'Windsurf', hint: 'rules + hooks + MCP' },
-          { value: 'all', label: 'All supported agents', hint: 'install detected-compatible files' },
+          ...getSetupIntegrationRows()
+            .filter(row => args.global || row.agent !== 'cline')
+            .map(row => ({ value: row.agent, label: row.name, hint: row.surfaces })),
+          { value: 'all', label: 'All supported agents for this scope' },
         ],
       });
       if (p.isCancel(selected)) {
@@ -1929,8 +1950,13 @@ export default defineCommand({
       return;
     }
 
+    if (selectedAgent === 'cline' && !args.global) {
+      p.log.error('Cline CLI has user-level MCP settings. Use memorix setup --agent cline --global.');
+      process.exitCode = 1;
+      return;
+    }
     const targets = selectedAgent === 'all'
-      ? SUPPORTED_SETUP_AGENTS
+      ? SUPPORTED_SETUP_AGENTS.filter(agent => args.global || agent !== 'cline')
       : [selectedAgent as AgentName];
 
     const plans = targets.map((agent) => buildSetupPlan({

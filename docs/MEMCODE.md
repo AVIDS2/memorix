@@ -108,6 +108,12 @@ Common slash commands:
 /quit             exit memcode
 ```
 
+New sessions start at `off` unless a preference is set. If thinking is mandatory,
+Memcode chooses the lowest supported level. Set `thinking = "low"` in the
+`[agent]` table of your [TOML configuration](CONFIGURATION.md#thinking-levels)
+for a fallback. Existing sessions, saved native defaults and explicit model or
+CLI choices take priority. The `[memory.llm]` preference remains independent.
+
 In the native `/thinking` selector, Enter changes the current session.
 Ctrl+S saves the selected level as the default. The native selector exposes
 levels up to `xhigh` where supported. Model availability also depends on the account.

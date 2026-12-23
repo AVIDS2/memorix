@@ -1,3 +1,4 @@
+import { getMediaConfig } from '../config/media-config.js';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -111,11 +112,11 @@ function defaultModel(provider: AudioTranscriptionProvider): string {
 
 function providerConfig(provider: AudioTranscriptionProvider): { apiKey: string; endpoint: string } {
   if (provider === 'openai') {
-    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    const apiKey = getMediaConfig().openaiKey?.trim();
     if (!apiKey) throw new Error('OPENAI_API_KEY is required for transcription provider openai');
     return { apiKey, endpoint: 'https://api.openai.com/v1/audio/transcriptions' };
   }
-  const apiKey = process.env.GROQ_API_KEY?.trim();
+  const apiKey = getMediaConfig().groqKey?.trim();
   if (!apiKey) throw new Error('GROQ_API_KEY is required for transcription provider groq');
   return { apiKey, endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions' };
 }
@@ -273,11 +274,11 @@ function retryAfterProviderError(
 
 /** Queue an explicit, opt-in audio derivative. Credentials never enter SQLite. */
 export function queueAudioTranscription(input: QueueAudioTranscriptionInput): QueuedAudioTranscription {
-  const provider = parseProvider(input.provider ?? (process.env.MEMORIX_TRANSCRIPTION_PROVIDER?.trim() || 'openai'));
+  const provider = parseProvider(input.provider ?? (getMediaConfig().audioProvider?.trim() || 'openai'));
   providerConfig(provider);
   const request: StoredAudioRequest = {
     provider,
-    model: trimOptional(input.model ?? process.env.MEMORIX_TRANSCRIPTION_MODEL, 'model', 160) ?? defaultModel(provider),
+    model: trimOptional(input.model ?? getMediaConfig().audioModel, 'model', 160) ?? defaultModel(provider),
     ...(trimOptional(input.language, 'language', 32) ? { language: trimOptional(input.language, 'language', 32) } : {}),
     ...(trimOptional(input.prompt, 'prompt', 1_000) ? { prompt: trimOptional(input.prompt, 'prompt', 1_000) } : {}),
     maxBytes: parseMaxBytes(input.maxBytes),

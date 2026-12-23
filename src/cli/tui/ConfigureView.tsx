@@ -8,46 +8,19 @@
 import React, { useState, useEffect } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { COLORS, SEP, SYMBOLS, STATUS_DOTS } from './theme.js';
-import * as fs from 'node:fs';
-
-// ── Types ──
-
-interface ConfigData {
-  llm?: { provider?: string; apiKey?: string; model?: string; baseUrl?: string };
-  embedding?: string;
-  embeddingApi?: { apiKey?: string; baseUrl?: string; model?: string };
-  behavior?: { sessionInject?: string; formationMode?: string };
-  [key: string]: unknown;
-}
+import { THINKING_LEVELS } from '../../config/toml-loader.js';
+import { getConfigPath, loadConfig, saveConfig, type UserSettings as ConfigData, type Edit } from '../../config/user-settings.js';
 
 type ConfigSection = 'menu' | 'llm' | 'llm-provider' | 'llm-apikey' | 'llm-model' | 'llm-baseurl'
   | 'embedding' | 'emb-apikey' | 'emb-baseurl' | 'emb-model'
   | 'behavior' | 'behavior-session' | 'behavior-formation'
-  | 'show';
+  | 'agentThinking' | 'memoryThinking' | 'show';
 
 interface ConfigureViewProps {
   onBack: () => void;
 }
 
 // ── Helpers ──
-
-function getConfigPath(): string {
-  return `${process.env.HOME || process.env.USERPROFILE}/.memorix/config.json`;
-}
-
-function loadConfig(): ConfigData {
-  try {
-    const p = getConfigPath();
-    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf-8'));
-  } catch { /* ignore */ }
-  return {};
-}
-
-function saveConfig(config: ConfigData): void {
-  const dir = `${process.env.HOME || process.env.USERPROFILE}/.memorix`;
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2));
-}
 
 function separator(w = 50): string { return SEP.thin.repeat(w); }
 function mask(key?: string): string {
@@ -117,18 +90,33 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
   const [section, setSection] = useState<ConfigSection>('menu');
   const [menuIndex, setMenuIndex] = useState(0);
   const [subIndex, setSubIndex] = useState(0);
-  const [config, setConfig] = useState<ConfigData>(loadConfig);
+  const [config, setConfig] = useState<ConfigData>({});
   const [feedback, setFeedback] = useState('');
+  const persist = (value: ConfigData, edit: Edit) => {
+    try {
+      saveConfig(value, edit);
+      setConfig(value);
+      return true;
+    } catch {
+      setFeedback('Could not update ~/.memorix/config.toml. Check syntax and permissions.');
+      setSection('menu');
+      return false;
+    }
+  };
   const [inputValue, setInputValue] = useState('');
 
   // Reload config when entering menu
   useEffect(() => {
-    if (section === 'menu') setConfig(loadConfig());
+    if (section === 'menu') {
+      try { setConfig(loadConfig()); }
+      catch { setFeedback('Check ~/.memorix/config.toml syntax and permissions.'); }
+    }
   }, [section]);
 
   // Shared navigation for menu/sub-menu sections
   const isMenu = section === 'menu';
-  const isSubSelect = ['llm', 'llm-provider', 'embedding', 'behavior', 'behavior-session', 'behavior-formation', 'emb-model'].includes(section);
+  const thinking = section === 'agentThinking' || section === 'memoryThinking' ? section : undefined;
+  const isSubSelect = !!thinking || ['llm', 'llm-provider', 'embedding', 'behavior', 'behavior-session', 'behavior-formation', 'emb-model'].includes(section);
   const isInput = ['llm-apikey', 'llm-model', 'llm-baseurl', 'emb-apikey', 'emb-baseurl'].includes(section);
 
   useInput((ch, key) => {
@@ -155,6 +143,8 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
   // ── Menu items ──
   const MENU_ITEMS = [
     { key: 'llm', label: 'LLM Enhanced Mode', hint: `(${config.llm?.provider ?? 'off'})` },
+    { key: 'memoryThinking', label: 'Memory thinking', hint: `(${config.memoryThinking ?? 'off'})` },
+    { key: 'agentThinking', label: 'Memcode thinking', hint: `(${config.agentThinking ?? 'off'})` },
     { key: 'embedding', label: 'Embedding Provider', hint: `(${config.embedding ?? 'off'})` },
     { key: 'behavior', label: 'Behavior Settings', hint: '' },
     { key: 'show', label: 'Show Current Config', hint: '' },
@@ -219,18 +209,18 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
     setFeedback('');
     if (key === 'back') { onBack(); return; }
     if (key === 'show') { setSection('show'); return; }
-    setSubIndex(0);
+    setSubIndex(key === 'agentThinking' || key === 'memoryThinking' ? THINKING_LEVELS.indexOf(config[key] ?? 'off') : 0);
     setSection(key as ConfigSection);
   };
 
   const handleLLMSelect = (key: string) => {
     if (key === 'back') { setSection('menu'); return; }
     if (key === 'disable') {
-      const c = { ...config }; delete c.llm; saveConfig(c); setConfig(c);
+      const c = { ...config }; delete c.llm; if (!persist(c, 'llm')) return;
       setFeedback('LLM disabled.'); setSection('menu'); return;
     }
     // Store chosen provider, move to API key input
-    setConfig(prev => ({ ...prev, _pendingProvider: key }));
+    setConfig(prev => ({ ...prev, _pendingProvider: key, _pendingBaseUrl: undefined, _pendingApiKey: undefined }));
     setInputValue('');
     setSection('llm-apikey');
   };
@@ -264,7 +254,7 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
     delete (c as any)._pendingProvider;
     delete (c as any)._pendingApiKey;
     delete (c as any)._pendingBaseUrl;
-    saveConfig(c); setConfig(c);
+    if (!persist(c, 'llm')) return;
     setFeedback(`LLM configured: ${c.llm!.model}`);
     setSection('menu');
   };
@@ -275,7 +265,7 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
       setInputValue(''); setSection('emb-apikey'); return;
     }
     const c = { ...config, embedding: key }; delete c.embeddingApi;
-    saveConfig(c); setConfig(c);
+    if (!persist(c, 'embedding')) return;
     setFeedback(`Embedding set to: ${key}`); setSection('menu');
   };
 
@@ -299,7 +289,7 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
     };
     delete (c as any)._pendingEmbKey;
     delete (c as any)._pendingEmbUrl;
-    saveConfig(c); setConfig(c);
+    if (!persist(c, 'embedding')) return;
     setFeedback(`API embedding configured: ${key}`); setSection('menu');
   };
 
@@ -313,14 +303,14 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
   const handleSessionSelect = (key: string) => {
     if (key === 'back') { setSection('behavior'); return; }
     const c = { ...config, behavior: { ...config.behavior, sessionInject: key } };
-    saveConfig(c); setConfig(c);
+    if (!persist(c, 'inject')) return;
     setFeedback(`Session injection: ${key}`); setSection('menu');
   };
 
   const handleFormationSelect = (key: string) => {
     if (key === 'back') { setSection('behavior'); return; }
     const c = { ...config, behavior: { ...config.behavior, formationMode: key } };
-    saveConfig(c); setConfig(c);
+    if (!persist(c, 'formation')) return;
     setFeedback(`Formation mode: ${key}`); setSection('menu');
   };
 
@@ -341,6 +331,19 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
         <Box flexDirection="column">
           <SelectList items={MENU_ITEMS} selectedIndex={menuIndex} onSelect={handleMenuSelect} />
           <Box marginTop={1}><Text color={COLORS.muted}>up/down + Enter to select | Esc to go back</Text></Box>
+        </Box>
+      )}
+
+      {thinking && (
+        <Box flexDirection="column">
+          <Text bold>{thinking === 'agentThinking' ? 'Memcode' : 'Memory'} thinking</Text>
+          <Text color={COLORS.textDim}>Off requests no thinking or the lowest supported effort. Model support varies.</Text>
+          <SelectList items={THINKING_LEVELS.map(level => ({ key: level, label: level }))}
+            selectedIndex={Math.min(subIndex, THINKING_LEVELS.length - 1)} onSelect={key => {
+              if (!persist({ ...config, [thinking]: key }, thinking)) return;
+              setFeedback(`Saved ${thinking === 'agentThinking' ? 'Memcode' : 'memory'} thinking preference: ${key}`);
+              setSection('menu');
+            }} />
         </Box>
       )}
 
@@ -434,6 +437,8 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
           <Box marginTop={1} flexDirection="column">
             <Box><Text color={COLORS.muted}>{'Config file'.padEnd(16)}</Text><Text color={COLORS.textDim}>{getConfigPath()}</Text></Box>
             <Box><Text color={COLORS.muted}>{'LLM Provider'.padEnd(16)}</Text><Text color={COLORS.text}>{config.llm?.provider ?? 'off'}</Text></Box>
+            <Text>Memcode thinking: {config.agentThinking ?? 'off'}</Text>
+            <Text>Memory thinking: {config.memoryThinking ?? 'off'}</Text>
             <Box><Text color={COLORS.muted}>{'LLM Model'.padEnd(16)}</Text><Text color={COLORS.text}>{config.llm?.model ?? '(default)'}</Text></Box>
             <Box><Text color={COLORS.muted}>{'LLM API Key'.padEnd(16)}</Text><Text color={COLORS.text}>{mask(config.llm?.apiKey)}</Text></Box>
             {config.llm?.baseUrl && <Box><Text color={COLORS.muted}>{'LLM Base URL'.padEnd(16)}</Text><Text color={COLORS.text}>{config.llm.baseUrl}</Text></Box>}

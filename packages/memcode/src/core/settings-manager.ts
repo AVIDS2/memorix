@@ -717,8 +717,15 @@ export class SettingsManager {
 		this.save();
 	}
 
-	getDefaultThinkingLevel(): "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | undefined {
-		return this.settings.defaultThinkingLevel;
+	// Keep the workspace fallback separate from saved Pi settings, including across reloads.
+	private thinkingFallback?: Settings["defaultThinkingLevel"];
+
+	setThinkingFallback(level: Settings["defaultThinkingLevel"]): void {
+		this.thinkingFallback = level;
+	}
+
+	getDefaultThinkingLevel(): Settings["defaultThinkingLevel"] {
+		return this.settings.defaultThinkingLevel ?? this.thinkingFallback;
 	}
 
 	setDefaultThinkingLevel(level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh"): void {

@@ -60,25 +60,26 @@ export default defineCommand({
     let embeddingStatus = 'None (fulltext/BM25 only)';
     let embeddingHint = '';
     let embeddingProvider: { name: string; dimensions: number } | null = null;
-    const embeddingMode = process.env.MEMORIX_EMBEDDING?.toLowerCase()?.trim() || 'off';
+    const { getEmbeddingMode, getEmbeddingModel } = await import('../../config.js');
+    const embeddingMode = getEmbeddingMode();
     try {
       const provider = await getEmbeddingProvider();
       if (provider) {
         embeddingProvider = provider;
         embeddingStatus = `${provider.name} (${provider.dimensions}d)`;
         if (embeddingMode === 'api') {
-          const model = process.env.MEMORIX_EMBEDDING_MODEL || 'text-embedding-3-small';
+          const model = getEmbeddingModel();
           embeddingHint = `\n  API: ${model}`;
         }
       } else {
         if (embeddingMode === 'api') {
           embeddingHint = '\n  WARN: API embedding configured but failed to connect — check API key/URL';
         } else {
-          embeddingHint = '\n  Hint: Set MEMORIX_EMBEDDING=api for best quality, or install @huggingface/transformers or fastembed for local';
+          embeddingHint = '\n  Hint: Set [embedding] provider = "api" in config.toml, or install @huggingface/transformers or fastembed for local';
         }
       }
     } catch {
-      embeddingHint = '\n  Hint: Set MEMORIX_EMBEDDING=api for best quality, or install @huggingface/transformers or fastembed for local';
+      embeddingHint = '\n  Hint: Set [embedding] provider = "api" in config.toml, or install @huggingface/transformers or fastembed for local';
     }
 
     // ── TOML-first Config Snapshot ──

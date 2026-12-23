@@ -1,3 +1,6 @@
+import { generationOptions } from './thinking.js';
+import type { ThinkingLevel } from '../config/toml-loader.js';
+import { getResolvedAgentLane, getResolvedMemoryLane } from '../config/resolved-config.js';
 /**
  * LLM Provider
  *
@@ -22,6 +25,7 @@ import { bearerHeaders, isLiteLLMProvider } from './litellm.js';
 import { getProviderDefaults, normalizeProviderId, type LLMProviderId } from '../config/provider-registry.js';
 
 export interface LLMConfig {
+  thinking?: ThinkingLevel;
   provider: LLMProviderId;
   apiKey: string;
   model?: string;
@@ -171,7 +175,7 @@ export async function* callLLMWithToolsStream(
   tools: ToolDefinition[],
 ): AsyncGenerator<LLMStreamEvent, void, undefined> {
   if (!currentConfig) {
-    throw new Error('LLM not configured. Set MEMORIX_LLM_API_KEY or OPENAI_API_KEY.');
+    throw new Error('LLM not configured. Configure [memory.llm] in ~/.memorix/config.toml or set MEMORIX_LLM_API_KEY.');
   }
 
   if (currentConfig.provider === 'anthropic') {
@@ -198,6 +202,14 @@ export interface ChatMessage {
   name?: string;             // for role='tool': function name
 }
 
+// Some providers require opaque reasoning metadata on a tool continuation.
+// Keep it scoped to this request chain, never on serializable chat history.
+const continuations = new WeakMap<ToolCall[], { config: LLMConfig; reasoning?: string; blocks?: Record<string, unknown>[] }>();
+function continuation(config: LLMConfig, tools?: ToolCall[]) {
+  const state = tools && continuations.get(tools);
+  return state?.config === config ? state : undefined;
+}
+
 let currentConfig: LLMConfig | null = null;
 
 export type LLMConfigScope = 'memory' | 'agent';
@@ -217,6 +229,12 @@ export interface InitLLMOptions {
 export function initLLM(options: InitLLMOptions = {}): LLMConfig | null {
   const scope = options.scope ?? 'memory';
   const configOptions = { projectRoot: options.projectRoot, homeDir: options.homeDir };
+  const memory = getResolvedMemoryLane(configOptions).llm;
+  const thinking = scope === 'agent' ? getResolvedAgentLane(configOptions).thinking : memory.thinking;
+  if (scope === 'memory' && memory.enabled === false) {
+    currentConfig = null;
+    return null;
+  }
   const apiKey = scope === 'agent'
     ? getAgentLLMApiKey(configOptions)
     : getLLMApiKey(configOptions);
@@ -243,6 +261,7 @@ export function initLLM(options: InitLLMOptions = {}): LLMConfig | null {
   }
 
   currentConfig = {
+    ...(thinking && thinking !== 'off' ? { thinking } : {}),
     provider,
     apiKey: apiKey ?? '',
     model,
@@ -287,7 +306,7 @@ export async function callLLM(
   signal?: AbortSignal,
 ): Promise<LLMResponse> {
   if (!currentConfig) {
-    throw new Error('LLM not configured. Set MEMORIX_LLM_API_KEY or OPENAI_API_KEY.');
+    throw new Error('LLM not configured. Configure [memory.llm] in ~/.memorix/config.toml or set MEMORIX_LLM_API_KEY.');
   }
 
   if (currentConfig.provider === 'anthropic') {
@@ -325,8 +344,7 @@ async function callOpenAICompatible(
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userMessage },
       ],
-      temperature: 0.1,
-      max_tokens: 1024,
+      ...generationOptions(config, 0.1, 1024),
     }),
   });
 
@@ -377,8 +395,7 @@ async function callAnthropic(
       messages: [
         { role: 'user', content: userMessage },
       ],
-      temperature: 0.1,
-      max_tokens: 1024,
+      ...generationOptions(config, 0.1, 1024),
     }),
   });
 
@@ -393,7 +410,7 @@ async function callAnthropic(
   }>(response, signal);
 
   return {
-    content: data.content[0]?.text ?? '',
+    content: data.content.map(block => block.text ?? '').join(''),
     usage: data.usage ? {
       promptTokens: data.usage.input_tokens,
       completionTokens: data.usage.output_tokens,
@@ -413,7 +430,7 @@ export async function callLLMWithTools(
   signal?: AbortSignal,
 ): Promise<LLMToolResponse> {
   if (!currentConfig) {
-    throw new Error('LLM not configured. Set MEMORIX_LLM_API_KEY or OPENAI_API_KEY.');
+    throw new Error('LLM not configured. Configure [memory.llm] in ~/.memorix/config.toml or set MEMORIX_LLM_API_KEY.');
   }
 
   if (currentConfig.provider === 'anthropic') {
@@ -444,6 +461,7 @@ async function callOpenAIWithTools(
       return {
         role: 'assistant',
         content: msg.content || null,
+        reasoning_content: continuation(config, msg.toolCalls)?.reasoning,
         tool_calls: msg.toolCalls.map((tc) => ({
           id: tc.id,
           type: 'function',
@@ -475,8 +493,7 @@ async function callOpenAIWithTools(
       // Lets the proxy drop sampling params a model rejects (e.g. temperature on reasoning models)
       messages: openaiMessages,
       tools: openaiTools.length > 0 ? openaiTools : undefined,
-      temperature: 0.3,
-      max_tokens: 2048,
+      ...generationOptions(config, 0.3, 2048),
     }),
   });
 
@@ -489,6 +506,7 @@ async function callOpenAIWithTools(
     choices: Array<{
       message: {
         content: string | null;
+        reasoning_content?: string;
         tool_calls?: Array<{
           id: string;
           type: string;
@@ -508,6 +526,9 @@ async function callOpenAIWithTools(
     arguments: tc.function.arguments,
   }));
 
+  if (toolCalls.length && choice?.message?.reasoning_content) {
+    continuations.set(toolCalls, { config, reasoning: choice.message.reasoning_content });
+  }
   const stopReason = choice?.finish_reason === 'tool_calls' ? 'tool_use'
     : choice?.finish_reason === 'stop' ? 'stop'
     : 'unknown';
@@ -544,7 +565,7 @@ async function callAnthropicWithTools(
     if (msg.role === 'user') {
       anthropicMessages.push({ role: 'user', content: msg.content });
     } else if (msg.role === 'assistant') {
-      const contentBlocks: Array<Record<string, unknown>> = [];
+      const contentBlocks = [...(continuation(config, msg.toolCalls)?.blocks ?? [])];
       if (msg.content) contentBlocks.push({ type: 'text', text: msg.content });
       if (msg.toolCalls) {
         for (const tc of msg.toolCalls) {
@@ -592,8 +613,7 @@ async function callAnthropicWithTools(
       system: systemContent,
       messages: anthropicMessages,
       tools: anthropicTools.length > 0 ? anthropicTools : undefined,
-      temperature: 0.3,
-      max_tokens: 2048,
+      ...generationOptions(config, 0.3, 2048),
     }),
   });
 
@@ -622,6 +642,8 @@ async function callAnthropicWithTools(
     }
   }
 
+  const blocks = data.content.filter(block => block.type === 'thinking' || block.type === 'redacted_thinking');
+  if (toolCalls.length && blocks.length) continuations.set(toolCalls, { config, blocks });
   const stopReason = data.stop_reason === 'tool_use' ? 'tool_use'
     : data.stop_reason === 'end_turn' ? 'end_turn'
     : 'unknown';
@@ -659,6 +681,7 @@ async function* callOpenAIWithToolsStream(
       return {
         role: 'assistant',
         content: msg.content || null,
+        reasoning_content: continuation(config, msg.toolCalls)?.reasoning,
         tool_calls: msg.toolCalls.map((tc) => ({
           id: tc.id,
           type: 'function',
@@ -686,8 +709,7 @@ async function* callOpenAIWithToolsStream(
       // Lets the proxy drop sampling params a model rejects (e.g. temperature on reasoning models)
       messages: openaiMessages,
       tools: openaiTools.length > 0 ? openaiTools : undefined,
-      temperature: 0.3,
-      max_tokens: 2048,
+      ...generationOptions(config, 0.3, 2048),
       stream: true,
     }),
   });
@@ -703,6 +725,7 @@ async function* callOpenAIWithToolsStream(
 
   const decoder = new TextDecoder();
   let fullContent = '';
+  let reasoning = '';
   const toolCallMap = new Map<number, { id: string; name: string; arguments: string }>();
   let finishReason = 'unknown';
   let buffer = '';
@@ -726,6 +749,7 @@ async function* callOpenAIWithToolsStream(
           const delta = chunk.choices?.[0]?.delta;
           if (!delta) continue;
 
+          if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content;
           // Text content
           if (delta.content) {
             fullContent += delta.content;
@@ -770,6 +794,7 @@ async function* callOpenAIWithToolsStream(
     arguments: tc.arguments,
   }));
 
+  if (toolCalls.length && reasoning) continuations.set(toolCalls, { config, reasoning });
   // Yield tool_call events
   for (const tc of toolCalls) {
     yield { type: 'tool_call' as const, toolCall: tc };
@@ -808,7 +833,7 @@ async function* callAnthropicWithToolsStream(
     if (msg.role === 'user') {
       anthropicMessages.push({ role: 'user', content: msg.content });
     } else if (msg.role === 'assistant') {
-      const contentBlocks: Array<Record<string, unknown>> = [];
+      const contentBlocks = [...(continuation(config, msg.toolCalls)?.blocks ?? [])];
       if (msg.content) contentBlocks.push({ type: 'text', text: msg.content });
       if (msg.toolCalls) {
         for (const tc of msg.toolCalls) {
@@ -852,8 +877,7 @@ async function* callAnthropicWithToolsStream(
       system: systemContent,
       messages: anthropicMessages,
       tools: anthropicTools.length > 0 ? anthropicTools : undefined,
-      temperature: 0.3,
-      max_tokens: 2048,
+      ...generationOptions(config, 0.3, 2048),
       stream: true,
     }),
   });
@@ -869,6 +893,7 @@ async function* callAnthropicWithToolsStream(
   const decoder = new TextDecoder();
   let fullContent = '';
   const toolCalls: ToolCall[] = [];
+  const thinkingBlocks: Record<string, unknown>[] = [];
   let currentToolId = '';
   let currentToolName = '';
   let currentToolInput = '';
@@ -893,7 +918,12 @@ async function* callAnthropicWithToolsStream(
 
           if (event.type === 'content_block_delta') {
             const delta = event.delta;
-            if (delta?.type === 'text_delta' && delta.text) {
+            const block = thinkingBlocks.at(-1);
+            if (block && delta?.type === 'thinking_delta') {
+              block.thinking = String(block.thinking ?? '') + (delta.thinking ?? '');
+            } else if (block && delta?.type === 'signature_delta') {
+              block.signature = String(block.signature ?? '') + (delta.signature ?? '');
+            } else if (delta?.type === 'text_delta' && delta.text) {
               fullContent += delta.text;
               yield { type: 'text' as const, content: delta.text };
             } else if (delta?.type === 'input_json_delta' && delta.partial_json) {
@@ -901,7 +931,9 @@ async function* callAnthropicWithToolsStream(
             }
           } else if (event.type === 'content_block_start') {
             const block = event.content_block;
-            if (block?.type === 'tool_use') {
+            if (block?.type === 'thinking' || block?.type === 'redacted_thinking') {
+              thinkingBlocks.push(block);
+            } else if (block?.type === 'tool_use') {
               currentToolId = block.id ?? '';
               currentToolName = block.name ?? '';
               currentToolInput = '';
@@ -934,6 +966,7 @@ async function* callAnthropicWithToolsStream(
     reader.releaseLock();
   }
 
+  if (toolCalls.length && thinkingBlocks.length) continuations.set(toolCalls, { config, blocks: thinkingBlocks });
   const mappedStopReason = stopReason === 'tool_use' ? 'tool_use'
     : stopReason === 'end_turn' ? 'end_turn'
     : 'unknown';

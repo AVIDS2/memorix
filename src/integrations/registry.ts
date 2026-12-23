@@ -124,10 +124,27 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     name: 'Qwen Code',
     entry: 'official-config',
     status: 'ready',
-    setup: false,
-    install: 'memorix hooks install --agent qwen',
-    surfaces: ['hooks', 'QWEN.md guidance'],
-    note: 'Qwen uses the hook installer lane; it is intentionally excluded from the full setup command until a native MCP/package lane exists.',
+    install: 'memorix setup --agent qwen',
+    surfaces: ['MCP', 'hooks', 'QWEN.md guidance'],
+    note: 'Merges MCP servers and hooks into .qwen/settings.json at the chosen scope.',
+  },
+  {
+    agent: 'cline',
+    name: 'Cline CLI',
+    entry: 'official-config',
+    status: 'ready',
+    install: 'memorix setup --agent cline --global',
+    surfaces: ['MCP'],
+    note: 'CLI user configuration only. The VS Code extension manages a separate file.',
+  },
+  {
+    agent: 'devin',
+    name: 'Devin Local',
+    entry: 'official-config',
+    status: 'ready',
+    install: 'memorix setup --agent devin',
+    surfaces: ['MCP'],
+    note: 'Devin Local project or user MCP configuration. No changes to permissions or hooks.',
   },
   {
     agent: 'cursor',
@@ -230,7 +247,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     status: 'ready',
     install: 'memorix setup --agent workbuddy',
     surfaces: ['MCP', 'AGENTS.md'],
-    note: 'WorkBuddy support writes a memorix MCP server row into ~/.workbuddy/mcp.json (or <project>/.workbuddy/mcp.json for project installs) and guidance into AGENTS.md.',
+    note: 'WorkBuddy support writes a memorix MCP server row into ~/.workbuddy/mcp.json (or <project>/.workbuddy/mcp.json for project installs) and project-only guidance into AGENTS.md.',
   },
   {
     agent: 'memcode',
@@ -390,7 +407,7 @@ export function validateIntegrationRegistry(): string[] {
       issues.push(`${entry.agent}: invalid registry source`);
     }
   }
-  if (agents.length !== 19) issues.push(`expected 19 agent manifests, found ${agents.length}`);
+  if (agents.length !== 21) issues.push(`expected 21 agent manifests, found ${agents.length}`);
   return issues;
 }
 

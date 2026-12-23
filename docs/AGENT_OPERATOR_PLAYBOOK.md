@@ -23,7 +23,7 @@ It supports:
 - HTTP MCP service + dashboard (`memorix background start` or `memorix serve-http --port 3211`)
 - bundled terminal agent (`memorix` or `memcode`) that uses the same shared memory pool
 - local-first project-scoped memory
-- cross-agent recall across Cursor, Claude Code, Codex, CodeBuddy Code, Windsurf, Gemini CLI, GitHub Copilot, OpenCode, Grok Build, OpenClaw, Hermes Agent, Oh-my-Pi, Pi, Kiro, Antigravity, Trae, DeepSeek Harness, and WorkBuddy
+- cross-agent recall across Cursor, Claude Code, Codex, CodeBuddy Code, Windsurf, Gemini CLI, GitHub Copilot, OpenCode, Grok Build, OpenClaw, Hermes Agent, Oh-my-Pi, Pi, Kiro, Antigravity, Trae, DeepSeek Harness, WorkBuddy, Qwen Code, Cline CLI and Devin Local
 
 ### Current 1.11 Baseline
 
@@ -41,6 +41,8 @@ For the 1.11 release line, the visible product shape is:
 - `memorix_project_context` / `memorix context "..."` is the normal black-box entry for non-trivial coding work: it assembles a bounded task Workset instead of injecting a generic memory dump; `memorix resume "..."` is the explicit CLI continuation projection
 - Code State keeps local snapshots, source-backed TypeScript/JavaScript symbols/relations, and freshness links (`memorix codegraph status|refresh|init|sync`); an already-indexed external CodeGraph or SCIP result can add a bounded outline without replacing the local canonical index
 - `memorix knowledge` is an explicit review path for source-backed Markdown knowledge and canonical workflows. Do not initialize a versioned workspace or apply a proposal unless the user asks for that managed artifact
+- See [client-specific settings](CLIENT_COMPATIBILITY.md) for scope, prompts and MCP checks. WorkBuddy global setup only updates the user MCP file. Qwen Code keeps hooks alongside its MCP entries. Cline CLI requires global setup.
+- Use `memorix config models` to check sources. Preview the [model import](CONFIGURATION.md#moving-model-settings-into-one-file) before applying changes to the user file.
 - integration surfaces are agent-specific: Claude Code, Codex, GitHub Copilot CLI, Antigravity, and Hermes receive plugin packages; OpenClaw receives a compatible bundle; Pi and Oh-my-Pi receive package entries; Gemini CLI receives an extension package; OpenCode receives a plugin file and skill; Grok Build receives native hooks and `AGENTS.md` guidance while keeping MCP host-owned by default (`--mcp http` writes Grok `config.toml`); DeepSeek Harness receives an MCP patch row, AGENTS.md guidance, and skills; Cursor and other agents receive MCP/rules/hooks where supported
 - privacy-safe diagnostics and receipts avoid raw chat, memory text, query text, tool payloads, and local file paths
 
@@ -229,6 +231,8 @@ Memorix writes TOML by default:
 - global defaults: `~/.memorix/config.toml`
 - project overrides: `<git-root>/memorix.toml`
 
+Use `memorix config models` to inspect `agent.thinking` and `memory.llm.thinking`. Both default to `off`. Check `/thinking` in Memcode for actual session options after applying native preferences and model constraints. See [thinking levels](CONFIGURATION.md#thinking-levels) for provider coverage.
+
 Use global config for personal provider credentials. Use project config for repo-specific model choices, memory behavior, server defaults, and Git Memory settings. Do not commit secrets.
 
 ### Step 4. Install the agent integration
@@ -253,10 +257,16 @@ memorix setup --agent openclaw --global
 memorix setup --agent hermes --global
 memorix setup --agent omp --global
 memorix setup --agent grok --global
+memorix setup --agent workbuddy --global
+memorix setup --agent qwen --global
+memorix setup --agent cline --global
+memorix setup --agent devin --global
 ```
 
 What this installs depends on the target agent:
 
+- WorkBuddy updates `~/.workbuddy/mcp.json` only. For project setup, omit `--global` and check `.workbuddy/mcp.json` and the optional `AGENTS.md` guidance. Check the chosen scope with `memorix doctor agents --agent workbuddy --scope global` or `--scope project`.
+- Qwen Code stores MCP and hooks together in `.qwen/settings.json`. Cline CLI uses a global settings file. Devin Local supports project and user MCP files. See [the client matrix](CLIENT_COMPATIBILITY.md) for paths.
 - Claude Code: local `memorix-local` marketplace plugin, best-effort `claude plugin install memorix@memorix-local`, plugin-bundled stdio MCP, hooks, skills, plus `CLAUDE.md` guidance.
 - Codex: local Personal marketplace plugin under `~/plugins/memorix`, marketplace entry at `~/.agents/plugins/marketplace.json`, best-effort `codex plugin add memorix@personal`, plugin-bundled stdio MCP, skills, and `SessionStart` / `UserPromptSubmit` / `PostToolUse` / `PreCompact` / `Stop` hooks. It does not create project `.codex` files or overwrite model, approval, or sandbox settings. Codex asks the user to review plugin hooks once in `/hooks` before non-managed hooks run.
 - GitHub Copilot CLI: local plugin package under `~/.copilot/plugins/local/memorix`, best-effort `copilot plugin install <local-path>`, plugin-bundled stdio MCP, hooks, and skills.
@@ -664,7 +674,8 @@ In stdio / project-bound mode:
 
 Important boundary:
 
-- `team_manage(join)` does not make separate Cursor, Windsurf, Codex, or TUI conversation windows magically talk to each other.
+- `team_manage(join)` establishes a project team identity. Separate agent windows must actively read their assignments or messages.
+- For an external handoff, keep the recipient outside the team unless they need project access. A separately authorized integration can forward a user-approved summary and a task reference. Keep provider credentials, delivery retries and recipient mapping in that integration. An external address grants no team membership or memory access. Memorix does not provision an email account when an agent joins. See [#49](https://github.com/AVIDS2/memorix/issues/49).
 - For real autonomous multi-agent implementation loops, use `memorix orchestrate`; it launches CLI agents, coordinates work through tasks/context, and runs verification/fix/review gates.
 - Shared memory means stored memories are searchable across clients in the same Git project. It does not mean every chat message is mirrored automatically.
 - For support/debugging, use `memorix receipt --json` or `memorix doctor --receipt`; receipts emit hashes/counts only and omit raw prompts, raw memory text, raw queries, tool payloads, and local file paths.
@@ -817,19 +828,11 @@ memorix hooks install --agent opencode
 
 ### 8. Are LLM and embedding secrets configured?
 
-Check:
-
-- project `.env`
-- user `~/.memorix/.env`
-- shell-injected env vars
-
-Use:
-
-```bash
-memorix doctor
-```
-
-to inspect active runtime status.
+Run `memorix config models` in the checkout. Look for the expected provider and
+model, the source of each field, and whether its API key is configured. Use
+`~/.memorix/config.toml` for personal keys. If the source is unexpected, check
+the launcher environment, project `.env` and user `~/.memorix/.env` for overrides
+before changing TOML. Restart running hosts and run `memorix doctor` for runtime status.
 
 ### 9. Does a fresh CLI install report a `better-sqlite3` binding error?
 

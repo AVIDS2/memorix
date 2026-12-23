@@ -39,25 +39,13 @@ const modules = vi.hoisted(() => {
 });
 
 vi.mock("../src/core/memorix-resolve.ts", () => ({
-	importFromMemorix: async (specifier: string) => {
-		if (specifier === "project/detector.js") {
-			return { detectProject: () => ({ id: "AVIDS2/memorix", rootPath: "E:\\project\\memorix" }) };
+	memoryService: async (specifier: string) => {
+		if (specifier === "project") return { projectContext: async (cwd: string) => ({ cwd, detectedId: "local/memorix", canonicalId: "AVIDS2/memorix", dataDir: "E:/memorix-data", rootPath: cwd, aliases: ["AVIDS2/memorix"] }) };
+		if (specifier === "reader") {
+			return { countByProject: async () => 150000,
+				loadByProject: async (id: string) => modules.observations.filter(row => row.projectId === id) };
 		}
-		if (specifier === "store/persistence.js") {
-			return { getProjectDataDir: async () => "E:\\project\\memorix\\.memorix" };
-		}
-		if (specifier === "project/aliases.js") {
-			return {
-				initAliasRegistry: () => undefined,
-				registerAlias: async () => "AVIDS2/memorix",
-				resolveAliases: async () => ["AVIDS2/memorix"],
-			};
-		}
-		if (specifier === "store/obs-store.js") {
-			return { getObservationStore: () => ({ countByProject: async () => 150000,
-				loadByProject: async (id: string) => modules.observations.filter(row => row.projectId === id) }) };
-		}
-		if (specifier === "memory/observations.js") {
+		if (specifier === "records") {
 			return {
 				initObservations: async () => undefined,
 				ensureFreshObservations: async () => undefined,
@@ -82,21 +70,16 @@ vi.mock("../src/core/memorix-resolve.ts", () => ({
 				},
 			};
 		}
-		if (specifier === "store/orama-store.js") {
-			return modules.orama;
-		}
-		if (specifier === "config.js") {
+		if (specifier === "embedding") {
 			return {
 				getEmbeddingMode: () => "api",
 				getEmbeddingModel: () => "text-embedding-v4",
-				getEmbeddingApiKey: () => "configured",
+				hasEmbeddingKey: () => true,
 				getEmbeddingDimensions: () => 1536,
 			};
 		}
-		if (specifier === "llm/provider.js") {
-			return { initLLM: () => ({ provider: "openai", model: "qwen3.5-flash", baseUrl: "https://example.test/v1" }) };
-		}
-		if (specifier === "memory/retention.js") {
+		if (specifier === "provider") return { provider: "openai", model: "deepseek-chat", baseUrl: "https://api.example.test/v1" };
+		if (specifier === "retention") {
 			return { getRetentionSummary: () => ({ active: 1, stale: 0, archiveCandidates: 0, immune: 0 }) };
 		}
 		throw new Error(`Unexpected import: ${specifier}`);

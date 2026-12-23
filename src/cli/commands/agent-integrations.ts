@@ -162,6 +162,7 @@ const GUIDANCE_AGENTS = new Set<AgentName>([
   'trae',
   'dsh',
   'workbuddy',
+  'qwen',
   'grok',
 ]);
 
@@ -181,6 +182,7 @@ function requestedAgents(agent?: string): AgentName[] {
 }
 
 function requestedMcpScopes(agent: AgentName, scope?: string): ConcreteAgentIntegrationScope[] {
+  if (agent === 'cline') return scope === 'global' || scope === 'all' || !scope ? ['global'] : [];
   if (scope === 'local') return agent === 'claude' ? ['local'] : [];
   if (scope === 'project' || scope === 'global') return [scope];
   return agent === 'claude' ? ['local', 'project', 'global'] : ['project', 'global'];
@@ -318,7 +320,7 @@ function capabilityParity(
 function isMcpConfigAgent(agent: AgentName): agent is McpConfigAgent {
   // Grok has a setup-only HTTP adapter. Doctor/repair skip it so a default
   // host-owned Grok MCP is not reported as missing.
-  return agent !== 'grok' && agent !== 'qwen';
+  return agent !== 'grok' && agent !== 'memcode';
 }
 
 function isActionableMcpRepairIssue(issue: string): boolean {
@@ -1002,6 +1004,20 @@ async function inspectMcp(agent: AgentName, projectRoot: string, scope: AgentInt
       continue;
     }
 
+    if (agent === 'copilot' && targetScope === 'global' && !existsSync(adapter.getConfigPath())) {
+      const path = resolve(adapter.getConfigPath(), '..', 'plugins', 'local', 'memorix', '.mcp.json');
+      if (existsSync(path)) {
+        try {
+          const plugin = JSON.parse(await readFile(path, 'utf8'));
+          const server = coerceMcpServer('memorix', asRecord(plugin.mcpServers)?.memorix);
+          if (server && (server.url || isRecommendedStdioServer(server))) {
+            checks.push({ scope: 'global', path, exists: true, status: 'ok', managedByPlugin: true,
+              issues: [], server: sanitizeServer(server) });
+            continue;
+          }
+        } catch { /* Fall through to the native configuration check. */ }
+      }
+    }
     if (targetScope === 'global' && (agent === 'claude' || agent === 'codex')) {
       const pluginPath = agent === 'codex' ? codexPluginMcpPath()
         : resolve(homedir(), '.claude/plugins/marketplaces/memorix-local/plugins/memorix/.mcp.json');
@@ -1021,7 +1037,7 @@ async function inspectMcp(agent: AgentName, projectRoot: string, scope: AgentInt
     }
 
     const configPath = adapter.getConfigPath(targetScope === 'project' ? projectRoot : undefined);
-    if (targetScope === 'global' && configPath === adapter.getConfigPath(projectRoot) && scope === 'all') {
+    if (targetScope === 'global' && checks.some(check => check.path === configPath) && scope === 'all') {
       // User-level-only adapters (Trae, DSH) resolve one path for every
       // scope. Deduplicate only when the project iteration also runs;
       // an explicit global-only scope must still inspect the shared path.
@@ -1122,6 +1138,7 @@ async function inspectGuidance(agent: AgentName, projectRoot: string, scope: Age
     const root = targetScope === 'project' ? projectRoot : homedir();
     const rulesPath = getAgentRulesPath(agent, root, targetScope === 'global');
 
+    if (!rulesPath) continue;
     if (!existsSync(rulesPath)) {
       checks.push({
         scope: targetScope,
@@ -1145,7 +1162,7 @@ async function inspectGuidance(agent: AgentName, projectRoot: string, scope: Age
   }
 
   return {
-    status: aggregateGuidanceStatus(checks),
+    status: checks.length ? aggregateGuidanceStatus(checks) : 'skipped',
     issues: aggregateGuidanceIssues(checks),
     checks,
   };

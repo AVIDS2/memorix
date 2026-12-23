@@ -15,13 +15,13 @@ const prepareSearchIndex = vi.hoisted(() => vi.fn());
 const getAllObservations = vi.hoisted(() => vi.fn(() => []));
 
 vi.mock("../src/core/memorix-resolve.ts", () => ({
-	importFromMemorix: async (specifier: string) => {
-		if (specifier === "knowledge/continuity-brief.js") return { readContinuityBrief };
-		if (specifier === "store/obs-store.js") {
-			return { getObservationStore: () => ({ loadByProject: getAllObservations }) };
+	memoryService: async (specifier: string) => {
+		if (specifier === "continuity") return { readContinuityBrief };
+		if (specifier === "reader") {
+			return { loadByProject: getAllObservations };
 		}
-		if (specifier === "memory/topic-detail.js") return { readTopicDetail };
-		if (specifier === "compact/engine.js") {
+		if (specifier === "topics") return { readTopicDetail };
+		if (specifier === "retrieval") {
 			return {
 				compactDetail,
 				compactSearch,
@@ -31,11 +31,10 @@ vi.mock("../src/core/memorix-resolve.ts", () => ({
 						: query,
 			};
 		}
-		if (specifier === "memory/project-graph-context.js") return { readProjectGraphContext: compactGraphContext };
-		if (specifier === "memory/graph-context.js") {
-			return { formatGraphContextPrompt };
+		if (specifier === "graph") {
+			return { readProjectGraphContext: compactGraphContext, formatGraphContextPrompt };
 		}
-		if (specifier === "memory/observations.js") {
+		if (specifier === "records") {
 			return { initObservations, ensureFreshObservations, prepareSearchIndex, getAllObservations };
 		}
 		throw new Error(`Unexpected import: ${specifier}`);

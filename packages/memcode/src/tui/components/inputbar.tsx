@@ -23,7 +23,7 @@ import {
 	useEffect,
 } from "react";
 import { useKeyboard } from "@opentui/react";
-import { importFromMemorix } from "../../core/memorix-resolve.ts";
+import { memoryService } from "../../core/memorix-resolve.ts";
 import { theme } from "../theme.ts";
 import { getSuggestionMouseProps } from "../suggestion-mouse.ts";
 import {
@@ -59,7 +59,7 @@ async function searchMemories(query: string): Promise<MemoryEntry[]> {
 
 	try {
 		if (!_compactSearchFn) {
-			const mod = await importFromMemorix("compact/engine.js");
+			const mod = await memoryService("retrieval");
 			_compactSearchFn = mod.compactSearch;
 		}
 

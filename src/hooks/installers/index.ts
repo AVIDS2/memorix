@@ -9,6 +9,7 @@
  */
 
 import * as fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { execSync } from 'node:child_process';
@@ -1334,6 +1335,8 @@ export async function detectInstalledAgents(): Promise<AgentName[]> {
     agents.push('dsh');
   } catch { /* not installed */ }
 
+  if (existsSync(path.join(home, '.cline', 'data'))) agents.push('cline');
+  if (existsSync(path.join(home, '.config', 'devin'))) agents.push('devin');
   // Check for WorkBuddy (its user-level home dir ~/.workbuddy)
   try {
     await fs.access(path.join(home, '.workbuddy'));
@@ -1351,6 +1354,9 @@ export async function installHooks(
   projectRoot: string,
   global = false,
 ): Promise<AgentHookConfig> {
+  if (agent === 'cline' || agent === 'devin') {
+    return { agent, configPath: '', events: [], generated: { note: 'MCP only. Use memorix setup --agent ' + agent + (agent === 'cline' ? ' --global' : '') } };
+  }
   if (isPackageOwnedHookAgent(agent)) {
     return {
       agent,
@@ -1899,7 +1905,7 @@ export async function uninstallHooks(
 
   // WorkBuddy has no hook file at either scope — removing hooks is a no-op.
   // It must not touch the generic `.memorix/hooks.json` default path.
-  if (agent === 'workbuddy') {
+  if (agent === 'workbuddy' || agent === 'cline' || agent === 'devin') {
     return false;
   }
 

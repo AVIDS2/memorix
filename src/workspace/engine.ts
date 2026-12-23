@@ -15,7 +15,7 @@ import { WindsurfMCPAdapter } from './mcp-adapters/windsurf.js';
 import { CursorMCPAdapter } from './mcp-adapters/cursor.js';
 import { CodexMCPAdapter } from './mcp-adapters/codex.js';
 import { ClaudeCodeMCPAdapter } from './mcp-adapters/claude-code.js';
-import { CopilotMCPAdapter } from './mcp-adapters/copilot.js';
+import { CopilotMCPAdapter, CopilotNativeMCPAdapter } from './mcp-adapters/copilot.js';
 import { AntigravityMCPAdapter } from './mcp-adapters/antigravity.js';
 import { GeminiCLIMCPAdapter } from './mcp-adapters/gemini-cli.js';
 import { OpenClawMCPAdapter } from './mcp-adapters/openclaw.js';
@@ -23,6 +23,9 @@ import { HermesMCPAdapter } from './mcp-adapters/hermes.js';
 import { OmpMCPAdapter } from './mcp-adapters/omp.js';
 import { KiroMCPAdapter } from './mcp-adapters/kiro.js';
 import { OpenCodeMCPAdapter } from './mcp-adapters/opencode.js';
+import { WorkbuddyMCPAdapter } from './mcp-adapters/workbuddy.js';
+import { DevinMCPAdapter } from './mcp-adapters/devin.js';
+import { QwenMCPAdapter } from './mcp-adapters/qwen.js';
 import { TraeMCPAdapter } from './mcp-adapters/trae.js';
 import { WorkflowSyncer } from './workflow-sync.js';
 import { RulesSyncer } from '../rules/syncer.js';
@@ -57,7 +60,7 @@ export class WorkspaceSyncEngine {
       ['cursor', new CursorMCPAdapter()],
       ['codex', new CodexMCPAdapter()],
       ['claude-code', new ClaudeCodeMCPAdapter()],
-      ['copilot', new CopilotMCPAdapter()],
+      ['copilot', new CopilotNativeMCPAdapter()],
       ['antigravity', new AntigravityMCPAdapter()],
       ['gemini-cli', new GeminiCLIMCPAdapter()],
       ['openclaw', new OpenClawMCPAdapter()],
@@ -65,6 +68,9 @@ export class WorkspaceSyncEngine {
       ['omp', new OmpMCPAdapter()],
       ['kiro', new KiroMCPAdapter()],
       ['opencode', new OpenCodeMCPAdapter()],
+      ['workbuddy', new WorkbuddyMCPAdapter()],
+      ['devin', new DevinMCPAdapter()],
+      ['qwen', new QwenMCPAdapter()],
       ['trae', new TraeMCPAdapter()],
     ]);
     this.workflowSyncer = new WorkflowSyncer();
@@ -88,6 +94,9 @@ export class WorkspaceSyncEngine {
       omp: [],
       kiro: [],
       opencode: [],
+      workbuddy: [],
+      devin: [],
+      qwen: [],
       trae: [],
     };
 
@@ -106,12 +115,15 @@ export class WorkspaceSyncEngine {
         pathsToCheck.push(join(homedir(), '.gemini', 'antigravity', 'mcp_config.json'));
       }
 
+      if (target === 'claude-code') pathsToCheck.push(join(this.projectRoot, '.claude', 'settings.json'));
+      const legacy = target === 'copilot' ? new CopilotMCPAdapter() : undefined;
+      if (legacy) pathsToCheck.push(legacy.getConfigPath(this.projectRoot), legacy.getConfigPath());
       const merged = new Map<string, MCPServerEntry>();
       for (const path of pathsToCheck) {
         if (existsSync(path)) {
           try {
             const content = readFileSync(path, 'utf-8');
-            const servers = adapter.parse(content);
+            const servers = legacy && path !== configPath && path !== globalPath ? legacy.parse(content) : adapter.parse(content);
             for (const s of servers) {
               if (!merged.has(s.name)) merged.set(s.name, s);
             }
@@ -180,19 +192,16 @@ export class WorkspaceSyncEngine {
       const configPath = adapter.getConfigPath(this.projectRoot);
       let configContent: string;
 
-      // For agents whose config file is shared (e.g. .gemini/settings.json
-      // contains both hooks and mcpServers), merge instead of overwrite.
-      if (target === 'antigravity' && existsSync(configPath)) {
-        try {
-          const existing = JSON.parse(readFileSync(configPath, 'utf-8'));
-          const generated = JSON.parse(adapter.generate(result.mcpServers.scanned));
-          existing.mcpServers = { ...(existing.mcpServers ?? {}), ...generated.mcpServers };
-          configContent = JSON.stringify(existing, null, 2);
-        } catch {
-          configContent = adapter.generate(result.mcpServers.scanned);
+      configContent = adapter.generate(result.mcpServers.scanned);
+      if (['antigravity', 'gemini-cli', 'qwen', 'workbuddy', 'devin', 'copilot', 'claude-code', 'cursor'].includes(target) && existsSync(configPath)) {
+        // This is a preview. Keep existing rows, including fields not modeled by MCPServerEntry.
+        const existing = JSON.parse(readFileSync(configPath, 'utf-8'));
+        if (!existing || typeof existing !== 'object' || Array.isArray(existing)
+          || ('mcpServers' in existing && (!existing.mcpServers || typeof existing.mcpServers !== 'object' || Array.isArray(existing.mcpServers)))) {
+          throw new Error('Invalid MCP settings in ' + configPath);
         }
-      } else {
-        configContent = adapter.generate(result.mcpServers.scanned);
+        existing.mcpServers = { ...JSON.parse(configContent).mcpServers, ...existing.mcpServers };
+        configContent = JSON.stringify(existing, null, 2);
       }
 
       result.mcpServers.generated.push({
@@ -249,6 +258,9 @@ export class WorkspaceSyncEngine {
     kiro: ['.kiro/skills'],
     opencode: ['.opencode/skills'],
     trae: ['.trae/skills'],
+    workbuddy: [],
+    qwen: ['.qwen/skills'],
+    devin: ['.devin/skills'],
   };
 
   /** Get the target skills directory for an agent (null if agent has no skills support) */

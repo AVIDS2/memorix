@@ -14,7 +14,7 @@ export function registerAdminSyncTools(registrar: ToolRegistrar, ctx: ServerCont
   } = ctx;
 
   const RULE_SOURCES: [string, ...string[]] = ['cursor', 'claude-code', 'codex', 'windsurf', 'antigravity', 'gemini-cli', 'copilot', 'kiro', 'opencode', 'trae'];
-  const AGENT_TARGETS: [string, ...string[]] = ['windsurf', 'cursor', 'claude-code', 'codex', 'copilot', 'antigravity', 'gemini-cli', 'openclaw', 'hermes', 'omp', 'kiro', 'opencode', 'trae'];
+  const AGENT_TARGETS: [string, ...string[]] = ['windsurf', 'cursor', 'claude-code', 'codex', 'copilot', 'antigravity', 'gemini-cli', 'openclaw', 'hermes', 'omp', 'kiro', 'opencode', 'trae', 'workbuddy', 'devin', 'qwen'];
   let dashboardRunning = false;
 
   /** memorix_rules_sync — scan, dedup, and generate rules across agents */

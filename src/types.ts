@@ -597,7 +597,10 @@ export type AgentTarget =
   | 'omp'
   | 'kiro'
   | 'opencode'
-  | 'trae';
+  | 'trae'
+  | 'workbuddy'
+  | 'qwen'
+  | 'devin';
 
 /** A unified MCP server entry across all agent config formats */
 export interface MCPServerEntry {
@@ -745,7 +748,7 @@ export interface MemoryRef {
 /** MCP config format adapter interface */
 export interface MCPConfigAdapter {
   /** Setup-only adapters may support a host that does not participate in workspace sync. */
-  readonly source: AgentTarget | 'codebuddy' | 'dsh' | 'workbuddy' | 'grok' | 'pi';
+  readonly source: AgentTarget | 'codebuddy' | 'dsh' | 'cline' | 'grok' | 'pi';
   /** Parse MCP server entries from a config file */
   parse(content: string): MCPServerEntry[];
   /** Generate config file content from MCP server entries */

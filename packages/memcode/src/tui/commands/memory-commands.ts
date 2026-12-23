@@ -10,13 +10,13 @@
  *   /memory promote   — promote last AI response to a stored memory
  *   /memory delete ID — resolve one memory from active search
  *
- * Each handler calls the appropriate memorix core function via importFromMemorix
+ * Each handler calls the appropriate memorix core function via memoryService
  * and returns structured results (toasts, messages, picker items) for the TUI
  * to render. No React imports — this is a pure-logic module.
  */
 
 import { projectTransfer } from "../../memory/memory-prefetch.ts";
-import { importFromMemorix } from "../../core/memorix-resolve.ts";
+import { memoryService } from "../../core/memorix-resolve.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { getMemorixHookBridgeStatus } from "../../memory/memorix-hook-bridge.ts";
 import {
@@ -30,46 +30,25 @@ import {
 // Lazy-imported memorix core functions
 // ============================================================================
 
-// Generic cache for lazily-loaded memorix functions.
-// Each key resolves once on first access, then returns the cached reference.
-const _cache = new Map<string, (...args: any[]) => any>();
-
-async function loadFn(subpath: string, exportName: string): Promise<(...args: any[]) => any> {
-	const key = `${subpath}#${exportName}`;
-	let fn = _cache.get(key);
-	if (!fn) {
-		const mod = await importFromMemorix(subpath);
-		fn = mod[exportName];
-		if (typeof fn !== "function") {
-			throw new Error(`memorix export "${exportName}" not found in ${subpath}`);
-		}
-		_cache.set(key, fn);
-	}
-	return fn;
-}
-
-// --- Wrapped accessors ---
-
 async function getCompactSearch() {
-	return loadFn("compact/engine.js", "compactSearch");
+	return (await memoryService("retrieval")).compactSearch;
 }
 
 async function getCompactDetail() {
-	return loadFn("compact/engine.js", "compactDetail");
+	return (await memoryService("retrieval")).compactDetail;
 }
 
 async function getStoreObservation() {
-	return loadFn("memory/observations.js", "storeObservation");
+	return (await memoryService("records")).storeObservation;
 }
 
 async function getResolveObservations() {
-	return loadFn("memory/observations.js", "resolveObservations");
+	return (await memoryService("records")).resolveObservations;
 }
 
 async function getGetVectorStatus() {
-	return loadFn("memory/observations.js", "getVectorStatus");
+	return (await memoryService("records")).getVectorStatus;
 }
-
 // ============================================================================
 // Project resolution
 // ============================================================================
@@ -83,7 +62,7 @@ async function prepareMemoryProject(cwd: string, options: { searchIndex?: boolea
 	try {
 		const project = await resolveMemorixProjectContext(cwd);
 		if (project.dataDir) {
-			const observationsMod = await importFromMemorix("memory/observations.js");
+			const observationsMod = await memoryService("records");
 			await observationsMod.initObservations?.(project.dataDir);
 			await observationsMod.ensureFreshObservations?.({ loadCorpus: false });
 			if (options.searchIndex) {
@@ -147,8 +126,7 @@ export type MemoryCommandHandler = (
 async function handleStats(_args: string, ctx: MemoryCommandContext): Promise<MemoryCommandResult> {
 	try {
 		const { projectId } = await prepareMemoryProject(ctx.cwd);
-		const { getObservationStore } = await importFromMemorix("store/obs-store.js");
-		const store = getObservationStore();
+		const store = await memoryService("reader");
 		const getVectorStatus = await getGetVectorStatus();
 		const totalCount = await store.countAll();
 		let projectCount = 0;
@@ -349,7 +327,7 @@ async function handlePromote(_args: string, ctx: MemoryCommandContext): Promise<
 			narrative: lastAssistantText,
 			projectId,
 			source: "agent",
-			sourceDetail: "promote-command",
+			sourceDetail: "explicit",
 		});
 
 		const obs = result.observation;
@@ -369,7 +347,7 @@ async function handlePromote(_args: string, ctx: MemoryCommandContext): Promise<
 // of the retrieved memories was correct, so the agent loop never casts a vote.
 async function handleReview(args: string, ctx: MemoryCommandContext): Promise<MemoryCommandResult> {
 	const [ref, action, source, ...note] = args.trim().split(/\s+/);
-	const signals = { pass: "verification-success", fail: "verification-failure", correct: "user-correction", undo: "revoke" };
+	const signals = { pass: "verification-success", fail: "verification-failure", correct: "user-correction", undo: "revoke" } as const;
 	const usage = "Usage: /memory review <id> [pass|fail|correct <source> [note] | undo <event-id>]";
 	if (!ref || (action && (!Object.hasOwn(signals, action) || !source || source.length > 500))) {
 		return { toast: { msg: usage, type: "error" } };
@@ -377,16 +355,15 @@ async function handleReview(args: string, ctx: MemoryCommandContext): Promise<Me
 	try {
 		const { projectId, dataDir } = await prepareMemoryProject(ctx.cwd);
 		if (!dataDir) throw new Error("Project memory unavailable");
-		const { MemoryFeedbackStore, observationIdFromRef } = await importFromMemorix("memory/feedback.js");
+		const { openFeedback, observationIdFromRef } = await memoryService("feedback");
 		const id = observationIdFromRef(projectId, ref);
 		if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) throw new Error(usage);
-		const { getObservationStore } = await importFromMemorix("store/obs-store.js");
-		const obs = await getObservationStore().getById(Number(id));
+		const reader = await memoryService("reader");
+		const obs = await reader.getById(Number(id));
 		if (!obs || obs.projectId !== projectId || (obs.visibility ?? "project") !== "project") {
 			throw new Error("Project memory not found");
 		}
-		const store = new MemoryFeedbackStore();
-		await store.init(dataDir);
+		const store = await openFeedback(dataDir);
 		if (action) {
 			store.record({
 				projectId, candidateKind: "observation", candidateId: id, actor: "memcode",
@@ -400,8 +377,8 @@ async function handleReview(args: string, ctx: MemoryCommandContext): Promise<Me
 		const lines = [
 			"Memory #" + id + " — " + stage + " | distinct checks: " + checks + " | weight: " + state.weight.toFixed(2),
 		];
-		if (state.automaticRecallHold) lines.push("Recall paused: " + state.automaticRecallHold);
-		if (state.sourceReview) lines.push(state.sourceReview);
+		if ("automaticRecallHold" in state && state.automaticRecallHold) lines.push("Recall paused: " + state.automaticRecallHold);
+		if ("sourceReview" in state && typeof state.sourceReview === "string" && state.sourceReview) lines.push(state.sourceReview);
 		if (ignoredReports) lines.push("Ignored repeat reports: " + ignoredReports);
 		for (const event of state.audit.slice(-3)) lines.push(event.signal + " " + event.id);
 		return { message: lines.join("\n") };
@@ -519,8 +496,8 @@ async function handleStatus(_args: string, ctx: MemoryCommandContext): Promise<M
 export async function executeDelete(id: number, ctx: MemoryCommandContext): Promise<MemoryCommandResult> {
 	try {
 		const { projectId, dataDir } = await prepareMemoryProject(ctx.cwd, { searchIndex: true });
-		const { getObservationStore } = await importFromMemorix("store/obs-store.js");
-		const observation = dataDir && await getObservationStore().getById(id);
+		const reader = await memoryService("reader");
+		const observation = dataDir && await reader.getById(id);
 		if (!observation || observation.projectId !== projectId || (observation.visibility ?? "project") !== "project") {
 			return { toast: { msg: `Memory #${id} not found`, type: "error" } };
 		}

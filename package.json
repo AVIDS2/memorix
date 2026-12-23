@@ -27,6 +27,11 @@
       "import": "./dist/types.js",
       "types": "./dist/types.d.ts"
     },
+    "./agent": {
+      "types": "./dist/agent.d.ts",
+      "import": "./dist/agent.js",
+      "default": "./dist/agent.js"
+    },
     "./sdk": {
       "import": "./dist/sdk.js",
       "types": "./dist/sdk.d.ts"
@@ -49,7 +54,9 @@
     "!docs/memcode",
     "!docs/superpowers",
     "plugins",
-    "clients",
+    "clients/python",
+    "ARCHITECTURE_CHARTER.md",
+    "!dist/native-memory.*",
     "!clients/**/__pycache__",
     "!clients/**/*.pyc",
     "TEAM.md",
@@ -62,11 +69,12 @@
     "llms-full.txt"
   ],
   "scripts": {
+    "test:clients": "node scripts/continuity-handoff-smoke.mjs --clients",
     "build:workspaces": "npm --workspaces --if-present run build",
     "build:runtime": "tsup --config tsup.runtime.config.ts",
     "build:cli": "tsup --config tsup.cli.config.ts",
     "build:memcode": "tsup --config tsup.memcode.config.ts",
-    "build": "npm run build:workspaces && node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build:runtime && npm run build:cli && npm run build:memcode",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build:runtime && npm run build:workspaces && npm run build:cli && npm run build:memcode",
     "dev": "tsup --watch",
     "update-models": "npm --workspace @memorix/ai run update-models",
     "start": "node dist/index.js",

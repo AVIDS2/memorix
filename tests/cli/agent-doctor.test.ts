@@ -75,7 +75,7 @@ describe('agent doctor and repair', () => {
       '',
     ].join('\n'), 'utf-8');
 
-    writeFileSync(path.join(repoDir, '.claude', 'settings.json'), JSON.stringify({
+    writeFileSync(path.join(repoDir, '.mcp.json'), JSON.stringify({
       mcpServers: {
         memorix: {
           command: 'node',
@@ -295,7 +295,7 @@ describe('agent doctor and repair', () => {
     expect(parsed.repair.changed).toContain('claude:mcp:project');
     expect(parsed.repair.changed).toContain('claude:guidance:project');
 
-    const settings = JSON.parse(readFileSync(path.join(repoDir, '.claude', 'settings.json'), 'utf-8'));
+    const settings = JSON.parse(readFileSync(path.join(repoDir, '.mcp.json'), 'utf-8'));
     expect(settings.mcpServers.memorix).toMatchObject({
       command: 'memorix',
       args: ['serve', '--mode', 'lite'],
@@ -530,12 +530,12 @@ describe('agent doctor and repair', () => {
     expect(report.entries).toHaveLength(1);
     expect(report.entries[0].capability).toMatchObject({
       manifestVersion: '1',
-      defaultTransport: 'none',
+      defaultTransport: 'stdio',
       expectedArtifacts: expect.arrayContaining(['hooks', 'rules', 'guidance']),
       lifecycle: {
         install: true,
-        repair: false,
-        doctor: false,
+        repair: true,
+        doctor: true,
         uninstall: true,
       },
     });

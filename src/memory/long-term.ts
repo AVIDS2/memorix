@@ -32,6 +32,7 @@ import {
 
 const MAX_TEXT_LENGTH = 12_000;
 const MAX_LIST_ITEMS = 40;
+const MAX_RETRIEVAL_CANDIDATES = 1_000;
 const MAX_SEMANTIC_CANDIDATES = 48;
 const SEMANTIC_RETRIEVAL_TIMEOUT_MS = 1_800;
 const MIN_SEMANTIC_SIMILARITY = 0.58;
@@ -320,13 +321,20 @@ async function semanticScores(
           clauses[index].set(id, scope ? (full + cosineSimilarity(part, scope)) / 2 : full);
         });
       };
-      const missing: Array<{ index: number; text: string }> = [];
+      const pending = new Map<string, number[]>();
       candidates.forEach((_, index) => {
         score(index);
-        if (!vectors.get(documents[index])) missing.push({ index, text: documents[index] });
-        if (scopes[index] && !vectors.get(scopes[index])) missing.push({ index, text: scopes[index] });
+        for (const text of [documents[index], scopes[index]]) {
+          if (!text || vectors.get(text)) continue;
+          const indices = pending.get(text) ?? [];
+          indices.push(index);
+          pending.set(text, indices);
+        }
       });
       if (cacheOnly) return;
+      // One embedding can serve multiple records, each with its own live
+      // source check. Repeated text must not consume the cold budget twice.
+      const missing = [...pending];
       report.stage = 'documents';
       // Start with a single document even on slow endpoints. Adapt to measured
       // throughput, leaving headroom rather than starting a likely timeout.
@@ -336,13 +344,13 @@ async function semanticScores(
         check();
         const count = Math.min(batchSize, MAX_SEMANTIC_CANDIDATES - i, missing.length - i);
         if (perDocument && remaining() < perDocument * count * 1.5) break;
-        const batch = missing.slice(i, i + count).filter(item => stillCurrent(candidates[item.index]));
+        const batch = missing.slice(i, i + count).filter(([, indices]) => indices.some(j => stillCurrent(candidates[j])));
         i += count;
         if (!batch.length) continue;
         const before = Date.now();
         const previous = scores.size;
-        await fetchMissing(batch.map(item => item.text));
-        for (const { index } of batch) score(index);
+        await fetchMissing(batch.map(([text]) => text));
+        for (const [, indices] of batch) indices.forEach(score);
         report.generated += scores.size - previous;
         perDocument = (Date.now() - before) / batch.length;
         batchSize = Math.min(8, batchSize * 2);
@@ -833,11 +841,7 @@ export async function selectLongTermMemoriesForTask(input: {
     ...(input.isTeamMember ? { isTeamMember: true } : {}),
   };
   const store = await createStore(input.dataDir);
-  const visible = store.retrievalCandidates(reader)
-    .filter(memory => isEligibleLongTermMemory(memory) && canReadLongTermMemory(memory, reader));
   const context = { reader, projectRoot: input.projectRoot };
-  const refs = store.evidenceFor(visible.map(memory => memory.id));
-  const eligible = visible.filter(memory => currentDurableSources(store, memory, refs.get(memory.id) ?? [], context));
   // Provider initialization and embedding both yield to other writers.
   const stillCurrent = (memory: LongTermMemory) => {
     const current = store.get(memory.id);
@@ -850,11 +854,7 @@ export async function selectLongTermMemoriesForTask(input: {
   const evidence = hanEvidence(positive);
   const exclusions = hanEvidence(excluded.join(' '));
   const specified = /(?:就叫|就用|指定为|设为|设置为|固定为)\s*\S+/u.test(positive);
-  const ranked = eligible.filter(memory => {
-    if (!excluded.length) return true;
-    const scope = [memory.title, memory.applicability, ...memory.tags].join(' ').normalize('NFKC').toLowerCase();
-    return !excluded.some(action => scope.includes(action));
-  }).map(memory => {
+  const match = (memory: LongTermMemory, refs: LongTermMemoryEvidence[]) => {
     const lexical = scoreForTask(memory, positive, terms);
     const phrases = evidence(memory);
     const exact = memory.title.normalize('NFKC').toLowerCase() === positive;
@@ -863,24 +863,48 @@ export async function selectLongTermMemoriesForTask(input: {
     const condition = specified && phrases.corroborated ? memory.applicability ?? '' : '';
     const requiresDefault = /未(?:被|明确)?(?:指定|提供|给出)/u.test(condition);
     const explicitValue = /(?:明确|已经|已)(?:指定|给出|提供)/u.test(condition);
-    return { memory, lexical, phrases, exact, requiresDefault, explicitValue };
-  }).filter(item => !item.requiresDefault);
+    return { memory, refs, lexical, phrases, exact, requiresDefault, explicitValue };
+  };
+  const originalTerms = taskTerms(task);
+  const ranked: ReturnType<typeof match>[] = [];
+  let eligible = 0;
+  let suppressed = 0;
+  let localOnly = false;
+  for (const page of store.retrievalPages(reader)) {
+    const refs = store.evidenceFor(page.map(memory => memory.id));
+    for (const memory of page) {
+      const sources = refs.get(memory.id) ?? [];
+      if (!isEligibleLongTermMemory(memory) || !canReadLongTermMemory(memory, reader)
+        || !currentDurableSources(store, memory, sources, context)) continue;
+      eligible++;
+      localOnly ||= Boolean(scoreForTask(memory, task, originalTerms));
+      const item = match(memory, sources);
+      const scope = [memory.title, memory.applicability, ...memory.tags].join(' ').normalize('NFKC').toLowerCase();
+      if (item.requiresDefault || excluded.some(action => scope.includes(action))) {
+        suppressed++;
+        continue;
+      }
+      ranked.push(item);
+    }
+    // Bound the working set after each page, using the same stable order
+    // for cold generation. Recency breaks ties rather than discarding hits.
+    ranked.sort((a, b) => Number(b.exact) - Number(a.exact)
+      || b.phrases.priority - a.phrases.priority || (b.lexical?.score ?? 0) - (a.lexical?.score ?? 0)
+      || b.memory.updatedAt.localeCompare(a.memory.updatedAt) || a.memory.id.localeCompare(b.memory.id));
+    if (ranked.length > MAX_RETRIEVAL_CANDIDATES) ranked.length = MAX_RETRIEVAL_CANDIDATES;
+  }
   const report: DurableRetrievalDiagnostics = {
-    status: eligible.length ? 'lexical' : 'empty', eligible: eligible.length,
+    status: eligible ? 'lexical' : 'empty', eligible, shortlisted: ranked.length,
     lexical: ranked.filter(item => item.lexical || item.phrases.supported).length,
-    belowThreshold: 0, truncated: 0, selected: 0, suppressed: eligible.length - ranked.length,
+    belowThreshold: 0, truncated: 0, selected: 0, suppressed,
   };
   // Exact lookups keep the fast path. Otherwise prioritize likely documents
   // for warming without letting a single lexical hit veto other intents.
   const enrich = positive && ranked.length && !ranked.some(item => item.exact)
     && !(ranked.length === 1 && ranked[0].lexical);
-  const order = ranked.slice().sort((a, b) => b.phrases.priority - a.phrases.priority
-    || (b.lexical?.score ?? 0) - (a.lexical?.score ?? 0));
   const clauses: Map<string, number>[] = [];
-  const originalTerms = taskTerms(task);
-  const localOnly = eligible.some(m => scoreForTask(m, task, originalTerms));
   const scores = enrich
-    ? await semanticScores(task, order.map(item => item.memory), stillCurrent, report, clauses, localOnly, input.embeddingProvider)
+    ? await semanticScores(task, ranked.map(item => item.memory), stillCurrent, report, clauses, localOnly, input.embeddingProvider)
     : new Map<string, number>();
   const current = ranked.filter(item => stillCurrent(item.memory));
   const measured = current.flatMap(({ memory }) => scores.get(memory.id) ?? []);
@@ -908,7 +932,7 @@ export async function selectLongTermMemoriesForTask(input: {
   }
   const han = /\p{Script=Han}/u.test(positive);
   let selected: LongTermMemorySelection[] = [];
-  for (const { memory, lexical, phrases, exact, explicitValue } of current) {
+  for (const { memory, refs, lexical, phrases, exact, explicitValue } of current) {
     const full = scores.get(memory.id);
     const part = secondary.get(memory.id);
     const similarity = part === undefined ? full : Math.max(part, full ?? 0);
@@ -949,7 +973,7 @@ export async function selectLongTermMemoriesForTask(input: {
     const score = exact ? 20 : Math.max(lexicalScore, semantic?.score ?? 0)
       + (lexicalScore && semantic ? 1 : 0);
     selected.push({
-      memory, evidence: refs.get(memory.id)!, score,
+      memory, evidence: refs, score,
       reason: [lexical?.reason, explicitValue ? 'explicit scope' : phrases.supported ? 'phrase match' : '',
         semantic?.reason].filter(Boolean).join('; '),
     });

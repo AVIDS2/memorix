@@ -132,6 +132,8 @@ export interface CreateLongTermMemoryInput {
 export interface DurableRetrievalDiagnostics {
   status: 'idle' | 'empty' | 'lexical' | 'unavailable' | 'timeout' | 'error' | 'partial' | 'complete';
   eligible: number;
+  /** Candidates kept after matching all eligible pages and before embedding. */
+  shortlisted?: number;
   lexical: number;
   belowThreshold: number;
   truncated: number;

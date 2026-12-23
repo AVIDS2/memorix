@@ -153,6 +153,23 @@ describe('portable preference retrieval', () => {
     expect(items.map(item => item.memory.id).sort()).toEqual([a, b].sort());
   });
 
+  it('ranks older visible rules before bounding the semantic pool', async () => {
+    const target = await add('颜色对比', true, '会场导览图上的入口标注');
+    const db = getDatabase(dataDir);
+    db.exec(`WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 1001)
+      INSERT INTO long_term_memories
+        (id, originProjectId, ownerId, scope, kind, state, portability, title, content, origin, createdAt, updatedAt)
+      SELECT 'recent-' || i, 'local/consumer', 'editor', 'project', 'semantic', 'qualified',
+        'project-bound', 'unrelated', 'other notes', 'manual', '2999', '2999' FROM n;
+      INSERT INTO long_term_memory_evidence (id, memoryId, kind, referenceId, relation, createdAt)
+        SELECT 'ref-' || id, id, 'manual', id, 'supports', '2999' FROM long_term_memories WHERE id LIKE 'recent-%'`);
+    const [result] = await select(null, '帮我在会场导览图里标出入口的位置。');
+    expect(result?.memory.id).toBe(target);
+    expect(result?.evidence[0].kind).toBe('user');
+    expect(onDiagnostics).toHaveBeenLastCalledWith(expect.objectContaining({ eligible: 1002, shortlisted: 1000 }));
+    expect((await select(null, '颜色对比'))[0]?.memory.id).toBe(target);
+  });
+
   it('does not let more recent private rows hide a visible result', async () => {
     const target = await add('catalogue import');
     const db = getDatabase(dataDir);
@@ -258,6 +275,22 @@ describe('incremental durable embeddings', () => {
     await vi.advanceTimersByTimeAsync(2_500);
     expect(signals).toHaveLength(1);
     expect(onDiagnostics).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'timeout' }));
+  });
+
+  it('charges the cold budget once for repeated text and scores all its visible sources', async () => {
+    const other = await add('a different topic');
+    for (let i = 0; i < 50; i++) await add('repeated');
+    const requests: string[] = [];
+    const items = await select({
+      async getCachedEmbeddings(texts) { return texts.map(() => null); },
+      async embedBatch(texts) {
+        requests.push(...texts);
+        return texts.map(t => t.startsWith('repeated') ? [0, 1] : [1, 0]);
+      },
+    });
+    expect(requests).toHaveLength(3);
+    expect(items.map(item => item.memory.id)).toEqual([other]);
+    expect(onDiagnostics).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'complete', deferred: 0 }));
   });
 
   it('scores a cached candidate outside the cold request window', async () => {

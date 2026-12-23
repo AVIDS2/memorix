@@ -243,6 +243,7 @@ export interface BuildTaskWorksetInput {
   maxTokens?: number;
   /** Delivery surface controls receipt semantics without changing prompt shape. */
   deliveryTarget?: ContextDeliveryTarget;
+  signal?: AbortSignal;
 }
 
 function unique(values: string[]): string[] {
@@ -525,6 +526,7 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
   budget?: Partial<TaskWorkset['budget']>;
   /** For fitting authorized excerpts only. Never serialized with the Workset. */
   portableSources?: ReadonlyMap<string, LongTermMemory>;
+  durableNextAction?: DurableRetrievalDiagnostics['nextAction'];
 }): {
   prompt: string;
   tokenCount: number;
@@ -545,6 +547,12 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     trust: 'source-backed',
   });
   appendLine(lines, 'Task lens: ' + input.lens, maxTokens, omitted, 'lens');
+  if (input.durableNextAction && !input.durableMemory.length) {
+    const hint = input.durableNextAction === 'request-context'
+      ? 'Local embeddings timed out. Retry this task with memorix context.'
+      : 'Local embeddings timed out. Check the local provider before retrying.';
+    appendLine(lines, hint, maxTokens, omitted, 'durable-retry');
+  }
 
   if (input.continuity) {
     const continuity = input.continuity;
@@ -1162,6 +1170,9 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   if (task) {
     try {
       const selected = await selectLongTermMemoriesForTask({
+        intent: input.deliveryTarget === undefined || input.deliveryTarget === 'project-context'
+          || input.deliveryTarget === 'context-pack' ? 'explicit' : 'automatic',
+        signal: input.signal,
         onDiagnostics: report => { durable = report; },
         projectRoot: input.projectRoot,
         dataDir: input.dataDir,
@@ -1191,6 +1202,7 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
       }));
       durableEvidence = selected.flatMap(item => item.evidence);
     } catch {
+      input.signal?.throwIfAborted();
       durable.status = 'error';
       // Long-term memory is optional enrichment; a local identity or schema
       // problem must never block current source/code context delivery.
@@ -1353,6 +1365,7 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   const rendered = renderTaskWorksetPrompt({
     ...base,
     portableSources,
+    durableNextAction: durable.nextAction,
     budget: { maxTokens },
   });
   const omittedReceipt = receiptOmissions(rendered.omittedItems, base.hiddenCautionMemoryCount);

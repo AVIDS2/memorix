@@ -339,6 +339,34 @@ describe('portable preference retrieval', () => {
 });
 
 describe('incremental durable embeddings', () => {
+  it('waits for one cold local query on explicit retrieval and still bounds automatic work', async () => {
+    const id = await add('resume content');
+    const provider = {
+      local: true,
+      async getCachedEmbeddings(texts: string[]) { return texts.map(() => null); },
+      embedBatch: vi.fn(async (texts: string[]) => {
+        if (texts.includes(task)) await new Promise(resolve => setTimeout(resolve, 9_560));
+        return texts.map(() => [1, 0]);
+      }),
+    };
+    vi.useFakeTimers();
+    const run = (intent: 'explicit' | 'automatic') => selectLongTermMemoriesForTask({
+      dataDir, projectId, task, intent, embeddingProvider: provider, onDiagnostics,
+    });
+    const result = run('explicit');
+    await vi.waitFor(() => expect(provider.embedBatch).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(9_560);
+    expect((await result).map(r => r.memory.id)).toEqual([id]);
+    expect(provider.embedBatch).toHaveBeenCalledTimes(2);
+    const automatic = run('automatic');
+    await vi.waitFor(() => expect(provider.embedBatch).toHaveBeenCalledTimes(3));
+    await vi.advanceTimersByTimeAsync(1_800);
+    expect(await automatic).toEqual([]);
+    expect(onDiagnostics).toHaveBeenLastCalledWith(expect.objectContaining({
+      status: 'timeout', stage: 'query', nextAction: 'request-context',
+    }));
+  });
+
   it('checks short titles across the cold pool before spending the budget on unrelated bodies', async () => {
     const id = await add('reserved seating', true, 'family tickets');
     for (let i = 0; i < 18; i++) await add('unrelated ' + i, true, 'other subject ' + i);
@@ -360,6 +388,62 @@ describe('incremental durable embeddings', () => {
     expect(requests.length).toBeLessThanOrEqual(3 + 48);
     expect(new Set(requests).size).toBe(requests.length);
     expect(selected.map(s => s.memory.id)).toEqual([id]);
+  });
+
+  it('reuses only a matching in-flight query and releases each caller independently', async () => {
+    const id = await add('resume content');
+    const calls: AbortSignal[] = [];
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const provider = {
+      local: true,
+      async getCachedEmbeddings(texts: string[]) { return texts.map(t => t.startsWith('resume') ? [1, 0] : null); },
+      async embedBatch(texts: string[], options?: { signal?: AbortSignal }) {
+        calls.push(options!.signal!);
+        await gate;
+        return texts.map(() => [1, 0]);
+      },
+    };
+    const run = (signal?: AbortSignal, agentId = 'one', query = task) =>
+      selectLongTermMemoriesForTask({ dataDir, projectId, task: query, agentId, signal, embeddingProvider: provider });
+    const first = new AbortController();
+    const a = run(first.signal);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const b = run();
+    const c = run(undefined, 'two');
+    const d = run(undefined, 'one', 'unrelated request');
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    first.abort(new Error('request dropped'));
+    await expect(a).rejects.toThrow('request dropped');
+    expect(calls[0].aborted).toBe(false);
+    finish();
+    for (const result of await Promise.all([b, c, d])) expect(result.map(r => r.memory.id)).toEqual([id]);
+    await run();
+    expect(calls).toHaveLength(4);
+  });
+
+  it('cancels abandoned local queries and does not retain the canceled promise', async () => {
+    await add('resume content');
+    const calls: AbortSignal[] = [];
+    const provider = {
+      local: true,
+      async getCachedEmbeddings(texts: string[]) { return texts.map(() => null); },
+      async embedBatch(_texts: string[], options?: { signal?: AbortSignal }) {
+        const signal = options!.signal!;
+        calls.push(signal);
+        return new Promise<number[][]>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      },
+    };
+    for (const count of [1, 2]) {
+      const controller = new AbortController();
+      const result = selectLongTermMemoriesForTask({ dataDir, projectId, task, signal: controller.signal, embeddingProvider: provider });
+      await vi.waitFor(() => expect(calls).toHaveLength(count));
+      controller.abort(new Error('canceled'));
+      await expect(result).rejects.toThrow('canceled');
+      expect(calls.at(-1)?.aborted).toBe(true);
+    }
   });
 
   it('retains warm whole-task results when optional clause embedding times out', async () => {

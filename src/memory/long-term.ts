@@ -35,6 +35,7 @@ const MAX_LIST_ITEMS = 40;
 const MAX_RETRIEVAL_CANDIDATES = 1_000;
 const MAX_SEMANTIC_CANDIDATES = 48;
 const SEMANTIC_RETRIEVAL_TIMEOUT_MS = 1_800;
+const LOCAL_READ_LIMIT_MS = 30_000;
 const MIN_SEMANTIC_SIMILARITY = 0.58;
 const PORTABLE_EVIDENCE_KINDS = new Set(['manual', 'user']);
 const STOP_TERMS = new Set([
@@ -188,6 +189,60 @@ function scoreForTask(memory: LongTermMemory, task: string, terms: string[]) {
 
 type LongTermEmbeddingProvider = Pick<EmbeddingProvider, 'embedBatch' | 'getCachedEmbeddings' | 'local'>;
 
+interface LocalQuery {
+  controller: AbortController;
+  result: Promise<number[][]>;
+  users: number;
+  checkpointFailed: boolean;
+}
+
+// Only the caller's query vectors can be shared. Each read owns its document
+// candidates, permission checks, scoring and receipts, even if it joins a load.
+const localQueries = new WeakMap<LongTermEmbeddingProvider, Map<string, LocalQuery>>();
+
+async function localQuery(
+  provider: LongTermEmbeddingProvider, texts: string[], scope: string, signal: AbortSignal,
+  timeoutMs: number, report: DurableRetrievalDiagnostics,
+): Promise<number[][]> {
+  const key = JSON.stringify([scope, texts]);
+  const pending = localQueries.get(provider) ?? new Map<string, LocalQuery>();
+  localQueries.set(provider, pending);
+  let job = pending.get(key);
+  if (!job) {
+    const controller = new AbortController();
+    const entry: LocalQuery = {
+      controller, users: 0, checkpointFailed: false,
+      result: Promise.resolve().then(() => {
+        controller.signal.throwIfAborted();
+        return provider.embedBatch(texts, {
+          timeoutMs, signal: controller.signal, retry: false, pinProvider: true, checkpoint: true,
+          onCheckpointFailure: () => { entry.checkpointFailed = true; },
+        });
+      }),
+    };
+    pending.set(key, entry);
+    job = entry;
+  }
+  const active = job;
+  active.users++;
+  const release = () => {
+    if (--active.users === 0) {
+      pending.delete(key);
+      if (signal.aborted) active.controller.abort(signal.reason);
+    }
+  };
+  signal.addEventListener('abort', release, { once: true });
+  try {
+    const vectors = await active.result;
+    signal.throwIfAborted();
+    if (active.checkpointFailed) report.checkpointFailed = true;
+    return vectors;
+  } finally {
+    signal.removeEventListener('abort', release);
+    if (!signal.aborted) release();
+  }
+}
+
 function semanticText(memory: LongTermMemory): string {
   return sanitizeCredentials([
     memory.title,
@@ -231,13 +286,29 @@ function semanticSelection(memory: LongTermMemory, similarity: number, task: str
 async function semanticScores(
   task: string, eligible: LongTermMemory[], stillCurrent: (memory: LongTermMemory) => boolean,
   report: DurableRetrievalDiagnostics, clauses: Map<string, ClauseMatch>[], localOnly: boolean,
-  explicit?: LongTermEmbeddingProvider | null,
+  explicit: LongTermEmbeddingProvider | null | undefined, scope: string,
+  interactive: boolean, parentSignal?: AbortSignal,
 ): Promise<Map<string, number>> {
   const scores = new Map<string, number>();
   const started = Date.now();
-  const remaining = () => SEMANTIC_RETRIEVAL_TIMEOUT_MS - (Date.now() - started);
+  let deadline = started + SEMANTIC_RETRIEVAL_TIMEOUT_MS;
+  const remaining = () => deadline - Date.now();
+  const phase = new AbortController();
+  const parent = parentSignal ? AbortSignal.any([phase.signal, parentSignal]) : phase.signal;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Only an uncached loopback probe or local query can borrow time. The
+  // outer deadline caps the entire operation, including document scoring.
+  const arm = (duration: number) => {
+    clearTimeout(timer);
+    deadline = Math.min(started + LOCAL_READ_LIMIT_MS, Date.now() + duration);
+    timer = setTimeout(() => phase.abort(new Error('Durable retrieval timed out')), remaining());
+    return remaining();
+  };
+  if (interactive) arm(SEMANTIC_RETRIEVAL_TIMEOUT_MS);
+  let local = false;
   report.stage = 'init';
   try {
+    parent.throwIfAborted();
     await withTimeoutSignal(async signal => {
       const check = () => {
         signal.throwIfAborted();
@@ -247,7 +318,16 @@ async function semanticScores(
       if (provider === undefined) {
         const { getEmbeddingProvider } = await import('../embedding/provider.js');
         check();
-        provider = await getEmbeddingProvider({ requestTimeoutMs: remaining(), retry: false, signal, localOnly });
+        provider = await getEmbeddingProvider({
+          requestTimeoutMs: remaining(), retry: false, signal, localOnly,
+          localProbeBudget: () => {
+            signal.throwIfAborted();
+            local = true;
+            return interactive ? arm(LOCAL_READ_LIMIT_MS) : remaining();
+          },
+        });
+        signal.throwIfAborted();
+        if (interactive && local) arm(SEMANTIC_RETRIEVAL_TIMEOUT_MS);
       }
       check();
       report.initMs = Date.now() - started;
@@ -255,6 +335,7 @@ async function semanticScores(
         report.status = 'unavailable';
         return;
       }
+      local = provider.local === true;
       const cacheOnly = localOnly && provider.local !== true && (explicit === undefined || provider.local === false);
       if (cacheOnly) report.cacheOnly = true;
       const embed = (texts: string[]) => {
@@ -296,10 +377,17 @@ async function semanticScores(
       report.queryParts = parts.length;
       report.generated = 0;
       report.stage = 'query';
-      const fetchMissing = async (inputs: string[]) => {
+      const fetchMissing = async (inputs: string[], coldQuery = false) => {
         const batch = [...new Set(inputs.filter(t => !vectors.get(t)))];
         if (!batch.length || cacheOnly) return;
-        const result = await embed(batch);
+        check();
+        const result = coldQuery && interactive && local
+          ? await localQuery(provider, batch, scope, signal, arm(LOCAL_READ_LIMIT_MS), report)
+          : await embed(batch);
+        if (coldQuery && interactive && local) {
+          report.localQueryMs = Date.now() - started;
+          arm(SEMANTIC_RETRIEVAL_TIMEOUT_MS);
+        }
         check();
         if (result.length !== batch.length || batch.some((_, i) => !result[i]?.length)) {
           throw new Error('Incomplete embedding batch');
@@ -308,7 +396,7 @@ async function semanticScores(
       };
       // Cold queries still share one request. If only optional clauses
       // are missing, score warm evidence before the next cancellable call.
-      if (!report.queryCached) await fetchMissing(queries);
+      if (!report.queryCached) await fetchMissing(queries, true);
       const query = vectors.get(task);
       if (!query) return;
       parts.forEach(() => clauses.push(new Map()));
@@ -382,10 +470,16 @@ async function semanticScores(
         perDocument = (Date.now() - before) / batch.length;
         batchSize = Math.min(8, batchSize * 2);
       }
-    }, SEMANTIC_RETRIEVAL_TIMEOUT_MS, 'Long-term semantic retrieval');
+    }, interactive ? LOCAL_READ_LIMIT_MS : SEMANTIC_RETRIEVAL_TIMEOUT_MS, 'Long-term semantic retrieval', parent);
     if (report.status !== 'unavailable') report.status = scores.size < eligible.length ? 'partial' : 'complete';
   } catch (error) {
+    parentSignal?.throwIfAborted();
     report.status = error instanceof Error && /time(?:d out|out)/i.test(error.message) ? 'timeout' : 'error';
+    if (local && report.status === 'timeout' && ['query', 'init'].includes(report.stage)) {
+      report.nextAction = interactive ? 'check-local-provider' : 'request-context';
+    }
+  } finally {
+    clearTimeout(timer);
   }
   report.deferred = eligible.length - scores.size;
   report.elapsedMs = Date.now() - started;
@@ -856,8 +950,11 @@ export async function selectLongTermMemoriesForTask(input: {
   limit?: number;
   /** Tests and bounded integrations may provide an already-ready provider. Null disables semantic fallback. */
   embeddingProvider?: LongTermEmbeddingProvider | null;
+  intent?: 'explicit' | 'automatic';
+  signal?: AbortSignal;
   onDiagnostics?: (report: DurableRetrievalDiagnostics) => void;
 }): Promise<LongTermMemorySelection[]> {
+  input.signal?.throwIfAborted();
   const task = input.task?.trim();
   if (!task) return [];
   const owner = await resolveLocalMemoryOwner(input.dataDir, { create: false });
@@ -933,8 +1030,11 @@ export async function selectLongTermMemoriesForTask(input: {
     && !(ranked.length === 1 && ranked[0].lexical);
   const clauses: Map<string, ClauseMatch>[] = [];
   const scores = enrich
-    ? await semanticScores(task, ranked.map(item => item.memory), stillCurrent, report, clauses, localOnly, input.embeddingProvider)
+    ? await semanticScores(task, ranked.map(item => item.memory), stillCurrent, report, clauses, localOnly, input.embeddingProvider,
+      JSON.stringify([input.dataDir, reader.projectId, reader.ownerId, reader.agentId, reader.isTeamMember]),
+      input.intent !== 'automatic', input.signal)
     : new Map<string, number>();
+  input.signal?.throwIfAborted();
   const current = ranked.filter(item => (!literalLookup || item.exact) && stillCurrent(item.memory));
   const measured = current.flatMap(({ memory }) => scores.get(memory.id) ?? []);
   const standout = standoutSimilarity(measured);

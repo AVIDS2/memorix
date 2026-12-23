@@ -92,7 +92,7 @@ export interface ToolRegistrar {
     name: string,
     config: ToolRegistrationConfig<TShape> & { inputSchema: TShape },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    handler: (args: z.infer<z.ZodObject<TShape>>) => Promise<any>,
+    handler: (args: z.infer<z.ZodObject<TShape>>, signal?: AbortSignal) => Promise<any>,
   ): void;
   registerTool(
     name: string,

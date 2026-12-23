@@ -143,6 +143,9 @@ export interface DurableRetrievalDiagnostics {
   generated?: number;
   deferred?: number;
   queryCached?: boolean;
+  /** Local model readiness is bounded separately for explicit task reads. */
+  localQueryMs?: number;
+  nextAction?: 'request-context' | 'check-local-provider';
   checkpointFailed?: boolean;
   suppressed?: number;
   queryParts?: number;

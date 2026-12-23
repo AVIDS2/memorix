@@ -960,6 +960,7 @@ export interface APIEmbeddingProviderCreateOptions {
   localOnly?: boolean;
   /** Bound the one-off remote dimension probe used on a cold API start. */
   requestTimeoutMs?: number;
+  localProbeBudget?: () => number;
   signal?: AbortSignal;
   /** Disable retries for a bounded, best-effort API initialization. */
   retry?: boolean;
@@ -1052,7 +1053,8 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
     } else {
       if (!allowNetworkProbe) return null;
       probeDimensions = await APIEmbeddingProvider.probeAPI(config, {
-        timeoutMs: options.requestTimeoutMs,
+        timeoutMs: loopbackEndpoint(config.baseUrl) && options.localProbeBudget
+          ? options.localProbeBudget() : options.requestTimeoutMs,
         signal: options.signal,
         retry: options.retry,
       });

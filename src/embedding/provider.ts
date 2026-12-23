@@ -171,6 +171,8 @@ export interface GetEmbeddingProviderOptions {
   allowNetworkProbe?: boolean;
   /** Bound a remote API dimension probe for a latency-sensitive caller. */
   requestTimeoutMs?: number;
+  /** Called only when a loopback API must probe missing dimensions. */
+  localProbeBudget?: () => number;
   /** Suppress new remote calls when enriching an existing lexical result. */
   localOnly?: boolean;
   /** Share the caller's deadline with a cold API dimension probe. */

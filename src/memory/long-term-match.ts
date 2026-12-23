@@ -1,11 +1,15 @@
 import type { LongTermMemory } from './long-term-types.js';
 
+// Explicit contrasts can end a negation even in speech without punctuation.
+// "不要同时…" is a single prohibition, unlike "…不变同时…".
+const CLAUSE_BOUNDARY = /[，,;；。!?！？\n]|(?<!不)但是?|而是|(?<=不变|原样)同时/u;
+
 /** Clauses explicitly preserving existing values should not supply positive
  * evidence for an unsolicited preference. Keep the actual task unchanged. */
 export function positiveClauses(task: string): { positive: string; restricted: boolean; excluded: string[] } {
   // A-not-A questions ask about an action rather than excluding it.
   const parts = task.normalize('NFKC').toLowerCase().replace(/(\p{Script=Han}{1,2})不\1/gu, '$1')
-    .split(/[,;。!?\n]/u);
+    .split(CLAUSE_BOUNDARY);
   const preserve = /保持原|维持原|原样|不变|(?:别|不要|无需|不用|禁止|不许)(?:再|去)?(?:改|动|调整|修改|变更)|\b(?:unchanged|as[- ]is)\b/u;
   const exclude = /(?:也)?不是|不需要|不要|不许|无需|禁止|\bdo not\b|^\s*(?:先|暂时|请|也)?(?:别(?!的|人)|不(?!过|仅|但|同|能))/u;
   const excluded: string[] = [];
@@ -27,7 +31,7 @@ export function positiveClauses(task: string): { positive: string; restricted: b
 /** Preserve the unmodified task as the primary query. A longer Han request
  * can also carry independent actions, each much shorter than its background. */
 export function intentClauses(task: string): string[] {
-  const parts = task.split(/[，,。！？；;!?\n]/u).map(part => part.trim())
+  const parts = task.split(CLAUSE_BOUNDARY).map(part => part.trim())
     .filter(part => /\p{Script=Han}/u.test(part) && part.length >= 5
       && !/^(?:别|不|无需|禁止)/u.test(part) && !positiveClauses(part).restricted);
   return parts.length > 1 || positiveClauses(task).restricted ? [...new Set(parts)].slice(0, 3) : [];

@@ -91,6 +91,51 @@ describe('portable preference retrieval', () => {
     expect(await select(null, '只分析构建日志不要发布')).toEqual([]);
   });
 
+  it('recovers a positive instruction after an unpunctuated contrast', async () => {
+    const target = await add('面板字号', true, '房间编号标识的字号');
+    await add('楼层配色', true, '楼层导览的配色');
+    for (const query of [
+      '不要改楼层导览配色但房间编号标识的字号要统一',
+      '楼层导览配色不变同时统一房间编号标识的字号',
+      '这次不是改楼层导览配色而是调整房间编号标识的字号',
+    ]) {
+      expect((await select(null, query)).map(x => x.memory.id)).toEqual([target]);
+    }
+  });
+
+  it('requires positive support when a negative clause dominates the embedding', async () => {
+    const target = await add('导览要求', true, '场馆图例');
+    await add('unrelated');
+    const provider = {
+      local: true,
+      async getCachedEmbeddings(texts: string[]) { return texts.map(() => null); },
+      async embedBatch(texts: string[]) {
+        return texts.map(t => t.startsWith('unrelated') ? [0, 1] : [1, 0]);
+      },
+    };
+    expect(await select(provider, '只统计今天到访的人数，先别重新设计地图。')).toEqual([]);
+    expect((await select(provider, '想给场馆做张图，不要加背景。')).map(x => x.memory.id)).toEqual([target]);
+    const mixed = '场馆只统计今天到访的人数，先别重新设计地图。';
+    const rerank = { ...provider, async embedBatch(texts: string[]) {
+      return texts.map(t => t === mixed || t.startsWith('导览要求') || t === '场馆图例' ? [1, 0] : [0, 1]);
+    } };
+    expect(await select(rerank, mixed)).toEqual([]);
+  });
+
+  it('keeps two independently supported actions even when both mention the same subject', async () => {
+    const first = await add('礼堂座椅', true, '礼堂布置');
+    const second = await add('礼堂照明');
+    const query = '礼堂先布置座椅，礼堂照明怎么调节？';
+    const items = await select({
+      local: true,
+      async getCachedEmbeddings(texts) { return texts.map(() => null); },
+      async embedBatch(texts) {
+        return texts.map(t => t.startsWith('礼堂照明') ? [0.8, 0.6] : [1, 0]);
+      },
+    }, query);
+    expect(items.map(x => x.memory.id).sort()).toEqual([first, second].sort());
+  });
+
   it('does not interpret an A-not-A question as prohibiting the action', async () => {
     const id = await add('执行集成检查', true, '执行验证');
     expect((await select(null, '这里要不要执行验证？')).map(x => x.memory.id)).toEqual([id]);

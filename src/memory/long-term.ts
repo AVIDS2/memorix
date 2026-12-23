@@ -911,6 +911,8 @@ export async function selectLongTermMemoriesForTask(input: {
   const standout = standoutSimilarity(measured);
   const best = Math.max(0, ...measured);
   const strongest = current.find(item => scores.get(item.memory.id) === best);
+  const soleStrongHit = measured.filter(score => score >= MIN_SEMANTIC_SIMILARITY).length === 1;
+  let positiveWins = 0;
   const secondary = new Map<string, number>();
   const parts = intentClauses(task);
   for (const [index, clause] of clauses.entries()) {
@@ -919,15 +921,19 @@ export async function selectLongTermMemoriesForTask(input: {
     const first = matches[0];
     if (!first) continue;
     const score = clause.get(first.memory.id)!;
+    if (first === strongest && matches[1] && score > clause.get(matches[1].memory.id)!) positiveWins++;
     if (score < MIN_SEMANTIC_SIMILARITY) continue;
-    // If the whole-task result already covers this action, a near tie
-    // should not bring in another rule about the same subject.
-    if (strongest && best >= MIN_SEMANTIC_SIMILARITY && first !== strongest
-      && (clause.get(strongest.memory.id) ?? 0) >= MIN_SEMANTIC_SIMILARITY) continue;
     const cue = hanEvidence(parts[index])(first.memory);
-    if (!cue.corroborated && first !== strongest) continue;
-    if (strongest && best >= MIN_SEMANTIC_SIMILARITY && first !== strongest
-      && score < best && cue.hits.size < 2 && !first.phrases.supported) continue;
+    if (!cue.corroborated && (restricted || first !== strongest)) continue;
+    if (strongest && best >= MIN_SEMANTIC_SIMILARITY && first !== strongest) {
+      // Sharing the subject doesn't imply sharing an action. A separate
+      // clause winner needs independent evidence to overcome a near tie.
+      const complementary = (scores.get(first.memory.id) ?? 0) >= MIN_SEMANTIC_SIMILARITY
+        && first.phrases.hits.size > 1
+        && [...first.phrases.hits].some(hit => !strongest.phrases.hits.has(hit));
+      if (!complementary && ((clause.get(strongest.memory.id) ?? 0) >= MIN_SEMANTIC_SIMILARITY
+        || (score < best && cue.hits.size < 2 && !first.phrases.supported))) continue;
+    }
     secondary.set(first.memory.id, Math.max(secondary.get(first.memory.id) ?? 0, score));
   }
   const han = /\p{Script=Han}/u.test(positive);
@@ -937,8 +943,12 @@ export async function selectLongTermMemoriesForTask(input: {
     const part = secondary.get(memory.id);
     const similarity = part === undefined ? full : Math.max(part, full ?? 0);
     const literal = exact || explicitValue || (lexical && (!han || lexical.matches > 1 || terms.length === 1));
+    // One shared topic word is insufficient when the request also says
+    // what not to do, unless independent positive clauses agree on it.
+    const positiveWinner = full === best && best >= MIN_SEMANTIC_SIMILARITY
+      && (phrases.hits.size > 1 || (soleStrongHit && positiveWins > 1 && phrases.corroborated));
     if (restricted && !literal && !phrases.supported
-      && (exclusions(memory).corroborated || (!part && !(full === best && best >= MIN_SEMANTIC_SIMILARITY && phrases.hits.size > 1)))) {
+      && (exclusions(memory).corroborated || (!part && !positiveWinner))) {
       report.suppressed!++;
       continue;
     }

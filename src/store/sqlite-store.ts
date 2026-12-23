@@ -18,7 +18,7 @@
 import { reviewEditedObservation } from '../memory/feedback-replay.js';
 import { randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
-import type { ObservationStore, PersistentBrowseOptions, StoreTransaction } from './obs-store.js';
+import type { ExactTitleSearchOptions, ObservationStore, PersistentBrowseOptions, StoreTransaction } from './obs-store.js';
 import { getDatabase, closeDatabase } from './sqlite-db.js';
 import { retrySqliteBusy } from './sqlite-reliability.js';
 import {
@@ -570,6 +570,35 @@ export class SqliteBackend implements ObservationStore {
       observation: rowToObs(hit.row),
       score: hit.score,
     }));
+  }
+
+  async findExactTitle(options: ExactTitleSearchOptions): Promise<Observation[]> {
+    const projectIds = options.projectId == null
+      ? undefined
+      : (Array.isArray(options.projectId) ? options.projectId : [options.projectId]);
+    if (projectIds && projectIds.length === 0) return [];
+    const clauses = ['title = ?'];
+    const params: unknown[] = [options.query];
+    if (projectIds) {
+      clauses.push(`projectId IN (${projectIds.map(() => '?').join(', ')})`);
+      params.push(...projectIds);
+    }
+    if (options.status && options.status !== 'all') {
+      clauses.push('status = ?');
+      params.push(options.status);
+    }
+    if (options.type) {
+      clauses.push('type = ?');
+      params.push(options.type);
+    }
+    if (options.source) {
+      clauses.push("COALESCE(source, 'agent') = ?");
+      params.push(options.source);
+    }
+    const limit = Math.max(1, Math.min(Math.floor(options.limit ?? 40), 10_000));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    return this.db.prepare(`SELECT * FROM observations WHERE ${clauses.join(' AND ')}
+      ORDER BY id DESC LIMIT ? OFFSET ?`).all(...params, limit, offset).map(rowToObs);
   }
 
   hasLexicalIndex(): boolean {

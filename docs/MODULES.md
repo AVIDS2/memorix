@@ -7,7 +7,7 @@
 > 说明仍保留用于迁移和实现背景，但不代表 JSON 是运行时主存储。
 
 > 2026-11 架构审计结论：当前模块表描述了职责，但代码仍有多个宿主直接
-> 穿透业务模块。后续 1.11 以 [ARCHITECTURE.md § 0](ARCHITECTURE.md#0-historical-architecture-audit-and-refactor-target)
+> 穿透业务模块。后续 1.11 以 [ARCHITECTURE.md § 0](ARCHITECTURE.md#0-current-architecture-audit-and-refactor-target)
 > 定义的 Memory Kernel、Runtime Facade、Derived View 和 MaintenanceResult
 > 契约为准；本文件不再把“模块存在”当成“边界已隔离”。
 

@@ -43,6 +43,7 @@ describe('getCommitInfo: root commit', () => {
     git(dir, 'commit', '-q', '-m', 'Initial commit');
 
     const commit = getCommitInfo(dir, 'HEAD');
+    expect(commit.parentCount).toBe(0);
     expect([...commit.filesChanged].sort()).toEqual(['a.ts', 'b.ts']);
     expect(commit.insertions).toBe(3);
     expect(commit.deletions).toBe(0);
@@ -66,6 +67,46 @@ describe('getCommitInfo: root commit', () => {
     const commit = getCommitInfo(dir, 'HEAD');
     expect(commit.filesChanged).toEqual(['b.ts']);
     expect(commit.insertions).toBe(1);
+  });
+});
+
+describe('merge filtering with Git history', () => {
+  function makeMerge(subject: string): string {
+    const dir = makeRepo();
+    commitFile(dir, 'base.ts', 'one\n', 'Set up the import pipeline');
+    commitFile(dir, 'records.ts', 'two\n', 'Merge duplicate customer records');
+    git(dir, 'branch', 'records-topic');
+    git(dir, 'checkout', '-q', '--detach', 'HEAD^');
+    git(dir, 'merge', '-q', '--no-ff', '-m', subject, 'records-topic');
+    return dir;
+  }
+
+  it('skips a custom-titled merge and keeps a regular change starting with Merge', () => {
+    const dir = makeMerge('Release the new import pipeline');
+    const { kept, skipped } = filterCommits(getRecentCommits(dir, 3));
+
+    expect(skipped.map(({ commit }) => commit.subject)).toEqual(['Release the new import pipeline']);
+    expect(kept.map(commit => commit.subject)).toContain('Merge duplicate customer records');
+  });
+
+  it('recognizes a merge at the boundary of a shallow clone', () => {
+    const dir = makeMerge('Release the new import pipeline');
+    const shallow = mkdtempSync(join(tmpdir(), 'memorix-shallow-'));
+    git(dir, 'clone', '-q', '--depth=1', '--no-local', dir, shallow);
+
+    const commit = getCommitInfo(shallow);
+    expect(commit.parentCount).toBe(2);
+    expect(shouldFilterCommit(commit).skip).toBe(true);
+  });
+
+  it('honors skipMergeCommits without bypassing custom keywords', () => {
+    const commit = getCommitInfo(makeMerge("Merge branch 'records-topic'"));
+    expect(shouldFilterCommit(commit).skip).toBe(true);
+    expect(shouldFilterCommit(commit, { skipMergeCommits: false })).toEqual({ skip: false });
+    expect(shouldFilterCommit(commit, {
+      skipMergeCommits: false,
+      noiseKeywords: ['records-topic'],
+    }).reason).toContain('user noise keyword');
   });
 });
 

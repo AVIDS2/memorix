@@ -1409,13 +1409,12 @@ export async function installHooks(
         // For shared context files (AGENTS.md, GEMINI.md), don't delete —
         // the install logic below will handle in-place update.
         const basename = path.basename(entry.path);
-        if (basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
+        if (basename === 'CLAUDE.md' || basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
           continue;
         }
-        // Grok's dedicated JSON file may also contain user-owned hook groups.
-        // Its merge/uninstall path removes only Memorix commands, so never
-        // delete the whole file during a reinstall cleanup.
-        if ((agent === 'grok' || agent === 'qwen') && path.resolve(entry.path) === path.resolve(configPath)) {
+        // JSON hook configs hold user settings and hooks too. The merge below
+        // replaces only Memorix commands, so never delete the whole file.
+        if (basename.endsWith('.json')) {
           continue;
         }
         await unlink(entry.path);

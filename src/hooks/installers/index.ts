@@ -2002,10 +2002,11 @@ export async function uninstallHooks(
         }
         const basename = path.basename(entry.path);
         // Shared context files: remove only the Memorix block, not the whole file
-        if (basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
+        if (basename === 'CLAUDE.md' || basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
           try {
             const content = await fs.readFile(entry.path, 'utf-8');
-            const memorixStart = content.indexOf('# Memorix');
+            // Same heading match as the install side, so `## Memorix` stays.
+            const memorixStart = content.search(/^# Memorix/m);
             if (memorixStart >= 0) {
               // Find the next top-level heading after Memorix block
               const afterMemorix = content.substring(memorixStart);

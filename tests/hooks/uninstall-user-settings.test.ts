@@ -116,4 +116,15 @@ describe('hooks uninstall keeps user settings', () => {
       }
     }
   });
+
+  it('removes only the Memorix block from CLAUDE.md', async () => {
+    const file = path.join(projectRoot, 'CLAUDE.md');
+    const rules = '# My rules\n\n## Memorix notes\n\n- always use tabs\n';
+    await fs.writeFile(file, rules);
+    await installHooks('claude', projectRoot);
+
+    await uninstallHooks('claude', projectRoot);
+
+    expect(await fs.readFile(file, 'utf-8')).toBe(rules);
+  });
 });

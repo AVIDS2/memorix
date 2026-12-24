@@ -118,7 +118,7 @@ Key settings:
 - `auto_hook`: install the post-commit hook automatically on startup
 - `ingest_on_commit`: ingest `HEAD` during post-commit execution
 - `max_diff_size`: cap how much diff content is included
-- `skip_merge_commits`: skip merge commits by default
+- `skip_merge_commits`: skip commits with two or more parents by default. Set to `false` to include merges subject to the other noise filters.
 - `exclude_patterns`: skip commits touching only matching files
 - `noise_keywords`: skip commits containing configured literal phrases (case-insensitive)
 

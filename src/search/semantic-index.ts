@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { EmbeddingProvider } from '../embedding/provider.js';
+import { acquireLock, releaseLock } from '../store/file-lock.js';
+import type { VectorRevision } from '../store/obs-store.js';
 
 export interface SemanticIndexProfile {
   key: string;
@@ -16,6 +18,8 @@ export interface SemanticVectorRecord {
   status: string;
   visibility?: string;
   vector: number[];
+  /** Process-local guard for canonical observations. Never serialized to Lance. */
+  revision?: VectorRevision;
 }
 
 export interface SemanticVectorHit {
@@ -115,8 +119,16 @@ export async function isSemanticIndexAvailable(): Promise<boolean> {
   return (await loadLanceDb()) !== null;
 }
 
-function semanticIndexEnabled(): boolean {
+export function semanticIndexEnabled(): boolean {
   return process.env.MEMORIX_SEMANTIC_INDEX !== 'off' && process.env.MEMORIX_SEMANTIC_INDEX !== 'orama';
+}
+
+async function openExistingTable(connection: SemanticIndexState['connection'], profile: SemanticIndexProfile) {
+  const names = typeof connection.tableNames === 'function'
+    ? await connection.tableNames()
+    : (await connection.listTables()).tables;
+  const name = tableName(profile);
+  return names.includes(name) ? connection.openTable(name) : null;
 }
 
 async function openState(dataDir: string, profile: SemanticIndexProfile): Promise<SemanticIndexState | null> {
@@ -124,12 +136,9 @@ async function openState(dataDir: string, profile: SemanticIndexProfile): Promis
   const lance = await loadLanceDb();
   if (!lance) return null;
 
-  const connection = await lance.connect(indexRoot(dataDir));
-  const names = typeof connection.tableNames === 'function'
-    ? await connection.tableNames()
-    : (await connection.listTables()).tables;
-  const name = tableName(profile);
-  const table = names.includes(name) ? await connection.openTable(name) : null;
+  // A detached backfill worker commits through its own connection.
+  const connection = await lance.connect(indexRoot(dataDir), { readConsistencyInterval: 0 });
+  const table = await openExistingTable(connection, profile);
   return { key: stateKey(dataDir, profile), dataDir, profile, connection, table };
 }
 
@@ -155,12 +164,21 @@ async function getState(
 ): Promise<SemanticIndexState | null> {
   const key = stateKey(dataDir, profile);
   let statePromise = statePromises.get(key);
+  const cached = Boolean(statePromise);
   if (!statePromise) {
     statePromise = openState(dataDir, profile);
     statePromises.set(key, statePromise);
   }
   const state = await statePromise;
-  if (!state || state.table || !seed || seed.length === 0) return state;
+  if (!state || state.table) return state;
+  if (!seed?.length) {
+    // A reader opened before the first external write has no table to refresh.
+    if (cached) {
+      const table = await openExistingTable(state.connection, profile);
+      if (table) state.table ??= table;
+    }
+    return state;
+  }
 
   // A write queue serializes table creation, so this branch is only reached by
   // the first writer for a profile.
@@ -226,14 +244,25 @@ async function optimizeState(state: SemanticIndexState): Promise<void> {
 
 async function mergeVectors(dataDir: string, profile: SemanticIndexProfile, records: SemanticVectorRecord[]): Promise<void> {
   if (records.length === 0) return;
-  const state = await getState(dataDir, profile, records);
-  if (!state?.table) return;
-  const rows = records.map(toLanceRow);
-  await state.table
-    .mergeInsert(['project_id', 'observation_id'])
-    .whenMatchedUpdateAll()
-    .whenNotMatchedInsertAll()
-    .execute(rows);
+  // Foreground writers do not hold the detached worker's lease. Serialize
+  // validation and publication across processes, never embedding or optimize.
+  const lock = records.some(record => record.revision) ? path.join(dataDir, '.vector-merge.lock') : null;
+  if (lock) await acquireLock(lock);
+  let state: SemanticIndexState | null;
+  try {
+    const current = records.filter(record => !record.revision || record.revision.isCurrent());
+    if (!current.length) return;
+    state = await getState(dataDir, profile, current);
+    if (!state?.table) return;
+    await state.table
+      .mergeInsert(['project_id', 'observation_id'])
+      .whenMatchedUpdateAll()
+      .whenNotMatchedInsertAll()
+      .execute(current.map(toLanceRow));
+    for (const record of current) record.revision?.markPersisted();
+  } finally {
+    if (lock) await releaseLock(lock);
+  }
   const key = stateKey(dataDir, profile);
   const mutationCount = (mutationCounts.get(key) ?? 0) + 1;
   if (mutationCount >= semanticOptimizeEvery()) {
@@ -267,6 +296,8 @@ export function upsertSemanticVector(
   profile: SemanticIndexProfile,
   record: SemanticVectorRecord,
 ): Promise<void> {
+  // A late embedding must not evict a newer row waiting in the same batch.
+  if (record.revision && !record.revision.isCurrent()) return Promise.resolve();
   const key = stateKey(dataDir, profile);
   let pending = pendingVectorBatches.get(key);
   if (!pending) {

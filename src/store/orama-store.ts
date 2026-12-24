@@ -45,6 +45,8 @@ import {
   createSemanticIndexProfile,
   searchSemanticVectors,
   listSemanticVectorKeys,
+  isSemanticIndexAvailable,
+  semanticIndexEnabled,
   semanticVectorKey,
   type SemanticIndexProfile,
   type SemanticVectorRecord,
@@ -886,16 +888,24 @@ export async function getPersistentSemanticVectorIds(dataDir: string): Promise<S
 export async function queueSemanticVector(
   dataDir: string,
   record: Omit<SemanticVectorRecord, 'vector'> & { vector: number[] },
+  options: { requirePersistence?: boolean } = {},
 ): Promise<void> {
+  // An optional or explicitly disabled persistent index must not prevent the
+  // in-memory index from serving providers that cannot persist vectors.
+  if (options.requirePersistence && (!semanticIndexEnabled() || !await isSemanticIndexAvailable())) return;
   // A large-corpus writer can reset the in-memory Orama state after crossing
   // the hydration threshold. Resolve the provider again so that reset does
   // not strand newly generated vectors outside the persistent shadow index.
   const provider = indexEmbeddingProvider ?? await getEmbeddingProvider();
   const profile = provider ? createSemanticIndexProfile(provider) : null;
-  if (!profile) return;
+  if (!profile) {
+    if (options.requirePersistence) throw new Error('Embedding provider unavailable for semantic vector persistence');
+    return;
+  }
   try {
     await createSemanticDerivedView(dataDir, profile).refresh([record]);
-  } catch {
+  } catch (error) {
+    if (options.requirePersistence) throw error;
     // The vector index is rebuildable; lexical memory remains authoritative.
   }
 }
@@ -1026,6 +1036,7 @@ async function attachCachedVectors(
           status: observation.status ?? 'active',
           visibility: observation.visibility ?? 'project',
           vector,
+          revision: getOptionalObservationStore()?.vectorRevision?.(observation),
         });
       }
       const id = makeOramaObservationId(batch[index].projectId, batch[index].id);

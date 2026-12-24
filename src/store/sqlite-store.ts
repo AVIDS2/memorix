@@ -18,7 +18,7 @@
 import { reviewEditedObservation } from '../memory/feedback-replay.js';
 import { randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
-import type { ExactTitleSearchOptions, ObservationStore, PersistentBrowseOptions, StoreTransaction } from './obs-store.js';
+import type { ExactTitleSearchOptions, ObservationStore, PersistentBrowseOptions, StoreTransaction, VectorRevision } from './obs-store.js';
 import { getDatabase, closeDatabase } from './sqlite-db.js';
 import { retrySqliteBusy } from './sqlite-reliability.js';
 import {
@@ -278,6 +278,25 @@ export class SqliteBackend implements ObservationStore {
     this.stmtBumpGeneration = this.db.prepare(`UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'storage_generation'`);
     this.stmtGetMeta = this.db.prepare(`SELECT value FROM meta WHERE key = ?`);
     this.stmtSetMeta = this.db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`);
+
+    // Existing keys cannot reveal an interrupted text edit. Record only the
+    // latest edit in the same transaction, without retaining a copy of the text.
+    this.db.exec(`
+      CREATE TRIGGER IF NOT EXISTS observation_vector_edit
+      AFTER UPDATE OF title, narrative, facts, projectId ON observations
+      WHEN old.title IS NOT new.title OR old.narrative IS NOT new.narrative
+        OR old.facts IS NOT new.facts OR old.projectId IS NOT new.projectId
+      BEGIN
+        DELETE FROM meta WHERE key = 'vector-edit:' || hex(old.projectId) || ':' || old.id;
+        INSERT INTO meta(key, value)
+          SELECT 'vector-edit:' || hex(new.projectId) || ':' || new.id, hex(randomblob(16))
+          WHERE old.title IS NOT new.title OR old.narrative IS NOT new.narrative OR old.facts IS NOT new.facts;
+      END;
+      CREATE TRIGGER IF NOT EXISTS observation_vector_delete AFTER DELETE ON observations
+      BEGIN
+        DELETE FROM meta WHERE key = 'vector-edit:' || hex(old.projectId) || ':' || old.id;
+      END;
+    `);
 
     // Read initial generation
     this.knownGeneration = this.readGeneration();
@@ -607,6 +626,36 @@ export class SqliteBackend implements ObservationStore {
 
   async rebuildLexicalIndex(): Promise<boolean> {
     return rebuildObservationLexicalIndex(this.db);
+  }
+
+  pendingVectorEdits(projectId?: string): Set<number> {
+    const prefix = projectId === undefined ? 'vector-edit:' : `vector-edit:${Buffer.from(projectId).toString('hex').toUpperCase()}:`;
+    const rows = this.db.prepare('SELECT key FROM meta WHERE key >= ? AND key < ?').all(prefix, prefix + '~');
+    return new Set(rows.map(({ key }: { key: string }) => Number(key.slice(key.lastIndexOf(':') + 1))));
+  }
+
+  vectorRevision(observation: Observation): VectorRevision {
+    const { projectId, id, title, narrative, status, visibility, createdByAgentId } = observation;
+    const facts = JSON.stringify(observation.facts ?? []);
+    const shared = JSON.stringify(observation.sharedWithAgentIds ?? []);
+    const key = `vector-edit:${Buffer.from(projectId).toString('hex').toUpperCase()}:${id}`;
+    let token = this.stmtGetMeta.get(key)?.value;
+    const isCurrent = () => {
+      const row = this.rawGetById(id);
+      return !!row && row.projectId === projectId && row.title === title && row.narrative === narrative
+        && JSON.stringify(row.facts) === facts && row.status === (status ?? 'active')
+        && (row.visibility ?? 'project') === (visibility ?? 'project') && row.createdByAgentId === createdByAgentId
+        && JSON.stringify(row.sharedWithAgentIds ?? []) === shared && this.stmtGetMeta.get(key)?.value === token;
+    };
+    return {
+      isCurrent,
+      markPersisted: () => {
+        if (token && isCurrent()) {
+          const result = this.db.prepare('DELETE FROM meta WHERE key = ? AND value = ?').run(key, token);
+          if (result.changes) token = undefined;
+        }
+      },
+    };
   }
 
   // ── Public write (each bumps generation) ─────────────────────────

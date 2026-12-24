@@ -81,6 +81,11 @@ export interface PersistentBrowseOptions {
   limit?: number;
 }
 
+export interface VectorRevision {
+  isCurrent(): boolean;
+  markPersisted(): void;
+}
+
 export interface ObservationStore {
   // ── Lifecycle ──────────────────────────────────────────────────────
 
@@ -112,6 +117,10 @@ export interface ObservationStore {
 
   /** Load one observation by its globally unique ID. */
   getById(id: number): Promise<Observation | undefined>;
+
+  /** Text edits whose existing persistent vector key may still refer to old content. */
+  pendingVectorEdits?(projectId?: string): Set<number>;
+  vectorRevision?(observation: Observation): VectorRevision;
 
   /** Exact lookup in the project namespace, without loading the search index. */
   findByTopicKey(projectId: string, topicKey: string): Promise<Observation | undefined>;

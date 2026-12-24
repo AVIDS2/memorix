@@ -276,6 +276,8 @@ async function readHookConfig(label: string, configPath: string): Promise<Record
     throw error;
   }
 
+  // Windows PowerShell writes a byte order mark, which JSON.parse rejects.
+  content = content.replace(/^\uFEFF/, '');
   if (!content.trim()) return {};
   try {
     const parsed: unknown = JSON.parse(content);

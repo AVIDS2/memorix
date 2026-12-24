@@ -135,4 +135,12 @@ describe('hooks install keeps user settings', () => {
 
     expect((await readJson(file)).hooks.sessionStart).toEqual([{ command: expect.stringMatching(/^memorix/) }]);
   });
+
+  it('reads a config that starts with a byte order mark', async () => {
+    const file = await writeConfig('claude', '\uFEFF{"model":"opus"}');
+
+    await installHooks('claude', projectRoot);
+
+    expect((await readJson(file)).model).toBe('opus');
+  });
 });

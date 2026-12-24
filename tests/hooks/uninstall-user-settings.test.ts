@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { installHooks, uninstallHooks, getProjectConfigPath, getGlobalConfigPath } from '../../src/hooks/installers/index.js';
+import { installHooks, uninstallHooks, getProjectConfigPath, getGlobalConfigPath, getAgentRulesPath } from '../../src/hooks/installers/index.js';
 import { getProjectFiles } from '../../src/audit/index.js';
 import type { AgentName } from '../../src/hooks/types.js';
 import fs from 'node:fs/promises';
@@ -187,5 +187,22 @@ describe('hooks uninstall keeps user settings', () => {
     await uninstallHooks('cursor', projectRoot);
 
     expect(await readJson(file)).toEqual({ model: 'm' });
+  });
+  it.each(['copilot', 'trae'] as AgentName[])('keeps user text in the %s rules file', async (agent) => {
+    const file = getAgentRulesPath(agent, projectRoot);
+    await installHooks(agent, projectRoot);
+    await fs.writeFile(file, `# Mine\n\nkeep me\n\n${await fs.readFile(file, 'utf-8')}`);
+
+    await uninstallHooks(agent, projectRoot);
+
+    expect(await fs.readFile(file, 'utf-8')).toBe('# Mine\n\nkeep me\n');
+  });
+
+  it.each(['copilot', 'trae'] as AgentName[])('removes a %s rules file that only held Memorix text', async (agent) => {
+    await installHooks(agent, projectRoot);
+
+    await uninstallHooks(agent, projectRoot);
+
+    await expect(fs.access(getAgentRulesPath(agent, projectRoot))).rejects.toThrow();
   });
 });

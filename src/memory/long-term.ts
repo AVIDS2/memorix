@@ -6,7 +6,7 @@ import { sanitizeCredentials } from './secret-filter.js';
 import type { Observation } from '../types.js';
 import { resolveLocalMemoryOwner } from './owner.js';
 import {
-  currentDurableSources, durableObservationHash, DurableSourceUnavailable, existingDerivation, type DurableSourceContext,
+  currentDurableSources, isPortableSource, durableObservationHash, DurableSourceUnavailable, existingDerivation, type DurableSourceContext,
 } from './long-term-sources.js';
 import { needsConfirmation } from './formation/evidence.js';
 import { canManageObservation } from './visibility.js';
@@ -37,7 +37,7 @@ const MAX_SEMANTIC_CANDIDATES = 48;
 const SEMANTIC_RETRIEVAL_TIMEOUT_MS = 1_800;
 const LOCAL_READ_LIMIT_MS = 30_000;
 const MIN_SEMANTIC_SIMILARITY = 0.58;
-const PORTABLE_EVIDENCE_KINDS = new Set(['manual', 'user']);
+
 const STOP_TERMS = new Set([
   'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'when', 'what',
   '如何', '什么', '这个', '那个', '我们', '项目', '进行', '需要', '继续', '处理',
@@ -104,7 +104,7 @@ function assertPortableEvidence(scope: LongTermMemoryScope, portability: LongTer
   if (scope !== 'user') {
     throw new Error('Only user-scoped long-term memories may be portable across projects.');
   }
-  if (evidence.some(item => !PORTABLE_EVIDENCE_KINDS.has(item.kind))) {
+  if (evidence.some(item => !isPortableSource(item))) {
     throw new Error('Portable user memory may only use manual or user-confirmed evidence; project code, Git, observation, test, session, claim, and workflow evidence must remain project-bound.');
   }
 }

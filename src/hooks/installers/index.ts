@@ -188,8 +188,12 @@ function mergeCommandHookConfig(
   const generatedHooks = isJsonRecord(generated.hooks) ? generated.hooks : {};
 
   for (const [event, generatedGroups] of Object.entries(generatedHooks)) {
-    const currentGroups = Array.isArray(existingHooks[event]) ? existingHooks[event] : [];
+    const currentValue = existingHooks[event];
+    const currentGroups = Array.isArray(currentValue)
+      ? currentValue
+      : currentValue === undefined ? [] : [currentValue];
     const preservedGroups = currentGroups.flatMap((group) => {
+      if (isOwnedHook(group)) return [];
       if (!isJsonRecord(group) || !Array.isArray(group.hooks)) return [group];
       const preservedHooks = group.hooks.filter((hook) => !isOwnedHook(hook));
       if (preservedHooks.length === 0) return [];
@@ -1428,11 +1432,28 @@ export async function installHooks(
         if (basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
           continue;
         }
-        // Grok's dedicated JSON file may also contain user-owned hook groups.
-        // Its merge/uninstall path removes only Memorix commands, so never
-        // delete the whole file during a reinstall cleanup.
-        if ((agent === 'grok' || agent === 'qwen') && path.resolve(entry.path) === path.resolve(configPath)) {
+        // Shared guidance files must be updated in place so custom instructions
+        // survive a reinstall, including Claude's project-level CLAUDE.md.
+        if (
+          basename === 'CLAUDE.md' || basename === 'copilot-instructions.md'
+          || basename === 'project_rules.md'
+        ) {
           continue;
+        }
+        // Hook JSON files can contain user settings and hooks. Keep the active
+        // config in place; the merge below replaces only Memorix-owned entries.
+        // A prior install at the other scope belongs to the user as well.
+        if (entry.path.endsWith('.json')) {
+          const recorded = path.resolve(entry.path);
+          const projectConfig = getProjectConfigPath(agent, projectRoot);
+          const globalConfig = getGlobalConfigPath(agent);
+          if (
+            recorded === path.resolve(configPath)
+            || (projectConfig && recorded === path.resolve(projectConfig))
+            || (globalConfig && recorded === path.resolve(globalConfig))
+          ) {
+            continue;
+          }
         }
         await unlink(entry.path);
         await removeFile(projectRoot, entry.path);
@@ -1606,15 +1627,15 @@ export async function installHooks(
     }
   } else {
     // JSON-based configs: merge with existing if present
-    let existing: Record<string, unknown> = {};
-    try {
-      const content = await fs.readFile(configPath, 'utf-8');
-      existing = JSON.parse(content);
-    } catch { /* file doesn't exist yet */ }
+    // A malformed config cannot be merged safely. readHookConfig only treats a
+    // missing or empty file as new; invalid JSON is reported and left intact.
+    const existing = await readHookConfig(agent, configPath);
 
     // Deep-merge generated keys so we don't overwrite user's existing config
     const gen = generated as Record<string, unknown>;
-    const merged = { ...existing };
+    const merged = isJsonRecord(gen.hooks)
+      ? mergeCommandHookConfig(existing, gen, isMemorixHook)
+      : { ...existing };
 
     // CRITICAL: version must be a number (Cursor requires this)
     // Always use generated version to fix corrupted configs
@@ -1625,17 +1646,15 @@ export async function installHooks(
       merged.version = 1;
     }
 
-    // Merge 'hooks' key (all agents)
-    if (gen.hooks && typeof gen.hooks === 'object') {
-      const existingHooks = (existing.hooks && typeof existing.hooks === 'object')
-        ? existing.hooks as Record<string, unknown>
-        : {};
-      merged.hooks = { ...existingHooks, ...(gen.hooks as Record<string, unknown>) };
-    }
-
     // Antigravity official hooks.json maps hook names at the top level.
     if (agent === 'antigravity' && gen.memorix && typeof gen.memorix === 'object') {
-      merged.memorix = gen.memorix;
+      const existingMemorix = isJsonRecord(existing.memorix) ? existing.memorix : {};
+      const mergedMemorix = mergeCommandHookConfig(
+        { hooks: existingMemorix },
+        { hooks: gen.memorix as Record<string, unknown> },
+        isMemorixHook,
+      );
+      merged.memorix = mergedMemorix.hooks;
     }
 
     // Merge 'tools' key (preserve any user-defined tools config)
@@ -1963,7 +1982,14 @@ export async function uninstallHooks(
       await fs.access(configPath);
       const config = await readHookConfig(agent, configPath);
       const cleaned = removeCommandHooks(config, isMemorixHook);
-      if (agent === 'antigravity') delete cleaned.memorix;
+      if (agent === 'antigravity' && isJsonRecord(config.memorix)) {
+        const nestedCleaned = removeCommandHooks({ hooks: config.memorix }, isMemorixHook);
+        if (isJsonRecord(nestedCleaned.hooks) && Object.keys(nestedCleaned.hooks).length > 0) {
+          cleaned.memorix = nestedCleaned.hooks;
+        } else {
+          delete cleaned.memorix;
+        }
+      }
 
       // A file without Memorix entries is left exactly as it is.
       if (JSON.stringify(cleaned) !== JSON.stringify(config)) {

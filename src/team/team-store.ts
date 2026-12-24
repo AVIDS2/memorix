@@ -534,10 +534,10 @@ export class TeamStore {
   /**
    * Detect and mark stale agents. Returns list of stale agent IDs whose tasks/locks were released.
    */
-  detectAndMarkStale(projectId: string, staleTtlMs: number): string[] {
+  detectAndMarkStale(projectId: string, staleTtlMs: number, excludeAgentId?: string): string[] {
     const threshold = Date.now() - staleTtlMs;
     const staleAgents = (this.stmtAgentListByProject.all(projectId) as TeamAgentRow[])
-      .filter(a => a.status === 'active' && a.last_heartbeat < threshold);
+      .filter(a => a.status === 'active' && a.agent_id !== excludeAgentId && a.last_heartbeat < threshold);
 
     const staleIds: string[] = [];
     const now = Date.now();

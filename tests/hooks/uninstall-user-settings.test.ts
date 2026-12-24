@@ -48,6 +48,71 @@ async function withHome(run: () => Promise<void>) {
 describe('hooks uninstall keeps user settings', () => {
   const userSettings = { permissions: { deny: ['Read(.env)'] }, model: 'opus' };
 
+  it('preserves user hooks on the same event when installing and reinstalling Claude hooks', async () => {
+    const file = getProjectConfigPath('claude', projectRoot);
+    const userStop = { matcher: 'Bash', hooks: [{ type: 'command', command: 'user-stop.sh' }] };
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify({ ...userSettings, hooks: { Stop: [userStop] } }));
+    await fs.writeFile(path.join(projectRoot, 'CLAUDE.md'), '# Project rules\n\nKeep this text.\n');
+
+    await installHooks('claude', projectRoot);
+    await fs.appendFile(path.join(projectRoot, 'CLAUDE.md'), '\n# User addition\n\nKeep this too.\n');
+    await installHooks('claude', projectRoot);
+
+    const installed = await readJson(file);
+    expect(installed.model).toBe('opus');
+    expect(installed.permissions).toEqual(userSettings.permissions);
+    expect(installed.hooks.Stop).toContainEqual(userStop);
+    expect(installed.hooks.Stop.filter((group: { hooks?: unknown[] }) =>
+      group.hooks?.some((hook) => typeof hook === 'object' && hook !== null
+        && 'command' in hook && String(hook.command).includes('memorix')),
+    )).toHaveLength(1);
+
+    const rules = await fs.readFile(path.join(projectRoot, 'CLAUDE.md'), 'utf-8');
+    expect(rules).toContain('# Project rules');
+    expect(rules).toContain('Keep this text.');
+    expect(rules).toContain('# User addition');
+    expect(rules).toContain('Keep this too.');
+    expect(rules.match(/^# Memorix/gm)).toHaveLength(1);
+
+    await uninstallHooks('claude', projectRoot);
+    const afterUninstall = await fs.readFile(path.join(projectRoot, 'CLAUDE.md'), 'utf-8');
+    expect(afterUninstall).toContain('# Project rules');
+    expect(afterUninstall).toContain('Keep this text.');
+    expect(afterUninstall).toContain('# User addition');
+    expect(afterUninstall).toContain('Keep this too.');
+    expect(afterUninstall).not.toContain('# Memorix');
+  });
+
+  it('refuses to overwrite an invalid Claude settings file on reinstall', async () => {
+    const file = getProjectConfigPath('claude', projectRoot);
+    await installHooks('claude', projectRoot);
+    const invalid = '{ broken user config';
+    await fs.writeFile(file, invalid);
+
+    await expect(installHooks('claude', projectRoot)).rejects.toThrow('Cannot safely update claude hook config');
+
+    expect(await fs.readFile(file, 'utf-8')).toBe(invalid);
+  });
+
+  it.each(['cursor', 'windsurf'] as AgentName[])(
+    'preserves direct user hooks and does not duplicate %s hooks on reinstall',
+    async (agent) => {
+      const file = getProjectConfigPath(agent, projectRoot);
+      const event = agent === 'cursor' ? 'stop' : 'post_write_code';
+      const userHook = { command: 'user-stop.sh' };
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, JSON.stringify({ hooks: { [event]: [userHook] } }));
+
+      await installHooks(agent, projectRoot);
+      await installHooks(agent, projectRoot);
+
+      const hooks = (await readJson(file)).hooks;
+      expect(hooks[event]).toContainEqual(userHook);
+      expect(hooks[event].filter((hook: { command?: string }) => hook.command?.includes('memorix'))).toHaveLength(1);
+    },
+  );
+
   it('keeps Claude settings and the user hooks', async () => {
     const file = getProjectConfigPath('claude', projectRoot);
     await installHooks('claude', projectRoot);
@@ -88,6 +153,21 @@ describe('hooks uninstall keeps user settings', () => {
     expect(await readJson(file)).toEqual({ version: 1, mine });
   });
 
+  it('preserves user hooks inside the Antigravity Memorix section', async () => {
+    const file = getProjectConfigPath('antigravity', projectRoot);
+    await installHooks('antigravity', projectRoot);
+    const config = await readJson(file);
+    const userStop = [{ type: 'command', command: 'my-stop.sh' }];
+    config.memorix.Stop = userStop;
+    await fs.writeFile(file, JSON.stringify(config));
+
+    await installHooks('antigravity', projectRoot);
+    expect((await readJson(file)).memorix.Stop).toContainEqual(userStop[0]);
+
+    await uninstallHooks('antigravity', projectRoot);
+    expect((await readJson(file)).memorix).toEqual({ Stop: userStop });
+  });
+
   it.each(['claude', 'cursor', 'windsurf', 'copilot', 'antigravity', 'gemini-cli'] as AgentName[])(
     'removes a %s config that only held Memorix hooks',
     async (agent) => {
@@ -121,6 +201,18 @@ describe('hooks uninstall keeps user settings', () => {
       await uninstallHooks('claude', projectRoot);
 
       expect(await fs.readFile(file, 'utf-8')).toBe(before);
+    });
+  });
+
+  it('leaves a global config in place when reinstalling project hooks', async () => {
+    await withHome(async () => {
+      const globalFile = getGlobalConfigPath('claude');
+      await installHooks('claude', projectRoot, true);
+      await fs.writeFile(globalFile, JSON.stringify({ model: 'global-user-config' }));
+
+      await installHooks('claude', projectRoot);
+
+      expect(await readJson(globalFile)).toEqual({ model: 'global-user-config' });
     });
   });
 

@@ -114,6 +114,14 @@ describe('long-term memory architecture', () => {
     expect(inProjectB.map(item => item.memory.id)).toContain(portable.memory.id);
     expect(inProjectB.map(item => item.memory.id)).not.toContain(localOnly.memory.id);
 
+    // Simulate an imported portable record carrying a project-only source.
+    const edit = getDatabase(dir).prepare("UPDATE long_term_memory_evidence SET kind = 'claim' WHERE memoryId = ?");
+    expect(edit.run(portable.memory.id).changes).toBeGreaterThan(0);
+    const afterImport = await selectLongTermMemoriesForTask({
+      dataDir: dir, projectId: 'local/project-b', task: 'Prepare a release with focused verification.',
+    });
+    expect(afterImport.map(item => item.memory.id)).not.toContain(portable.memory.id);
+
     const projectABound = await selectLongTermMemoriesForTask({
       dataDir: dir,
       projectId: 'local/project-a',

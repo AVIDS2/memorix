@@ -547,10 +547,33 @@ describe('Coordinator', () => {
 
   it('should NOT self-stale when task runs longer than staleTtlMs', async () => {
     store.createTask({ projectId: 'proj1', description: 'Long running task' });
+    const externalAgent = store.registerAgent({
+      projectId: 'proj1',
+      agentType: 'worker',
+      instanceId: 'stale-worker',
+      name: 'stale-worker',
+    });
+    store.getDb().prepare('UPDATE team_agents SET last_heartbeat = ? WHERE agent_id = ?')
+      .run(Date.now() - 100, externalAgent.agent_id);
 
     // staleTtlMs = 50ms, but task takes 200ms to complete
-    // Without heartbeat fix, orchestrator would stale itself
+    // Force the coordinator row to look stale at detection time. This models
+    // a delayed heartbeat without relying on scheduler timing, while proving
+    // genuinely stale external workers are still detected.
     const events: CoordinatorEvent[] = [];
+    const detectedStaleIds: string[][] = [];
+    const detectAndMarkStale = store.detectAndMarkStale.bind(store);
+    store.detectAndMarkStale = (projectId, staleTtlMs, excludeAgentId) => {
+      const orchestrator = store.listAgents(projectId).find(agent => agent.agent_type === 'orchestrator');
+      if (orchestrator) {
+        store.getDb().prepare('UPDATE team_agents SET last_heartbeat = ? WHERE agent_id = ?')
+          .run(Date.now() - staleTtlMs - 1, orchestrator.agent_id);
+      }
+      const staleIds = detectAndMarkStale(projectId, staleTtlMs, excludeAgentId);
+      detectedStaleIds.push(staleIds);
+      return staleIds;
+    };
+
     const result = await runCoordinationLoop({
       projectDir: tmpDir,
       projectId: 'proj1',
@@ -566,10 +589,12 @@ describe('Coordinator', () => {
     // Task should complete, not be released by self-stale
     expect(result.completed).toBe(1);
     expect(result.failed).toBe(0);
-    // No stale event should fire for the orchestrator itself
-    // (stale events are only for external agents)
-    const staleEvents = events.filter(e => e.type === 'agent:stale');
-    expect(staleEvents.length).toBe(0);
+    const orchestrator = store.listAgents('proj1').find(agent => agent.agent_type === 'orchestrator');
+    expect(orchestrator).toBeDefined();
+    expect(detectedStaleIds.flat()).toContain(externalAgent.agent_id);
+    expect(detectedStaleIds.flat()).not.toContain(orchestrator?.agent_id);
+    expect(store.getAgent(externalAgent.agent_id)?.status).toBe('inactive');
+    expect(events.some(e => e.type === 'agent:stale')).toBe(true);
   }, 15_000);
 
   // ═══════════════════════════════════════════════════════════════

@@ -176,21 +176,62 @@ describe('hooks install keeps user settings', () => {
     expect(await fs.readFile(other, 'utf-8')).toBe('mine');
   });
 
-  it('keeps the global OpenCode plugin on a project install', async () => {
+  // A worktree inside the project has the same project id, so it shares records.
+  it.each(['cursor', 'opencode'] as AgentName[])('leaves the %s files of a nested worktree alone', async (agent) => {
+    const nested = path.join(projectRoot, '.claude', 'worktrees', 'x');
+    await installHooks(agent, nested);
+    await installHooks(agent, projectRoot);
+    const audit = await readJson(process.env.MEMORIX_AUDIT_FILE!);
+    const records = Object.values(audit.projects) as Array<{ entries: Array<{ path: string }> }>;
+    const nestedFiles = records.flatMap((r) => r.entries).map((e) => e.path).filter((p) => p.startsWith(nested));
+    expect(nestedFiles.length).toBeGreaterThan(1);
+    for (const record of records) record.entries = records.flatMap((r) => r.entries);
+    await fs.writeFile(process.env.MEMORIX_AUDIT_FILE!, JSON.stringify(audit));
+
+    await installHooks(agent, projectRoot);
+
+    for (const file of nestedFiles) await expect(fs.access(file), file).resolves.toBeUndefined();
+  });
+
+  it('still removes a skill that an earlier version installed', async () => {
+    const old = path.join(projectRoot, '.cursor', 'skills', 'memorix-old', 'SKILL.md');
+    await installHooks('cursor', projectRoot);
+    await fs.mkdir(path.dirname(old), { recursive: true });
+    await fs.writeFile(old, 'old');
+    const audit = await readJson(process.env.MEMORIX_AUDIT_FILE!);
+    const [record] = Object.values(audit.projects) as Array<{ entries: unknown[] }>;
+    record.entries.push({ type: 'rule', agent: 'cursor', path: old, createdAt: '2026-01-01T00:00:00.000Z' });
+    await fs.writeFile(process.env.MEMORIX_AUDIT_FILE!, JSON.stringify(audit));
+
+    await installHooks('cursor', projectRoot);
+
+    await expect(fs.access(old)).rejects.toThrow();
+  });
+
+  describe('with its own home folder', () => {
+    let home: string;
     const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-    process.env.HOME = process.env.USERPROFILE = path.join(projectRoot, 'home');
-    const root = path.join(projectRoot, 'project');
-    try {
+
+    beforeEach(() => {
+      home = path.join(projectRoot, 'home');
+      process.env.HOME = process.env.USERPROFILE = home;
+    });
+
+    afterEach(() => {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+
+    it.each(['project', 'home'])('keeps the global OpenCode plugin on a project install in the %s folder', async (folder) => {
+      const root = folder === 'home' ? home : path.join(projectRoot, 'project');
       await installHooks('opencode', root, true);
 
       await installHooks('opencode', root);
 
       await expect(fs.access(getGlobalConfigPath('opencode'))).resolves.toBeUndefined();
-    } finally {
-      for (const [name, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-    }
+    });
+
   });
 });

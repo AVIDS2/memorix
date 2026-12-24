@@ -594,23 +594,30 @@ function getPackageOwnedHookLabel(agent: AgentName): string {
   return 'agent package';
 }
 
-async function installOfficialSkillsForAgent(
-  agent: AgentName,
-  projectRoot: string,
-  global = false,
-): Promise<string[]> {
+function getAgentSkillsDir(agent: AgentName, projectRoot: string, global: boolean): string | undefined {
   const dirs = AGENT_SKILL_DIRS[agent];
   const relativeDir = global ? dirs?.global : dirs?.project;
-  if (!relativeDir) return [];
+  if (!relativeDir) return undefined;
 
   const root = global
     ? (agent === 'dsh'
       ? (process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh'))
       : os.homedir())
     : projectRoot;
+  return path.join(root, relativeDir);
+}
+
+async function installOfficialSkillsForAgent(
+  agent: AgentName,
+  projectRoot: string,
+  global = false,
+): Promise<string[]> {
+  const skillsDir = getAgentSkillsDir(agent, projectRoot, global);
+  if (!skillsDir) return [];
+
   const skillPaths: string[] = [];
   for (const skillEntry of OFFICIAL_MEMORIX_SKILLS) {
-    const skillPath = path.join(root, relativeDir, skillEntry.name, 'SKILL.md');
+    const skillPath = path.join(skillsDir, skillEntry.name, 'SKILL.md');
     await fs.mkdir(path.dirname(skillPath), { recursive: true });
     await fs.writeFile(skillPath, skillEntry.content, 'utf-8');
     skillPaths.push(skillPath);
@@ -1460,6 +1467,7 @@ export async function installHooks(
     const { getProjectFiles, removeFile } = await import('../../audit/index.js');
     const prevFiles = await getProjectFiles(projectRoot);
     const agentPrev = prevFiles.filter(e => e.agent === agent);
+    const skillsDir = getAgentSkillsDir(agent, projectRoot, global);
     for (const entry of agentPrev) {
       try {
         const { access, unlink } = await import('node:fs/promises');
@@ -1469,12 +1477,14 @@ export async function installHooks(
         if (basename.endsWith('.json')) {
           continue;
         }
-        // Folders with the same project id share records. Replace only this
-        // project's files, or on a global install the global rules file.
+        // Folders with the same project id share records, a worktree inside this
+        // one included. Replace only files in the places this install writes to.
         const recorded = path.resolve(entry.path);
-        if (global
-          ? recorded !== path.resolve(getAgentRulesPath(agent, os.homedir(), true))
-          : !recorded.startsWith(path.resolve(projectRoot) + path.sep)) {
+        if (
+          path.dirname(recorded) !== path.resolve(path.dirname(configPath))
+          && recorded !== path.resolve(getAgentRulesPath(agent, global ? os.homedir() : projectRoot, global))
+          && !(skillsDir && recorded.startsWith(path.resolve(skillsDir) + path.sep))
+        ) {
           continue;
         }
         // Recorded means Memorix created it: refresh its block, keep the rest.

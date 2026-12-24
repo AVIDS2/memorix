@@ -184,23 +184,20 @@ function mergeCommandHookConfig(
   isOwnedHook: (value: unknown) => boolean,
 ): Record<string, unknown> {
   const merged = { ...existing };
-  const existingHooks = isJsonRecord(existing.hooks) ? { ...existing.hooks } : {};
+  // Drop every earlier Memorix entry, also on events no longer generated.
+  const cleaned = removeCommandHooks(existing, isOwnedHook).hooks;
+  const hooks = isJsonRecord(cleaned) ? { ...cleaned } : {};
   const generatedHooks = isJsonRecord(generated.hooks) ? generated.hooks : {};
 
   for (const [event, generatedGroups] of Object.entries(generatedHooks)) {
-    const currentGroups = Array.isArray(existingHooks[event]) ? existingHooks[event] : [];
-    const preservedGroups = currentGroups.flatMap((group) => {
-      // Cursor, Windsurf and Copilot list hooks directly under the event.
-      if (isOwnedHook(group)) return [];
-      if (!isJsonRecord(group) || !Array.isArray(group.hooks)) return [group];
-      const preservedHooks = group.hooks.filter((hook) => !isOwnedHook(hook));
-      if (preservedHooks.length === 0) return [];
-      return [{ ...group, hooks: preservedHooks }];
-    });
-    existingHooks[event] = [...preservedGroups, ...(Array.isArray(generatedGroups) ? generatedGroups : [])];
+    const kept = hooks[event];
+    hooks[event] = [
+      ...(Array.isArray(kept) ? kept : []),
+      ...(Array.isArray(generatedGroups) ? generatedGroups : []),
+    ];
   }
 
-  merged.hooks = existingHooks;
+  merged.hooks = hooks;
   return merged;
 }
 
@@ -225,19 +222,38 @@ function removeCommandHooks(
   const cleaned = { ...config };
   const hooks = isJsonRecord(config.hooks) ? { ...config.hooks } : null;
   if (!hooks) return cleaned;
+  let removed = false;
 
   for (const [event, groups] of Object.entries(hooks)) {
+    // Old Cursor configs hold a single hook object instead of a list.
+    if (isOwnedHook(groups)) {
+      delete hooks[event];
+      removed = true;
+      continue;
+    }
     if (!Array.isArray(groups)) continue;
+    let changed = false;
     const preservedGroups = groups.flatMap((group) => {
+      // Cursor, Windsurf and Copilot list hooks directly under the event.
+      if (isOwnedHook(group)) {
+        changed = true;
+        return [];
+      }
       if (!isJsonRecord(group) || !Array.isArray(group.hooks)) return [group];
       const preservedHooks = group.hooks.filter((hook) => !isOwnedHook(hook));
+      if (preservedHooks.length === group.hooks.length) return [group];
+      changed = true;
       if (preservedHooks.length === 0) return [];
       return [{ ...group, hooks: preservedHooks }];
     });
+    if (!changed) continue;
+    removed = true;
     if (preservedGroups.length > 0) hooks[event] = preservedGroups;
     else delete hooks[event];
   }
 
+  // Empty events and an empty `hooks` the user wrote stay as they are.
+  if (!removed) return cleaned;
   if (Object.keys(hooks).length > 0) cleaned.hooks = hooks;
   else delete cleaned.hooks;
   return cleaned;
@@ -1343,6 +1359,40 @@ export async function detectInstalledAgents(): Promise<AgentName[]> {
   return agents;
 }
 
+const JSON_HOOK_GENERATORS: Partial<Record<AgentName, () => Record<string, unknown>>> = {
+  claude: generateClaudeConfig,
+  qwen: generateQwenConfig,
+  grok: generateGrokConfig,
+  copilot: generateCopilotConfig,
+  windsurf: generateWindsurfConfig,
+  cursor: generateCursorConfig,
+  antigravity: generateAntigravityConfig,
+  'gemini-cli': generateGeminiCLIConfig,
+};
+
+/** Merging would silently drop a `hooks` value or event list of another type. */
+function assertHookShapes(
+  label: string,
+  configPath: string,
+  existing: Record<string, unknown>,
+  generated: Record<string, unknown>,
+): void {
+  const { hooks } = existing;
+  if (!isJsonRecord(generated.hooks) || hooks === undefined || hooks === null) return;
+
+  const fail = (reason: string) => {
+    throw new Error(`Cannot safely update ${label} hook config ${configPath}: ${reason}`);
+  };
+  if (!isJsonRecord(hooks)) return fail('"hooks" must be an object');
+  for (const event of Object.keys(generated.hooks)) {
+    const value = hooks[event];
+    // A single Memorix hook without a list is an old Cursor form, replaced below.
+    if (value !== undefined && value !== null && !Array.isArray(value) && !isMemorixHook(value)) {
+      fail(`"hooks.${event}" must be a list`);
+    }
+  }
+}
+
 /**
  * Install hooks for a specific agent.
  */
@@ -1395,7 +1445,11 @@ export async function installHooks(
   // Read first: a config that cannot be parsed stops the install before any
   // file is touched.
   const label = agent === 'grok' ? 'Grok' : agent === 'qwen' ? 'Qwen' : agent;
-  const existing = configPath.endsWith('.json') ? await readHookConfig(label, configPath) : {};
+  const isJson = configPath.endsWith('.json');
+  const existing = isJson ? await readHookConfig(label, configPath) : {};
+  // Unknown agents fall back to the Claude format.
+  const template = isJson ? (JSON_HOOK_GENERATORS[agent] ?? generateClaudeConfig)() : undefined;
+  if (template) assertHookShapes(label, configPath, existing, template);
 
   // Clean up previous memorix-written files for this agent before reinstalling.
   // This ensures stale config from older versions is removed, while preserving
@@ -1408,8 +1462,6 @@ export async function installHooks(
       try {
         const { access, unlink } = await import('node:fs/promises');
         await access(entry.path);
-        // For shared context files (AGENTS.md, GEMINI.md), don't delete —
-        // the install logic below will handle in-place update.
         const basename = path.basename(entry.path);
         if (basename === 'CLAUDE.md' || basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
           continue;
@@ -1428,30 +1480,6 @@ export async function installHooks(
   let generated: Record<string, unknown> | string;
 
   switch (agent) {
-    case 'claude':
-      generated = generateClaudeConfig();
-      break;
-    case 'qwen':
-      generated = generateQwenConfig();
-      break;
-    case 'grok':
-      generated = generateGrokConfig();
-      break;
-    case 'copilot':
-      generated = generateCopilotConfig();
-      break;
-    case 'windsurf':
-      generated = generateWindsurfConfig();
-      break;
-    case 'cursor':
-      generated = generateCursorConfig();
-      break;
-    case 'antigravity':
-      generated = generateAntigravityConfig();
-      break;
-    case 'gemini-cli':
-      generated = generateGeminiCLIConfig();
-      break;
     case 'kiro':
       generated = 'kiro-multi'; // handled separately below
       break;
@@ -1546,7 +1574,7 @@ export async function installHooks(
         generated: { note: 'Pi hooks are provided by the Pi package installed with `memorix setup --agent pi --global`.' },
       };
     default:
-      generated = generateClaudeConfig(); // fallback
+      generated = template ?? generateClaudeConfig();
   }
   generated = applyHostHookSettings(generated);
 
@@ -1628,15 +1656,6 @@ export async function installHooks(
       if (t) {
         delete t.enableHooks;
         if (Object.keys(t).length === 0) delete merged.tools;
-      }
-    }
-    if (agent === 'copilot') {
-      // Remove preToolUse — VS Code Copilot requires hookSpecificOutput
-      // in response which memorix doesn't provide (observer, not gatekeeper)
-      const h = merged.hooks as Record<string, unknown> | undefined;
-      if (h && Array.isArray(h.preToolUse)) {
-        h.preToolUse = h.preToolUse.filter((hook) => !isMemorixHook(hook));
-        if ((h.preToolUse as unknown[]).length === 0) delete h.preToolUse;
       }
     }
 

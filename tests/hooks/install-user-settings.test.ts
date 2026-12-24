@@ -94,4 +94,45 @@ describe('hooks install keeps user settings', () => {
 
     expect((await readJson(file)).hooks.preToolUse).toEqual([mine]);
   });
+
+  it('replaces Memorix hooks on events it no longer uses', async () => {
+    const file = await writeConfig('claude', JSON.stringify({
+      hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'memorix hook' }] }], Stop: [] },
+    }));
+
+    await installHooks('claude', projectRoot);
+
+    const config = await readJson(file);
+    expect(config.hooks.PreToolUse).toBeUndefined();
+    expect(config.hooks.Stop).toHaveLength(1);
+  });
+
+  it('keeps the user empty events', async () => {
+    const file = await writeConfig('claude', '{"hooks":{"PreToolUse":[]}}');
+
+    await installHooks('claude', projectRoot);
+
+    expect((await readJson(file)).hooks.PreToolUse).toEqual([]);
+  });
+
+  it.each([
+    ['claude', '{"hooks":[{"hooks":[{"command":"mine.sh"}]}]}'],
+    ['claude', '{"hooks":{"Stop":{"command":"mine.sh"}}}'],
+    ['cursor', '{"hooks":{"stop":"mine.sh"}}'],
+    ['qwen', '{"hooks":{"Stop":{"command":"mine.sh"}}}'],
+  ] as Array<[AgentName, string]>)('refuses a wrongly shaped %s config: %s', async (agent, content) => {
+    const file = await writeConfig(agent, content);
+
+    await expect(installHooks(agent, projectRoot)).rejects.toThrow('Cannot safely update');
+
+    expect(await fs.readFile(file, 'utf-8')).toBe(content);
+  });
+
+  it('upgrades an old Cursor hook that is not in a list', async () => {
+    const file = await writeConfig('cursor', '{"hooks":{"sessionStart":{"command":"memorix hook"}}}');
+
+    await installHooks('cursor', projectRoot);
+
+    expect((await readJson(file)).hooks.sessionStart).toEqual([{ command: expect.stringMatching(/^memorix/) }]);
+  });
 });

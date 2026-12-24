@@ -22,6 +22,7 @@ vi.mock('../../src/embedding/provider.js', () => ({
 vi.mock('../../src/search/semantic-index.js', () => ({
   createSemanticIndexProfile: vi.fn(() => ({ key: 'small-corpus-provider:2', provider: 'small-corpus-provider', dimensions: 2 })),
   searchSemanticVectors: state.semanticHits,
+  semanticVectorKey: (projectId: string, id: number) => `${projectId}:${id}`,
   upsertSemanticVectors: vi.fn(async () => undefined),
 }));
 
@@ -32,7 +33,7 @@ import {
   resetObservationStore,
 } from '../../src/store/obs-store.js';
 import { initObservations, resetObservationRuntime } from '../../src/memory/observations.js';
-import { resetDb, searchObservations } from '../../src/store/orama-store.js';
+import { resetDb, searchObservations, searchObservationsDetailed } from '../../src/store/orama-store.js';
 
 function observation(): Observation {
   return {
@@ -75,6 +76,33 @@ describe('small corpus Lance fallback', () => {
     else process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = previousThreshold;
     if (dataDir) await rm(dataDir, { recursive: true, force: true });
     dataDir = '';
+  });
+
+  it.each(['hybrid', 'vector'])('counts each project and observation only once in %s', async (strategy) => {
+    const store = getObservationStore();
+    const projectId = observation().projectId;
+    await store.insert({ ...observation(), id: 8, title: 'Other record' });
+    await store.insert({ ...observation(), id: 9, title: 'Later neighbor' });
+    await store.insert({ ...observation(), id: 10, status: 'archived' });
+    const foreign = { observationId: 7, projectId: 'elsewhere', distance: 0.01 };
+    const archived = { observationId: 10, projectId, distance: 0.02 };
+    const [first, second, third] = [7, 8, 9].map((observationId, i) => ({
+      observationId, projectId, distance: 0.1 + i * 0.01,
+    }));
+    vi.stubEnv('MEMORIX_RETRIEVAL_ASCII', strategy);
+    try {
+      const search = async (duplicate: boolean) => {
+        state.semanticHits.mockResolvedValue([foreign, archived, first, second, ...(duplicate ? [second] : []), third]);
+        const result = await searchObservationsDetailed({ query: 'celestial nebula', projectId, limit: 5 });
+        expect(result.diagnostics.mode).toBe(strategy);
+        return result.entries.map(({ id, score }) => ({ id, score }));
+      };
+      const original = await search(false);
+      expect(original.map(entry => entry.id)).toEqual([7, 8, 9]);
+      expect(await search(true)).toEqual(original);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('fuses an empty Lance hit list with FTS when the project is under 10000', async () => {

@@ -569,7 +569,7 @@ async function searchPersistentSemantically(
     if (!dataDir) return null;
 
     const profile = createSemanticIndexProfile(provider);
-    const vectorHits = await searchSemanticVectors({
+    const vectorRows = await searchSemanticVectors({
       dataDir,
       profile,
       vector: queryVector,
@@ -577,7 +577,17 @@ async function searchPersistentSemantically(
       status: 'all',
       limit: Math.min(10_000, limit * (options.reader ? 8 : 2)),
     });
-    if (vectorHits === null) return null;
+    if (vectorRows === null) return null;
+
+    // Each observation contributes one vote at its first neighbor position.
+    // Remove duplicates before hydration so later ranks stay contiguous.
+    const seen = new Set<string>();
+    const vectorHits = vectorRows.filter(hit => {
+      const key = makeEntryKey(hit.projectId, hit.observationId);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 
     const lexical = await searchPersistentLexically(options, projectIds, limit);
     const store = getObservationStore();

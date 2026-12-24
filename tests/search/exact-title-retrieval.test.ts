@@ -27,7 +27,7 @@ import { compactSearch } from '../../src/compact/engine.js';
 import { MemoryFeedbackStore } from '../../src/memory/feedback.js';
 import { initObservations, resetObservationRuntime } from '../../src/memory/observations.js';
 import { getObservationStore, initObservationStore, resetObservationStore } from '../../src/store/obs-store.js';
-import { closeAllDatabases } from '../../src/store/sqlite-db.js';
+import { closeAllDatabases, getDatabase } from '../../src/store/sqlite-db.js';
 import { resetDb } from '../../src/store/orama-store.js';
 
 const projectId = 'example/project';
@@ -94,6 +94,14 @@ describe('explicit exact observation title', () => {
       if (quality === 'balanced') expect(mocked.vectorSearch).toHaveBeenCalled();
     },
   );
+
+  it('seeks by title instead of scanning every active row on a miss', () => {
+    const plan = getDatabase(dataDir).prepare(
+      'EXPLAIN QUERY PLAN SELECT * FROM observations WHERE title = ? AND projectId IN (?) AND status = ? ORDER BY id DESC LIMIT ? OFFSET ?',
+    ).all('absent title', projectId, 'active', 40, 0);
+    expect(plan.some((step: { detail: string }) =>
+      step.detail.includes('idx_observations_exact_title') && step.detail.includes('title=?'))).toBe(true);
+  });
 
   it('prioritizes an exact lexical hit over newer dual-lane matches without changing partial queries', async () => {
     mocked.enabled = true;

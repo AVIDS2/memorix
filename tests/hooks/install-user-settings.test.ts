@@ -233,5 +233,15 @@ describe('hooks install keeps user settings', () => {
       await expect(fs.access(getGlobalConfigPath('opencode'))).resolves.toBeUndefined();
     });
 
+    it.each(['codex', 'kiro'] as AgentName[])('installs %s globally without reading ~/.memorix/hooks.json', async (agent) => {
+      const file = path.join(home, '.memorix', 'hooks.json');
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, '// not JSON');
+
+      await installHooks(agent, projectRoot, true);
+
+      await expect(fs.access(getAgentRulesPath(agent, home, true))).resolves.toBeUndefined();
+      expect(await fs.readFile(file, 'utf-8')).toBe('// not JSON');
+    });
   });
 });

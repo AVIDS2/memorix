@@ -1454,7 +1454,8 @@ export async function installHooks(
   // Read first: a config that cannot be parsed stops the install before any
   // file is touched.
   const label = agent === 'grok' ? 'Grok' : agent === 'qwen' ? 'Qwen' : agent;
-  const isJson = configPath.endsWith('.json');
+  // Codex and Kiro write no JSON config; their global configPath is only a default.
+  const isJson = configPath.endsWith('.json') && agent !== 'codex' && agent !== 'kiro';
   const existing = isJson ? await readHookConfig(label, configPath) : {};
   // Unknown agents fall back to the Claude format.
   const template = isJson ? (JSON_HOOK_GENERATORS[agent] ?? generateClaudeConfig)() : undefined;

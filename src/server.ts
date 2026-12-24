@@ -42,17 +42,17 @@ function createV1ToolRegistrar(server: McpServer, ctx: ServerContext): ToolRegis
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       config: any,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      handler: (args: any) => Promise<any>,
+      handler: (args: any, signal?: AbortSignal) => Promise<any>,
     ) {
       if (!isToolInProfile(name, ctx.toolProfile)) {
         return;
       }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const wrappedHandler = async (args: any) => {
+      const wrappedHandler = async (args: any, extra?: { signal?: AbortSignal }) => {
         if (shouldAwaitProjectRuntime(name)) {
           await ctx.ensureProjectRuntimeInitialized();
         }
-        return await handler(args);
+        return await handler(args, extra?.signal);
       };
       // @modelcontextprotocol/sdk v1 accepts zod/v4 raw shapes at runtime.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

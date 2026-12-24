@@ -34,6 +34,11 @@ export interface EmbeddingRequestOptions {
   timeoutMs?: number;
   /** Disable provider retries for latency-sensitive best-effort work. */
   retry?: boolean;
+  /** Do not switch embedding spaces between related calls. */
+  pinProvider?: boolean;
+  /** Persist successful small batches before a latency-sensitive caller exits. */
+  checkpoint?: boolean;
+  onCheckpointFailure?: () => void;
   /** Abort the request and any retry wait when the caller's budget expires. */
   signal?: AbortSignal;
 }
@@ -141,6 +146,8 @@ export function validateEmbeddingInput(input: EmbeddingInput): EmbeddingInput {
 }
 
 export interface EmbeddingProvider {
+  /** True only for on-device or loopback providers. */
+  readonly local?: boolean;
   /** Provider name for logging/cache keys */
   readonly name: string;
   /** Vector dimensions (e.g., 384 for bge-small) */
@@ -164,6 +171,12 @@ export interface GetEmbeddingProviderOptions {
   allowNetworkProbe?: boolean;
   /** Bound a remote API dimension probe for a latency-sensitive caller. */
   requestTimeoutMs?: number;
+  /** Called only when a loopback API must probe missing dimensions. */
+  localProbeBudget?: () => number;
+  /** Suppress new remote calls when enriching an existing lexical result. */
+  localOnly?: boolean;
+  /** Share the caller's deadline with a cold API dimension probe. */
+  signal?: AbortSignal;
   /** Disable retries while resolving a best-effort provider. */
   retry?: boolean;
 }
@@ -388,6 +401,7 @@ function wrapProvider(candidate: EmbeddingProvider): EmbeddingProvider {
 
   return {
     name: candidate.name,
+    local: candidate.local ?? (kind === 'fastembed' || kind === 'transformers'),
     dimensions: candidate.dimensions,
     async embed(text: string, options?: EmbeddingRequestOptions): Promise<number[]> {
       try {
@@ -413,6 +427,9 @@ function wrapProvider(candidate: EmbeddingProvider): EmbeddingProvider {
       try {
         return await candidate.embedBatch(texts, options);
       } catch (error) {
+        // A caller deadline is not a provider outage. Never compare cached
+        // vectors with a batch produced by a different model in auto mode.
+        if (options?.signal?.aborted || options?.pinProvider) throw error;
         if (kind === 'api' && getEmbeddingMode() === 'auto' && isTemporaryEmbeddingFailure(error)) {
           warnOnce('[memorix] API embedding temporarily unavailable — switching to local fallback provider');
           const fallback = await createLocalFallbackProvider();
@@ -485,6 +502,19 @@ export async function getEmbeddingProvider(
   }
 
   if (initPromise) return initPromise;
+
+  // A short-lived caller owns its probe. Sharing that signal with ordinary
+  // callers would poison their initialization and start a global cooldown.
+  if (options.signal) {
+    const mode = getEmbeddingMode();
+    if (mode === 'api' || (mode === 'auto' && hasAPIEmbeddingConfig())) {
+      if (options.signal.aborted) return null;
+      const scoped = await createAPIProvider(options);
+      if (!scoped || options.signal.aborted) return null;
+      // A regular initializer that started meanwhile owns the singleton.
+      return initPromise ? wrapProvider(scoped) : markProviderReady(scoped);
+    }
+  }
 
   initPromise = (async () => {
     const mode = getEmbeddingMode();

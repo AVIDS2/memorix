@@ -230,6 +230,7 @@ export async function buildAutoProjectContext(input: {
   enqueueRefresh?: () => void | Promise<void>;
   /** The caller surface is recorded in the Workset receipt, not its prompt. */
   deliveryTarget?: ContextDeliveryTarget;
+  signal?: AbortSignal;
   /** Optional pre-resolved immutable RuntimeContext to avoid re-reading config files per call. */
   runtimeContext?: RuntimeContext;
 }): Promise<AutoProjectContext> {
@@ -471,6 +472,7 @@ export async function buildAutoProjectContext(input: {
     now,
   });
   const workset = await buildTaskWorkset({
+    signal: input.signal,
     projectRoot: input.project.rootPath,
     conditions: input.conditions,
     projectId: input.project.id,
@@ -781,8 +783,8 @@ export function formatAutoProjectContextSummary(context: AutoProjectContext): st
     lines.push('', 'Durable memory');
     for (const memory of context.workset.durableMemory.slice(0, 3)) {
       lines.push(
-        '- ' + memory.kind + ' (' + memory.scope + ', ' + memory.state + '): '
-          + compactContinuationText(memory.summary, 28),
+        '- ' + memory.kind + ' (' + memory.scope + ', ' + memory.state + '; ref durable:' + memory.id + '): '
+          + memory.summary,
       );
     }
   }

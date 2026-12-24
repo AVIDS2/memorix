@@ -6,6 +6,7 @@ import type {
   LongTermMemory,
   LongTermMemoryEvidence,
   LongTermMemoryEvent,
+  LongTermMemoryReader,
 } from './long-term-types.js';
 
 function optionalText(value: unknown): string | undefined {
@@ -110,6 +111,29 @@ export class LongTermMemoryStore {
       'SELECT * FROM long_term_memories' + where + ' ORDER BY updatedAt DESC, id LIMIT ?',
     ).all(...params, limit);
     return rows.map(rowToMemory);
+  }
+
+  /** Page by immutable ID. The browse order must not decide which rules
+   * participate in task matching. The selector still checks live sources. */
+  *retrievalPages(reader: LongTermMemoryReader): Generator<LongTermMemory[]> {
+    const pageSize = 1000;
+    const page = this.db.prepare(`
+      SELECT * FROM long_term_memories
+      WHERE id > ? AND state IN ('qualified', 'approved') AND (
+        (originProjectId = ? AND (scope = 'project' OR (scope = 'team' AND ? = 1)))
+        OR (scope = 'user' AND ownerId = ? AND (portability = 'portable' OR originProjectId = ?))
+      )
+      ORDER BY id LIMIT ?
+    `);
+    let after = '';
+    for (;;) {
+      const rows = page.all(after, reader.projectId, reader.isTeamMember === true ? 1 : 0,
+        reader.ownerId ?? null, reader.projectId, pageSize);
+      if (!rows.length) return;
+      yield rows.map(rowToMemory);
+      if (rows.length < pageSize) return;
+      after = rows[rows.length - 1].id;
+    }
   }
 
   /** Exact source lookup includes dismissed records regardless of browse recency. */

@@ -87,7 +87,8 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         limit: z.number().optional().describe('Reserved for future source limits; current prompt stays compact by default.'),
       },
     },
-    async ({ task, taskId, conditions, refresh, format, agent }) => {
+    async ({ task, taskId, conditions, refresh, format, agent }, signal) => {
+      signal?.throwIfAborted();
       const unresolved = requireResolvedProject('build project context for the current project');
       if (unresolved) return unresolved;
 
@@ -114,6 +115,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         getObservationReader(),
       );
       const context = await buildAutoProjectContext({
+        signal,
         project: ctx.project,
         dataDir: ctx.projectDir,
         observations,
@@ -213,7 +215,8 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         ),
       },
     },
-    async ({ task, limit, purpose }) => {
+    async ({ task, limit, purpose }, signal) => {
+      signal?.throwIfAborted();
       const unresolved = requireResolvedProject('build a context pack for the current project');
       if (unresolved) return unresolved;
       const boundary = requireExplicitAutopilotExpansion('memorix_context_pack', purpose);
@@ -275,6 +278,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
           + ', epoch ' + snapshot.sourceEpoch
         : '- Code state: no completed snapshot yet';
       const pack = await attachTaskWorkset({
+        signal,
         projectRoot: ctx.project.rootPath,
         pack: basePack,
         projectId: ctx.project.id,

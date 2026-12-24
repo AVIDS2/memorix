@@ -25,6 +25,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createMemorixServer } from '../../src/server.js';
+import { archiveLongTermMemory, createManualLongTermMemory, qualifyLongTermMemory } from '../../src/memory/long-term.js';
 import { resetDb } from '../../src/store/orama-store.js';
 import { getObservationStore, resetObservationStore } from '../../src/store/obs-store.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
@@ -96,6 +97,33 @@ describe('long-term memory through the MCP micro profile', () => {
       task: 'Review the package release procedure', refresh: 'never', format: 'prompt',
     }))).not.toMatch(/BYPASS_SENTINEL|Tentative release bypass/);
   });
+
+  it('opens a portable rule from a different project in every brief format', async () => {
+    const { server, projectId } = await createMemorixServer(projectDir, undefined, undefined, { toolProfile: 'micro' } as any);
+    const context = getHandler(server, 'memorix_project_context');
+    const detail = getHandler(server, 'memorix_detail');
+    const content = '只有获得明确批准时，才可以发布。未经批准不得发布。';
+    const applicability = '公开展出的图册';
+    const { memory } = await createManualLongTermMemory({
+      dataDir, projectId: 'elsewhere/author', scope: 'user', portability: 'portable',
+      kind: 'procedural', title: '图册预检', applicability, content,
+    });
+    expect(projectId).not.toBe(memory.originProjectId);
+    await qualifyLongTermMemory({ dataDir, id: memory.id, reason: 'fixture' });
+    for (const format of ['prompt', 'summary', 'receipt']) {
+      const text = toolText(await context({ task: '帮我检查公开展出的图册再发布。', refresh: 'never', format }));
+      const brief = format === 'receipt' ? JSON.parse(text).brief : text;
+      const ref = brief.match(/durable:[a-f0-9-]{36}/)?.[0];
+      expect(ref).toBe('durable:' + memory.id);
+      if (format === 'summary') expect(brief).toContain(content);
+      const expanded = toolText(await detail({ typedRefs: [ref], purpose: 'Check publication conditions.' }));
+      expect(JSON.parse(expanded).durableMemory[0].memory).toMatchObject({ id: memory.id, content, applicability });
+    }
+    await archiveLongTermMemory({ dataDir, id: memory.id, reason: 'withdrawn' });
+    const stale = toolText(await detail({ typedRefs: ['durable:' + memory.id], purpose: 'Check the current rule.' }));
+    expect(stale).not.toContain(content);
+    expect(JSON.parse(stale).durableMemory[0]).toHaveProperty('error');
+  }, 30000);
 
   it('auto-qualifies an explicit store long-term memory and delivers it immediately', async () => {
     const { server, projectId } = await createMemorixServer(

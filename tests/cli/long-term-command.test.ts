@@ -66,6 +66,41 @@ describe('long-term memory CLI', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('can open the portable reference from an ordinary Han task in a second Git project', async () => {
+    const content = '给观众制作投影时，请用橙色方块标注入口，散场后收回临时指示牌。';
+    const created = await runCommand(memoryCommand, {
+      _: ['long-term', 'add'], title: '标识规范', text: content, kind: 'semantic',
+      scope: 'user', portability: 'portable', applicability: '会场导览和入口标注', json: true,
+    });
+    expect(created.exitCode).toBe(0);
+    const id = JSON.parse(created.stdout).memory.id;
+    process.chdir(projectB);
+    const result = await runCommand(contextCommand, {
+      input: '帮我做个会场平面图，让后排观众也能辨认入口。', refresh: 'never', briefJson: true,
+    });
+    expect(result.exitCode).toBe(0);
+    const { brief, receipt } = JSON.parse(result.stdout);
+    expect(brief).toContain('橙色方块');
+    expect(brief).toContain('durable:' + id);
+    expect(receipt.retrieval.durable.delivered).toBe(1);
+    const ref = receipt.selected.find((item: { kind: string }) => item.kind === 'durable-memory');
+    const detail = await runCommand(memoryCommand, { _: ['long-term', 'show'], id: ref.id, json: true });
+    expect(JSON.parse(detail.stdout).memory).toMatchObject({ id, content, scope: 'user', portability: 'portable' });
+    const human = await runCommand(memoryCommand, { _: ['long-term', 'show'], id: ref.id });
+    expect(human.stdout).toContain('会场导览和入口标注');
+    expect(human.stdout).toContain(content);
+    process.chdir(projectA);
+    const archived = await runCommand(memoryCommand, { _: ['long-term', 'archive'], id, reason: 'withdrawn', json: true });
+    expect(archived.exitCode).toBe(0);
+    process.chdir(projectB);
+    const stale = await runCommand(memoryCommand, { _: ['long-term', 'show'], id: ref.id, json: true });
+    expect(stale.exitCode).not.toBe(0);
+    expect(stale.stdout).not.toContain(content);
+    // Explicit record IDs remain available for the existing audit workflow.
+    const audit = await runCommand(memoryCommand, { _: ['long-term', 'show'], id, json: true });
+    expect(JSON.parse(audit.stdout).memory.state).toBe('archived');
+  });
+
   it('manages an explicit portable user memory through the full lifecycle and delivers it in another project', async () => {
     const created = await runCommand(memoryCommand, {
       _: ['long-term', 'add'],

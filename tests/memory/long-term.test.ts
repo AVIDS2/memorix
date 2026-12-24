@@ -168,7 +168,9 @@ describe('long-term memory architecture', () => {
         reason: expect.stringContaining('semantic match'),
       }),
     ]);
-    expect(requestOptions).toEqual({ timeoutMs: 1_800, retry: false });
+    expect(requestOptions).toMatchObject({ retry: false, signal: expect.any(AbortSignal) });
+    expect(requestOptions?.timeoutMs).toBeGreaterThan(0);
+    expect(requestOptions?.timeoutMs).toBeLessThanOrEqual(1_800);
   });
 
   it('rejects a portable user candidate derived from project evidence', async () => {

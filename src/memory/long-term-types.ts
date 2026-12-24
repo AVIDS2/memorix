@@ -128,6 +128,32 @@ export interface CreateLongTermMemoryInput {
   evidence: LongTermMemoryEvidenceInput[];
 }
 
+/** Only report counts for the reader's eligible set. Never include rejected IDs or provider errors. */
+export interface DurableRetrievalDiagnostics {
+  status: 'idle' | 'empty' | 'lexical' | 'unavailable' | 'timeout' | 'error' | 'partial' | 'complete';
+  eligible: number;
+  /** Candidates kept after matching all eligible pages and before embedding. */
+  shortlisted?: number;
+  lexical: number;
+  belowThreshold: number;
+  truncated: number;
+  selected: number;
+  stage?: 'init' | 'cache' | 'query' | 'documents';
+  cached?: number;
+  generated?: number;
+  deferred?: number;
+  queryCached?: boolean;
+  /** Local model readiness is bounded separately for explicit task reads. */
+  localQueryMs?: number;
+  nextAction?: 'request-context' | 'check-local-provider';
+  checkpointFailed?: boolean;
+  suppressed?: number;
+  queryParts?: number;
+  cacheOnly?: boolean;
+  initMs?: number;
+  elapsedMs?: number;
+}
+
 export interface LongTermMemorySelection {
   memory: LongTermMemory;
   evidence: LongTermMemoryEvidence[];

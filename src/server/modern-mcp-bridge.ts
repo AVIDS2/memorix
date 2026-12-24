@@ -76,7 +76,7 @@ interface CompiledModernTool {
   };
   parseArgs: (rawArgs: unknown) => Record<string, unknown>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  handler: (args: any) => Promise<any>;
+  handler: (args: any, signal?: AbortSignal) => Promise<any>;
 }
 
 /**
@@ -169,7 +169,7 @@ function compileModernTool(
   name: string,
   config: { title?: string; description?: string; inputSchema?: ZodRawShapeV4 },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  handler: (args: any) => Promise<any>,
+  handler: (args: any, signal?: AbortSignal) => Promise<any>,
 ): CompiledModernTool {
   const shape = config.inputSchema ?? {};
   const zodObject = z.object(shape);
@@ -216,7 +216,7 @@ export async function createModernMcpRuntime(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       config: any,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      handler: (args: any) => Promise<any>,
+      handler: (args: any, signal?: AbortSignal) => Promise<any>,
     ) {
       if (!isToolInProfile(name, runtime.context.toolProfile)) {
         return;
@@ -250,14 +250,14 @@ export async function createModernMcpRuntime(
         requestServer.registerTool(
           tool.name,
           tool.v2Config,
-          async (rawArgs) =>
+          async (rawArgs, request) =>
             await withBusinessRuntimeQueue(async () => {
               await runtime.activateProjectRuntime();
               if (shouldAwaitProjectRuntime(tool.name)) {
                 await runtime.context.ensureProjectRuntimeInitialized();
               }
               const parsedArgs = tool.parseArgs(rawArgs);
-              return await tool.handler(parsedArgs);
+              return await tool.handler(parsedArgs, request.mcpReq.signal);
             }) as never,
         );
       }

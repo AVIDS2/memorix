@@ -1985,6 +1985,8 @@ export async function uninstallHooks(
   }
 
   // Also clean up rules files written by memorix
+  const configHandled = success;
+  let hooksElsewhere = false;
   let auditCleaned = false;
   try {
     const { getProjectFiles, removeFile } = await import('../../audit/index.js');
@@ -2000,7 +2002,12 @@ export async function uninstallHooks(
         // JSON hook configs hold user settings: never unlink one. Folders with
         // the same project id share records, so other paths are left alone.
         if (entry.path.endsWith('.json')) {
-          if (recorded === currentConfig) await removeFile(projectRoot, entry.path);
+          if (recorded === currentConfig) {
+            await removeFile(projectRoot, entry.path);
+          } else if (recorded !== otherScopeConfig && existsSync(entry.path)) {
+            hooksElsewhere = true;
+            console.warn(`[WARN] ${agent}: hooks remain in ${entry.path}`);
+          }
           continue;
         }
         // The OpenCode plugin or Trae rules of the other scope stay.
@@ -2072,7 +2079,8 @@ export async function uninstallHooks(
     } catch { /* cleanup is best-effort */ }
   }
 
-  return success && !unreadable;
+  // Removing only rules is not "hooks removed" while another folder keeps its hooks.
+  return success && !unreadable && (configHandled || !hooksElsewhere);
 }
 
 /**

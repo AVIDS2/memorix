@@ -137,21 +137,40 @@ describe('hooks uninstall keeps user settings', () => {
 
   // The built CLI shares one record between folders with the same project id,
   // so write such a record by hand.
-  it('leaves a recorded config of another folder alone', async () => {
+  async function recordOtherFolderConfig(): Promise<string> {
     const other = path.join(projectRoot, 'other', '.claude', 'settings.local.json');
     await fs.mkdir(path.dirname(other), { recursive: true });
     await fs.writeFile(other, '{"model":"opus"}');
-    await installHooks('claude', projectRoot);
     const auditFile = process.env.MEMORIX_AUDIT_FILE!;
     const audit = await readJson(auditFile);
     const [record] = Object.values(audit.projects) as Array<{ entries: unknown[] }>;
     record.entries.push({ type: 'hook', agent: 'claude', path: other, createdAt: '2026-01-01T00:00:00.000Z' });
     await fs.writeFile(auditFile, JSON.stringify(audit));
+    return other;
+  }
 
-    await uninstallHooks('claude', projectRoot);
+  it('leaves a recorded config of another folder alone and says so', async () => {
+    await installHooks('claude', projectRoot);
+    const other = await recordOtherFolderConfig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(uninstallHooks('claude', projectRoot)).resolves.toBe(true);
 
     expect(await fs.readFile(other, 'utf-8')).toBe('{"model":"opus"}');
     expect((await getProjectFiles(projectRoot)).map((entry) => entry.path)).toEqual([other]);
+    expect(warn).toHaveBeenCalledWith(`[WARN] claude: hooks remain in ${other}`);
+    warn.mockRestore();
+  });
+
+  it('does not report success when only another folder has hooks', async () => {
+    await installHooks('claude', projectRoot);
+    await recordOtherFolderConfig();
+    await fs.rm(getProjectConfigPath('claude', projectRoot));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(uninstallHooks('claude', projectRoot)).resolves.toBe(false);
+
+    vi.restoreAllMocks();
   });
 
   it.each([

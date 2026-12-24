@@ -67,6 +67,11 @@ export interface LexicalSearchHit {
   score: number;
 }
 
+/** A bounded page of literal titles from the canonical observation store. */
+export interface ExactTitleSearchOptions extends LexicalSearchOptions {
+  offset?: number;
+}
+
 export interface PersistentBrowseOptions {
   projectId?: string | string[];
   status?: string | 'all';
@@ -131,6 +136,9 @@ export interface ObservationStore {
    * Backends without FTS5 return an empty result and callers use the fallback.
    */
   searchLexical?(options: LexicalSearchOptions): Promise<LexicalSearchHit[]>;
+
+  /** Optional exact-title lookup; search still works when the backend lacks it. */
+  findExactTitle?(options: ExactTitleSearchOptions): Promise<Observation[]>;
 
   /**
    * List recent observations from durable storage without loading the full

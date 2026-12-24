@@ -1,6 +1,7 @@
 import path from 'node:path';
 import os from 'node:os';
-import { unlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -56,40 +57,55 @@ describe('detached vector backfill runner', () => {
     expect(command).toBe(process.execPath);
     expect(args).toEqual(['E:/pkg/dist/vector-backfill-runner.js']);
     expect(options.cwd).toBe(request.projectRoot);
-    expect(options.detached).toBe(process.platform !== 'win32');
+    expect(options.detached).toBe(true);
     expect(options.stdio).toBe('ignore');
     expect(options.windowsHide).toBe(true);
     expect(options.env?.MEMORIX_VECTOR_BACKFILL_REQUEST).toBe(JSON.stringify(request));
     expect(unref).toHaveBeenCalledOnce();
   });
 
-  it('does not create a detached Windows console for a recoverable backfill job', () => {
-    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
-    const unref = vi.fn();
-    const spawn = vi.fn(() => ({ pid: 12345, unref }));
+  // CI builds the standalone runner before testing. A spawn mock cannot
+  // reproduce Windows terminating a child when the launcher's job closes.
+  const bundle = resolveVectorBackfillRunnerPath();
+  it.runIf(process.platform === 'win32' && existsSync(bundle))(
+    'lets the backfill worker finish after the Windows CLI exits',
+    async () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'memorix-backfill-'));
+      try {
+        const runnerPath = path.join(dir, 'worker.cjs');
+        writeFileSync(runnerPath, `
+          const fs = require('node:fs');
+          const poll = setInterval(() => {
+            if (!fs.existsSync('go')) return;
+            clearInterval(poll);
+            fs.writeFileSync('done', String(process.pid));
+          }, 25);
+          setTimeout(() => clearInterval(poll), 5000).unref();
+        `);
+        execFileSync(process.execPath, ['--input-type=module', '-e', `
+          import { launchDetachedVectorBackfill } from ${JSON.stringify(pathToFileURL(bundle).href)};
+          const dir = process.cwd();
+          const started = launchDetachedVectorBackfill(
+            { projectId: 'test/project', projectRoot: dir, dataDir: dir },
+            { runnerPath: ${JSON.stringify(runnerPath)} },
+          );
+          if (!started) process.exitCode = 1;
+        `], { cwd: dir, windowsHide: true, timeout: 10_000 });
 
-    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
-    try {
-      const started = launchDetachedVectorBackfill(request, {
-        runnerPath: 'E:/pkg/dist/vector-backfill-runner.js',
-        exists: () => true,
-        spawn: spawn as never,
-      });
-
-      expect(started).toBe(true);
-      expect(spawn).toHaveBeenCalledOnce();
-      const [command, args, rawOptions] = spawn.mock.calls[0]!;
-      const options = rawOptions as SpawnOptions;
-      expect(command).toBe(process.execPath);
-      expect(args).toEqual(['E:/pkg/dist/vector-backfill-runner.js']);
-      expect(options.detached).toBe(false);
-      expect(options.stdio).toBe('ignore');
-      expect(options.windowsHide).toBe(true);
-      expect(unref).toHaveBeenCalledOnce();
-    } finally {
-      Object.defineProperty(process, 'platform', platform!);
-    }
-  });
+        // Only grant permission to finish once the parent has actually exited.
+        writeFileSync(path.join(dir, 'go'), '');
+        await vi.waitFor(() => {
+          const pid = Number(readFileSync(path.join(dir, 'done'), 'utf8'));
+          // Windows keeps the working directory locked until the worker exits.
+          expect(pid).toBeGreaterThan(0);
+          expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+        }, { timeout: 5000 });
+      } finally {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+      }
+    },
+    20_000,
+  );
 
   it('coalesces concurrent launch attempts through one cross-process lock', () => {
     const closeHandlers: Array<() => void> = [];

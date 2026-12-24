@@ -134,6 +134,7 @@ describe('hooks uninstall keeps user settings', () => {
 
     expect(await fs.readFile(file, 'utf-8')).toBe(rules);
   });
+
   // The built CLI shares one record between folders with the same project id,
   // so write such a record by hand.
   it('leaves a recorded config of another folder alone', async () => {
@@ -153,16 +154,6 @@ describe('hooks uninstall keeps user settings', () => {
     expect((await getProjectFiles(projectRoot)).map((entry) => entry.path)).toEqual([other]);
   });
 
-  it('keeps the global OpenCode plugin on a project uninstall', async () => {
-    await withHome(async () => {
-      await installHooks('opencode', projectRoot);
-      await installHooks('opencode', projectRoot, true);
-
-      await uninstallHooks('opencode', projectRoot);
-
-      await expect(fs.access(getGlobalConfigPath('opencode'))).resolves.toBeUndefined();
-    });
-  });
   it.each([
     ['cursor', '{"version":1,"hooks":{}}'],
     ['cursor', '{"model":"m","hooks":{"Stop":[]}}'],
@@ -188,6 +179,7 @@ describe('hooks uninstall keeps user settings', () => {
 
     expect(await readJson(file)).toEqual({ model: 'm' });
   });
+
   it.each(['copilot', 'trae'] as AgentName[])('keeps user text in the %s rules file', async (agent) => {
     const file = getAgentRulesPath(agent, projectRoot);
     await installHooks(agent, projectRoot);
@@ -204,5 +196,28 @@ describe('hooks uninstall keeps user settings', () => {
     await uninstallHooks(agent, projectRoot);
 
     await expect(fs.access(getAgentRulesPath(agent, projectRoot))).rejects.toThrow();
+  });
+
+  it('keeps the global OpenCode plugin on a project uninstall', async () => {
+    await withHome(async () => {
+      await installHooks('opencode', projectRoot);
+      await installHooks('opencode', projectRoot, true);
+
+      await uninstallHooks('opencode', projectRoot);
+
+      await expect(fs.access(getGlobalConfigPath('opencode'))).resolves.toBeUndefined();
+    });
+  });
+
+  it('reports the rules it removed when the config is unreadable', async () => {
+    await installHooks('claude', projectRoot);
+    await fs.writeFile(getProjectConfigPath('claude', projectRoot), '{ broken');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const outcome: { changed?: boolean } = {};
+
+    await expect(uninstallHooks('claude', projectRoot, false, outcome)).resolves.toBe(false);
+
+    expect(outcome.changed).toBe(true);
+    vi.restoreAllMocks();
   });
 });

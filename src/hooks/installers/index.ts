@@ -1918,6 +1918,8 @@ export async function uninstallHooks(
   agent: AgentName,
   projectRoot: string,
   global = false,
+  // Set when rules or other files were removed, even if the result is false.
+  outcome: { changed?: boolean } = {},
 ): Promise<boolean> {
   if (isPackageOwnedHookAgent(agent)) {
     return false;
@@ -2040,6 +2042,7 @@ export async function uninstallHooks(
               } else {
                 await fs.writeFile(entry.path, cleaned + '\n', 'utf-8');
               }
+              outcome.changed = true;
             }
           } catch { /* file read failed, skip */ }
           await removeFile(projectRoot, entry.path);
@@ -2048,6 +2051,7 @@ export async function uninstallHooks(
         }
         // Non-shared files: safe to unlink entirely
         await fs.unlink(entry.path);
+        outcome.changed = true;
         await removeFile(projectRoot, entry.path);
         auditCleaned = true;
       } catch { /* file already gone */ }

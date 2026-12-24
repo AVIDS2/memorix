@@ -45,7 +45,7 @@ export default defineCommand({
       if (ok) {
         console.log(`[OK] ${agent}: hooks removed`);
       } else {
-        console.log(`[SKIP] ${agent}: no hooks found`);
+        console.log(`[SKIP] ${agent}: hooks not removed`);
       }
     }
   },

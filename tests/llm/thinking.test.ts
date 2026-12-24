@@ -41,6 +41,17 @@ it('selects the least supported OpenAI effort and preserves unknown gateways', a
   expect(calls[4]).toMatchObject({ temperature: 0.1, max_tokens: 1024 });
 });
 
+it('maps the highest explicit Luna setting to max without changing other compatible routes', async () => {
+  const calls = mockRequests();
+  const config = { provider: 'openai', model: 'gpt-6-luna', apiKey: 'test', baseUrl: 'https://example.invalid/v1' } as const;
+  for (const next of [config, { ...config, thinking: 'xhigh' as const },
+    { ...config, thinking: 'xhigh' as const, model: 'unknown' }]) {
+    setLLMConfig(next);
+    await callLLM('s', 'u');
+  }
+  expect(calls.map(req => req.reasoning_effort)).toEqual([undefined, 'max', undefined]);
+});
+
 it('keeps tool reasoning out of visible content while continuing a DeepSeek tool turn', async () => {
   const calls = mockRequests();
   const config = { provider: 'openai', model: 'deepseek-v4-flash', apiKey: 'test', baseUrl: 'https://api.deepseek.com/v1' } as const;
@@ -70,6 +81,18 @@ it('preserves only recognized OpenRouter off routes and honors explicit effort',
     await callLLM('s', 'u');
   }
   expect(calls.map(req => req.reasoning?.effort)).toEqual(['none', undefined, 'high']);
+});
+
+it('disables reasoning on verified Qwen Flash routes without guessing for related models', async () => {
+  const calls = mockRequests();
+  const config = { provider: 'openrouter', apiKey: 'test', baseUrl: 'https://openrouter.ai/api/v1' } as const;
+  for (const model of ['qwen/qwen3.7-flash', 'qwen/qwen3.8-flash', 'qwen/qwen3.8-flash-custom']) {
+    setLLMConfig({ ...config, model });
+    await callLLM('s', 'u');
+  }
+  setLLMConfig({ ...config, model: 'qwen/qwen3.7-flash', thinking: 'medium' });
+  await callLLM('s', 'u');
+  expect(calls.map(c => c.reasoning?.effort)).toEqual(['none', 'none', undefined, 'medium']);
 });
 
 it('keeps signed Claude blocks scoped to the tool round and out of serialized results', async () => {

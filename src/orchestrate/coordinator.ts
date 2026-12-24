@@ -324,7 +324,9 @@ export async function runCoordinationLoop(config: CoordinatorConfig): Promise<Co
 
       // Stale detection (runs after heartbeat, so orchestrator is never stale)
       try {
-        const staleIds = teamStore.detectAndMarkStale(projectId, staleTtlMs);
+        // The coordinator owns its own lifetime. Exclude its row explicitly so
+        // a delayed heartbeat cannot release tasks owned by this run.
+        const staleIds = teamStore.detectAndMarkStale(projectId, staleTtlMs, orchAgentId);
         if (staleIds.length > 0) {
           emit('agent:stale', `Detected ${staleIds.length} stale agent(s), tasks released`);
         }

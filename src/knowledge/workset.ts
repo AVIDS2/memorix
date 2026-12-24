@@ -25,7 +25,7 @@ import type { KnowledgeClaim, ClaimEvidenceRef } from './types.js';
 import type { KnowledgePageRecord, KnowledgeWorkspace } from './workspace-types.js';
 import type { WorkflowSelection } from './workflow-types.js';
 import type { ObservationReader } from '../types.js';
-import type { LongTermMemory, LongTermMemoryEvidence } from '../memory/long-term-types.js';
+import type { DurableRetrievalDiagnostics, LongTermMemory, LongTermMemoryEvidence } from '../memory/long-term-types.js';
 import type { TaskContinuityLedger } from './task-continuity.js';
 import type { RetrievalDerivedViews } from '../search/derived-view-receipt.js';
 
@@ -243,6 +243,7 @@ export interface BuildTaskWorksetInput {
   maxTokens?: number;
   /** Delivery surface controls receipt semantics without changing prompt shape. */
   deliveryTarget?: ContextDeliveryTarget;
+  signal?: AbortSignal;
 }
 
 function unique(values: string[]): string[] {
@@ -271,40 +272,44 @@ async function preferredWorkspace(projectId: string, dataDir: string): Promise<K
   return versioned ?? local;
 }
 
-function mapClaimCaution(kind: string): WorksetCaution | undefined {
+function mapClaimCaution(kind: string, compact: boolean): WorksetCaution | undefined {
   if (kind === 'claim-conflict') {
     return { kind, message: 'A task-matching claim conflicts with another active assertion.' };
   }
   if (kind === 'claim-needs-review') {
-    return { kind, message: 'A task-matching claim needs review before it is treated as current.' };
+    return { kind, message: compact ? 'Review matching claim before use.' : 'A task-matching claim needs review before it is treated as current.' };
   }
   return undefined;
 }
 
-function snapshotCautions(input: BuildTaskWorksetInput): WorksetCaution[] {
+function snapshotCautions(input: BuildTaskWorksetInput, compact: boolean): WorksetCaution[] {
   const cautions: WorksetCaution[] = [];
   if (input.worktreeDirty || input.snapshot?.worktreeState === 'dirty') {
     cautions.push({
       kind: 'dirty-worktree',
-      message: 'The Git worktree has uncommitted changes; current files outrank stored knowledge.',
+      message: compact ? 'Git has uncommitted changes. Trust current files.'
+        : 'The Git worktree has uncommitted changes; current files outrank stored knowledge.',
     });
   }
   if (input.snapshot?.incomplete) {
     cautions.push({
       kind: 'incomplete-scan',
-      message: 'The latest Code Memory scan is incomplete; inspect skipped or changed code directly.',
+      message: compact ? 'Incomplete scan. Inspect skipped or changed files.'
+        : 'The latest Code Memory scan is incomplete; inspect skipped or changed code directly.',
     });
   }
   if ((input.freshness?.suspect ?? 0) > 0) {
     cautions.push({
       kind: 'suspect-code-memory',
-      message: String(input.freshness!.suspect) + ' suspect code-memory link(s) need current-source verification.',
+      message: compact ? 'Verify ' + input.freshness!.suspect + ' suspect links against source.'
+        : String(input.freshness!.suspect) + ' suspect code-memory link(s) need current-source verification.',
     });
   }
   if ((input.freshness?.stale ?? 0) > 0) {
     cautions.push({
       kind: 'stale-code-memory',
-      message: String(input.freshness!.stale) + ' code-memory link(s) are stale and should not guide edits without rereading code.',
+      message: compact ? 'Recheck ' + input.freshness!.stale + ' stale links before edits.'
+        : String(input.freshness!.stale) + ' code-memory link(s) are stale and should not guide edits without rereading code.',
     });
   }
   return cautions;
@@ -519,6 +524,9 @@ function governOptionalArtifacts(input: {
  */
 export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'budget' | 'receipt'> & {
   budget?: Partial<TaskWorkset['budget']>;
+  /** For fitting authorized excerpts only. Never serialized with the Workset. */
+  portableSources?: ReadonlyMap<string, LongTermMemory>;
+  durableNextAction?: DurableRetrievalDiagnostics['nextAction'];
 }): {
   prompt: string;
   tokenCount: number;
@@ -539,6 +547,12 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     trust: 'source-backed',
   });
   appendLine(lines, 'Task lens: ' + input.lens, maxTokens, omitted, 'lens');
+  if (input.durableNextAction && !input.durableMemory.length) {
+    const hint = input.durableNextAction === 'request-context'
+      ? 'Local embeddings timed out. Retry this task with memorix context.'
+      : 'Local embeddings timed out. Check the local provider before retrying.';
+    appendLine(lines, hint, maxTokens, omitted, 'durable-retry');
+  }
 
   if (input.continuity) {
     const continuity = input.continuity;
@@ -611,6 +625,15 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
         trust: 'source-backed',
       });
     }
+  }
+
+  // A portable rule may only apply to the current task. Keep live
+  // warnings ahead of it, but do not let unrelated history consume its
+  // last expandable reference.
+  const hasPortable = input.durableMemory.some(m => input.portableSources?.has(m.id));
+  if (hasPortable) {
+    if (input.cautions.length) appendCautions();
+    appendDurableMemory();
   }
 
   // Always-on block: the small "who you are and what this workspace is
@@ -721,7 +744,7 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     }
   }
 
-  if (input.cautions.length > 0 || input.cautionMemory.length > 0) {
+  function appendCautions() {
     appendLine(lines, '', maxTokens, omitted, 'caution-heading');
     appendLine(lines, 'Cautions', maxTokens, omitted, 'caution-heading');
     for (const caution of input.cautions.slice(0, 6)) {
@@ -732,6 +755,11 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
         trust: 'source-backed',
       });
     }
+  }
+
+  if (!hasPortable && (input.cautions.length || input.cautionMemory.length)) appendCautions();
+  if (input.cautionMemory.length || (input.cautions.length && input.hiddenCautionMemoryCount)) {
+    if (hasPortable && input.cautionMemory.length) appendLine(lines, 'Historical cautions', maxTokens, omitted, 'caution-heading');
     for (const memory of input.cautionMemory.slice(0, 3)) {
       const location = memory.path
         ? memory.path + (memory.symbol ? '#' + memory.symbol : '')
@@ -898,13 +926,31 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     }
   }
 
-  if (input.durableMemory.length > 0) {
+  if (!hasPortable && input.durableMemory.length > 0) appendDurableMemory();
+
+  function appendDurableMemory() {
     appendLine(lines, '', maxTokens, omitted, 'durable-memory-heading');
     appendLine(lines, 'Durable memory', maxTokens, omitted, 'durable-memory-heading');
-    for (const memory of input.durableMemory.slice(0, 3)) {
+    const memories = input.durableMemory.slice(0, 3);
+    const full = memories.map(memory =>
+      '- ' + memory.kind + ' (' + memory.scope + ', ' + memory.state + '; ref durable:' + memory.id + '): ' + memory.summary);
+    const compact = countTextTokens([...lines, ...full].join('\n')) > maxTokens;
+    const scopedRefs = memories.map(m => '- ' + m.scope + '/' + m.state + ' durable:' + m.id + ' ');
+    const tight = hasPortable && compact && countTextTokens([...lines, ...scopedRefs].join('\n')) + memories.length * 12 > maxTokens;
+    const refs = tight ? memories.map(m => '- durable:' + m.id + ' ') : scopedRefs;
+    const reserve = tight ? Math.min(2, memories.length) : memories.length;
+    let room = maxTokens - countTextTokens([...lines, ...refs.slice(0, reserve)].join('\n'));
+    for (const [index, memory] of memories.entries()) {
+      const source = input.portableSources?.get(memory.id);
+      const share = Math.max(tight ? 9 : 12, Math.floor(room / Math.max(1, reserve - index)) - 1);
+      const excerpt = compact && countTextTokens(memory.summary) > share
+        ? source ? renderLongTermMemorySummary(source, share)
+          : tight ? short('Read ref: ' + memory.title, share) : memory.summary
+        : memory.summary;
+      room -= countTextTokens(excerpt);
       appendLine(
         lines,
-        '- ' + memory.kind + ' (' + memory.scope + ', ' + memory.state + '; ref durable:' + memory.id + '): ' + memory.summary,
+        compact ? refs[index] + excerpt : full[index],
         maxTokens,
         omitted,
         'durable-memory',
@@ -1020,6 +1066,7 @@ export function renderTaskWorksetPrompt(input: Omit<TaskWorkset, 'prompt' | 'bud
     'You and this workspace',
     'Resume from prior work',
     'Cautions',
+    'Historical cautions',
     'Current project facts',
     'Project state',
     'Code changes since prior scan',
@@ -1073,7 +1120,6 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   const startedAt = Date.now();
   const task = input.task?.trim() ?? '';
   const maxTokens = Math.max(96, Math.min(Math.floor(input.maxTokens ?? 180), 320));
-  const cautions = [...(input.runtimeCautions ?? []), ...snapshotCautions(input)];
   const claimStore = new ClaimStore();
   await claimStore.init(input.dataDir);
   const selection = task
@@ -1085,10 +1131,6 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
       maxTokens: 68,
     })
     : { claims: [], cautions: [], tokenCount: 0, reasons: {} };
-  for (const caution of selection.cautions) {
-    const mapped = mapClaimCaution(caution);
-    if (mapped) cautions.push(mapped);
-  }
 
   const evidenceByClaim = new Map<string, ClaimEvidenceRef[]>();
   for (const claim of selection.claims) {
@@ -1105,7 +1147,11 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   }));
 
   let durableMemory: WorksetLongTermMemory[] = [];
+  const portableSources = new Map<string, LongTermMemory>();
   let durableEvidence: LongTermMemoryEvidence[] = [];
+  let durable: DurableRetrievalDiagnostics = {
+    status: 'idle', eligible: 0, lexical: 0, belowThreshold: 0, truncated: 0, selected: 0,
+  };
   let outcomeStore: OutcomeStore | undefined;
   try {
     outcomeStore = new OutcomeStore();
@@ -1124,6 +1170,10 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   if (task) {
     try {
       const selected = await selectLongTermMemoriesForTask({
+        intent: input.deliveryTarget === undefined || input.deliveryTarget === 'project-context'
+          || input.deliveryTarget === 'context-pack' ? 'explicit' : 'automatic',
+        signal: input.signal,
+        onDiagnostics: report => { durable = report; },
         projectRoot: input.projectRoot,
         dataDir: input.dataDir,
         projectId: input.projectId,
@@ -1135,6 +1185,9 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
       const durableQuality = outcomeStore
         ? outcomeStore.latestForCandidates(input.projectId, 'durable-memory', selected.map(item => item.memory.id))
         : new Map();
+      for (const { memory } of selected) {
+        if (memory.scope === 'user' && memory.portability === 'portable') portableSources.set(memory.id, memory);
+      }
       durableMemory = selected.map(item => ({
         id: item.memory.id,
         kind: item.memory.kind,
@@ -1143,15 +1196,24 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
         quality: qualityFromOutcome(durableQuality.get(item.memory.id))
           ?? (item.memory.state === 'approved' ? 'verified' : 'probationary'),
         title: item.memory.title,
-        summary: renderLongTermMemorySummary(item.memory, 20),
+        summary: renderLongTermMemorySummary(item.memory, portableSources.has(item.memory.id) ? 64 : 20),
         evidenceRefs: item.evidence.map(evidence => evidence.id),
         reason: item.reason,
       }));
       durableEvidence = selected.flatMap(item => item.evidence);
     } catch {
+      input.signal?.throwIfAborted();
+      durable.status = 'error';
       // Long-term memory is optional enrichment; a local identity or schema
       // problem must never block current source/code context delivery.
     }
+  }
+
+  const compact = portableSources.size > 0;
+  const cautions = [...(input.runtimeCautions ?? []), ...snapshotCautions(input, compact)];
+  for (const caution of selection.cautions) {
+    const mapped = mapClaimCaution(caution, compact);
+    if (mapped) cautions.push(mapped);
   }
 
   let workspace: KnowledgeWorkspace | undefined;
@@ -1302,6 +1364,8 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
   };
   const rendered = renderTaskWorksetPrompt({
     ...base,
+    portableSources,
+    durableNextAction: durable.nextAction,
     budget: { maxTokens },
   });
   const omittedReceipt = receiptOmissions(rendered.omittedItems, base.hiddenCautionMemoryCount);
@@ -1315,6 +1379,10 @@ export async function buildTaskWorkset(input: BuildTaskWorksetInput): Promise<Ta
       : {}),
     fallbackUsed: Boolean(input.retrieval?.fallbackReason),
     ...(input.retrieval?.fallbackReason ? { fallbackReason: input.retrieval.fallbackReason } : {}),
+    durable: {
+      ...durable,
+      delivered: rendered.selected.filter(item => item.kind === 'durable-memory' && item.id?.startsWith('durable:')).length,
+    },
     candidateCount: governed.plan.decisions.length,
     selectedCount: rendered.selected.length,
     omittedCount: omittedReceipt.reduce((total, omission) => total + omission.count, 0),

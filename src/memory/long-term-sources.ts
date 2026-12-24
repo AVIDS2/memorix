@@ -39,11 +39,17 @@ function matchesReceipt(memory: LongTermMemory, ref: LongTermMemoryEvidenceInput
     && JSON.stringify(memory.facts) === JSON.stringify(facts);
 }
 
+export function isPortableSource(ref: LongTermMemoryEvidenceInput): boolean {
+  return ref.kind === 'manual' || ref.kind === 'user';
+}
+
 export function currentDurableSources(
   store: LongTermMemoryStore, memory: LongTermMemory, evidence: LongTermMemoryEvidenceInput[],
   context: DurableSourceContext,
 ): boolean {
   if (!evidence.length) return false;
+  // Imported or older rows may predate the write-time portability check.
+  if (memory.portability === 'portable' && (memory.scope !== 'user' || !evidence.every(isPortableSource))) return false;
   const projectId = memory.originProjectId;
   const reader = context.reader ?? { projectId };
   const visibility = memory.scope === 'user' ? 'personal' : memory.scope;

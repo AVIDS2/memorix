@@ -162,9 +162,14 @@ export function applyRetrievalFeedback<Views>(
       feedbackStatus: state.status as IndexEntry['feedbackStatus'],
     };
   });
-  const entries = scored
-    .filter((entry) => entry.feedbackStatus !== 'archived' || status === 'all')
-    .sort((left, right) => (right.score ?? 0) - (left.score ?? 0));
+  const entries = scored.filter((entry) => entry.feedbackStatus !== 'archived' || status === 'all');
+  // The incoming order may combine incomparable vector and lexical scores.
+  // Uniform feedback cannot change relative relevance, so keep that order.
+  const multipliers = new Set(entries.map(entry =>
+    entry.feedbackWeight === undefined ? 1 : feedbackWeightMultiplier(entry.feedbackWeight)));
+  if (multipliers.size > 1) {
+    entries.sort((left, right) => (right.score ?? 0) - (left.score ?? 0));
+  }
   const omittedByFeedback = scored.length - entries.length;
   return {
     ...execution,

@@ -165,6 +165,45 @@ describe('Embedding Provider', () => {
       expect(mockApiProviderCreate).toHaveBeenCalledTimes(1);
     });
 
+    it('reuses a ready provider across successful bounded calls', async () => {
+      process.env.MEMORIX_EMBEDDING = 'api';
+      mockApiProviderCreate.mockResolvedValue({ name: 'api-default', dimensions: 2 });
+      const ready = await getEmbeddingProvider({ signal: new AbortController().signal });
+      expect(await getEmbeddingProvider({ signal: new AbortController().signal })).toBe(ready);
+      expect(mockApiProviderCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it('isolates a cancelled dimension probe from normal provider initialization', async () => {
+      process.env.MEMORIX_EMBEDDING = 'api';
+      const controller = new AbortController();
+      mockApiProviderCreate.mockImplementation(async options => {
+        if (!options.signal) return { name: 'api-default', dimensions: 2 };
+        await new Promise(resolve => options.signal.addEventListener('abort', resolve, { once: true }));
+        throw new Error('probe aborted');
+      });
+      const short = getEmbeddingProvider({ signal: controller.signal, retry: false });
+      await vi.waitFor(() => expect(mockApiProviderCreate).toHaveBeenCalledTimes(1));
+      const normal = getEmbeddingProvider();
+      controller.abort();
+      expect(await short).toBeNull();
+      expect((await normal)?.name).toBe('api-default');
+      expect(getEmbeddingRuntimeHealth().status).toBe('ready');
+    });
+
+    it('does not change vector spaces during a pinned sequence of batches', async () => {
+      process.env.MEMORIX_EMBEDDING = 'auto';
+      process.env.MEMORIX_EMBEDDING_API_KEY = 'fixture';
+      mockApiProviderCreate.mockResolvedValue({
+        name: 'api-remote', dimensions: 2, embedBatch: vi.fn().mockRejectedValue(new Error('fetch failed')),
+      });
+      mockFastEmbedCreate.mockResolvedValue({
+        name: 'fastembed-local', dimensions: 2, embedBatch: vi.fn().mockResolvedValue([[0, 1]]),
+      });
+      const provider = await getEmbeddingProvider();
+      await expect(provider!.embedBatch(['query'], { pinProvider: true })).rejects.toThrow('fetch failed');
+      expect(mockFastEmbedCreate).not.toHaveBeenCalled();
+    });
+
     it('falls back to fastembed when the API provider fails at runtime', async () => {
       process.env.MEMORIX_EMBEDDING = 'auto';
       process.env.MEMORIX_EMBEDDING_API_KEY = 'api-key';

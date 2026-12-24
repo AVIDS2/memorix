@@ -45,6 +45,8 @@ import {
   createSemanticIndexProfile,
   searchSemanticVectors,
   listSemanticVectorKeys,
+  isSemanticIndexAvailable,
+  semanticIndexEnabled,
   semanticVectorKey,
   type SemanticIndexProfile,
   type SemanticVectorRecord,
@@ -388,6 +390,49 @@ async function searchPersistentLexically(
   }
 }
 
+/** Recover literal titles from canonical storage before candidate truncation. */
+async function searchExactTitles(
+  options: SearchOptions,
+  projectIds: string[] | null,
+  limit: number,
+): Promise<SearchHitLike[]> {
+  const store = getOptionalObservationStore();
+  if (!store?.findExactTitle || !options.query || options.automaticRecall) return [];
+  const wanted = Math.max(1, Math.min(limit, 10_000));
+  const pageSize = Math.min(10_000, Math.max(wanted, 40));
+  const status = options.status ?? 'active';
+  const explicitAsOf = options.asOf ? Date.parse(options.asOf) : Number.NaN;
+  const enforceValidity = Number.isFinite(explicitAsOf) || (status !== 'all' && options.includeExpired !== true);
+  const asOf = Number.isFinite(explicitAsOf) ? explicitAsOf : Date.now();
+  const matches: SearchHitLike[] = [];
+  try {
+    for (let offset = 0; offset < 10_000 && matches.length < wanted; offset += pageSize) {
+      const rows = await store.findExactTitle({
+        query: options.query, projectId: projectIds ?? undefined, status,
+        type: options.type, source: options.source, limit: pageSize, offset,
+      });
+      for (const observation of rows) {
+        if (projectIds && !projectIds.includes(observation.projectId)) continue;
+        if (!canReadObservation(observation, options.reader, projectIds ?? undefined)) continue;
+        if (status !== 'all' && (observation.status ?? 'active') !== status) continue;
+        if (options.type ? observation.type !== options.type : observation.type === 'probe') continue;
+        if (options.source && (observation.source ?? 'agent') !== options.source) continue;
+        const document = observationToSearchDocument(observation);
+        if (enforceValidity && !isValidAtTimestamp(document, asOf)) continue;
+        const inRange = applyTemporalRangeFilter([{ rawTime: observation.createdAt }], options.since, options.until);
+        if (!inRange.length) continue;
+        matches.push({ id: document.id, score: 0, document });
+        if (matches.length >= wanted) break;
+      }
+      if (rows.length < pageSize) break;
+    }
+  } catch {
+    // Exact lookup is optional; retain the established search path on failure.
+    return [];
+  }
+  return matches;
+}
+
 function observationInTemporalRange(observation: Observation, sinceMs: number, untilMs: number): boolean {
   const createdAtMs = Date.parse(observation.createdAt);
   if (!Number.isFinite(createdAtMs)) return true;
@@ -526,7 +571,7 @@ async function searchPersistentSemantically(
     if (!dataDir) return null;
 
     const profile = createSemanticIndexProfile(provider);
-    const vectorHits = await searchSemanticVectors({
+    const vectorRows = await searchSemanticVectors({
       dataDir,
       profile,
       vector: queryVector,
@@ -534,7 +579,17 @@ async function searchPersistentSemantically(
       status: 'all',
       limit: Math.min(10_000, limit * (options.reader ? 8 : 2)),
     });
-    if (vectorHits === null) return null;
+    if (vectorRows === null) return null;
+
+    // Each observation contributes one vote at its first neighbor position.
+    // Remove duplicates before hydration so later ranks stay contiguous.
+    const seen = new Set<string>();
+    const vectorHits = vectorRows.filter(hit => {
+      const key = makeEntryKey(hit.projectId, hit.observationId);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 
     const lexical = await searchPersistentLexically(options, projectIds, limit);
     const store = getObservationStore();
@@ -833,16 +888,24 @@ export async function getPersistentSemanticVectorIds(dataDir: string): Promise<S
 export async function queueSemanticVector(
   dataDir: string,
   record: Omit<SemanticVectorRecord, 'vector'> & { vector: number[] },
+  options: { requirePersistence?: boolean } = {},
 ): Promise<void> {
+  // An optional or explicitly disabled persistent index must not prevent the
+  // in-memory index from serving providers that cannot persist vectors.
+  if (options.requirePersistence && (!semanticIndexEnabled() || !await isSemanticIndexAvailable())) return;
   // A large-corpus writer can reset the in-memory Orama state after crossing
   // the hydration threshold. Resolve the provider again so that reset does
   // not strand newly generated vectors outside the persistent shadow index.
   const provider = indexEmbeddingProvider ?? await getEmbeddingProvider();
   const profile = provider ? createSemanticIndexProfile(provider) : null;
-  if (!profile) return;
+  if (!profile) {
+    if (options.requirePersistence) throw new Error('Embedding provider unavailable for semantic vector persistence');
+    return;
+  }
   try {
     await createSemanticDerivedView(dataDir, profile).refresh([record]);
-  } catch {
+  } catch (error) {
+    if (options.requirePersistence) throw error;
     // The vector index is rebuildable; lexical memory remains authoritative.
   }
 }
@@ -973,6 +1036,7 @@ async function attachCachedVectors(
           status: observation.status ?? 'active',
           visibility: observation.visibility ?? 'project',
           vector,
+          revision: getOptionalObservationStore()?.vectorRevision?.(observation),
         });
       }
       const id = makeOramaObservationId(batch[index].projectId, batch[index].id);
@@ -1231,6 +1295,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   const requestLimit = projectIds || (options.surfacedIds && options.surfacedIds.length > 0)
     ? Math.max((options.limit ?? 20) * 3, 40)
     : (options.limit ?? 20);
+  const exactHits = hasQuery ? await searchExactTitles(options, projectIds, requestLimit) : [];
 
   // Default field boosts — overridden by intent-specific boosts when detected
   const defaultBoost: Record<string, number> = {
@@ -1259,7 +1324,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     // Fuzzy tolerance: allow 1-char typos for short queries, 2 for longer
     // Fuzzy matching is useful for ordinary recall, but grows sharply with
     // corpus size. The fast profile deliberately uses exact lexical matching.
-    ...(hasQuery
+    ...(hasQuery && !exactHits.length
       ? (() => {
         const tolerance = resolveSearchFuzzyTolerance(originalQuery!, quality);
         return tolerance === undefined ? {} : { tolerance };
@@ -1442,6 +1507,23 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     } catch {
       // Keep original empty results
     }
+  }
+
+  // An exact title can be absent from a bounded lexical/vector candidate set.
+  // Add only canonical, readable matches; all normal policies still apply below.
+  const exactKeys = new Set(exactHits.map(hit => makeEntryKey(hit.document.projectId, hit.document.observationId)));
+  if (exactHits.length) {
+    const canonical = new Map(exactHits.map(hit => [makeEntryKey(hit.document.projectId, hit.document.observationId), hit]));
+    const existing = new Set<string>();
+    const hits = results.hits.map(hit => {
+      const doc = hit.document as unknown as MemorixDocument;
+      const key = makeEntryKey(doc.projectId, doc.observationId);
+      existing.add(key);
+      const current = canonical.get(key);
+      return current ? { ...hit, document: current.document } : hit;
+    });
+    const added = exactHits.filter(hit => !existing.has(makeEntryKey(hit.document.projectId, hit.document.observationId)));
+    results = { ...results, count: results.count + added.length, hits: [...hits, ...added] } as SearchResultLike;
   }
 
   // Status filter: default to 'active' only
@@ -1645,13 +1727,14 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   }
 
   // ── Session dedup (demote, never remove) ────────────────────────
-  intermediate = applySurfacedDemotion(intermediate, options.surfacedIds);
+  if (!exactKeys.size) intermediate = applySurfacedDemotion(intermediate, options.surfacedIds);
 
   // Temporal filtering: since/until date range
   intermediate = applyTemporalRangeFilter(intermediate, options.since, options.until);
 
   // 近邻只补向量序。词法和 hybrid 自己的候选已经在窗口里，再搜一次会把
   // probe、个人可见性和会话去重的基线改掉。补进来的词法行仍走同一套可见性过滤。
+  const lexicalSupplements: MemorixDocument[] = [];
   if (hasQuery && originalQuery && projectIds && lanceOrderUsed) {
     const overlapTokens = queryOverlapTokens(originalQuery);
     const lexical = await searchPersistentLexically(options, projectIds, (options.limit ?? 20) * 3);
@@ -1669,6 +1752,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       if (options.source && doc.source !== options.source) continue;
       const candidateKey = makeEntryKey(doc.projectId, doc.observationId);
       if (intermediate.some((entry) => makeEntryKey(entry.projectId, entry.id) === candidateKey)) continue;
+      lexicalSupplements.push(doc);
       intermediate.push({
         id: doc.observationId,
         time: formatTime(doc.createdAt),
@@ -1690,11 +1774,26 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
         _isCommandLog: isCommandLogEntry(doc.title),
       });
     }
+    // A qualified supplement can displace an unqualified literal fallback.
+    if (exactKeys.size) intermediate = applyAdmissionPreference(intermediate);
     intermediate = promoteOverlappingNeighbors(intermediate, options.limit ?? 20, overlapTokens);
   }
 
-  // Apply original limit after post-filtering (we intentionally over-requested when project filtering is active)
-  if (projectIds) {
+  // Supplementary lexical scores have a different scale than Lance ranks.
+  // Give readable literal matches priority once both candidate lists are
+  // present, before limiting. Session and feedback policies still apply.
+  if (exactKeys.size && intermediate.length) {
+    const top = intermediate.reduce((max, entry) => Math.max(max, entry.score), 0);
+    // Stay below 2x so the session's 0.5 penalty can still lift an unseen match.
+    intermediate = intermediate.map(entry => exactKeys.has(makeEntryKey(entry.projectId, entry.id))
+      ? { ...entry, score: Math.max(top * 1.5, Number.EPSILON) }
+      : entry);
+    intermediate.sort((a, b) => b.score - a.score);
+    intermediate = applySurfacedDemotion(intermediate, options.surfacedIds);
+  }
+
+  // Project over-fetching and canonical title additions can exceed the request limit.
+  if (projectIds || exactKeys.size) {
     intermediate = intermediate.slice(0, options.limit ?? 20);
   }
 
@@ -1878,11 +1977,13 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   if (hasQuery && originalQuery) {
     const queryLower = originalQuery.toLowerCase();
     const queryTokens = queryLower.split(/\s+/).filter(t => t.length > 1);
+    // Allow one sentence terminator only for a whole-field literal. ASCII
+    // punctuation can be significant in identifiers, patterns and paths.
+    const sentenceLiteral = queryLower.trim().match(/^([\p{L}\p{N}_]{2,})[。！？]$/u)?.[1];
     const entryMap = new Map(entries.map(e => [makeEntryKey(e.projectId, e.id), e]));
-    for (const hit of results.hits) {
-      const doc = hit.document as unknown as MemorixDocument;
+    const explain = (doc: MemorixDocument, mode: string) => {
       const entry = entryMap.get(makeEntryKey(doc.projectId, doc.observationId));
-      if (!entry) continue;
+      if (!entry) return;
 
       const fieldHits: string[] = [];
       const fields: [string, string][] = [
@@ -1891,9 +1992,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       ];
       for (const [name, value] of fields) {
         const valueLower = value.toLowerCase();
-        if (queryTokens.some(t => valueLower.includes(t))) fieldHits.push(name);
+        if (valueLower === sentenceLiteral || queryTokens.some(t => valueLower.includes(t))) fieldHits.push(name);
       }
-      const reasons = labelMatchReasons(fieldHits, requestMode);
+      const reasons = labelMatchReasons(fieldHits, mode);
 
       // Prepend a single evidence-type tag (max 1) ahead of field-match labels.
       // Priority: git evidence > synthesized > core
@@ -1914,7 +2015,10 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       } else {
         entry.matchedFields = reasons;
       }
-    }
+    };
+    // Supplemental rows came from FTS even when the query used vector order.
+    for (const doc of lexicalSupplements) explain(doc, 'fulltext');
+    for (const hit of results.hits) explain(hit.document as unknown as MemorixDocument, requestMode);
   }
 
   // Apply token budget if specified (inspired by MemCP)

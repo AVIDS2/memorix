@@ -21,8 +21,13 @@ export function generationOptions(config: LLMConfig, temperature: number, maxTok
   }
   if (host === 'openrouter.ai') {
     // A mandatory reasoning model can reject "none". Leave unknown routes alone.
-    if (!on && !/^(?:openai\/gpt-5\.[1245](?:-mini|-nano)?$|deepseek\/deepseek-v4|qwen\/qwen3\.5)/.test(model)) return standard;
+    const flash = model === 'qwen/qwen3.7-flash' || model === 'qwen/qwen3.8-flash';
+    if (!on && !flash && !/^(?:openai\/gpt-5\.[1245](?:-mini|-nano)?$|deepseek\/deepseek-v4|qwen\/qwen3\.5)/.test(model)) return standard;
     return { ...standard, reasoning: { effort: on ? level : 'none' } };
+  }
+  // OpenAI-compatible Luna routes use "max" for the highest opt-in level.
+  if (config.provider === 'openai' && model === 'gpt-6-luna' && on) {
+    return { ...standard, reasoning_effort: level === 'xhigh' ? 'max' : level === 'minimal' ? 'low' : level };
   }
   const effort = level === 'minimal' || !on ? 'low' : level;
   if (host === 'api.openai.com') {

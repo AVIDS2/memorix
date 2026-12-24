@@ -275,6 +275,7 @@ export function assembleContextPack(input: AssembleContextPackInput): ContextPac
  * Context. No repository scan or page compilation happens here.
  */
 export async function attachTaskWorkset(input: {
+  signal?: AbortSignal;
   projectRoot?: string;
   pack: ContextPack;
   projectId: string;
@@ -300,6 +301,7 @@ export async function attachTaskWorkset(input: {
     ? semanticCode.entryPoints.map(entry => entry.path)
     : [];
   const workset = await buildTaskWorkset({
+    signal: input.signal,
     projectRoot: input.projectRoot,
     projectId: input.projectId,
     dataDir: input.dataDir,

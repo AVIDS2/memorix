@@ -35,6 +35,12 @@ export interface FilterResult {
 
 // ─── Built-in Noise Patterns ───
 
+// Retain the message-only fallback for callers that supply no parent metadata.
+const LEGACY_MERGE_SUBJECTS = [
+  /^Merge\s+(?:branch|pull\s+request|remote)/i,
+  /^Merge\s+\S+\s+into\s+\S+/i,
+];
+
 /**
  * Commit message patterns that indicate low-value commits.
  * These are checked case-insensitively against the full subject line.
@@ -52,10 +58,6 @@ const NOISE_MESSAGE_PATTERNS: { pattern: RegExp; reason: string }[] = [
   { pattern: /^bump\s+\S+\s+(?:from|to)\b/i, reason: 'dependency bump' },
   { pattern: /^(?:yarn|npm|pnpm)\s+(?:lock|update)\b/i, reason: 'lockfile update' },
   { pattern: /^update\s+(?:lock|yarn\.lock|package-lock)/i, reason: 'lockfile update' },
-
-  // Merge noise
-  { pattern: /^Merge\s+(?:branch|pull\s+request|remote)/i, reason: 'merge commit' },
-  { pattern: /^Merge\s+\S+\s+into\s+\S+/i, reason: 'merge commit' },
 
   // WIP / temporary
   { pattern: /^wip\b/i, reason: 'work in progress' },
@@ -101,7 +103,7 @@ const NOISE_FILE_PATTERNS: RegExp[] = [
  * Check if a commit is a merge commit (has 2+ parents).
  */
 function isMergeCommit(commit: CommitInfo): boolean {
-  // Merge commits typically have a subject starting with "Merge"
+  if (commit.parentCount !== undefined) return commit.parentCount > 1;
   return /^Merge\s+/i.test(commit.subject);
 }
 
@@ -163,6 +165,10 @@ export function shouldFilterCommit(
   // 1. Merge commits
   if (skipMerge && isMergeCommit(commit)) {
     return { skip: true, reason: 'merge commit (git.skipMergeCommits: true)' };
+  }
+
+  if (commit.parentCount === undefined && LEGACY_MERGE_SUBJECTS.some(pattern => pattern.test(commit.subject))) {
+    return { skip: true, reason: 'noise pattern: merge commit' };
   }
 
   // 2. Built-in message pattern matching

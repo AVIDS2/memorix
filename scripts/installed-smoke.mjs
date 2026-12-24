@@ -41,6 +41,14 @@ try {
   }
   // Exercise the packaged CLI and stdio server from a clean consumer checkout.
   assert.equal(run('memorix', ['--version']).trim(), pkg.version);
+  const probe = join(dir, 'companion-installed.mjs');
+  writeFileSync(probe, readFileSync(join(root, 'scripts/companion-installed.mjs')));
+  for (const [phase, owner] of [['write', 'a'], ['empty', 'b'], ['correct', 'a'], ['withdraw', 'a'], ['empty', 'a']]) {
+    execFileSync(process.execPath, [probe, phase, 'smoke-owner-' + owner], {
+      ...options, env: { ...env, MEMORIX_DATA_DIR: join(dir, '.companion'), MEMORIX_LLM: 'off' },
+    });
+  }
+  console.log('Installed companion passed restart, isolation, correction and withdrawal.');
   // Reproduce the hosted logger even when running this smoke test locally.
   assert.equal(run('memorix', ['--version'], '', { ...env, CI: 'true' }).trim(), pkg.version);
   execFileSync(process.execPath, [join(root, 'scripts/continuity-handoff-smoke.mjs'), '--installed', '--user-path'],

@@ -39,11 +39,11 @@ import {
   searchObservationsDetailed,
   updateObservationMetadata,
 } from '../store/orama-store.js';
-import { getObservationStore, initObservationStore, type ObservationStore, type StoreTransaction } from '../store/obs-store.js';
+import { getObservationStore, initObservationStore, type ObservationStore, type StoreTransaction, type VectorRevision } from '../store/obs-store.js';
 import { countTextTokens } from '../compact/token-budget.js';
 import { extractEntities, enrichConcepts } from './entity-extractor.js';
 import { getEmbeddingProvider, isEmbeddingExplicitlyDisabled, validateEmbeddingInput } from '../embedding/provider.js';
-import { semanticVectorKey } from '../search/semantic-index.js';
+import { isSemanticIndexAvailable, semanticIndexEnabled, semanticVectorKey } from '../search/semantic-index.js';
 import { sanitizeCredentials } from './secret-filter.js';
 import { enqueueClaimDerivation, enqueueObservationQualification } from '../runtime/lifecycle.js';
 import { canManageObservation, resolveObservationVisibility } from './visibility.js';
@@ -200,22 +200,6 @@ function normalizeEmbeddingFailure(error: unknown): { key: string; message: stri
 
 function vectorBackfillError(error: unknown): string {
   return sanitizeCredentials(normalizeEmbeddingFailure(error).message).slice(0, 1_000);
-}
-
-function queueSemanticVectorSafely(
-  dataDir: string,
-  record: Parameters<typeof queueSemanticVector>[1],
-): void {
-  try {
-    // The derived index is best-effort. Catch both synchronous compatibility
-    // failures from older test adapters and asynchronous native-index errors.
-    void Promise.resolve(queueSemanticVector(dataDir, record)).catch(() => {
-      // Durable SQLite/FTS remains authoritative; backfill can rebuild vectors.
-    });
-  } catch {
-    // Test adapters and older runtimes may not expose the optional derived
-    // index hook. The durable observation and Orama fallback remain valid.
-  }
 }
 
 function queueVectorBackfill(
@@ -465,12 +449,12 @@ export async function initObservations(
 }
 
 function scheduleObservationEmbedding(input: {
-  observationId: number;
-  projectId: string;
+  observation: Observation;
   searchableText: string;
   doc: MemorixDocument;
 }): void {
-  const { observationId, projectId, searchableText, doc } = input;
+  const { observation, searchableText, doc } = input;
+  const { id: observationId, projectId } = observation;
   markVectorMissing(observationId, projectId);
 
   // Ordinary store must not pay embedding-provider or cache I/O when vectors
@@ -492,6 +476,8 @@ function scheduleObservationEmbedding(input: {
     return;
   }
 
+  const store = loadedObservationStore;
+  const revision = store?.vectorRevision?.(observation);
   void generateEmbedding(searchableText).then(async (embedding) => {
     if (embedding) {
       if (!isVectorCompatibleWithCurrentIndex(embedding)) {
@@ -506,18 +492,20 @@ function scheduleObservationEmbedding(input: {
         return;
       }
       try {
+        if (store !== loadedObservationStore || (revision && !revision.isCurrent())) return;
         await removeObservation(makeOramaObservationId(projectId, observationId));
         await insertObservation(Object.assign({}, doc, { embedding }));
         if (projectDir) {
-          queueSemanticVectorSafely(projectDir, {
+          await queueSemanticVector(projectDir, {
             observationId,
             projectId,
             status: doc.status,
             visibility: doc.visibility,
             vector: embedding,
-          });
+            revision,
+          }, { requirePersistence: true });
         }
-        clearVectorMissing(observationId);
+        if (store === loadedObservationStore && (!revision || revision.isCurrent())) clearVectorMissing(observationId);
       } catch {
         console.error(`[memorix] Embedding index update failed for obs-${observationId} (kept in backfill queue)`);
         queueVectorBackfill(projectId);
@@ -684,6 +672,8 @@ export async function storeObservation(input: {
   supersededBy?: number;
   spatialContext?: import('../types.js').SpatialContext;
   executionOutcome?: import('../types.js').ExecutionOutcome;
+  /** Internal optimistic precondition. null means create only. */
+  expectedTopic?: Observation | null;
   /** Optional caller-bound write scope for topic-key upserts. */
   visibilityReader?: ObservationReader;
   /**
@@ -775,6 +765,7 @@ export async function storeObservation(input: {
         // check above, but here we re-check against the authoritative disk state.
         if (input.topicKey) {
           const diskExisting = await tx.findByTopicKey(input.projectId, input.topicKey);
+          if (!diskExisting && input.expectedTopic) throw new Error('Topic changed during capture');
           if (diskExisting) {
             if (input.visibilityReader && !canManageObservation(diskExisting, input.visibilityReader)) {
               throw new Error('Cannot update a memory outside this session\'s write scope.');
@@ -975,8 +966,7 @@ export async function storeObservation(input: {
   }
 
   scheduleObservationEmbedding({
-    observationId: observation.id,
-    projectId: input.projectId,
+    observation,
     searchableText: [input.title, input.narrative, ...(input.facts ?? [])].join(' '),
     doc,
   });
@@ -1014,6 +1004,7 @@ async function upsertObservation(
     spatialContext?: import('../types.js').SpatialContext;
     executionOutcome?: import('../types.js').ExecutionOutcome;
     visibilityReader?: ObservationReader;
+    expectedTopic?: Observation | null;
     onPersisted?: (observation: Observation) => void | Promise<void>;
   },
   now: string,
@@ -1075,6 +1066,13 @@ async function upsertObservation(
       }
       if (current.topicKey !== existing.topicKey || !canManageObservation(current, input.visibilityReader)) {
         throw new Error('Cannot update a memory outside the current write scope.');
+      }
+      const expected = input.expectedTopic;
+      if (expected !== undefined && (!expected || expected.id !== current.id || expected.createdAt !== current.createdAt
+          || expected.revisionCount !== current.revisionCount || expected.status !== current.status
+          || expected.updatedAt !== current.updatedAt || expected.validUntil !== current.validUntil
+          || expected.admissionState !== current.admissionState || expected.supersededBy !== current.supersededBy)) {
+        throw new Error('Topic changed during capture');
       }
       previousStatus = current.status;
       updated = applyUpdate(current);
@@ -1149,8 +1147,7 @@ async function upsertObservation(
   }
 
   scheduleObservationEmbedding({
-    observationId: updated.id,
-    projectId: updated.projectId,
+    observation: updated,
     searchableText: [input.title, input.narrative, ...(input.facts ?? [])].join(' '),
     doc,
   });
@@ -1266,6 +1263,9 @@ export async function resolveObservations(
     supersededBy?: number;
     validUntil?: string;
     purgeTargets?: ReadonlyMap<number, { projectId: string; createdAt: string }>;
+    /** Internal conditional lifecycle transition, evaluated on the locked canonical row. */
+    matches?: (current: Readonly<Observation>) => boolean;
+    releaseExpiredTopic?: boolean;
   },
 ): Promise<{ resolved: number[]; notFound: number[] }> {
   const resolved: number[] = [];
@@ -1277,6 +1277,8 @@ export async function resolveObservations(
     ...obs,
     status,
     updatedAt: now,
+    ...(options?.releaseExpiredTopic && status === 'resolved' && obs.validUntil
+      && Date.parse(obs.validUntil) <= Date.now() ? { topicKey: undefined } : {}),
     validFrom: obs.validFrom ?? obs.createdAt,
     validUntil: status === 'active'
       ? undefined
@@ -1303,8 +1305,8 @@ export async function resolveObservations(
       for (const id of ids) {
         const targets = options?.purgeTargets;
         const expected = targets?.get(id);
-        const current = await tx.getById(id) ?? (targets ? undefined : observations.find(o => o.id === id));
-        if (!current || (targets && (!expected || current.status === 'archived'
+        const current = await tx.getById(id) ?? (targets || options?.matches ? undefined : observations.find(o => o.id === id));
+        if (!current || (options?.matches && !options.matches(current)) || (targets && (!expected || current.status === 'archived'
           || current.projectId !== expected.projectId || current.createdAt !== expected.createdAt))) {
           notFound.push(id);
           continue;
@@ -1319,7 +1321,7 @@ export async function resolveObservations(
   } else {
     for (const id of ids) {
       const current = observations.find(o => o.id === id);
-      if (!current) {
+      if (!current || (options?.matches && !options.matches(current))) {
         notFound.push(id);
         continue;
       }
@@ -1647,7 +1649,7 @@ export async function waitForMissingVectorDetection(): Promise<void> {
 }
 
 export async function prepareSearchIndex(
-  options: { skipCachedVectors?: boolean; awaitMissingVectors?: boolean } = {},
+  options: { skipCachedVectors?: boolean; awaitMissingVectors?: boolean; requirePersistentVectors?: boolean } = {},
 ): Promise<number> {
   if (searchIndexPrepared) {
     if (options.awaitMissingVectors) await waitForMissingVectorDetection();
@@ -1667,14 +1669,19 @@ export async function prepareSearchIndex(
       const persistedIds = projectDir
         ? await getPersistentSemanticVectorIds(projectDir).catch(() => null)
         : null;
+      let canPersist: boolean | undefined;
       for (const projectId of projects) {
         const projectObservations = await store.loadByProject(projectId);
+        const edited = store.pendingVectorEdits?.(projectId);
+        if (edited?.size) canPersist ??= semanticIndexEnabled() && await isSemanticIndexAvailable();
+        let pending = false;
         for (const observation of projectObservations) {
-          if (!persistedIds?.has(semanticVectorKey(observation.projectId, observation.id))) markVectorMissing(observation.id, observation.projectId);
+          if (edited?.has(observation.id) ? canPersist : !persistedIds?.has(semanticVectorKey(observation.projectId, observation.id))) {
+            markVectorMissing(observation.id, observation.projectId);
+            pending = true;
+          }
         }
-        if (projectObservations.some((observation) => !persistedIds?.has(semanticVectorKey(observation.projectId, observation.id)))) {
-          queueVectorBackfill(projectId);
-        }
+        if (pending) queueVectorBackfill(projectId);
       }
     }
     return 0;
@@ -1701,6 +1708,8 @@ export async function prepareSearchIndex(
     clearVectorMissingIds();
     if (!isEmbeddingExplicitlyDisabled()) {
       const persistedSemanticIds = await getPersistentSemanticVectorIds(hydratedProjectDir).catch(() => null);
+      const edited = loadedObservationStore?.pendingVectorEdits?.();
+      const canPersist = edited?.size && semanticIndexEnabled() && await isSemanticIndexAvailable();
       if (
         projectDir !== hydratedProjectDir
         || missingVectorDetectionGeneration !== detectionGeneration
@@ -1712,7 +1721,10 @@ export async function prepareSearchIndex(
         // Queue ALL statuses for vector backfill — status filtering happens at query time,
         // not at index time. Omitting non-active observations here would permanently
         // exclude resolved/archived memories from hybrid search after restart.
-        if (!hasObservationVector(obs.projectId, obs.id) && !persistedSemanticIds?.has(semanticVectorKey(obs.projectId, obs.id))) {
+        if (edited?.has(obs.id)
+          ? canPersist || !hasObservationVector(obs.projectId, obs.id)
+          : (options.requirePersistentVectors || !hasObservationVector(obs.projectId, obs.id))
+            && !persistedSemanticIds?.has(semanticVectorKey(obs.projectId, obs.id))) {
           markVectorMissing(obs.id, obs.projectId);
           projectsWithMissingVectors.add(obs.projectId);
         }
@@ -1863,7 +1875,8 @@ export async function backfillVectorEmbeddings(options: {
     if (!lastFailure) lastFailure = message;
   };
 
-  const candidates: Array<{ id: number; observation: Observation; text: string }> = [];
+  const store = loadedObservationStore;
+  const candidates: Array<{ id: number; observation: Observation; text: string; revision?: VectorRevision }> = [];
   for (const id of ids) {
     const observation = observationById.get(id);
     if (!observation) {
@@ -1873,6 +1886,7 @@ export async function backfillVectorEmbeddings(options: {
     candidates.push({
       id,
       observation,
+      revision: store?.vectorRevision?.(observation),
       text: [observation.title, observation.narrative, ...observation.facts].join(' '),
     });
   }
@@ -1904,8 +1918,11 @@ export async function backfillVectorEmbeddings(options: {
     }
 
     if (embeddings) {
+      // Keep Orama writes sequential, but let the persistent queue coalesce
+      // records before waiting for the batch to commit.
+      const writes: Promise<void>[] = [];
       for (let index = 0; index < candidates.length; index++) {
-        const { id, observation: obs } = candidates[index];
+        const { id, observation: obs, revision } = candidates[index];
         const embedding = embeddings[index];
         if (!embedding || embedding.length === 0) {
           recordFailure('embedding provider returned no vector');
@@ -1922,6 +1939,10 @@ export async function backfillVectorEmbeddings(options: {
               `[memorix] Backfill embedding mismatch for obs-${id}: provider returned ${embedding.length}d, index expects ${vectorDimensions ?? 'unknown'}d (kept in queue)`,
             );
             recordFailure(`dimension mismatch: provider returned ${embedding.length}d, index expects ${vectorDimensions ?? 'unknown'}d`);
+            failed++;
+            continue;
+          }
+          if (store !== loadedObservationStore || (revision && !revision.isCurrent())) {
             failed++;
             continue;
           }
@@ -1961,22 +1982,31 @@ export async function backfillVectorEmbeddings(options: {
             embedding,
           };
           await insertObservation(doc);
-          if (projectDir) {
-            queueSemanticVectorSafely(projectDir, {
-              observationId: id,
-              projectId: obs.projectId,
-              status: doc.status,
-              visibility: doc.visibility,
-              vector: embedding,
-            });
-          }
-          clearVectorMissing(id);
-          succeeded++;
+          const write = projectDir ? queueSemanticVector(projectDir, {
+            observationId: id,
+            projectId: obs.projectId,
+            status: doc.status,
+            visibility: doc.visibility,
+            vector: embedding,
+            revision,
+          }, { requirePersistence: true }) : Promise.resolve();
+          writes.push(write.then(() => {
+            if (store !== loadedObservationStore || (revision && !revision.isCurrent())) {
+              failed++;
+              return;
+            }
+            clearVectorMissing(id);
+            succeeded++;
+          }, (error) => {
+            recordFailure(vectorBackfillError(error));
+            failed++;
+          }));
         } catch (error) {
           recordFailure(vectorBackfillError(error));
           failed++;
         }
       }
+      await Promise.all(writes);
     }
   } finally {
     vectorBackfillRunning = false;

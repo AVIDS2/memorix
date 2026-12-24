@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-23
+**Last updated:** 2026-12-24
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -12,6 +12,12 @@
 tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
+
+## v2.5.0 release scope
+
+- Protect existing hook commands and shared instructions across repeated installation and removal. Verify the coordinator retains its own tasks when a heartbeat is delayed.
+- [Companion SDK](docs/COMPANION.md) is an opt-in preview for one authenticated owner per dedicated workspace. The package smoke test runs separate processes for recall, isolation, correction and withdrawal. Keep existing capture defaults.
+- Recheck portable evidence when reading imported rows. Exercise explicit title search, vector refresh, feedback order and Git merge filtering together. See [changes](CHANGELOG.md#250---2026-12-24). No external benchmark claims.
 
 ## v2.4.0 released (2026-12-23)
 

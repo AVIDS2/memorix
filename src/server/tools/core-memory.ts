@@ -988,7 +988,9 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
           };
           const details = await Promise.all(durableIds.slice(0, 5).map(async (id) => {
             try {
-              return await getLongTermMemoryDetail({ dataDir: ctx.projectDir, projectRoot: ctx.project.rootPath, id, reader: durableReader });
+              return await getLongTermMemoryDetail({
+                dataDir: ctx.projectDir, projectRoot: ctx.project.rootPath, id, reader: durableReader, activeOnly: true,
+              });
             } catch (error) {
               return { error: error instanceof Error ? error.message : String(error), id };
             }

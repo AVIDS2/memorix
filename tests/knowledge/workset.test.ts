@@ -7,7 +7,8 @@ import { writeClaim } from '../../src/knowledge/claims.js';
 import { applyKnowledgeProposal, compileKnowledgeWorkspace } from '../../src/knowledge/wiki.js';
 import { initializeKnowledgeWorkspace } from '../../src/knowledge/workspace.js';
 import { buildTaskWorkset } from '../../src/knowledge/workset.js';
-import { createManualLongTermMemory, qualifyLongTermMemory } from '../../src/memory/long-term.js';
+import { createManualLongTermMemory, qualifyLongTermMemory, renderLongTermMemorySummary } from '../../src/memory/long-term.js';
+import { countTextTokens } from '../../src/compact/token-budget.js';
 import { recordWorkflowRun, writeCanonicalWorkflow } from '../../src/knowledge/workflows.js';
 import { OutcomeStore } from '../../src/knowledge/outcome-store.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
@@ -430,11 +431,205 @@ describe('Task Workset', () => {
     ]);
     expect(workset.prompt).toContain('Durable memory');
     expect(workset.prompt).toContain('Verify package before release');
+    expect(workset.receipt.retrieval.durable).toMatchObject({ selected: 1, delivered: 1 });
     expect(workset.prompt).toContain('durable:' + durable.memory.id);
     expect(workset.receipt.selected).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'durable-memory', id: 'durable:' + durable.memory.id }),
     ]));
     expect(workset.budget.tokenCount).toBeLessThanOrEqual(workset.budget.maxTokens);
+  });
+
+  it('never skips an approval condition to fit the rest of an instruction', async () => {
+    const root = tempDir();
+    const { memory } = await createManualLongTermMemory({
+      dataDir: root, projectId: 'org/source', scope: 'user', portability: 'portable', kind: 'procedural',
+      title: 'Publish', applicability: '发布工作', content: '只有获得明确批准时，才可以发布。未经批准不得发布。',
+    });
+    for (const budget of [12, 16, 20, 24, 64]) {
+      const summary = renderLongTermMemorySummary(memory, budget);
+      expect(countTextTokens(summary)).toBeLessThanOrEqual(budget);
+      if (summary.includes('才可以发布')) expect(summary).toContain('只有获得明确批准时');
+      if (!summary.includes(memory.content)) expect(summary).toContain('Read ref');
+      const english = renderLongTermMemorySummary({
+        ...memory, applicability: 'Shared drafts',
+        content: 'Publish only if approved. Do not publish previews or embargoed versions.',
+      }, budget);
+      if (!english.includes('embargoed')) expect(english).toContain('Read ref');
+    }
+  });
+
+  it('keeps a portable rule accessible ahead of optional path suggestions in a busy project', async () => {
+    const root = tempDir();
+    const { memory } = await createManualLongTermMemory({
+      dataDir: root, projectId: 'org/source', scope: 'user', portability: 'portable', kind: 'semantic',
+      title: 'Poster', applicability: 'Public venue', content: 'Mark all accessible entrances in purple.',
+    });
+    await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'fixture' });
+    const workset = await buildTaskWorkset({
+      projectId: 'org/consumer', dataDir: root, task: 'poster', lens: 'general',
+      currentFacts: ['Uncommitted changes on main'], worktreeDirty: true,
+      startHere: Array.from({ length: 5 }, (_, i) => 'packages/design/internal/components/venues/public/render/entrance-' + i + '.ts'),
+      reliableMemory: [], cautionMemory: [], verificationHints: [], freshness: { suspect: 0, stale: 0 }, maxTokens: 132,
+    });
+    expect(workset.prompt).toContain('Uncommitted changes');
+    expect(workset.prompt).toContain('durable:' + memory.id);
+    expect(workset.prompt).toContain('purple');
+    expect(workset.receipt.retrieval.durable).toMatchObject({ selected: 1, delivered: 1 });
+    expect(workset.budget.tokenCount).toBeLessThanOrEqual(132);
+  });
+
+  it('keeps actionable references and live warnings ahead of individual stale paths', async () => {
+    const root = tempDir();
+    const ids = [];
+    for (const title of ['Gallery layout', 'Gallery entrance']) {
+      const { memory } = await createManualLongTermMemory({
+        dataDir: root, projectId: 'org/author', scope: 'user', portability: 'portable', kind: 'semantic',
+        title, applicability: 'When preparing a public exhibition',
+        content: 'Check the gallery with the venue manager before opening the exhibition to the public.',
+      });
+      await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'fixture' });
+      ids.push(memory.id);
+    }
+    const workset = await buildTaskWorkset({
+      dataDir: root, projectId: 'org/visitor', task: 'gallery', lens: 'general',
+      worktreeDirty: true, freshness: { suspect: 10, stale: 20 },
+      runtimeCautions: [{ kind: 'incomplete-scan', message: 'Incomplete scan. Check changed files.' }],
+      currentFacts: ['Git: local edits'], startHere: [], reliableMemory: [], verificationHints: [],
+      cautionMemory: [1, 2, 3].map(id => ({
+        id, status: 'stale', type: 'decision', title: 'Past design work that needs review before reuse',
+        path: 'src/components/obsolete/exhibit-' + id + '.ts',
+      })),
+    });
+    expect(workset.prompt).toContain('uncommitted changes');
+    expect(workset.prompt).toContain('Incomplete scan');
+    expect(workset.prompt).toContain('stale');
+    for (const id of ids) expect(workset.prompt).toContain('durable:' + id);
+    expect(workset.receipt.retrieval.durable).toMatchObject({ selected: 2, delivered: 2 });
+    expect(workset.budget.tokenCount).toBeLessThanOrEqual(180);
+  });
+
+  it('reserves room for live warnings and two task-specific references before unrelated history', async () => {
+    const root = tempDir();
+    const ids: string[] = [];
+    for (const title of ['Exhibit seating', 'Exhibit lighting']) {
+      const { memory } = await createManualLongTermMemory({
+        dataDir: root, projectId: 'org/author', scope: 'user', portability: 'portable', kind: 'semantic',
+        title, applicability: 'Only after the venue has approved the public exhibition',
+        content: 'Ask the coordinator before making any changes to the planned arrangements. '.repeat(5),
+      });
+      await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'fixture' });
+      ids.push(memory.id);
+    }
+    const history = 'Earlier discussions on another task in this workspace. '.repeat(8);
+    const render = (maxTokens: number) => buildTaskWorkset({
+      dataDir: root, projectId: 'org/visitor', task: 'exhibit', lens: 'general',
+      worktreeDirty: true, freshness: { suspect: 1, stale: 2 },
+      alwaysOn: { profile: [history, history], state: history, durable: [history, history] },
+      currentFacts: [], startHere: [], reliableMemory: [], verificationHints: [], cautionMemory: [], maxTokens,
+    });
+    const brief = await render(180);
+    expect(brief.prompt).toContain('uncommitted changes');
+    expect(brief.prompt).toContain('stale');
+    for (const id of ids) expect(brief.prompt).toContain('durable:' + id);
+    expect(brief.prompt).toContain('Read ref');
+    expect(brief.receipt.retrieval.durable).toMatchObject({ selected: 2, delivered: 2 });
+    expect(brief.budget.tokenCount).toBeLessThanOrEqual(180);
+    const tight = await render(96);
+    expect(tight.prompt).toContain('uncommitted changes');
+    expect(tight.receipt.omitted).toContainEqual(expect.objectContaining({ kind: 'durable-memory', reason: 'token-budget' }));
+    expect(tight.budget.tokenCount).toBeLessThanOrEqual(96);
+  });
+
+  it('shares a crowded brief between two distinguishable references without cutting a condition', async () => {
+    const root = tempDir();
+    const ids: string[] = [];
+    for (const label of ['展览座椅', '展览照明']) {
+      const { memory } = await createManualLongTermMemory({
+        dataDir: root, projectId: 'org/author', scope: 'user', portability: 'portable', kind: 'semantic',
+        title: label + '需要先复核场馆合同中对公共活动的全部限制', tags: ['event'],
+        applicability: '只用于公共活动的场馆审批', content: '只有获得场馆管理人员书面同意且管理员确认场地已经完成验收后才可以开放。',
+      });
+      await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'fixture' });
+      ids.push(memory.id);
+    }
+    const workset = await buildTaskWorkset({
+      dataDir: root, projectId: 'org/visitor', task: 'event ' + 'planning '.repeat(40), lens: 'general',
+      worktreeDirty: true, freshness: { suspect: 10, stale: 20 },
+      runtimeCautions: [{ kind: 'incomplete-scan', message: 'Incomplete scan. Check skipped code before making any changes to this project.' }],
+      currentFacts: [], startHere: [], reliableMemory: [], verificationHints: [], cautionMemory: [],
+    });
+    expect(workset.prompt).toContain('Incomplete scan');
+    expect(workset.prompt).toContain('uncommitted changes');
+    expect(workset.prompt).toContain('stale');
+    for (const id of ids) expect(workset.prompt).toContain('durable:' + id);
+    expect(workset.prompt).toContain('座椅');
+    expect(workset.prompt).toContain('照明');
+    expect(workset.prompt).toContain('Read ref');
+    expect(workset.prompt).not.toContain('可以开放');
+    expect(workset.budget.tokenCount).toBeLessThanOrEqual(180);
+  });
+
+  it('keeps the instruction after a conditional introduction and its scope', async () => {
+    const root = tempDir();
+    const { memory } = await createManualLongTermMemory({
+      dataDir: root, projectId: 'org/source', scope: 'user', portability: 'portable', kind: 'semantic',
+      title: 'Poster', applicability: '仅限线下展览',
+      content: '准备第一版草稿时，请使用横向排版，保留原有标注并检查字体。线上版不适用。',
+    });
+    await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'checked' });
+    const workset = await buildTaskWorkset({
+      projectId: 'org/consumer', dataDir: root, task: 'poster', lens: 'general',
+      currentFacts: [], startHere: [], reliableMemory: [], cautionMemory: [], verificationHints: [],
+      worktreeDirty: false, freshness: { suspect: 0, stale: 0 }, maxTokens: 180,
+    });
+    expect(workset.prompt).toContain('仅限线下展览');
+    expect(workset.prompt).toContain('横向排版');
+    expect(workset.prompt).toContain('线上版不适用');
+    expect(workset.prompt).toContain('durable:' + memory.id);
+  });
+
+  it('retains readable portable rules and complete references in a tight brief', async () => {
+    const root = tempDir();
+    const rules = ['使用紫色三角形标注重点，图片需要保留原始尺寸和透明度。', '优先导出 SVG 文件，其他格式只用于预览和校验。'];
+    const ids = [];
+    for (const [i, content] of rules.entries()) {
+      const { memory } = await createManualLongTermMemory({
+        dataDir: root, projectId: 'org/source', scope: 'user', portability: 'portable', kind: 'semantic',
+        title: 'Diagram ' + i, applicability: '在所有项目制作供外部读者阅读的插图时使用的偏好', content,
+      });
+      await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'checked' });
+      ids.push(memory.id);
+    }
+    const workset = await buildTaskWorkset({
+      projectId: 'org/consumer', dataDir: root, task: 'diagram', lens: 'general',
+      currentFacts: [], startHere: [], reliableMemory: [], cautionMemory: [], verificationHints: [],
+      worktreeDirty: false, freshness: { suspect: 0, stale: 0 }, maxTokens: 140,
+    });
+    expect(workset.prompt).toContain('紫色三角形');
+    expect(workset.prompt).toContain('SVG');
+    for (const id of ids) expect(workset.prompt).toContain('durable:' + id);
+    expect(workset.receipt.retrieval.durable).toMatchObject({ selected: 2, delivered: 2 });
+    expect(workset.budget.tokenCount).toBeLessThanOrEqual(140);
+  });
+
+  it('shares a crowded prompt between matches before omitting one', async () => {
+    const root = tempDir();
+    for (const [i, content] of ['优先使用冷色，浅色背景也要清晰。', '标出原点，图例放在画面外侧。'].entries()) {
+      const { memory } = await createManualLongTermMemory({
+        dataDir: root, projectId: 'org/source', scope: 'user', portability: 'portable', kind: 'semantic',
+        title: 'Chart ' + i, applicability: '给他人展示趋势图', content,
+      });
+      await qualifyLongTermMemory({ dataDir: root, id: memory.id, reason: 'checked' });
+    }
+    const workset = await buildTaskWorkset({
+      projectId: 'org/consumer', dataDir: root, task: 'chart', lens: 'general',
+      currentFacts: ['Branch main, remote configured and working tree clean'], startHere: [],
+      reliableMemory: [], cautionMemory: [], verificationHints: [],
+      worktreeDirty: false, freshness: { suspect: 0, stale: 0 }, maxTokens: 132,
+    });
+    expect(workset.prompt).toContain('冷色');
+    expect(workset.prompt).toContain('原点');
+    expect(workset.budget.tokenCount).toBeLessThanOrEqual(132);
   });
 
   it('does not inject durable memory after its latest verified workflow outcome failed', async () => {
@@ -478,6 +673,7 @@ describe('Task Workset', () => {
       freshness: { suspect: 0, stale: 0 },
     });
 
+    expect(workset.receipt.retrieval.durable).toMatchObject({ selected: 1, delivered: 0 });
     expect(workset.durableMemory).toHaveLength(0);
     expect(workset.prompt).not.toContain('Package publishing procedure');
     expect(workset.evidenceIds).not.toContain('durable:' + durable.memory.id);

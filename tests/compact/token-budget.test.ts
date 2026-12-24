@@ -13,6 +13,16 @@ import {
 } from '../../src/compact/token-budget.js';
 
 describe('Token Budget', () => {
+  it('counts quoted tokenizer delimiters as literal text, including at the budget boundary', () => {
+    const marker = '<|endoftext|>';
+    expect(countTextTokens(marker)).toBeGreaterThan(1);
+    const text = 'A quoted delimiter ' + marker + ' inside a transcript. 文本 <|endofprompt|>';
+    const count = countTextTokens(text);
+    expect(fitsInBudget(text, count)).toBe(count);
+    expect(fitsInBudget(text, count - 1)).toBe(false);
+    expect(truncateToTokenBudget(text, count)).toBe(text);
+  });
+
   describe('countTextTokens', () => {
     it('should return positive count for non-empty text', () => {
       const tokens = countTextTokens('Hello world');

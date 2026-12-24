@@ -1,8 +1,10 @@
-import { access, mkdtemp, writeFile, readFile, rm, stat } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, writeFile, readFile, rm, stat } from 'node:fs/promises';
+import { acquireLock, releaseLock } from '../../src/store/file-lock.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  APIEmbeddingProvider,
   ensureDiskCacheLoaded,
   getApiEmbeddingCachePayloadBytesForTests,
   getApiEmbeddingDiskCacheLoadCountForTests,
@@ -32,6 +34,50 @@ describe('embedding cache jsonl + shrink guard', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it('checkpoints a completed batch for the next process without a debounce wait', async () => {
+    const fetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async url => String(url).endsWith('/api/version')
+        ? new Response(null, { status: 404 })
+        : Response.json({ data: [{ index: 0, embedding: [1, 0] }] });
+      const provider = new (APIEmbeddingProvider as any)({
+        baseUrl: 'https://example.invalid/v1', model: 'fixture', requestedDimensions: 2,
+      }, 2) as APIEmbeddingProvider;
+      await provider.embedBatch(['document'], { checkpoint: true });
+      resetApiEmbeddingCacheForTests();
+      expect(await provider.getCachedEmbeddings(['document', 'missing'])).toEqual([[1, 0], null]);
+
+      // Make the checkpoint path unwritable, even as root, then recover.
+      const file = join(dir, '.embedding-api-cache.jsonl');
+      await rm(file);
+      await mkdir(file);
+      let failed = false;
+      await provider.embedBatch(['missing'], { checkpoint: true, onCheckpointFailure: () => { failed = true; } });
+      expect(failed).toBe(true);
+      expect(await provider.getCachedEmbeddings(['missing'])).toEqual([null]);
+      await rm(file, { recursive: true });
+      await provider.embedBatch(['missing'], { checkpoint: true });
+      resetApiEmbeddingCacheForTests();
+      expect(await provider.getCachedEmbeddings(['missing'])).toEqual([[1, 0]]);
+    } finally {
+      globalThis.fetch = fetch;
+    }
+  });
+
+  it('does not wait for the lock owner or write a checkpoint after cancellation', async () => {
+    const lock = join(dir, '.embedding-api-cache.jsonl.lock');
+    await acquireLock(lock);
+    try {
+      const controller = new AbortController();
+      const pending = acquireLock(lock, controller.signal);
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(access(lock)).resolves.toBeUndefined();
+    } finally {
+      await releaseLock(lock);
+    }
+  });
+
   it('loads a jsonl cache without JSON.parse of the whole file', async () => {
     const jsonl = join(dir, '.embedding-api-cache.jsonl');
     const lines = [
@@ -42,6 +88,18 @@ describe('embedding cache jsonl + shrink guard', () => {
 
     const count = await ensureDiskCacheLoaded();
     expect(count).toBe(2);
+  });
+
+  it('preserves checkpoints added by a different process after restoring a snapshot', async () => {
+    const file = join(dir, '.embedding-api-cache.jsonl');
+    const row = (h: string) => JSON.stringify({ h, v: [1, 0] }) + '\n';
+    await writeFile(file, row('first'));
+    await ensureDiskCacheLoaded();
+    await writeFile(file, row('first') + row('second'));
+    seedApiEmbeddingCacheForTests(new Map([['first', [1, 0]], ['third', [0, 1]]]));
+    await saveDiskCacheNow();
+    const hashes = (await readFile(file, 'utf8')).trim().split('\n').map(s => JSON.parse(s).h);
+    expect(hashes.sort()).toEqual(['first', 'second', 'third']);
   });
 
   it('single-flights concurrent disk cache loads', async () => {

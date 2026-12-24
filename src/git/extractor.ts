@@ -15,6 +15,7 @@ export interface CommitInfo {
   shortHash: string;
   author: string;
   date: string;
+  parentCount?: number;
   subject: string;
   body: string;
   filesChanged: string[];
@@ -59,13 +60,22 @@ function normalizeCommitCount(count: number): number {
   return count;
 }
 
+function countParents(cwd: string, hash: string, parents: string | undefined): number {
+  if (parents) return parents.split(' ').length;
+
+  // %P is empty both at a root and at a shallow boundary. The local commit
+  // object still records the parent IDs even when their objects are absent.
+  const [headers] = runGit(cwd, ['cat-file', 'commit', hash]).split('\n\n', 1);
+  return headers.split('\n').filter(line => line.startsWith('parent ')).length;
+}
+
 /**
  * Get commit info by hash (or HEAD).
  * `maxDiffChars` caps how much diff content is captured (default 500).
  */
 export function getCommitInfo(cwd: string, ref = 'HEAD', maxDiffChars = 500): CommitInfo {
   const cap = Number.isFinite(maxDiffChars) ? Math.max(0, Math.floor(maxDiffChars)) : 500;
-  const FORMAT = '%H%n%h%n%aN%n%aI%n%s%n%b';
+  const FORMAT = '%H%n%h%n%aN%n%aI%n%P%n%s%n%b';
   const revision = normalizeCommitRef(ref);
   const raw = runGit(cwd, ['log', '-1', `--format=${FORMAT}`, '--end-of-options', revision]).trim();
 
@@ -74,9 +84,10 @@ export function getCommitInfo(cwd: string, ref = 'HEAD', maxDiffChars = 500): Co
   const shortHash = lines[1];
   const author = lines[2];
   const date = lines[3];
+  const parentCount = countParents(cwd, hash, lines[4]);
   // Trimming the log output removes the subject line for an empty message.
-  const subject = lines[4] ?? '';
-  const body = lines.slice(5).join('\n').trim();
+  const subject = lines[5] ?? '';
+  const body = lines.slice(6).join('\n').trim();
 
   // Get diff stat. `--root` makes a root commit list its files (diff-tree prints
   // nothing for a parentless commit otherwise), and `-z` keeps non-ASCII paths
@@ -107,7 +118,7 @@ export function getCommitInfo(cwd: string, ref = 'HEAD', maxDiffChars = 500): Co
   } catch { /* diff may be too large */ }
 
   return {
-    hash, shortHash, author, date, subject, body,
+    hash, shortHash, author, date, parentCount, subject, body,
     filesChanged, insertions, deletions, diffSummary,
   };
 }

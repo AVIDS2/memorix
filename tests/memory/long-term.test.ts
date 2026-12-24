@@ -114,6 +114,14 @@ describe('long-term memory architecture', () => {
     expect(inProjectB.map(item => item.memory.id)).toContain(portable.memory.id);
     expect(inProjectB.map(item => item.memory.id)).not.toContain(localOnly.memory.id);
 
+    // Simulate an imported portable record carrying a project-only source.
+    const edit = getDatabase(dir).prepare("UPDATE long_term_memory_evidence SET kind = 'claim' WHERE memoryId = ?");
+    expect(edit.run(portable.memory.id).changes).toBeGreaterThan(0);
+    const afterImport = await selectLongTermMemoriesForTask({
+      dataDir: dir, projectId: 'local/project-b', task: 'Prepare a release with focused verification.',
+    });
+    expect(afterImport.map(item => item.memory.id)).not.toContain(portable.memory.id);
+
     const projectABound = await selectLongTermMemoriesForTask({
       dataDir: dir,
       projectId: 'local/project-a',
@@ -168,7 +176,9 @@ describe('long-term memory architecture', () => {
         reason: expect.stringContaining('semantic match'),
       }),
     ]);
-    expect(requestOptions).toEqual({ timeoutMs: 1_800, retry: false });
+    expect(requestOptions).toMatchObject({ retry: false, signal: expect.any(AbortSignal) });
+    expect(requestOptions?.timeoutMs).toBeGreaterThan(0);
+    expect(requestOptions?.timeoutMs).toBeLessThanOrEqual(1_800);
   });
 
   it('rejects a portable user candidate derived from project evidence', async () => {

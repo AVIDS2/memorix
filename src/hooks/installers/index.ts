@@ -171,27 +171,33 @@ function isMemorixQwenHook(value: unknown): boolean {
   return isJsonRecord(value) && value.type === 'command' && isMemorixQwenCommand(value.command);
 }
 
+// Current and older command lines that the installers have written.
+const MEMORIX_HOOK_COMMAND = /^(cmd \/c )?(memorix(\.cmd)? hook|memorix-hook(\.cmd)?)( --agent [\w-]+)?( --event \w+)?$/;
+
+function isMemorixHook(value: unknown): boolean {
+  return isJsonRecord(value) && MEMORIX_HOOK_COMMAND.test(String(value.command ?? value.bash ?? ''));
+}
+
 function mergeCommandHookConfig(
   existing: Record<string, unknown>,
   generated: Record<string, unknown>,
   isOwnedHook: (value: unknown) => boolean,
 ): Record<string, unknown> {
   const merged = { ...existing };
-  const existingHooks = isJsonRecord(existing.hooks) ? { ...existing.hooks } : {};
+  // Drop every earlier Memorix entry, also on events no longer generated.
+  const cleaned = removeCommandHooks(existing, isOwnedHook).hooks;
+  const hooks = isJsonRecord(cleaned) ? { ...cleaned } : {};
   const generatedHooks = isJsonRecord(generated.hooks) ? generated.hooks : {};
 
   for (const [event, generatedGroups] of Object.entries(generatedHooks)) {
-    const currentGroups = Array.isArray(existingHooks[event]) ? existingHooks[event] : [];
-    const preservedGroups = currentGroups.flatMap((group) => {
-      if (!isJsonRecord(group) || !Array.isArray(group.hooks)) return [group];
-      const preservedHooks = group.hooks.filter((hook) => !isOwnedHook(hook));
-      if (preservedHooks.length === 0) return [];
-      return [{ ...group, hooks: preservedHooks }];
-    });
-    existingHooks[event] = [...preservedGroups, ...(Array.isArray(generatedGroups) ? generatedGroups : [])];
+    const kept = hooks[event];
+    hooks[event] = [
+      ...(Array.isArray(kept) ? kept : []),
+      ...(Array.isArray(generatedGroups) ? generatedGroups : []),
+    ];
   }
 
-  merged.hooks = existingHooks;
+  merged.hooks = hooks;
   return merged;
 }
 
@@ -216,19 +222,38 @@ function removeCommandHooks(
   const cleaned = { ...config };
   const hooks = isJsonRecord(config.hooks) ? { ...config.hooks } : null;
   if (!hooks) return cleaned;
+  let removed = false;
 
   for (const [event, groups] of Object.entries(hooks)) {
+    // Old Cursor configs hold a single hook object instead of a list.
+    if (isOwnedHook(groups)) {
+      delete hooks[event];
+      removed = true;
+      continue;
+    }
     if (!Array.isArray(groups)) continue;
+    let changed = false;
     const preservedGroups = groups.flatMap((group) => {
+      // Cursor, Windsurf and Copilot list hooks directly under the event.
+      if (isOwnedHook(group)) {
+        changed = true;
+        return [];
+      }
       if (!isJsonRecord(group) || !Array.isArray(group.hooks)) return [group];
       const preservedHooks = group.hooks.filter((hook) => !isOwnedHook(hook));
+      if (preservedHooks.length === group.hooks.length) return [group];
+      changed = true;
       if (preservedHooks.length === 0) return [];
       return [{ ...group, hooks: preservedHooks }];
     });
+    if (!changed) continue;
+    removed = true;
     if (preservedGroups.length > 0) hooks[event] = preservedGroups;
     else delete hooks[event];
   }
 
+  // Empty events and an empty `hooks` the user wrote stay as they are.
+  if (!removed) return cleaned;
   if (Object.keys(hooks).length > 0) cleaned.hooks = hooks;
   else delete cleaned.hooks;
   return cleaned;
@@ -242,7 +267,7 @@ function removeMemorixQwenHooks(config: Record<string, unknown>): Record<string,
   return removeCommandHooks(config, isMemorixQwenHook);
 }
 
-async function readGrokHookConfig(configPath: string): Promise<Record<string, unknown>> {
+async function readHookConfig(label: string, configPath: string): Promise<Record<string, unknown>> {
   let content: string;
   try {
     content = await fs.readFile(configPath, 'utf-8');
@@ -251,6 +276,8 @@ async function readGrokHookConfig(configPath: string): Promise<Record<string, un
     throw error;
   }
 
+  // Windows PowerShell writes a byte order mark, which JSON.parse rejects.
+  content = content.replace(/^\uFEFF/, '');
   if (!content.trim()) return {};
   try {
     const parsed: unknown = JSON.parse(content);
@@ -258,28 +285,16 @@ async function readGrokHookConfig(configPath: string): Promise<Record<string, un
     return parsed;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Cannot safely update Grok hook config ${configPath}: ${reason}`);
+    throw new Error(`Cannot safely update ${label} hook config ${configPath}: ${reason}`);
   }
 }
 
-async function readQwenHookConfig(configPath: string): Promise<Record<string, unknown>> {
-  let content: string;
-  try {
-    content = await fs.readFile(configPath, 'utf-8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    throw error;
-  }
+function readGrokHookConfig(configPath: string): Promise<Record<string, unknown>> {
+  return readHookConfig('Grok', configPath);
+}
 
-  if (!content.trim()) return {};
-  try {
-    const parsed: unknown = JSON.parse(content);
-    if (!isJsonRecord(parsed)) throw new Error('top-level value must be an object');
-    return parsed;
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Cannot safely update Qwen hook config ${configPath}: ${reason}`);
-  }
+function readQwenHookConfig(configPath: string): Promise<Record<string, unknown>> {
+  return readHookConfig('Qwen', configPath);
 }
 
 /**
@@ -579,23 +594,30 @@ function getPackageOwnedHookLabel(agent: AgentName): string {
   return 'agent package';
 }
 
-async function installOfficialSkillsForAgent(
-  agent: AgentName,
-  projectRoot: string,
-  global = false,
-): Promise<string[]> {
+function getAgentSkillsDir(agent: AgentName, projectRoot: string, global: boolean): string | undefined {
   const dirs = AGENT_SKILL_DIRS[agent];
   const relativeDir = global ? dirs?.global : dirs?.project;
-  if (!relativeDir) return [];
+  if (!relativeDir) return undefined;
 
   const root = global
     ? (agent === 'dsh'
       ? (process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh'))
       : os.homedir())
     : projectRoot;
+  return path.join(root, relativeDir);
+}
+
+async function installOfficialSkillsForAgent(
+  agent: AgentName,
+  projectRoot: string,
+  global = false,
+): Promise<string[]> {
+  const skillsDir = getAgentSkillsDir(agent, projectRoot, global);
+  if (!skillsDir) return [];
+
   const skillPaths: string[] = [];
   for (const skillEntry of OFFICIAL_MEMORIX_SKILLS) {
-    const skillPath = path.join(root, relativeDir, skillEntry.name, 'SKILL.md');
+    const skillPath = path.join(skillsDir, skillEntry.name, 'SKILL.md');
     await fs.mkdir(path.dirname(skillPath), { recursive: true });
     await fs.writeFile(skillPath, skillEntry.content, 'utf-8');
     skillPaths.push(skillPath);
@@ -1346,6 +1368,40 @@ export async function detectInstalledAgents(): Promise<AgentName[]> {
   return agents;
 }
 
+const JSON_HOOK_GENERATORS: Partial<Record<AgentName, () => Record<string, unknown>>> = {
+  claude: generateClaudeConfig,
+  qwen: generateQwenConfig,
+  grok: generateGrokConfig,
+  copilot: generateCopilotConfig,
+  windsurf: generateWindsurfConfig,
+  cursor: generateCursorConfig,
+  antigravity: generateAntigravityConfig,
+  'gemini-cli': generateGeminiCLIConfig,
+};
+
+/** Merging would silently drop a `hooks` value or event list of another type. */
+function assertHookShapes(
+  label: string,
+  configPath: string,
+  existing: Record<string, unknown>,
+  generated: Record<string, unknown>,
+): void {
+  const { hooks } = existing;
+  if (!isJsonRecord(generated.hooks) || hooks === undefined || hooks === null) return;
+
+  const fail = (reason: string) => {
+    throw new Error(`Cannot safely update ${label} hook config ${configPath}: ${reason}`);
+  };
+  if (!isJsonRecord(hooks)) return fail('"hooks" must be an object');
+  for (const event of Object.keys(generated.hooks)) {
+    const value = hooks[event];
+    // A single Memorix hook without a list is an old Cursor form, replaced below.
+    if (value !== undefined && value !== null && !Array.isArray(value) && !isMemorixHook(value)) {
+      fail(`"hooks.${event}" must be a list`);
+    }
+  }
+}
+
 /**
  * Install hooks for a specific agent.
  */
@@ -1395,6 +1451,19 @@ export async function installHooks(
     ? getGlobalConfigPath(agent)
     : getProjectConfigPath(agent, projectRoot);
 
+  // Read first: a config that cannot be parsed stops the install before any
+  // file is touched.
+  const label = agent === 'grok' ? 'Grok' : agent === 'qwen' ? 'Qwen' : agent;
+  // Codex and Kiro write no JSON config; their global configPath is only a default.
+  const isJson = configPath.endsWith('.json') && agent !== 'codex' && agent !== 'kiro';
+  const existing = isJson ? await readHookConfig(label, configPath) : {};
+  // Unknown agents fall back to the Claude format.
+  const template = isJson ? (JSON_HOOK_GENERATORS[agent] ?? generateClaudeConfig)() : undefined;
+  if (template) assertHookShapes(label, configPath, existing, template);
+  if (template && agent === 'antigravity') {
+    assertHookShapes(label, configPath, { hooks: existing.memorix }, { hooks: template.memorix });
+  }
+
   // Clean up previous memorix-written files for this agent before reinstalling.
   // This ensures stale config from older versions is removed, while preserving
   // user's own customizations in shared config files (e.g. AGENTS.md, GEMINI.md).
@@ -1402,20 +1471,37 @@ export async function installHooks(
     const { getProjectFiles, removeFile } = await import('../../audit/index.js');
     const prevFiles = await getProjectFiles(projectRoot);
     const agentPrev = prevFiles.filter(e => e.agent === agent);
+    const skillsDir = getAgentSkillsDir(agent, projectRoot, global);
     for (const entry of agentPrev) {
       try {
         const { access, unlink } = await import('node:fs/promises');
         await access(entry.path);
-        // For shared context files (AGENTS.md, GEMINI.md), don't delete —
-        // the install logic below will handle in-place update.
         const basename = path.basename(entry.path);
-        if (basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
+        // JSON hook configs hold user settings and hooks too: they are merged below.
+        if (basename.endsWith('.json')) {
           continue;
         }
-        // Grok's dedicated JSON file may also contain user-owned hook groups.
-        // Its merge/uninstall path removes only Memorix commands, so never
-        // delete the whole file during a reinstall cleanup.
-        if ((agent === 'grok' || agent === 'qwen') && path.resolve(entry.path) === path.resolve(configPath)) {
+        // Folders with the same project id share records, a worktree inside this
+        // one included. Replace only files in the places this install writes to.
+        const recorded = path.resolve(entry.path);
+        if (
+          path.dirname(recorded) !== path.resolve(path.dirname(configPath))
+          && recorded !== path.resolve(getAgentRulesPath(agent, global ? os.homedir() : projectRoot, global))
+          && !(skillsDir && recorded.startsWith(path.resolve(skillsDir) + path.sep))
+        ) {
+          continue;
+        }
+        // Recorded means Memorix created it: refresh its block, keep the rest.
+        if (basename === 'copilot-instructions.md' || basename === 'project_rules.md') {
+          const content = await fs.readFile(entry.path, 'utf-8');
+          if (/^# Memorix/m.test(content)) {
+            const rules = getAgentRulesContent(agent, global ? 'global' : 'project');
+            await fs.writeFile(entry.path, mergeMemorixRulesContent(content, rules), 'utf-8');
+          }
+          continue;
+        }
+        // Other shared context files are updated in place by the install below.
+        if (basename === 'CLAUDE.md' || basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
           continue;
         }
         await unlink(entry.path);
@@ -1427,30 +1513,6 @@ export async function installHooks(
   let generated: Record<string, unknown> | string;
 
   switch (agent) {
-    case 'claude':
-      generated = generateClaudeConfig();
-      break;
-    case 'qwen':
-      generated = generateQwenConfig();
-      break;
-    case 'grok':
-      generated = generateGrokConfig();
-      break;
-    case 'copilot':
-      generated = generateCopilotConfig();
-      break;
-    case 'windsurf':
-      generated = generateWindsurfConfig();
-      break;
-    case 'cursor':
-      generated = generateCursorConfig();
-      break;
-    case 'antigravity':
-      generated = generateAntigravityConfig();
-      break;
-    case 'gemini-cli':
-      generated = generateGeminiCLIConfig();
-      break;
     case 'kiro':
       generated = 'kiro-multi'; // handled separately below
       break;
@@ -1545,7 +1607,7 @@ export async function installHooks(
         generated: { note: 'Pi hooks are provided by the Pi package installed with `memorix setup --agent pi --global`.' },
       };
     default:
-      generated = generateClaudeConfig(); // fallback
+      generated = template ?? generateClaudeConfig();
   }
   generated = applyHostHookSettings(generated);
 
@@ -1556,7 +1618,6 @@ export async function installHooks(
     // Grok discovers one file per hook source and does not require the
     // version field used by Cursor. Preserve any user-owned hook groups in
     // this file and replace only Memorix's own command entries.
-    const existing = await readGrokHookConfig(configPath);
     const merged = mergeGrokHookConfig(existing, generated as Record<string, unknown>);
     await fs.writeFile(configPath, JSON.stringify(merged, null, 2), 'utf-8');
 
@@ -1565,7 +1626,6 @@ export async function installHooks(
       await recordFile(projectRoot, 'hook', configPath, agent);
     } catch { /* audit is optional */ }
   } else if (agent === 'qwen') {
-    const existing = await readQwenHookConfig(configPath);
     const merged = mergeQwenHookConfig(existing, generated as Record<string, unknown>);
     await fs.writeFile(configPath, JSON.stringify(merged, null, 2), 'utf-8');
 
@@ -1590,12 +1650,6 @@ export async function installHooks(
     }
   } else {
     // JSON-based configs: merge with existing if present
-    let existing: Record<string, unknown> = {};
-    try {
-      const content = await fs.readFile(configPath, 'utf-8');
-      existing = JSON.parse(content);
-    } catch { /* file doesn't exist yet */ }
-
     // Deep-merge generated keys so we don't overwrite user's existing config
     const gen = generated as Record<string, unknown>;
     const merged = { ...existing };
@@ -1611,15 +1665,13 @@ export async function installHooks(
 
     // Merge 'hooks' key (all agents)
     if (gen.hooks && typeof gen.hooks === 'object') {
-      const existingHooks = (existing.hooks && typeof existing.hooks === 'object')
-        ? existing.hooks as Record<string, unknown>
-        : {};
-      merged.hooks = { ...existingHooks, ...(gen.hooks as Record<string, unknown>) };
+      merged.hooks = mergeCommandHookConfig(existing, gen, isMemorixHook).hooks;
     }
 
     // Antigravity official hooks.json maps hook names at the top level.
     if (agent === 'antigravity' && gen.memorix && typeof gen.memorix === 'object') {
-      merged.memorix = gen.memorix;
+      const saved = isJsonRecord(existing.memorix) ? existing.memorix : {};
+      merged.memorix = mergeCommandHookConfig({ hooks: saved }, { hooks: gen.memorix }, isMemorixHook).hooks;
     }
 
     // Merge 'tools' key (preserve any user-defined tools config)
@@ -1639,12 +1691,6 @@ export async function installHooks(
         delete t.enableHooks;
         if (Object.keys(t).length === 0) delete merged.tools;
       }
-    }
-    if (agent === 'copilot') {
-      // Remove preToolUse — VS Code Copilot requires hookSpecificOutput
-      // in response which memorix doesn't provide (observer, not gatekeeper)
-      const h = merged.hooks as Record<string, unknown> | undefined;
-      if (h) delete h.preToolUse;
     }
 
     await fs.writeFile(configPath, JSON.stringify(merged, null, 2), 'utf-8');
@@ -1892,6 +1938,8 @@ export async function uninstallHooks(
   agent: AgentName,
   projectRoot: string,
   global = false,
+  // Set when rules or other files were removed, even if the result is false.
+  outcome: { changed?: boolean } = {},
 ): Promise<boolean> {
   if (isPackageOwnedHookAgent(agent)) {
     return false;
@@ -1919,66 +1967,107 @@ export async function uninstallHooks(
     : getProjectConfigPath(agent, projectRoot);
 
   let success = false;
+  let unreadable = false;
 
   try {
-    if (agent === 'grok') {
-      const config = await readGrokHookConfig(configPath);
-      const cleaned = removeMemorixGrokHooks(config);
-      if (Object.keys(cleaned).length === 0) {
-        await fs.unlink(configPath);
-      } else {
-        await fs.writeFile(configPath, JSON.stringify(cleaned, null, 2), 'utf-8');
-      }
-      success = true;
-    } else if (agent === 'qwen') {
-      const config = await readQwenHookConfig(configPath);
-      const cleaned = removeMemorixQwenHooks(config);
-      if (Object.keys(cleaned).length === 0) {
-        await fs.unlink(configPath);
-      } else {
-        await fs.writeFile(configPath, JSON.stringify(cleaned, null, 2), 'utf-8');
+    if (agent === 'grok' || agent === 'qwen') {
+      // The readers treat a missing file as empty, but it is not a removal.
+      await fs.access(configPath);
+      const config = agent === 'grok'
+        ? await readGrokHookConfig(configPath)
+        : await readQwenHookConfig(configPath);
+      const cleaned = agent === 'grok' ? removeMemorixGrokHooks(config) : removeMemorixQwenHooks(config);
+      if (JSON.stringify(cleaned) !== JSON.stringify(config)) {
+        if (Object.keys(cleaned).length === 0) {
+          await fs.unlink(configPath);
+        } else {
+          await fs.writeFile(configPath, JSON.stringify(cleaned, null, 2), 'utf-8');
+        }
       }
       success = true;
     } else if (agent === 'kiro' || agent === 'opencode') {
       await fs.unlink(configPath);
       success = true;
-    } else {
-      // For JSON configs, remove the hooks key
-      const content = await fs.readFile(configPath, 'utf-8');
-      const config = JSON.parse(content);
-      delete config.hooks;
+    } else if (configPath.endsWith('.json')) {
+      // These files also hold the user's own settings: remove only Memorix entries.
+      await fs.access(configPath);
+      const config = await readHookConfig(agent, configPath);
+      const cleaned = removeCommandHooks(config, isMemorixHook);
+      if (agent === 'antigravity' && isJsonRecord(config.memorix)) {
+        const nestedCleaned = removeCommandHooks({ hooks: config.memorix }, isMemorixHook);
+        if (isJsonRecord(nestedCleaned.hooks) && Object.keys(nestedCleaned.hooks).length > 0) {
+          cleaned.memorix = nestedCleaned.hooks;
+        } else {
+          delete cleaned.memorix;
+        }
+      }
 
-      if (Object.keys(config).length === 0) {
-        await fs.unlink(configPath);
-      } else {
-        await fs.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+      // A file without Memorix entries is left exactly as it is.
+      if (JSON.stringify(cleaned) !== JSON.stringify(config)) {
+        // `version` alone is what installing into a new file leaves behind.
+        if (Object.keys(cleaned).every((key) => key === 'version')) {
+          await fs.unlink(configPath);
+        } else {
+          await fs.writeFile(configPath, JSON.stringify(cleaned, null, 2), 'utf-8');
+        }
       }
       success = true;
     }
-  } catch { /* config file may not exist */ }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      unreadable = true;
+      const reason = error instanceof Error ? error.message : String(error);
+      console.warn(`[WARN] ${agent}: hooks not removed. ${reason}`);
+    }
+  }
 
   // Also clean up rules files written by memorix
+  const configHandled = success;
+  let hooksElsewhere = false;
   let auditCleaned = false;
   try {
     const { getProjectFiles, removeFile } = await import('../../audit/index.js');
     const prevFiles = await getProjectFiles(projectRoot);
     const agentFiles = prevFiles.filter(e => e.agent === agent);
+    const skillsDir = getAgentSkillsDir(agent, projectRoot, global);
+    const rulesPath = path.resolve(getAgentRulesPath(agent, global ? os.homedir() : projectRoot, global));
+    const currentConfig = path.resolve(configPath);
+    const otherScopeConfig = path.resolve(global
+      ? getProjectConfigPath(agent, projectRoot)
+      : getGlobalConfigPath(agent));
     for (const entry of agentFiles) {
       try {
-        // The Grok hook file can contain user-owned groups. The dedicated
-        // config pass above already removed Memorix entries safely; only
-        // forget the audit record here, never unlink the shared file.
-        if ((agent === 'grok' || agent === 'qwen') && path.resolve(entry.path) === path.resolve(configPath)) {
-          await removeFile(projectRoot, entry.path);
-          auditCleaned = true;
+        const recorded = path.resolve(entry.path);
+        // JSON hook configs hold user settings: never unlink one. Folders with
+        // the same project id share records, so other paths are left alone.
+        if (entry.path.endsWith('.json')) {
+          if (recorded === currentConfig) {
+            await removeFile(projectRoot, entry.path);
+          } else if (recorded !== otherScopeConfig && existsSync(entry.path)) {
+            hooksElsewhere = true;
+            console.warn(`[WARN] ${agent}: hooks remain in ${entry.path}`);
+          }
           continue;
         }
+        // The OpenCode plugin or Trae rules of the other scope stay.
+        if (recorded === otherScopeConfig && recorded !== currentConfig) continue;
+        // A shared audit log can include another checkout's rules and skills.
+        if (
+          path.dirname(recorded) !== path.dirname(currentConfig)
+          && recorded !== rulesPath
+          && !(skillsDir && recorded.startsWith(path.resolve(skillsDir) + path.sep))
+        ) continue;
         const basename = path.basename(entry.path);
         // Shared context files: remove only the Memorix block, not the whole file
-        if (basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
+        if (
+          basename === 'CLAUDE.md' || basename === 'AGENTS.md' || basename === 'GEMINI.md'
+          || basename === 'QWEN.md' || basename === 'CONTEXT.md'
+          || basename === 'copilot-instructions.md' || basename === 'project_rules.md'
+        ) {
           try {
             const content = await fs.readFile(entry.path, 'utf-8');
-            const memorixStart = content.indexOf('# Memorix');
+            // Same heading match as the install side, so `## Memorix` stays.
+            const memorixStart = content.search(/^\uFEFF?# Memorix/m);
             if (memorixStart >= 0) {
               // Find the next top-level heading after Memorix block
               const afterMemorix = content.substring(memorixStart);
@@ -1995,6 +2084,7 @@ export async function uninstallHooks(
               } else {
                 await fs.writeFile(entry.path, cleaned + '\n', 'utf-8');
               }
+              outcome.changed = true;
             }
           } catch { /* file read failed, skip */ }
           await removeFile(projectRoot, entry.path);
@@ -2003,6 +2093,7 @@ export async function uninstallHooks(
         }
         // Non-shared files: safe to unlink entirely
         await fs.unlink(entry.path);
+        outcome.changed = true;
         await removeFile(projectRoot, entry.path);
         auditCleaned = true;
       } catch { /* file already gone */ }
@@ -2033,7 +2124,8 @@ export async function uninstallHooks(
     } catch { /* cleanup is best-effort */ }
   }
 
-  return success;
+  // Removing only rules is not "hooks removed" while another folder keeps its hooks.
+  return success && !unreadable && (configHandled || !hooksElsewhere);
 }
 
 /**

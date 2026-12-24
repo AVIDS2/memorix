@@ -107,7 +107,7 @@ describe('hooks uninstall keeps user settings', () => {
     await expect(uninstallHooks('claude', projectRoot)).resolves.toBe(false);
 
     expect(await fs.readFile(file, 'utf-8')).toBe(edited);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('unchanged'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('hooks not removed'));
     warn.mockRestore();
   });
 
@@ -219,5 +219,16 @@ describe('hooks uninstall keeps user settings', () => {
 
     expect(outcome.changed).toBe(true);
     vi.restoreAllMocks();
+  });
+
+  it.each(['claude', 'grok', 'qwen'] as AgentName[])('reads a %s config that starts with a byte order mark', async (agent) => {
+    const file = getProjectConfigPath(agent, projectRoot);
+    await installHooks(agent, projectRoot);
+    const config = await readJson(file);
+    await fs.writeFile(file, `\uFEFF${JSON.stringify({ ...config, model: 'opus' })}`);
+
+    await expect(uninstallHooks(agent, projectRoot)).resolves.toBe(true);
+
+    expect((await readJson(file)).hooks).toBeUndefined();
   });
 });

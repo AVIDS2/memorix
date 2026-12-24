@@ -268,7 +268,7 @@ function removeMemorixQwenHooks(config: Record<string, unknown>): Record<string,
   return removeCommandHooks(config, isMemorixQwenHook);
 }
 
-async function readGrokHookConfig(configPath: string): Promise<Record<string, unknown>> {
+async function readHookConfig(label: string, configPath: string): Promise<Record<string, unknown>> {
   let content: string;
   try {
     content = await fs.readFile(configPath, 'utf-8');
@@ -277,6 +277,8 @@ async function readGrokHookConfig(configPath: string): Promise<Record<string, un
     throw error;
   }
 
+  // Windows PowerShell writes a byte order mark, which JSON.parse rejects.
+  content = content.replace(/^\uFEFF/, '');
   if (!content.trim()) return {};
   try {
     const parsed: unknown = JSON.parse(content);
@@ -284,28 +286,16 @@ async function readGrokHookConfig(configPath: string): Promise<Record<string, un
     return parsed;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Cannot safely update Grok hook config ${configPath}: ${reason}`);
+    throw new Error(`Cannot safely update ${label} hook config ${configPath}: ${reason}`);
   }
 }
 
-async function readQwenHookConfig(configPath: string): Promise<Record<string, unknown>> {
-  let content: string;
-  try {
-    content = await fs.readFile(configPath, 'utf-8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    throw error;
-  }
+function readGrokHookConfig(configPath: string): Promise<Record<string, unknown>> {
+  return readHookConfig('Grok', configPath);
+}
 
-  if (!content.trim()) return {};
-  try {
-    const parsed: unknown = JSON.parse(content);
-    if (!isJsonRecord(parsed)) throw new Error('top-level value must be an object');
-    return parsed;
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Cannot safely update Qwen hook config ${configPath}: ${reason}`);
-  }
+function readQwenHookConfig(configPath: string): Promise<Record<string, unknown>> {
+  return readHookConfig('Qwen', configPath);
 }
 
 /**
@@ -1970,8 +1960,8 @@ export async function uninstallHooks(
       success = true;
     } else if (configPath.endsWith('.json')) {
       // These files also hold the user's own settings: remove only Memorix entries.
-      const config: unknown = JSON.parse(await fs.readFile(configPath, 'utf-8'));
-      if (!isJsonRecord(config)) throw new Error('top-level value must be an object');
+      await fs.access(configPath);
+      const config = await readHookConfig(agent, configPath);
       const cleaned = removeCommandHooks(config, isMemorixHook);
       if (agent === 'antigravity') delete cleaned.memorix;
 
@@ -1990,7 +1980,7 @@ export async function uninstallHooks(
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       unreadable = true;
       const reason = error instanceof Error ? error.message : String(error);
-      console.warn(`[WARN] ${agent}: left ${configPath} unchanged: ${reason}`);
+      console.warn(`[WARN] ${agent}: hooks not removed. ${reason}`);
     }
   }
 
@@ -2025,7 +2015,7 @@ export async function uninstallHooks(
           try {
             const content = await fs.readFile(entry.path, 'utf-8');
             // Same heading match as the install side, so `## Memorix` stays.
-            const memorixStart = content.search(/^# Memorix/m);
+            const memorixStart = content.search(/^\uFEFF?# Memorix/m);
             if (memorixStart >= 0) {
               // Find the next top-level heading after Memorix block
               const afterMemorix = content.substring(memorixStart);

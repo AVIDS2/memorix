@@ -608,16 +608,19 @@ export default defineCommand({
         const { uninstallHooks } = await import('../../hooks/installers/index.js');
 
         for (const h of existing) {
+          const outcome: { changed?: boolean } = {};
           const ok = await uninstallHooks(
             h.agent as import('../../hooks/types.js').AgentName,
             cwd,
             h.global,
+            outcome,
           );
           if (ok) {
             console.log(`[OK] ${h.agent}: hooks removed from ${h.configPath} (${h.global ? 'global' : 'project'})`);
             changes++;
           } else {
             console.log(`[SKIP] ${h.agent}: could not remove hooks from ${h.configPath}`);
+            if (outcome.changed) changes++;
           }
         }
       } else {

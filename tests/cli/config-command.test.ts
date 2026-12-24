@@ -63,6 +63,7 @@ vi.mock('../../src/git/hooks-path.js', () => ({
 
 describe('memorix config commands', () => {
   afterEach(() => {
+    vi.unstubAllEnvs();
     delete process.env.MEMORIX_AGENT_MODEL;
     delete process.env.MEMORIX_AGENT_API_KEY;
     delete process.env.MEMORIX_AGENT_BASE_URL;
@@ -206,6 +207,10 @@ describe('memorix config commands', () => {
   });
 
   it('migrates legacy YAML into project memorix.toml without deleting legacy files or env secrets', async () => {
+    // This fixture exercises the YAML fallback. Shell model overrides take precedence.
+    vi.stubEnv('MEMORIX_LLM_PROVIDER', undefined);
+    vi.stubEnv('MEMORIX_LLM_MODEL', undefined);
+    vi.stubEnv('MEMORIX_LLM_BASE_URL', undefined);
     tempDir = mkdtempSync(join(process.env.TEMP ?? process.cwd(), 'memorix-config-migrate-'));
     const homeDir = join(tempDir, 'home');
     const projectDir = join(tempDir, 'project');

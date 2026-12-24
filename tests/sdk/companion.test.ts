@@ -1,0 +1,282 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createMemoryClient, createWorkspaceMemoryAnchor, conversationExcerpt, rankConversation, type MemoryClient } from '../../src/sdk.js';
+import { countTextTokens } from '../../src/compact/token-budget.js';
+
+describe('bounded conversation evidence', () => {
+  it('protects a strong semantic match and lets lexical evidence break near ties', async () => {
+    const texts = ['travel travel travel', 'a train to Madrid'];
+    const hits = await rankConversation('travel', texts, async () => [[1, 0], [0, 1], [1, 0]]);
+    expect(hits[0].index).toBe(1);
+    expect((await rankConversation('travel', texts, async () => [[1, 0], [1, .1], [1, 0]]))[0].index).toBe(0);
+    expect(await rankConversation('ocean', texts)).toEqual([]);
+    expect((await rankConversation('饮料', ['饮料选茶', 'train']))[0].index).toBe(0);
+    expect(await rankConversation('红茶', ['我的临时目录是 F:/Lab', '红色背包'])).toEqual([]);
+  });
+
+  it('rejects broken embedding batches and enforces the input bound before the callback', async () => {
+    for (const batch of [[[1]], [[1], [0]], [[1], [NaN]], [[1], [1, 2]]]) {
+      await expect(rankConversation('a', ['b'], async () => batch)).rejects.toThrow();
+    }
+    const embed = vi.fn();
+    await expect(rankConversation('a', Array(513).fill('doc'), embed)).rejects.toThrow();
+    expect(embed).not.toHaveBeenCalled();
+  });
+
+  it('keeps dates, corrections and negations intact under a hard budget', () => {
+    const correction = 'user: Correction, the train is not on May 3. It is May 4.';
+    const text = 'assistant: ' + 'noise '.repeat(300) + '\n' + correction;
+    const snippet = conversationExcerpt('train', text, 40);
+    expect(snippet).toBe(correction);
+    expect(countTextTokens(snippet)).toBeLessThanOrEqual(40);
+    expect(conversationExcerpt('train', text, 1)).toBe('');
+    expect(conversationExcerpt('列车', '五月四号出发', 100)).toBe('五月四号出发');
+  });
+});
+
+describe('single-owner companion v1', () => {
+  let root: string;
+  let client: MemoryClient;
+  const open = (workspaceId: string) => createMemoryClient({
+    anchor: createWorkspaceMemoryAnchor({ workspaceId, rootPath: root }),
+    dataDir: root, silent: true,
+  });
+  beforeEach(async () => {
+    vi.stubEnv('MEMORIX_EMBEDDING', 'off');
+    root = mkdtempSync(join(tmpdir(), 'memorix-companion-'));
+    client = await open('personal-a');
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await client.close();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+  it('lets an opt-in reader consult reserved records and discards answers after a withdrawal', async () => {
+    const m = client.companion();
+    for (let i = 0; i < 6; i++) {
+      await m.observe({ role: 'user', text: 'Remember build target ' + i + ' for staging' });
+    }
+    const seen: number[][] = [];
+    const result = await m.adaptiveAnswer('Which build target is for staging?', async request => {
+      seen.push([...request.sourceIds]);
+      return seen.length === 1 ? 'Not enough information' : 'Six targets';
+    });
+    expect(result).toMatchObject({ calls: 2, reason: 'expanded', trigger: 'uncertain' });
+    expect(seen.map(ids => ids.length)).toEqual([5, 6]);
+    const withdrawn = await m.adaptiveAnswer('Which build target is for staging?', async () => {
+      await m.forget(seen[1][5]);
+      return 'Insufficient information';
+    });
+    expect(withdrawn).toBeUndefined();
+    const spy = vi.fn(async () => 'unreachable');
+    expect(await m.adaptiveAnswer('Do not remember my build target', spy)).toBeUndefined();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('keeps an explicit odd fact across restarts and expires only the inferred preference', async () => {
+    const m = client.companion({ retentionDays: 1 });
+    const r = await m.observe({ role: 'user', text: '我喜欢红茶' });
+    expect(r?.validUntil).toBeTruthy();
+    await m.observe({ role: 'user', text: '请记住 我的临时目录是 F:/Lab' });
+    await client.close();
+    client = await open('personal-b');
+    expect(await client.companion().list()).toHaveLength(0);
+    await client.close();
+    client = await open('personal-a');
+    expect(await client.companion().list()).toHaveLength(2);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse(r!.validUntil!));
+    expect((await client.companion().list()).map(x => x.narrative)).toEqual(['我的临时目录是 F:/Lab']);
+    expect(await client.companion().recall('红茶')).toEqual([]);
+  });
+  it('updates one attribute without accepting stale, inferred or replayed overrides', async () => {
+    const m = client.companion();
+    const item = { role: 'user', topic: 'drink', text: 'I prefer coffee' } as const;
+    const first = await m.observe(item);
+    const last = await m.observe({ ...item, text: 'Remember I prefer tea' });
+    expect(last!.id).toBe(first!.id);
+    expect(last!.validUntil).toBeFalsy();
+    expect(await m.observe({ ...item, text: 'Remember coffee', observedAt: Date.now() - 10000 })).toBeUndefined();
+    expect(await m.observe(item)).toBeUndefined();
+    expect((await m.recall('tea'))[0].text).toBe('I prefer tea');
+    expect(await m.recall('coffee')).toEqual([]);
+    expect(await m.forget(last!.id)).toBe(true);
+    expect(await m.observe(item)).toBeUndefined();
+    expect(await m.list()).toHaveLength(0);
+  });
+  it('excludes private turns, secrets, temporary instructions, tools and unrelated records', async () => {
+    const embed = vi.fn(async () => [[1], [1]]);
+    const m = client.companion({ embed });
+    for (const text of ['Remember my password is unsafe', '别记住这个', 'I like trains, do not save', '我喜欢今天的音乐', 'I like it?', '记住 密码123']) {
+      expect(await m.observe({ role: 'user', text })).toBeUndefined();
+    }
+    for (const role of ['assistant', 'tool', 'system'] as const) {
+      expect(await m.observe({ role, text: 'Remember bad' })).toBeUndefined();
+    }
+    await m.observe({ role: 'user', text: 'Remember private', private: true });
+    const unrelated = await client.store({ entityName: 'x', type: 'decision', title: 'x', narrative: 'other' });
+    expect(await m.forget(unrelated.observation.id)).toBe(false);
+    await m.observe({ role: 'user', text: 'Remember green' });
+    await m.recall('secret');
+    expect(embed).not.toHaveBeenCalled();
+    await m.recall('colour');
+    expect(embed).toHaveBeenCalledWith(['colour', 'green']);
+  });
+  it('corrects a single-valued fact without a topic, preserving other facts and explicit retention', async () => {
+    const m = client.companion();
+    const old = await m.observe({ role: 'user', text: '记住我的时区是 UTC+8' });
+    await m.onTurn({ role: 'user', text: 'My preferred language is French.' });
+    await m.onTurn({ role: 'user', text: '我的时区是 UTC+5' });
+    expect((await client.get(old!.id))!.narrative).toContain('UTC+8');
+    await m.onTurn({ role: 'user', text: '更正，我的时区改为 UTC+1' });
+    const current = await client.get(old!.id);
+    expect(current!.validUntil).toBeUndefined();
+    expect(current!.narrative).toBe('我的时区改为 UTC+1');
+    expect(await m.list()).toHaveLength(2);
+    expect((await m.reader('我的时区是什么'))!.messages[1].content).toContain('UTC+1');
+    expect(await m.reader('我的密码')).toBeUndefined();
+    await m.onTurn({ role: 'user', text: 'Actually, my default language is Spanish.' });
+    expect((await m.list()).map(t => t.narrative)).toEqual(['我的时区改为 UTC+1', 'my default language is Spanish.']);
+  });
+
+  it('withdraws only an unambiguous current user request with no automatic resurrection', async () => {
+    const m = client.companion();
+    await m.onTurn({ role: 'user', text: 'My timezone is UTC+2' });
+    await m.onTurn({ role: 'user', text: '我的默认语言是中文' });
+    const cmd = { role: 'user', text: 'Forget my timezone' } as const;
+    await m.onTurn({ ...cmd, private: true });
+    await m.onTurn({ ...cmd, role: 'tool' });
+    await m.onTurn({ ...cmd, observedAt: Date.now() });
+    await m.onTurn({ ...cmd, text: 'Forget my timezone?' });
+    await m.onTurn({ ...cmd, text: 'Forget everything' });
+    expect(await m.list()).toHaveLength(2);
+    await m.onTurn(cmd);
+    await m.onTurn({ role: 'user', text: 'My timezone is UTC+3' });
+    expect((await m.list()).map(row => row.narrative)).toEqual(['我的默认语言是中文']);
+    await m.onTurn({ role: 'user', text: '请忘掉我的默认语言。' });
+    expect(await m.list()).toEqual([]);
+  });
+
+  it('does not capture or forward private turns, rejected statements or replayed updates', async () => {
+    const m = client.companion();
+    const at = Date.now() - 1000;
+    await m.observe({ role: 'user', text: 'I use metric.', observedAt: at });
+    for (const text of ['I use imperial.', '我喜欢猫。其实这是一个例子。', 'I prefer tea if it is hot',
+      'My timezone is UTC today', '我的时区是 UTC？', '我的时区是 UTC+2，密码是1234']) {
+      expect(await m.observe({ role: 'user', text, observedAt: at })).toBeUndefined();
+    }
+    await expect(m.onTurn({ role: 'user', text: '记住这个' }, 0)).rejects.toThrow();
+    expect((await m.list()).map(r => r.narrative)).toEqual(['I use metric.']);
+  });
+
+  it('retires expired automatic rows in bounded batches and keeps explicit and foreign records', async () => {
+    const m = client.companion({ retentionDays: 1 });
+    const pinned = await m.observe({ role: 'user', text: '记住我喜欢绿茶' });
+    const auto = await m.observe({ role: 'user', text: 'I like mint' });
+    const other = await client.store({ entityName: 'notes', topicKey: 'elsewhere/item', type: 'discovery',
+      title: 'old', narrative: 'unrelated', validUntil: '2020-01-01T00:00:00Z' });
+    for (let i = 0; i < 32; i++) await m.observe({ role: 'user', text: 'I like colour ' + i });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 86_400_000);
+    await m.onTurn({ role: 'user', text: 'private', private: true });
+    expect((await client.get(auto!.id))?.status).toBe('active');
+    await m.onTurn({ role: 'user', text: 'Any news?' });
+    expect((await client.get(auto!.id))?.status).toBe('resolved');
+    expect((await m.cleanup()).length).toBe(1);
+    expect(await m.cleanup()).toEqual([]);
+    expect((await client.get(other.observation.id))?.status).toBe('active');
+    expect((await client.get(pinned!.id))?.status).toBe('active');
+    clock.mockRestore();
+    const fresh = await m.observe({ role: 'user', text: 'I like mint' });
+    expect(fresh).toBeDefined();
+    expect(fresh!.id).not.toBe(auto!.id);
+  });
+
+  it('skips a stale sweep if an automatic preference became explicit before the transaction', async () => {
+    const m = client.companion();
+    const auto = await m.observe({ role: 'user', text: 'I like coffee' });
+    const store = (await import('../../src/store/obs-store.js')).getObservationStore();
+    const original = store.loadByProject.bind(store);
+    vi.spyOn(store, 'loadByProject').mockImplementationOnce(async (...args) => {
+      const snapshot = await original(...args);
+      await client.store({ entityName: 'companion', title: 'updated', type: 'discovery', topicKey: auto!.topicKey,
+        narrative: 'I dislike coffee', sourceDetail: 'explicit', valueCategory: 'core' });
+      return snapshot;
+    });
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse(auto!.validUntil!));
+    expect(await m.cleanup()).toEqual([]);
+    expect((await client.get(auto!.id))?.status).toBe('active');
+    expect((await client.get(auto!.id))?.narrative).toBe('I dislike coffee');
+  });
+
+  it('discards the answer when the owner withdraws its evidence, including during a retry', async () => {
+    const m = client.companion();
+    const r = await m.observe({ role: 'user', text: 'Remember tea. ' + 'notes '.repeat(210) });
+    const respond = vi.fn(async request => {
+      if (request.partialIds.length) return '信息不足';
+      await m.forget(r!.id);
+      return 'tea';
+    });
+    expect(await m.answer('tea', respond, { tokensPerSource: 30, retryTokensPerSource: 500 })).toBeUndefined();
+    expect(respond).toHaveBeenCalledTimes(2);
+    expect(await m.answer('tea', respond)).toBeUndefined();
+    expect(respond).toHaveBeenCalledTimes(2);
+  });
+
+  it('loses a race to an explicit update without overwriting it', async () => {
+    const m = client.companion();
+    const old = await m.observe({ role: 'user', text: 'I like tea' });
+    const store = (await import('../../src/store/obs-store.js')).getObservationStore();
+    const original = store.loadByProject.bind(store);
+    vi.spyOn(store, 'loadByProject').mockImplementationOnce(async (...args) => {
+      await client.store({ entityName: 'companion', title: 'new', narrative: 'Explicit update',
+        type: 'discovery', topicKey: old!.topicKey, sourceDetail: 'explicit', valueCategory: 'core' });
+      return original(...args);
+    });
+    await expect(m.observe({ role: 'user', text: 'I dislike tea' })).rejects.toThrow(/changed during capture/);
+    expect((await client.get(old!.id))?.narrative).toBe('Explicit update');
+  });
+
+  it('rechecks withdrawal during vector lookup', async () => {
+    const saved = await client.companion().observe({ role: 'user', text: 'I like tea' });
+    const m = client.companion({ embed: async () => {
+      await client.resolve([saved!.id]);
+      return [[1], [1]];
+    } });
+    expect(await m.recall('tea')).toEqual([]);
+  });
+  it('uses the turn hook only for user data, without forwarding private inputs', async () => {
+    const embed = vi.fn(async () => [[1], [1]]);
+    const m = client.companion({ embed });
+    await m.onTurn({ role: 'user', text: '我喜欢乌龙茶' });
+    expect((await m.onTurn({ role: 'user', text: '我喝什么茶？' }))[0].text).toBe('我喜欢乌龙茶');
+    embed.mockClear();
+    for (const role of ['user', 'tool'] as const) {
+      expect(await m.onTurn({ role, text: '记住我的地址', private: role === 'user' })).toEqual([]);
+    }
+    await m.onTurn({ role: 'user', text: 'I never save this' });
+    expect(embed).not.toHaveBeenCalled();
+    expect(await m.list()).toHaveLength(1);
+  });
+  it('can correct a preference in Chinese and ignores replay of withdrawn explicit facts', async () => {
+    const m = client.companion();
+    const turn = { role: 'user', text: '记住 我喜欢红茶', topic: 'drink' } as const;
+    await m.onTurn(turn);
+    await m.onTurn({ ...turn, text: '记住 我喜欢绿茶' });
+    expect(await m.recall('红茶')).toEqual([]);
+    const current = await m.recall('绿茶');
+    expect(current).toHaveLength(1);
+    expect(await m.forget(current[0].id)).toBe(true);
+    expect(await m.observe({ ...turn, observedAt: Date.now() })).toBeUndefined();
+    expect(await m.list()).toEqual([]);
+  });
+  it('recognizes a direct change of mind without guessing that other preferences changed', async () => {
+    const m = client.companion();
+    for (const text of ['我喜欢咖啡', '我喜欢绿茶', '我不再喜欢咖啡。', 'I like running.', 'I no longer like running']) {
+      await m.onTurn({ role: 'user', text });
+    }
+    expect((await m.list()).map(row => row.narrative)).toEqual(['我不再喜欢咖啡。', '我喜欢绿茶', 'I no longer like running']);
+    expect(await m.observe({ role: 'user', text: 'Remember what I ate?' })).toBeUndefined();
+  });
+});

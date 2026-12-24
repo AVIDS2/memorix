@@ -672,6 +672,8 @@ export async function storeObservation(input: {
   supersededBy?: number;
   spatialContext?: import('../types.js').SpatialContext;
   executionOutcome?: import('../types.js').ExecutionOutcome;
+  /** Internal optimistic precondition. null means create only. */
+  expectedTopic?: Observation | null;
   /** Optional caller-bound write scope for topic-key upserts. */
   visibilityReader?: ObservationReader;
   /**
@@ -763,6 +765,7 @@ export async function storeObservation(input: {
         // check above, but here we re-check against the authoritative disk state.
         if (input.topicKey) {
           const diskExisting = await tx.findByTopicKey(input.projectId, input.topicKey);
+          if (!diskExisting && input.expectedTopic) throw new Error('Topic changed during capture');
           if (diskExisting) {
             if (input.visibilityReader && !canManageObservation(diskExisting, input.visibilityReader)) {
               throw new Error('Cannot update a memory outside this session\'s write scope.');
@@ -1001,6 +1004,7 @@ async function upsertObservation(
     spatialContext?: import('../types.js').SpatialContext;
     executionOutcome?: import('../types.js').ExecutionOutcome;
     visibilityReader?: ObservationReader;
+    expectedTopic?: Observation | null;
     onPersisted?: (observation: Observation) => void | Promise<void>;
   },
   now: string,
@@ -1062,6 +1066,13 @@ async function upsertObservation(
       }
       if (current.topicKey !== existing.topicKey || !canManageObservation(current, input.visibilityReader)) {
         throw new Error('Cannot update a memory outside the current write scope.');
+      }
+      const expected = input.expectedTopic;
+      if (expected !== undefined && (!expected || expected.id !== current.id || expected.createdAt !== current.createdAt
+          || expected.revisionCount !== current.revisionCount || expected.status !== current.status
+          || expected.updatedAt !== current.updatedAt || expected.validUntil !== current.validUntil
+          || expected.admissionState !== current.admissionState || expected.supersededBy !== current.supersededBy)) {
+        throw new Error('Topic changed during capture');
       }
       previousStatus = current.status;
       updated = applyUpdate(current);
@@ -1252,6 +1263,9 @@ export async function resolveObservations(
     supersededBy?: number;
     validUntil?: string;
     purgeTargets?: ReadonlyMap<number, { projectId: string; createdAt: string }>;
+    /** Internal conditional lifecycle transition, evaluated on the locked canonical row. */
+    matches?: (current: Readonly<Observation>) => boolean;
+    releaseExpiredTopic?: boolean;
   },
 ): Promise<{ resolved: number[]; notFound: number[] }> {
   const resolved: number[] = [];
@@ -1263,6 +1277,8 @@ export async function resolveObservations(
     ...obs,
     status,
     updatedAt: now,
+    ...(options?.releaseExpiredTopic && status === 'resolved' && obs.validUntil
+      && Date.parse(obs.validUntil) <= Date.now() ? { topicKey: undefined } : {}),
     validFrom: obs.validFrom ?? obs.createdAt,
     validUntil: status === 'active'
       ? undefined
@@ -1289,8 +1305,8 @@ export async function resolveObservations(
       for (const id of ids) {
         const targets = options?.purgeTargets;
         const expected = targets?.get(id);
-        const current = await tx.getById(id) ?? (targets ? undefined : observations.find(o => o.id === id));
-        if (!current || (targets && (!expected || current.status === 'archived'
+        const current = await tx.getById(id) ?? (targets || options?.matches ? undefined : observations.find(o => o.id === id));
+        if (!current || (options?.matches && !options.matches(current)) || (targets && (!expected || current.status === 'archived'
           || current.projectId !== expected.projectId || current.createdAt !== expected.createdAt))) {
           notFound.push(id);
           continue;
@@ -1305,7 +1321,7 @@ export async function resolveObservations(
   } else {
     for (const id of ids) {
       const current = observations.find(o => o.id === id);
-      if (!current) {
+      if (!current || (options?.matches && !options.matches(current))) {
         notFound.push(id);
         continue;
       }

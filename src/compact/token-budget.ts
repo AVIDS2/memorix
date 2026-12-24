@@ -8,13 +8,17 @@
  * fits within the caller's token budget.
  */
 
-import { countTokens, isWithinTokenLimit } from 'gpt-tokenizer';
+import { countTokens, encodeGenerator } from 'gpt-tokenizer';
+
+// Stored code and transcripts can quote model delimiters. Count those characters
+// as ordinary text, never as model control tokens.
+const literalText = { disallowedSpecial: new Set<string>() };
 
 /**
  * Count tokens in a string.
  */
 export function countTextTokens(text: string): number {
-  return countTokens(text);
+  return countTokens(text, literalText);
 }
 
 /**
@@ -22,7 +26,13 @@ export function countTextTokens(text: string): number {
  * Returns the token count if within limit, false otherwise.
  */
 export function fitsInBudget(text: string, limit: number): number | false {
-  return isWithinTokenLimit(text, limit);
+  // isWithinTokenLimit doesn't accept encoding options. Preserve its early exit.
+  let count = 0;
+  for (const chunk of encodeGenerator(text, literalText)) {
+    count += chunk.length;
+    if (count > limit) return false;
+  }
+  return count;
 }
 
 /**

@@ -43,6 +43,7 @@ import {
   filterReadableObservations,
 } from './memory/visibility.js';
 import { readDeviceState, validateDeviceEvent, type DeviceState, type DeviceStateQuery } from './memory/device-state.js';
+import { createCompanion, type CompanionOptions } from './memory/companion.js';
 import { retrievalFacade } from './search/retrieval-facade.js';
 
 // ── Re-exports for convenience ──────────────────────────────────────
@@ -63,6 +64,18 @@ export {
   type CreateWorkspaceAnchorInput,
 } from './core/memory-anchor.js';
 export * from './types.js';
+export {
+  prepareMemoryReader, readMemory, type ReaderOptions, type MemoryRequest, type MemoryResponder, type MemoryPassage,
+} from './search/memory-reader.js';
+export { reviewMemory, type EvidenceLine, type EvidenceResult, type EvidenceVerdict, type ReviewOptions } from './search/evidence-review.js';
+export {
+  readAdaptiveMemory, type AdaptiveReaderOptions, type AdaptiveReadResult, type ReadDecision, type ReadTrigger,
+} from './search/adaptive-reader.js';
+export type { StyleHint } from './memory/preference-signals.js';
+export type { CompanionOptions, CompanionTurn } from './memory/companion.js';
+export {
+  rankConversation, conversationExcerpt, type ConversationVector, type ConversationEmbedder,
+} from './search/conversation.js';
 
 // ── SDK Client ──────────────────────────────────────────────────────
 
@@ -262,6 +275,54 @@ export class MemoryClient {
       projectId: this._projectId,
       visibilityReader: this._reader,
     });
+  }
+
+  /** Opt-in v1 companion for a dedicated, single-owner, non-Git workspace. */
+  companion(options?: CompanionOptions) {
+    this._ensureOpen();
+    return createCompanion(this, {
+      pages: () => this._activePages(),
+      lookup: async key => {
+        this._ensureOpen();
+        const row = await this._obsStore.getObservationStore().findByTopicKey(this._projectId, key);
+        return row && canReadObservation(row, this._reader) ? row : undefined;
+      },
+      save: (input, previous) => {
+        this._ensureOpen();
+        return this._observations.storeObservation({
+          ...input, projectId: this._projectId, visibilityReader: this._reader, expectedTopic: previous,
+        });
+      },
+      close: async (rows, expire) => {
+        this._ensureOpen();
+        const snapshots = new Map(rows.map(row => [row.id, row]));
+        const result = await this._observations.resolveObservations([...snapshots.keys()], 'resolved', {
+          releaseExpiredTopic: expire,
+          matches: row => {
+            const old = snapshots.get(row.id);
+            return !!old && canManageObservation(row, this._reader) && row.status === 'active'
+              && row.entityName === 'companion' && row.topicKey === old.topicKey && row.createdAt === old.createdAt
+              && row.revisionCount === old.revisionCount && row.validUntil === old.validUntil
+              && (!expire || (row.sourceDetail === 'hook' && row.valueCategory === 'contextual'
+                && !!row.validUntil && Date.parse(row.validUntil) <= Date.now()));
+          },
+        });
+        return result.resolved;
+      },
+    }, options);
+  }
+
+  private async *_activePages(): AsyncGenerator<Observation[]> {
+    let afterId = 0;
+    for (;;) {
+      this._ensureOpen();
+      const page = await this._obsStore.getObservationStore().loadByProject(
+        this._projectId, { status: 'active', afterId, limit: 128 },
+      );
+      yield filterReadableObservations(page, this._reader);
+      if (page.length < 128) return;
+      afterId = page[page.length - 1].id;
+    }
   }
 
   /** Read the last known event at a device and environment, independent of text ranking. */

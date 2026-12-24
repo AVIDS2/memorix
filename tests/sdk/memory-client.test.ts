@@ -159,6 +159,20 @@ describe('MemoryClient (unit)', () => {
     try { rmSync(testDir, { recursive: true, force: true }); } catch { /* best effort */ }
   });
 
+  it('preserves quoted model delimiters in stored transcripts', async () => {
+    const client = new MemoryClient('test/project', testDir, dataDir);
+    await client._init(true);
+    try {
+      const narrative = 'user What does <|endoftext|> mean?\nassistant A tokenizer delimiter.';
+      const { observation } = await client.store({
+        entityName: 'transcript', type: 'discovery', title: 'Delimiter example', narrative,
+      });
+      expect((await client.getAll()).find(row => row.id === observation.id)?.narrative).toBe(narrative);
+    } finally {
+      await client.close();
+    }
+  });
+
   it('should store and retrieve an observation', async () => {
     const client = new MemoryClient('test/project', testDir, dataDir);
     // Manually set up internal modules

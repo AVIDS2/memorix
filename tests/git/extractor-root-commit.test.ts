@@ -70,6 +70,24 @@ describe('getCommitInfo: root commit', () => {
   });
 });
 
+describe('getCommitInfo: revision names', () => {
+  it('resolves a branch even when a tracked file has the same name', () => {
+    const dir = makeRepo();
+    commitFile(dir, 'release-notes', 'draft\n', 'docs: draft release notes');
+    git(dir, 'branch', 'release-notes');
+    commitFile(dir, 'release-notes', 'final\n', 'docs: finalize release notes');
+
+    expect(getCommitInfo(dir, 'release-notes').subject).toBe('docs: draft release notes');
+  });
+
+  it('rejects a path instead of returning the last commit that touched it', () => {
+    const dir = makeRepo();
+    commitFile(dir, 'guide.md', 'guide\n', 'docs: add user guide');
+
+    expect(() => getCommitInfo(dir, 'guide.md')).toThrow();
+  });
+});
+
 describe('merge filtering with Git history', () => {
   function makeMerge(subject: string): string {
     const dir = makeRepo();

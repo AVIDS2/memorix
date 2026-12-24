@@ -171,6 +171,13 @@ function isMemorixQwenHook(value: unknown): boolean {
   return isJsonRecord(value) && value.type === 'command' && isMemorixQwenCommand(value.command);
 }
 
+// Current and older command lines that the installers have written.
+const MEMORIX_HOOK_COMMAND = /^(cmd \/c )?(memorix(\.cmd)? hook|memorix-hook(\.cmd)?)( --agent [\w-]+)?( --event \w+)?$/;
+
+function isMemorixHook(value: unknown): boolean {
+  return isJsonRecord(value) && MEMORIX_HOOK_COMMAND.test(String(value.command ?? value.bash ?? ''));
+}
+
 function mergeCommandHookConfig(
   existing: Record<string, unknown>,
   generated: Record<string, unknown>,
@@ -220,6 +227,8 @@ function removeCommandHooks(
   for (const [event, groups] of Object.entries(hooks)) {
     if (!Array.isArray(groups)) continue;
     const preservedGroups = groups.flatMap((group) => {
+      // Cursor, Windsurf and Copilot list hooks directly under the event.
+      if (isOwnedHook(group)) return [];
       if (!isJsonRecord(group) || !Array.isArray(group.hooks)) return [group];
       const preservedHooks = group.hooks.filter((hook) => !isOwnedHook(hook));
       if (preservedHooks.length === 0) return [];
@@ -1919,6 +1928,7 @@ export async function uninstallHooks(
     : getProjectConfigPath(agent, projectRoot);
 
   let success = false;
+  let unreadable = false;
 
   try {
     if (agent === 'grok') {
@@ -1942,20 +1952,31 @@ export async function uninstallHooks(
     } else if (agent === 'kiro' || agent === 'opencode') {
       await fs.unlink(configPath);
       success = true;
-    } else {
-      // For JSON configs, remove the hooks key
-      const content = await fs.readFile(configPath, 'utf-8');
-      const config = JSON.parse(content);
-      delete config.hooks;
+    } else if (configPath.endsWith('.json')) {
+      // These files also hold the user's own settings: remove only Memorix entries.
+      const config: unknown = JSON.parse(await fs.readFile(configPath, 'utf-8'));
+      if (!isJsonRecord(config)) throw new Error('top-level value must be an object');
+      const cleaned = removeCommandHooks(config, isMemorixHook);
+      if (agent === 'antigravity') delete cleaned.memorix;
 
-      if (Object.keys(config).length === 0) {
-        await fs.unlink(configPath);
-      } else {
-        await fs.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+      // A file without Memorix entries is left exactly as it is.
+      if (JSON.stringify(cleaned) !== JSON.stringify(config)) {
+        // `version` alone is what installing into a new file leaves behind.
+        if (Object.keys(cleaned).every((key) => key === 'version')) {
+          await fs.unlink(configPath);
+        } else {
+          await fs.writeFile(configPath, JSON.stringify(cleaned, null, 2), 'utf-8');
+        }
       }
       success = true;
     }
-  } catch { /* config file may not exist */ }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      unreadable = true;
+      const reason = error instanceof Error ? error.message : String(error);
+      console.warn(`[WARN] ${agent}: left ${configPath} unchanged: ${reason}`);
+    }
+  }
 
   // Also clean up rules files written by memorix
   let auditCleaned = false;
@@ -1963,14 +1984,20 @@ export async function uninstallHooks(
     const { getProjectFiles, removeFile } = await import('../../audit/index.js');
     const prevFiles = await getProjectFiles(projectRoot);
     const agentFiles = prevFiles.filter(e => e.agent === agent);
+    // JSON hook configs can hold user settings, so neither scope's file may be
+    // unlinked here. Kiro and OpenCode hook files are wholly Memorix's.
+    const sharedConfigs = [getProjectConfigPath(agent, projectRoot), getGlobalConfigPath(agent)]
+      .filter((candidate) => candidate.endsWith('.json'))
+      .map((candidate) => path.resolve(candidate));
     for (const entry of agentFiles) {
       try {
-        // The Grok hook file can contain user-owned groups. The dedicated
-        // config pass above already removed Memorix entries safely; only
-        // forget the audit record here, never unlink the shared file.
-        if ((agent === 'grok' || agent === 'qwen') && path.resolve(entry.path) === path.resolve(configPath)) {
-          await removeFile(projectRoot, entry.path);
-          auditCleaned = true;
+        // The config pass above already handled this scope's file; only forget
+        // the audit record. The other scope's file keeps its hooks and record.
+        if (sharedConfigs.includes(path.resolve(entry.path))) {
+          if (path.resolve(entry.path) === path.resolve(configPath)) {
+            await removeFile(projectRoot, entry.path);
+            auditCleaned = true;
+          }
           continue;
         }
         const basename = path.basename(entry.path);
@@ -2033,7 +2060,7 @@ export async function uninstallHooks(
     } catch { /* cleanup is best-effort */ }
   }
 
-  return success;
+  return success && !unreadable;
 }
 
 /**

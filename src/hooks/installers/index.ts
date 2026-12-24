@@ -1984,22 +1984,21 @@ export async function uninstallHooks(
     const { getProjectFiles, removeFile } = await import('../../audit/index.js');
     const prevFiles = await getProjectFiles(projectRoot);
     const agentFiles = prevFiles.filter(e => e.agent === agent);
-    // JSON hook configs can hold user settings, so neither scope's file may be
-    // unlinked here. Kiro and OpenCode hook files are wholly Memorix's.
-    const sharedConfigs = [getProjectConfigPath(agent, projectRoot), getGlobalConfigPath(agent)]
-      .filter((candidate) => candidate.endsWith('.json'))
-      .map((candidate) => path.resolve(candidate));
+    const currentConfig = path.resolve(configPath);
+    const otherScopeConfig = path.resolve(global
+      ? getProjectConfigPath(agent, projectRoot)
+      : getGlobalConfigPath(agent));
     for (const entry of agentFiles) {
       try {
-        // The config pass above already handled this scope's file; only forget
-        // the audit record. The other scope's file keeps its hooks and record.
-        if (sharedConfigs.includes(path.resolve(entry.path))) {
-          if (path.resolve(entry.path) === path.resolve(configPath)) {
-            await removeFile(projectRoot, entry.path);
-            auditCleaned = true;
-          }
+        const recorded = path.resolve(entry.path);
+        // JSON hook configs hold user settings: never unlink one. Folders with
+        // the same project id share records, so other paths are left alone.
+        if (entry.path.endsWith('.json')) {
+          if (recorded === currentConfig) await removeFile(projectRoot, entry.path);
           continue;
         }
+        // The OpenCode plugin or Trae rules of the other scope stay.
+        if (recorded === otherScopeConfig && recorded !== currentConfig) continue;
         const basename = path.basename(entry.path);
         // Shared context files: remove only the Memorix block, not the whole file
         if (basename === 'CLAUDE.md' || basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {

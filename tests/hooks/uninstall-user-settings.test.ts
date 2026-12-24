@@ -4,6 +4,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { installHooks, uninstallHooks, getProjectConfigPath, getGlobalConfigPath } from '../../src/hooks/installers/index.js';
+import { getProjectFiles } from '../../src/audit/index.js';
 import type { AgentName } from '../../src/hooks/types.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -29,6 +30,19 @@ async function addToConfig(file: string, settings: Record<string, unknown>, ownH
     (config.hooks[event] ??= []).push(entry);
   }
   await fs.writeFile(file, JSON.stringify({ ...config, ...settings }));
+}
+
+async function withHome(run: () => Promise<void>) {
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = process.env.USERPROFILE = path.join(projectRoot, 'home');
+  try {
+    await run();
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 }
 
 describe('hooks uninstall keeps user settings', () => {
@@ -98,9 +112,7 @@ describe('hooks uninstall keeps user settings', () => {
   });
 
   it('leaves the global settings alone on a project uninstall', async () => {
-    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-    process.env.HOME = process.env.USERPROFILE = path.join(projectRoot, 'home');
-    try {
+    await withHome(async () => {
       await installHooks('claude', projectRoot);
       await installHooks('claude', projectRoot, true);
       const file = getGlobalConfigPath('claude');
@@ -109,12 +121,7 @@ describe('hooks uninstall keeps user settings', () => {
       await uninstallHooks('claude', projectRoot);
 
       expect(await fs.readFile(file, 'utf-8')).toBe(before);
-    } finally {
-      for (const [name, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-    }
+    });
   });
 
   it('removes only the Memorix block from CLAUDE.md', async () => {
@@ -126,5 +133,34 @@ describe('hooks uninstall keeps user settings', () => {
     await uninstallHooks('claude', projectRoot);
 
     expect(await fs.readFile(file, 'utf-8')).toBe(rules);
+  });
+  // The built CLI shares one record between folders with the same project id,
+  // so write such a record by hand.
+  it('leaves a recorded config of another folder alone', async () => {
+    const other = path.join(projectRoot, 'other', '.claude', 'settings.local.json');
+    await fs.mkdir(path.dirname(other), { recursive: true });
+    await fs.writeFile(other, '{"model":"opus"}');
+    await installHooks('claude', projectRoot);
+    const auditFile = process.env.MEMORIX_AUDIT_FILE!;
+    const audit = await readJson(auditFile);
+    const [record] = Object.values(audit.projects) as Array<{ entries: unknown[] }>;
+    record.entries.push({ type: 'hook', agent: 'claude', path: other, createdAt: '2026-01-01T00:00:00.000Z' });
+    await fs.writeFile(auditFile, JSON.stringify(audit));
+
+    await uninstallHooks('claude', projectRoot);
+
+    expect(await fs.readFile(other, 'utf-8')).toBe('{"model":"opus"}');
+    expect((await getProjectFiles(projectRoot)).map((entry) => entry.path)).toEqual([other]);
+  });
+
+  it('keeps the global OpenCode plugin on a project uninstall', async () => {
+    await withHome(async () => {
+      await installHooks('opencode', projectRoot);
+      await installHooks('opencode', projectRoot, true);
+
+      await uninstallHooks('opencode', projectRoot);
+
+      await expect(fs.access(getGlobalConfigPath('opencode'))).resolves.toBeUndefined();
+    });
   });
 });

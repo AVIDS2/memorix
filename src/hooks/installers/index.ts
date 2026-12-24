@@ -223,21 +223,38 @@ function removeCommandHooks(
   const cleaned = { ...config };
   const hooks = isJsonRecord(config.hooks) ? { ...config.hooks } : null;
   if (!hooks) return cleaned;
+  let removed = false;
 
   for (const [event, groups] of Object.entries(hooks)) {
+    // Old Cursor configs hold a single hook object instead of a list.
+    if (isOwnedHook(groups)) {
+      delete hooks[event];
+      removed = true;
+      continue;
+    }
     if (!Array.isArray(groups)) continue;
+    let changed = false;
     const preservedGroups = groups.flatMap((group) => {
       // Cursor, Windsurf and Copilot list hooks directly under the event.
-      if (isOwnedHook(group)) return [];
+      if (isOwnedHook(group)) {
+        changed = true;
+        return [];
+      }
       if (!isJsonRecord(group) || !Array.isArray(group.hooks)) return [group];
       const preservedHooks = group.hooks.filter((hook) => !isOwnedHook(hook));
+      if (preservedHooks.length === group.hooks.length) return [group];
+      changed = true;
       if (preservedHooks.length === 0) return [];
       return [{ ...group, hooks: preservedHooks }];
     });
+    if (!changed) continue;
+    removed = true;
     if (preservedGroups.length > 0) hooks[event] = preservedGroups;
     else delete hooks[event];
   }
 
+  // Empty events and an empty `hooks` the user wrote stay as they are.
+  if (!removed) return cleaned;
   if (Object.keys(hooks).length > 0) cleaned.hooks = hooks;
   else delete cleaned.hooks;
   return cleaned;
@@ -1931,22 +1948,19 @@ export async function uninstallHooks(
   let unreadable = false;
 
   try {
-    if (agent === 'grok') {
-      const config = await readGrokHookConfig(configPath);
-      const cleaned = removeMemorixGrokHooks(config);
-      if (Object.keys(cleaned).length === 0) {
-        await fs.unlink(configPath);
-      } else {
-        await fs.writeFile(configPath, JSON.stringify(cleaned, null, 2), 'utf-8');
-      }
-      success = true;
-    } else if (agent === 'qwen') {
-      const config = await readQwenHookConfig(configPath);
-      const cleaned = removeMemorixQwenHooks(config);
-      if (Object.keys(cleaned).length === 0) {
-        await fs.unlink(configPath);
-      } else {
-        await fs.writeFile(configPath, JSON.stringify(cleaned, null, 2), 'utf-8');
+    if (agent === 'grok' || agent === 'qwen') {
+      // The readers treat a missing file as empty, but it is not a removal.
+      await fs.access(configPath);
+      const config = agent === 'grok'
+        ? await readGrokHookConfig(configPath)
+        : await readQwenHookConfig(configPath);
+      const cleaned = agent === 'grok' ? removeMemorixGrokHooks(config) : removeMemorixQwenHooks(config);
+      if (JSON.stringify(cleaned) !== JSON.stringify(config)) {
+        if (Object.keys(cleaned).length === 0) {
+          await fs.unlink(configPath);
+        } else {
+          await fs.writeFile(configPath, JSON.stringify(cleaned, null, 2), 'utf-8');
+        }
       }
       success = true;
     } else if (agent === 'kiro' || agent === 'opencode') {

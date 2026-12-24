@@ -163,4 +163,29 @@ describe('hooks uninstall keeps user settings', () => {
       await expect(fs.access(getGlobalConfigPath('opencode'))).resolves.toBeUndefined();
     });
   });
+  it.each([
+    ['cursor', '{"version":1,"hooks":{}}'],
+    ['cursor', '{"model":"m","hooks":{"Stop":[]}}'],
+    ['claude', '{"hooks":{"Stop":[{"matcher":"x","hooks":[]}]}}'],
+    ['grok', '{"hooks":{}}'],
+    ['qwen', '{"hooks":{"Stop":[]}}'],
+  ] as Array<[AgentName, string]>)('does not touch a %s config without Memorix hooks: %s', async (agent, content) => {
+    const file = getProjectConfigPath(agent, projectRoot);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, content);
+
+    await uninstallHooks(agent, projectRoot);
+
+    expect(await fs.readFile(file, 'utf-8')).toBe(content);
+  });
+
+  it('removes an old Cursor hook that is not in a list', async () => {
+    const file = getProjectConfigPath('cursor', projectRoot);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, '{"model":"m","hooks":{"sessionStart":{"command":"memorix hook"}}}');
+
+    await uninstallHooks('cursor', projectRoot);
+
+    expect(await readJson(file)).toEqual({ model: 'm' });
+  });
 });

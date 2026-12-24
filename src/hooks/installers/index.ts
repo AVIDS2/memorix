@@ -171,6 +171,13 @@ function isMemorixQwenHook(value: unknown): boolean {
   return isJsonRecord(value) && value.type === 'command' && isMemorixQwenCommand(value.command);
 }
 
+// Current and older command lines that the installers have written.
+const MEMORIX_HOOK_COMMAND = /^(cmd \/c )?(memorix(\.cmd)? hook|memorix-hook(\.cmd)?)( --agent [\w-]+)?( --event \w+)?$/;
+
+function isMemorixHook(value: unknown): boolean {
+  return isJsonRecord(value) && MEMORIX_HOOK_COMMAND.test(String(value.command ?? value.bash ?? ''));
+}
+
 function mergeCommandHookConfig(
   existing: Record<string, unknown>,
   generated: Record<string, unknown>,
@@ -183,6 +190,8 @@ function mergeCommandHookConfig(
   for (const [event, generatedGroups] of Object.entries(generatedHooks)) {
     const currentGroups = Array.isArray(existingHooks[event]) ? existingHooks[event] : [];
     const preservedGroups = currentGroups.flatMap((group) => {
+      // Cursor, Windsurf and Copilot list hooks directly under the event.
+      if (isOwnedHook(group)) return [];
       if (!isJsonRecord(group) || !Array.isArray(group.hooks)) return [group];
       const preservedHooks = group.hooks.filter((hook) => !isOwnedHook(hook));
       if (preservedHooks.length === 0) return [];
@@ -242,7 +251,7 @@ function removeMemorixQwenHooks(config: Record<string, unknown>): Record<string,
   return removeCommandHooks(config, isMemorixQwenHook);
 }
 
-async function readGrokHookConfig(configPath: string): Promise<Record<string, unknown>> {
+async function readHookConfig(label: string, configPath: string): Promise<Record<string, unknown>> {
   let content: string;
   try {
     content = await fs.readFile(configPath, 'utf-8');
@@ -258,28 +267,16 @@ async function readGrokHookConfig(configPath: string): Promise<Record<string, un
     return parsed;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Cannot safely update Grok hook config ${configPath}: ${reason}`);
+    throw new Error(`Cannot safely update ${label} hook config ${configPath}: ${reason}`);
   }
 }
 
-async function readQwenHookConfig(configPath: string): Promise<Record<string, unknown>> {
-  let content: string;
-  try {
-    content = await fs.readFile(configPath, 'utf-8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    throw error;
-  }
+function readGrokHookConfig(configPath: string): Promise<Record<string, unknown>> {
+  return readHookConfig('Grok', configPath);
+}
 
-  if (!content.trim()) return {};
-  try {
-    const parsed: unknown = JSON.parse(content);
-    if (!isJsonRecord(parsed)) throw new Error('top-level value must be an object');
-    return parsed;
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Cannot safely update Qwen hook config ${configPath}: ${reason}`);
-  }
+function readQwenHookConfig(configPath: string): Promise<Record<string, unknown>> {
+  return readHookConfig('Qwen', configPath);
 }
 
 /**
@@ -1395,6 +1392,11 @@ export async function installHooks(
     ? getGlobalConfigPath(agent)
     : getProjectConfigPath(agent, projectRoot);
 
+  // Read first: a config that cannot be parsed stops the install before any
+  // file is touched.
+  const label = agent === 'grok' ? 'Grok' : agent === 'qwen' ? 'Qwen' : agent;
+  const existing = configPath.endsWith('.json') ? await readHookConfig(label, configPath) : {};
+
   // Clean up previous memorix-written files for this agent before reinstalling.
   // This ensures stale config from older versions is removed, while preserving
   // user's own customizations in shared config files (e.g. AGENTS.md, GEMINI.md).
@@ -1555,7 +1557,6 @@ export async function installHooks(
     // Grok discovers one file per hook source and does not require the
     // version field used by Cursor. Preserve any user-owned hook groups in
     // this file and replace only Memorix's own command entries.
-    const existing = await readGrokHookConfig(configPath);
     const merged = mergeGrokHookConfig(existing, generated as Record<string, unknown>);
     await fs.writeFile(configPath, JSON.stringify(merged, null, 2), 'utf-8');
 
@@ -1564,7 +1565,6 @@ export async function installHooks(
       await recordFile(projectRoot, 'hook', configPath, agent);
     } catch { /* audit is optional */ }
   } else if (agent === 'qwen') {
-    const existing = await readQwenHookConfig(configPath);
     const merged = mergeQwenHookConfig(existing, generated as Record<string, unknown>);
     await fs.writeFile(configPath, JSON.stringify(merged, null, 2), 'utf-8');
 
@@ -1589,12 +1589,6 @@ export async function installHooks(
     }
   } else {
     // JSON-based configs: merge with existing if present
-    let existing: Record<string, unknown> = {};
-    try {
-      const content = await fs.readFile(configPath, 'utf-8');
-      existing = JSON.parse(content);
-    } catch { /* file doesn't exist yet */ }
-
     // Deep-merge generated keys so we don't overwrite user's existing config
     const gen = generated as Record<string, unknown>;
     const merged = { ...existing };
@@ -1610,10 +1604,7 @@ export async function installHooks(
 
     // Merge 'hooks' key (all agents)
     if (gen.hooks && typeof gen.hooks === 'object') {
-      const existingHooks = (existing.hooks && typeof existing.hooks === 'object')
-        ? existing.hooks as Record<string, unknown>
-        : {};
-      merged.hooks = { ...existingHooks, ...(gen.hooks as Record<string, unknown>) };
+      merged.hooks = mergeCommandHookConfig(existing, gen, isMemorixHook).hooks;
     }
 
     // Antigravity official hooks.json maps hook names at the top level.
@@ -1643,7 +1634,10 @@ export async function installHooks(
       // Remove preToolUse — VS Code Copilot requires hookSpecificOutput
       // in response which memorix doesn't provide (observer, not gatekeeper)
       const h = merged.hooks as Record<string, unknown> | undefined;
-      if (h) delete h.preToolUse;
+      if (h && Array.isArray(h.preToolUse)) {
+        h.preToolUse = h.preToolUse.filter((hook) => !isMemorixHook(hook));
+        if ((h.preToolUse as unknown[]).length === 0) delete h.preToolUse;
+      }
     }
 
     await fs.writeFile(configPath, JSON.stringify(merged, null, 2), 'utf-8');

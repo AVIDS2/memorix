@@ -31,6 +31,34 @@ async function writeConfig(agent: AgentName, content: string): Promise<string> {
 }
 
 describe('hooks install keeps user settings', () => {
+  it('keeps the user hooks on the events Memorix uses', async () => {
+    const notify = { hooks: [{ type: 'command', command: 'my-notify.sh' }] };
+    const guard = { matcher: 'Bash', hooks: [{ type: 'command', command: 'guard.sh' }] };
+    const file = await writeConfig('claude', JSON.stringify({ model: 'opus', hooks: { Stop: [notify], PreToolUse: [guard] } }));
+
+    await installHooks('claude', projectRoot);
+
+    const config = await readJson(file);
+    expect(config.model).toBe('opus');
+    expect(config.hooks.PreToolUse).toEqual([guard]);
+    expect(config.hooks.Stop).toHaveLength(2);
+    expect(config.hooks.Stop[0]).toEqual(notify);
+    expect(config.hooks.Stop[1].hooks[0].command).toMatch(/^memorix/);
+  });
+
+  it.each(['claude', 'cursor', 'windsurf', 'copilot', 'antigravity', 'gemini-cli'] as AgentName[])(
+    'does not add %s hooks twice',
+    async (agent) => {
+      const file = getProjectConfigPath(agent, projectRoot);
+      await installHooks(agent, projectRoot);
+      const first = await readJson(file);
+
+      await installHooks(agent, projectRoot);
+
+      expect(await readJson(file)).toEqual(first);
+    },
+  );
+
   it('keeps settings and CLAUDE.md on a second install', async () => {
     const rules = path.join(projectRoot, 'CLAUDE.md');
     await fs.writeFile(rules, '# My rules\n\n- always use tabs\n');
@@ -41,5 +69,29 @@ describe('hooks install keeps user settings', () => {
 
     expect((await readJson(file)).model).toBe('opus');
     expect(await fs.readFile(rules, 'utf-8')).toContain('always use tabs');
+  });
+
+  it.each(['claude', 'cursor', 'gemini-cli'] as AgentName[])(
+    'refuses to overwrite a %s config it cannot parse',
+    async (agent) => {
+      const content = '// my settings\n{ "model": "opus" }\n';
+      const file = await writeConfig(agent, content);
+
+      await expect(installHooks(agent, projectRoot)).rejects.toThrow(`Cannot safely update ${agent} hook config`);
+
+      expect(await fs.readFile(file, 'utf-8')).toBe(content);
+    },
+  );
+
+  it('keeps the user preToolUse hook for Copilot', async () => {
+    const mine = { type: 'command', bash: 'guard.sh' };
+    const file = await writeConfig('copilot', JSON.stringify({
+      version: 1,
+      hooks: { preToolUse: [mine, { type: 'command', bash: 'memorix hook' }] },
+    }));
+
+    await installHooks('copilot', projectRoot);
+
+    expect((await readJson(file)).hooks.preToolUse).toEqual([mine]);
   });
 });

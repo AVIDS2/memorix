@@ -48,7 +48,7 @@
 
 A teammate fixed the build last Friday. Today a different agent suggests the same fix that failed twice. Memorix lets it look up the failed attempts, the decision you kept, and the commit that explains it. Git identifies the project. SQLite keeps the records on your machine.
 
-**[New in 2.4.0](CHANGELOG.md#240---2026-12-23)** · [WorkBuddy and Qwen Code](#quick-start) · [Model settings and thinking levels](#configuration) · [Project selection and topic restoration](#memory-model)
+**[New in 2.5.0](CHANGELOG.md#250---2026-12-24)** · [Companion SDK](docs/COMPANION.md) · [WorkBuddy and Qwen Code](#quick-start) · [Model settings and thinking levels](#configuration) · [Project selection and topic restoration](#memory-model)
 
 <h2 id="works-with-your-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="Works with every agent" height="32" /></picture></h2>
 
@@ -250,7 +250,9 @@ Using another client? [Find its config file and verification steps](docs/CLIENT_
 | Resume a task in another assistant | Ask for a short task brief, then open the original records you need. |
 | Share lessons with a team | Review the evidence, choose a scope and export a readable Markdown view. |
 
-[Browse the full capability and command reference](docs/API_REFERENCE.md#capability-guide) · [All 2.4.0 changes](CHANGELOG.md#240---2026-12-23)
+**Building your own assistant?** The opt-in [Companion SDK](docs/COMPANION.md) remembers a user's preferences between sessions. A correction replaces the previous answer. The reader can consult more evidence once, within a budget you set. Use a separate workspace for each authenticated owner.
+
+[Browse the full capability and command reference](docs/API_REFERENCE.md#capability-guide) · [All 2.5.0 changes](CHANGELOG.md#250---2026-12-24)
 
 <h3 id="benchmarks">Local benchmarks</h3>
 

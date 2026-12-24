@@ -11,7 +11,8 @@ All notable changes to this project will be documented in this file.
 - A dated reader can now widen the evidence once within an input budget and explain its decision. An optional check compares the answer with numbered excerpts. Existing MCP and Memcode capture defaults stay unchanged.
 
 ### Fixed
-- Protect user-owned settings, hook groups and project instructions during hook installation and removal (#488). Back up shared configuration before editing. Upgrading cannot restore files already lost.
+- Protect user-owned settings, hook groups and project instructions during hook installation and removal (#488, #490). Back up shared configuration before editing. Upgrading cannot restore files already lost.
+- Index exact-title lookups so explicit searches can skip a full scan of active memories.
 - Recover portable user rules in task briefs and recheck the source type when reading previously stored rules (#481).
 - Exclude the running coordinator from its own stale-worker sweep, including after a scheduling delay.
 - Keep readable exact titles in explicit searches, recover revised vectors, explain lexical matches and avoid ranking changes from repeated neighbors or uniform feedback (#482–#484, #486, #487).

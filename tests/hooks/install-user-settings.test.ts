@@ -31,6 +31,13 @@ async function writeConfig(agent: AgentName, content: string): Promise<string> {
 }
 
 describe('hooks install keeps user settings', () => {
+  it('leaves malformed Antigravity hook groups untouched', async () => {
+    const original = JSON.stringify({ memorix: { Stop: 'personal script' } });
+    const file = await writeConfig('antigravity', original);
+    await expect(installHooks('antigravity', projectRoot)).rejects.toThrow('must be a list');
+    expect(await fs.readFile(file, 'utf-8')).toBe(original);
+  });
+
   it('keeps the user hooks on the events Memorix uses', async () => {
     const notify = { hooks: [{ type: 'command', command: 'my-notify.sh' }] };
     const guard = { matcher: 'Bash', hooks: [{ type: 'command', command: 'guard.sh' }] };

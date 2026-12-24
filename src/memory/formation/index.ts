@@ -318,6 +318,7 @@ export async function runFormation(
       config.getObservation,
       config.useLLM,
       config.signal,
+      config.exactDuplicatePolicy,
     );
     stageDurationsMs.resolve = Date.now() - resolveStartTime;
     emitStageEvent('resolve', 'success', stageDurationsMs.resolve);
@@ -407,6 +408,7 @@ export type {
   FormationInput,
   FormedMemory,
   FormationConfig,
+  ExactDuplicatePolicy,
   FormationMetrics,
   ExtractResult,
   ResolveResult,

@@ -12,7 +12,7 @@
  * - Shadow mode: can run alongside existing compact-on-write without side effects
  */
 
-import type { ObservationType } from '../../types.js';
+import type { ObservationAttachment, ObservationType, ObservationVisibility } from '../../types.js';
 
 // ============================================================
 // Pipeline Input (what comes in from memorix_store or hooks)
@@ -213,8 +213,21 @@ export interface FormationConfig {
   getObservation: (id: number) => ExistingMemoryRef | null | Promise<ExistingMemoryRef | null>;
   /** Function to list existing entity names (injected dependency) */
   getEntityNames: () => string[];
+  /** Optional write metadata used to confirm an exact duplicate can be skipped. */
+  exactDuplicatePolicy?: ExactDuplicatePolicy;
   /** Optional stage callback for diagnostics/logging */
   onStageEvent?: (event: FormationStageEvent) => void;
+}
+
+/** Caller-side write details needed to decide whether an exact duplicate is safe to discard. */
+export interface ExactDuplicatePolicy {
+  /** Visibility this write will store under (defaults to project). */
+  visibility?: ObservationVisibility;
+  filesModified?: string[];
+  concepts?: string[];
+  attachments?: ObservationAttachment[];
+  relatedCommits?: string[];
+  relatedEntities?: string[];
 }
 
 /** A search hit from existing memories (used by Resolve stage) */
@@ -238,6 +251,20 @@ export interface ExistingMemoryRef {
   narrative: string;
   facts: string[];
   topicKey?: string;
+  projectId?: string;
+  status?: string;
+  validFrom?: string;
+  validUntil?: string;
+  supersededBy?: number;
+  admissionState?: string;
+  visibility?: string;
+  sharedWithAgentIds?: string[];
+  sourceDetail?: string;
+  filesModified?: string[];
+  concepts?: string[];
+  attachments?: ObservationAttachment[];
+  relatedCommits?: string[];
+  relatedEntities?: string[];
 }
 
 // ============================================================

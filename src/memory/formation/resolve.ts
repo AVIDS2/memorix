@@ -17,7 +17,9 @@
  */
 
 import { needsConfirmation } from './evidence.js';
-import type { ExtractResult, ResolveResult, SearchHit, ExistingMemoryRef } from './types.js';
+import type { ObservationAttachment } from '../../types.js';
+import { resolveObservationVisibility } from '../visibility.js';
+import type { ExactDuplicatePolicy, ExtractResult, ResolveResult, SearchHit, ExistingMemoryRef } from './types.js';
 
 // ── Thresholds ───────────────────────────────────────────────────
 
@@ -90,6 +92,79 @@ function normalizedSearchSimilarity(score: number): number {
   if (!Number.isFinite(score) || score <= 0) return 0;
   if (score <= 1) return score;
   return 0;
+}
+
+function sameFactSet(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const left = new Set(a ?? []);
+  const right = new Set(b ?? []);
+  return left.size === right.size && [...left].every(fact => right.has(fact));
+}
+
+function includesAllValues(required: readonly string[] | undefined, existing: readonly string[] | undefined): boolean {
+  if (!required?.length) return true;
+  const present = new Set(existing ?? []);
+  return required.every(value => present.has(value));
+}
+
+function includesAllAttachments(
+  required: readonly ObservationAttachment[] | undefined,
+  existing: readonly ObservationAttachment[] | undefined,
+): boolean {
+  if (!required || required.length === 0) return true;
+  const stored = existing ?? [];
+  return required.every(attachment => stored.some(candidate =>
+    candidate.modality === attachment.modality
+    && candidate.url === attachment.url
+    && (attachment.mimeType === undefined || candidate.mimeType === attachment.mimeType)
+    && (attachment.name === undefined || candidate.name === attachment.name)));
+}
+
+function isExactDuplicate(
+  extracted: ExtractResult,
+  existing: ExistingMemoryRef,
+  projectId: string,
+  policy: ExactDuplicatePolicy,
+): boolean {
+  if (existing.projectId !== projectId || existing.status !== 'active') return false;
+  if (existing.admissionState && existing.admissionState !== 'qualified') return false;
+  if (existing.validUntil || existing.topicKey) return false;
+  if (existing.supersededBy !== undefined && existing.supersededBy !== null) return false;
+  if (existing.validFrom) {
+    const validFrom = Date.parse(existing.validFrom);
+    if (!Number.isFinite(validFrom) || validFrom > Date.now()) return false;
+  }
+  if (existing.sourceDetail !== 'explicit') return false;
+
+  const visibility = policy.visibility ?? 'project';
+  if (visibility !== resolveObservationVisibility({ visibility: existing.visibility })) return false;
+  if (visibility !== 'project' && (existing.sharedWithAgentIds?.length ?? 0) > 0) return false;
+
+  if (extracted.title !== existing.title || extracted.narrative !== existing.narrative) return false;
+  if (extracted.entityName !== existing.entityName || extracted.type !== existing.type) return false;
+  if (!sameFactSet(extracted.facts, existing.facts)) return false;
+
+  if (!includesAllValues(policy.filesModified, existing.filesModified)) return false;
+  if (!includesAllValues(policy.concepts, existing.concepts)) return false;
+  if (!includesAllAttachments(policy.attachments, existing.attachments)) return false;
+  if (!includesAllValues(policy.relatedCommits, existing.relatedCommits)) return false;
+  if (!includesAllValues(policy.relatedEntities, existing.relatedEntities)) return false;
+  return true;
+}
+
+async function findExactDuplicate(
+  extracted: ExtractResult,
+  hits: SearchHit[],
+  projectId: string,
+  getObservation: (id: number) => ExistingMemoryRef | null | Promise<ExistingMemoryRef | null>,
+  policy?: ExactDuplicatePolicy,
+): Promise<number | null> {
+  if (!policy) return null;
+  for (const hit of hits) {
+    const existing = await getObservation(hit.observationId);
+    if (!existing) continue;
+    if (isExactDuplicate(extracted, existing, projectId, policy)) return existing.id;
+  }
+  return null;
 }
 
 /**
@@ -266,6 +341,7 @@ export async function runResolve(
   getObservation: (id: number) => ExistingMemoryRef | null | Promise<ExistingMemoryRef | null>,
   useLLM = false,
   signal?: AbortSignal,
+  exactDuplicatePolicy?: ExactDuplicatePolicy,
 ): Promise<ResolveResult> {
   if (needsConfirmation(extracted.title, extracted.narrative)) {
     return { action: 'new', reason: 'Keep unconfirmed text separate from existing knowledge' };
@@ -283,6 +359,21 @@ export async function runResolve(
 
   if (hits.length === 0) {
     return { action: 'new', reason: 'No similar existing memories found' };
+  }
+
+  const exactDuplicateId = await findExactDuplicate(
+    extracted,
+    hits,
+    projectId,
+    getObservation,
+    exactDuplicatePolicy,
+  );
+  if (exactDuplicateId !== null) {
+    return {
+      action: 'discard',
+      targetId: exactDuplicateId,
+      reason: `Exact duplicate of #${exactDuplicateId}`,
+    };
   }
 
   // Compare the strongest candidate before accepting any destructive model decision.

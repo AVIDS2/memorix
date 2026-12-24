@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { installHooks, getProjectConfigPath } from '../../src/hooks/installers/index.js';
+import { installHooks, getProjectConfigPath, getGlobalConfigPath, getAgentRulesPath } from '../../src/hooks/installers/index.js';
 import type { AgentName } from '../../src/hooks/types.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -142,5 +142,55 @@ describe('hooks install keeps user settings', () => {
     await installHooks('claude', projectRoot);
 
     expect((await readJson(file)).model).toBe('opus');
+  });
+
+  it.each(['copilot', 'trae'] as AgentName[])('keeps user text in the %s rules file on a reinstall', async (agent) => {
+    const file = getAgentRulesPath(agent, projectRoot);
+    await installHooks(agent, projectRoot);
+    const written = await fs.readFile(file, 'utf-8');
+    await fs.writeFile(file, `# Mine\n\nkeep me\n\n${written}`);
+
+    await installHooks(agent, projectRoot);
+
+    const after = await fs.readFile(file, 'utf-8');
+    expect(after).toContain('keep me');
+    expect(after.match(/^# Memorix/gm)).toHaveLength(1);
+  });
+
+  // The built CLI shares one record between folders with the same project id,
+  // so write such a record by hand.
+  it('leaves the files of another folder alone', async () => {
+    const other = path.join(projectRoot, 'a', '.cursor', 'rules', 'memorix.mdc');
+    await fs.mkdir(path.dirname(other), { recursive: true });
+    await fs.writeFile(other, 'mine');
+    const root = path.join(projectRoot, 'b');
+    await installHooks('cursor', root);
+    const auditFile = process.env.MEMORIX_AUDIT_FILE!;
+    const audit = await readJson(auditFile);
+    const [record] = Object.values(audit.projects) as Array<{ entries: unknown[] }>;
+    record.entries.push({ type: 'rule', agent: 'cursor', path: other, createdAt: '2026-01-01T00:00:00.000Z' });
+    await fs.writeFile(auditFile, JSON.stringify(audit));
+
+    await installHooks('cursor', root);
+
+    expect(await fs.readFile(other, 'utf-8')).toBe('mine');
+  });
+
+  it('keeps the global OpenCode plugin on a project install', async () => {
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    process.env.HOME = process.env.USERPROFILE = path.join(projectRoot, 'home');
+    const root = path.join(projectRoot, 'project');
+    try {
+      await installHooks('opencode', root, true);
+
+      await installHooks('opencode', root);
+
+      await expect(fs.access(getGlobalConfigPath('opencode'))).resolves.toBeUndefined();
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 });

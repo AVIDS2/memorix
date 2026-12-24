@@ -1465,12 +1465,29 @@ export async function installHooks(
         const { access, unlink } = await import('node:fs/promises');
         await access(entry.path);
         const basename = path.basename(entry.path);
-        if (basename === 'CLAUDE.md' || basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
+        // JSON hook configs hold user settings and hooks too: they are merged below.
+        if (basename.endsWith('.json')) {
           continue;
         }
-        // JSON hook configs hold user settings and hooks too. The merge below
-        // replaces only Memorix commands, so never delete the whole file.
-        if (basename.endsWith('.json')) {
+        // Folders with the same project id share records. Replace only this
+        // project's files, or on a global install the global rules file.
+        const recorded = path.resolve(entry.path);
+        if (global
+          ? recorded !== path.resolve(getAgentRulesPath(agent, os.homedir(), true))
+          : !recorded.startsWith(path.resolve(projectRoot) + path.sep)) {
+          continue;
+        }
+        // Recorded means Memorix created it: refresh its block, keep the rest.
+        if (basename === 'copilot-instructions.md' || basename === 'project_rules.md') {
+          const content = await fs.readFile(entry.path, 'utf-8');
+          if (/^# Memorix/m.test(content)) {
+            const rules = getAgentRulesContent(agent, global ? 'global' : 'project');
+            await fs.writeFile(entry.path, mergeMemorixRulesContent(content, rules), 'utf-8');
+          }
+          continue;
+        }
+        // Other shared context files are updated in place by the install below.
+        if (basename === 'CLAUDE.md' || basename === 'AGENTS.md' || basename === 'GEMINI.md' || basename === 'QWEN.md' || basename === 'CONTEXT.md') {
           continue;
         }
         await unlink(entry.path);

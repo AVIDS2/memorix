@@ -68,6 +68,7 @@ async function callVisionLLM(
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...getProviderSpec(config?.provider)?.headers,
   };
   if (apiKey) {
     headers['Authorization'] = `Bearer ${apiKey}`;
@@ -145,7 +146,7 @@ export async function analyzeImage(input: ImageInput): Promise<ImageAnalysisResu
   const config = getLLMConfig()!;
   if (!isOpenAICompatibleProvider(config.provider)) {
     throw new Error(
-      `Image analysis requires an OpenAI-compatible provider (openai, openrouter, requesty, apiroute, cheaperinference, runcrate, morse, atlara, hopscotch, or custom). ` +
+      `Image analysis requires an OpenAI-compatible provider (openai, openrouter, requesty, apiroute, cheaperinference, runcrate, morse, atlara, hopscotch, trustedrouter, or custom). ` +
       `Current provider "${config.provider}" uses a different API shape. ` +
       `Set MEMORIX_LLM_PROVIDER=openai or configure an OpenAI-compatible base URL.`,
     );

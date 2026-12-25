@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Added the optional TrustedRouter memory preset.
+
 ## [2.5.0] - 2026-12-24
 
 ### Added

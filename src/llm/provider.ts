@@ -22,7 +22,7 @@ import {
   getLLMProvider,
 } from '../config.js';
 import { bearerHeaders, isLiteLLMProvider } from './litellm.js';
-import { getProviderDefaults, normalizeProviderId, type LLMProviderId } from '../config/provider-registry.js';
+import { getProviderDefaults, getProviderSpec, normalizeProviderId, type LLMProviderId } from '../config/provider-registry.js';
 
 export interface LLMConfig {
   thinking?: ThinkingLevel;
@@ -337,6 +337,7 @@ async function callOpenAICompatible(
     headers: {
       'Content-Type': 'application/json',
       ...bearerHeaders(config.apiKey),
+      ...getProviderSpec(config.provider)?.headers,
     },
     body: JSON.stringify({
       model: config.model,
@@ -487,6 +488,7 @@ async function callOpenAIWithTools(
     headers: {
       'Content-Type': 'application/json',
       ...bearerHeaders(config.apiKey),
+      ...getProviderSpec(config.provider)?.headers,
     },
     body: JSON.stringify({
       model: config.model,
@@ -703,6 +705,7 @@ async function* callOpenAIWithToolsStream(
     headers: {
       'Content-Type': 'application/json',
       ...bearerHeaders(config.apiKey),
+      ...getProviderSpec(config.provider)?.headers,
     },
     body: JSON.stringify({
       model: config.model,

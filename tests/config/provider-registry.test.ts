@@ -17,6 +17,7 @@ describe('canonical provider registry', () => {
     expect(isPresetKeyOnlyProvider('MORSE')).toBe(true);
     expect(isPresetKeyOnlyProvider('Atlara')).toBe(true);
     expect(isPresetKeyOnlyProvider('Hopscotch')).toBe(true);
+    expect(isPresetKeyOnlyProvider('TrustedRouter')).toBe(true);
     expect(isPresetKeyOnlyProvider('LiteLLM')).toBe(true);
     expect(isPresetKeyOnlyProvider('openai')).toBe(false);
     expect(getProviderSpec('__proto__')).toBeUndefined();

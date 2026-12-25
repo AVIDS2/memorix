@@ -63,6 +63,7 @@ describe('image-loader', () => {
       sentUrl = String(url);
       sentModel = JSON.parse(String(opts?.body)).model;
       expect(new Headers(opts?.headers).get('Authorization')).toBe('Bearer gateway-test-key');
+      expect(new Headers(opts?.headers).get('X-Title')).toBe(provider === 'trustedrouter' ? 'Memorix' : null);
       return new Response(JSON.stringify({
         choices: [{ message: { content: '{"description":"A diagram","tags":["diagram"],"entities":[]}' } }],
       }), { status: 200 });

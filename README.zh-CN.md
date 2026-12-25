@@ -335,7 +335,7 @@ thinking = "off"
 
 在 Memcode 输入 `/thinking` 查看当前模型支持的档位，用 `memcode --thinking high` 临时调高。恢复的会话和 Memcode 已保存的偏好优先于 TOML 默认值。强制推理的模型可能使用最低可用档位。[模型兼容性](docs/CONFIGURATION.md#thinking-levels)
 
-运行 `memorix config models` 查看实际生效的配置与来源。[预览环境变量迁移](docs/CONFIGURATION.md#moving-model-settings-into-one-file) · [模型与向量服务配置](docs/CONFIGURATION.md) · [Hopscotch](docs/CONFIGURATION.md#hopscotch-memory-preset)
+运行 `memorix config models` 查看实际生效的配置与来源。[预览环境变量迁移](docs/CONFIGURATION.md#moving-model-settings-into-one-file) · [模型与向量服务配置](docs/CONFIGURATION.md) · [Hopscotch](docs/CONFIGURATION.md#hopscotch-memory-preset) · [TrustedRouter](docs/CONFIGURATION.md#trustedrouter-memory-preset)
 
 <h2 id="运行模式"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-runtime.svg"><img src="assets/tags/section-runtime.svg" alt="运行模式" height="32" /></picture></h2>
 

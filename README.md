@@ -335,7 +335,7 @@ thinking = "off"
 
 In Memcode, `/thinking` lists the levels your model supports. Use `memcode --thinking high` for one launch. Restored sessions and saved Memcode preferences take priority over the TOML default. Models that require reasoning may use the lowest supported level. [Provider behavior](docs/CONFIGURATION.md#thinking-levels)
 
-Run `memorix config models` to see which settings are active. [Preview an environment variable migration](docs/CONFIGURATION.md#moving-model-settings-into-one-file) · [Provider settings](docs/CONFIGURATION.md) · [Hopscotch](docs/CONFIGURATION.md#hopscotch-memory-preset)
+Run `memorix config models` to see which settings are active. [Preview an environment variable migration](docs/CONFIGURATION.md#moving-model-settings-into-one-file) · [Provider settings](docs/CONFIGURATION.md) · [Hopscotch](docs/CONFIGURATION.md#hopscotch-memory-preset) · [TrustedRouter](docs/CONFIGURATION.md#trustedrouter-memory-preset)
 
 <h2 id="runtime-modes"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-runtime.svg"><img src="assets/tags/section-runtime.svg" alt="Runtime Modes" height="32" /></picture></h2>
 

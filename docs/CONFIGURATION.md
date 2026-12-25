@@ -429,6 +429,44 @@ model registry is unchanged. The default model is text-only, so image analysis
 needs an explicitly selected vision model (for example
 `google-aistudio/gemini-4-neon`).
 
+### TrustedRouter memory preset
+
+[TrustedRouter](https://trustedrouter.com) is an OpenAI-compatible LLM router
+whose gateways run in attested confidential computing. It is available in
+`memorix init` and the configuration TUI as an optional memory LLM preset.
+
+```toml
+[memory.llm]
+provider = "trustedrouter"
+model = "deepseek/deepseek-v4-flash"
+```
+
+The preset uses `https://api.trustedrouter.com/v1` and the existing
+OpenAI-compatible chat completion transport. Set `TRUSTEDROUTER_API_KEY` or
+`MEMORIX_LLM_API_KEY`, or store `api_key` in your private global config. Keep
+credentials out of project TOML. Explicit `model` and `base_url` overrides
+still apply. Requests are billed to your TrustedRouter account, so memory
+processing with this preset may incur charges.
+
+`model` accepts any chat model ID from the public list at
+https://api.trustedrouter.com/v1/models, for example `openai/gpt-6.2-sol`,
+`anthropic/claude-sonnet-5.5`, `google/gemini-3.8-flash` or
+`z-ai/glm-5.3-flash`. See https://trustedrouter.com/docs and create a key at
+https://trustedrouter.com/console/api-keys.
+
+`TRUSTEDROUTER_API_KEY` is used only when this memory preset is selected, and
+the preset does not borrow other providers' keys. Setting the key alone does
+not enable paid background memory processing.
+
+When `[agent]` is omitted, memcode's agent lane falls back to `[memory.llm]`
+field by field, so it also uses TrustedRouter, this model and the same key. To
+keep the agent on a different provider, configure `[agent]` with its own
+`provider`, `model`, `base_url` and `api_key`.
+
+Embeddings and memcode's model registry are unchanged. The default model is
+text-only, so image analysis needs an explicitly selected vision model (for
+example `google/gemini-4-neon`).
+
 ### OrcaRouter custom endpoint
 
 OrcaRouter works through the generic OpenAI-compatible gateway path. Keep the

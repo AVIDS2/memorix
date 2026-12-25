@@ -52,6 +52,7 @@ const ENV_KEYS = [
   'ATLASCLOUD_API_KEY',
   'ATLARA_API_KEY',
   'HOPSCOTCH_API_KEY',
+  'TRUSTEDROUTER_API_KEY',
   'LITELLM_API_KEY',
 ];
 
@@ -257,6 +258,20 @@ describe('resolved config', () => {
     expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('explicit-test-key');
   });
 
+  it('uses the TrustedRouter key only for the selected memory preset and preserves explicit keys', () => {
+    process.env.TRUSTEDROUTER_API_KEY = 'trustedrouter-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    process.env.MEMORIX_LLM_PROVIDER = 'trustedrouter';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('trustedrouter-test-key');
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).agent.apiKey).toBeUndefined();
+    // Keep the existing agent-to-memory fallback when no agent lane is configured.
+    expect(getResolvedAgentLane({ projectRoot: null, homeDir: HOME }).apiKey).toBe('trustedrouter-test-key');
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).sources.env).toContain('TRUSTEDROUTER_API_KEY');
+    process.env.MEMORIX_LLM_API_KEY = 'explicit-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('explicit-test-key');
+  });
+
   it('does not borrow other provider keys for Hopscotch memory', () => {
     process.env.MEMORIX_LLM_PROVIDER = 'hopscotch';
     process.env.OPENAI_API_KEY = 'openai-test-key';
@@ -269,6 +284,23 @@ describe('resolved config', () => {
     process.env.ATLASCLOUD_API_KEY = 'atlas-test-key';
     process.env.MORSE_API_KEY = 'morse-test-key';
     process.env.ATLARA_API_KEY = 'atlara-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
+  });
+
+  it('does not borrow other provider keys for TrustedRouter memory', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'trustedrouter';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    process.env.REQUESTY_API_KEY = 'requesty-test-key';
+    process.env.API_ROUTE_API_KEY = 'api-route-test-key';
+    process.env.CHEAPER_INFERENCE_API_KEY = 'cheaper-inference-test-key';
+    process.env.RUNCRATE_API_KEY = 'runcrate-test-key';
+    process.env.ATLASCLOUD_API_KEY = 'atlas-test-key';
+    process.env.MORSE_API_KEY = 'morse-test-key';
+    process.env.ATLARA_API_KEY = 'atlara-test-key';
+    process.env.HOPSCOTCH_API_KEY = 'hopscotch-test-key';
     expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
     expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
   });
@@ -297,6 +329,32 @@ describe('resolved config', () => {
     expect(memory.provider).toBe('hopscotch');
     expect(memory.model).toBe('z-ai/glm-5.3');
     expect(memory.apiKey).toBe('hopscotch-test-key');
+  });
+
+  it('keeps an explicitly configured agent lane when TrustedRouter is the memory preset', () => {
+    process.env.TRUSTEDROUTER_API_KEY = 'trustedrouter-test-key';
+    writeFileSync(join(HOME, '.memorix', 'config.toml'), [
+      '[agent]',
+      'provider = "anthropic"',
+      'model = "agent-own-model"',
+      'base_url = "https://agent.example.test/v1"',
+      'api_key = "agent-own-key"',
+      '',
+      '[memory.llm]',
+      'provider = "trustedrouter"',
+      'model = "deepseek/deepseek-v4-flash"',
+    ].join('\n'), 'utf8');
+
+    const agent = getResolvedAgentLane({ projectRoot: null, homeDir: HOME });
+    expect(agent.provider).toBe('anthropic');
+    expect(agent.model).toBe('agent-own-model');
+    expect(agent.baseUrl).toBe('https://agent.example.test/v1');
+    expect(agent.apiKey).toBe('agent-own-key');
+
+    const memory = getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm;
+    expect(memory.provider).toBe('trustedrouter');
+    expect(memory.model).toBe('deepseek/deepseek-v4-flash');
+    expect(memory.apiKey).toBe('trustedrouter-test-key');
   });
 
   it('uses the LiteLLM key only for the lanes that select LiteLLM', () => {

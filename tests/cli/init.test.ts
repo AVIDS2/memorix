@@ -151,6 +151,17 @@ describe('init TOML templates', () => {
     expect(content).not.toContain('api_key');
   });
 
+  it('generates TrustedRouter project setup with a catalog model and no credentials', async () => {
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    const content = buildInitTomlConfig({
+      scope: 'project', llmProvider: 'trustedrouter', embeddingProvider: 'off',
+      gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-17',
+    });
+    expect(content).toContain('provider = "trustedrouter"');
+    expect(content).toContain('model = "deepseek/deepseek-v4-flash"');
+    expect(content).not.toContain('api_key');
+  });
+
   it('writes the LiteLLM proxy and discovered aliases for memory and embeddings, without credentials', async () => {
     const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
     const content = buildInitTomlConfig({

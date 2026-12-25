@@ -23,6 +23,7 @@ export type LLMProviderId =
   | 'atlascloud'
   | 'atlara'
   | 'hopscotch'
+  | 'trustedrouter'
   | 'litellm'
   | 'custom';
 
@@ -129,6 +130,14 @@ export const PROVIDER_REGISTRY: Readonly<Record<LLMProviderId, LLMProviderSpec>>
     defaultBaseUrl: 'https://api.hopscotchlabs.ai/v1',
     defaultModel: 'z-ai/glm-5.3',
     apiKeyEnv: 'HOPSCOTCH_API_KEY',
+    usesPresetKeyOnly: true,
+    openaiCompatible: true,
+  },
+  trustedrouter: {
+    id: 'trustedrouter',
+    defaultBaseUrl: 'https://api.trustedrouter.com/v1',
+    defaultModel: 'deepseek/deepseek-v4-flash',
+    apiKeyEnv: 'TRUSTEDROUTER_API_KEY',
     usesPresetKeyOnly: true,
     openaiCompatible: true,
   },

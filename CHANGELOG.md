@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Added the optional TrustedRouter memory preset.
+
 ### Fixed
 - `memorix sync store` now redacts recognized credentials in the copy it relays. The local memory keeps its original text, and `status` reports how many notes are shared redacted.
 

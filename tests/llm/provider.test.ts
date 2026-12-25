@@ -676,6 +676,7 @@ describe('callLLMWithTools', () => {
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe('https://api.hopscotchlabs.ai/v1/chat/completions');
     expect(options.headers.Authorization).toBe('Bearer hopscotch-test-key');
+    expect(options.headers).not.toHaveProperty('X-Title');
     expect(JSON.parse(options.body).model).toBe('z-ai/glm-5.3');
     fetchMock.mockClear();
     fetchMock.mockResolvedValue(new Response('unavailable', { status: 503 }));
@@ -694,6 +695,7 @@ describe('callLLMWithTools', () => {
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe('https://api.trustedrouter.com/v1/chat/completions');
     expect(options.headers.Authorization).toBe('Bearer trustedrouter-test-key');
+    expect(options.headers['X-Title']).toBe('Memorix');
     expect(JSON.parse(options.body).model).toBe('deepseek/deepseek-v4-flash');
     fetchMock.mockClear();
     fetchMock.mockResolvedValue(new Response('unavailable', { status: 503 }));

@@ -431,7 +431,7 @@ needs an explicitly selected vision model (for example
 
 ### TrustedRouter memory preset
 
-[TrustedRouter](https://trustedrouter.com) is an OpenAI-compatible LLM router
+[TrustedRouter](https://trustedrouter.com?utm_source=memorix) is an OpenAI-compatible LLM router
 whose gateways run in attested confidential computing. It is available in
 `memorix init` and the configuration TUI as an optional memory LLM preset.
 
@@ -446,13 +446,14 @@ OpenAI-compatible chat completion transport. Set `TRUSTEDROUTER_API_KEY` or
 `MEMORIX_LLM_API_KEY`, or store `api_key` in your private global config. Keep
 credentials out of project TOML. Explicit `model` and `base_url` overrides
 still apply. Requests are billed to your TrustedRouter account, so memory
-processing with this preset may incur charges.
+processing with this preset may incur charges. Memory requests carry a fixed
+`X-Title: Memorix` header that names the app.
 
 `model` accepts any chat model ID from the public list at
 https://api.trustedrouter.com/v1/models, for example `openai/gpt-6.2-sol`,
 `anthropic/claude-sonnet-5.5`, `google/gemini-3.8-flash` or
-`z-ai/glm-5.3-flash`. See https://trustedrouter.com/docs and create a key at
-https://trustedrouter.com/console/api-keys.
+`z-ai/glm-5.3-flash`. See https://trustedrouter.com/docs?utm_source=memorix and create a key at
+https://trustedrouter.com/console/api-keys?utm_source=memorix.
 
 `TRUSTEDROUTER_API_KEY` is used only when this memory preset is selected, and
 the preset does not borrow other providers' keys. Setting the key alone does

@@ -68,6 +68,7 @@ async function callVisionLLM(
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...getProviderSpec(config?.provider)?.headers,
   };
   if (apiKey) {
     headers['Authorization'] = `Bearer ${apiKey}`;

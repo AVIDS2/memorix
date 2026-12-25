@@ -42,6 +42,8 @@ export interface LLMProviderSpec {
   readonly openaiCompatible: boolean;
   /** Proxy/local providers that may operate without an API key. */
   readonly allowKeyless?: boolean;
+  /** Fixed headers sent with every chat request to this provider. */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 export const PROVIDER_REGISTRY: Readonly<Record<LLMProviderId, LLMProviderSpec>> = {
@@ -140,6 +142,7 @@ export const PROVIDER_REGISTRY: Readonly<Record<LLMProviderId, LLMProviderSpec>>
     apiKeyEnv: 'TRUSTEDROUTER_API_KEY',
     usesPresetKeyOnly: true,
     openaiCompatible: true,
+    headers: { 'X-Title': 'Memorix' },
   },
   litellm: {
     id: 'litellm',

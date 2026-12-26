@@ -239,6 +239,7 @@ const GUIDES: Record<string, CliCommandGuide> = {
       'memorix sync workspace --action scan',
       'memorix sync store status --json',
       'memorix sync store push|pull [--dry] [--json] [--scope project|user]',
+      'memorix sync store watch [--interval 300] [--scope project|user] [--push-only|--pull-only]',
       'memorix sync store compact --dry --through device=sequence',
       'memorix sync store device rotate',
     ],

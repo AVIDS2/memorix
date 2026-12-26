@@ -252,6 +252,18 @@ describe('explicit exact observation title', () => {
     expect(afterFeedback.entries.map(entry => entry.id)).not.toContain(1);
   });
 
+  it('limits a global search after demoting a previously surfaced partial match', async () => {
+    await prepare([row(1, { title: 'Cache migration' }), row(2, { title: 'Cache migration' })]);
+    const query = { query: 'cache', quality: 'fast' as const, limit: 1, trackAccess: false };
+    const first = await compactSearch(query);
+    expect(first.entries).toHaveLength(1);
+
+    const seen = first.entries[0].id;
+    const next = await compactSearch({ ...query, surfacedIds: [seen] });
+    expect(next.entries).toHaveLength(1);
+    expect(next.entries[0].id).not.toBe(seen);
+  });
+
   it('keeps the global result limit when a literal hit is added after lexical truncation', async () => {
     const target = row(1);
     const neighbor = row(2, { title: 'A related record', narrative: title });

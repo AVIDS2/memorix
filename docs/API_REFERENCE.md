@@ -185,9 +185,6 @@ The CLI is for direct terminal use, not a 1:1 mirror of MCP tool names. It does 
 uses the current Git project as its namespace by default (`--scope project`),
 or every local project with `--scope user`. It excludes personal/agent-targeted
 and unqualified records, keeps a local retry outbox, and stores cursors locally.
-Credentials recognized by the built-in filter are replaced with `[REDACTED]` in
-the relayed copy only; the local record keeps its original text. Events already
-on the relay are not rewritten, so rotate any credential shared earlier.
 The default `status` action is preview-only. `push` and `pull` sync in both
 directions by default. Use `--pull-only` to prevent uploads or `--push-only`
 to prevent downloads; the flags cannot be combined.
@@ -197,6 +194,10 @@ Use `memorix sync store compact --dry --through device=sequence` to preview
 remote log cleanup; add `--yes` only when the acknowledged cutoffs are correct.
 The S3 adapter supports an optional `MEMORIX_SYNC_S3_PREFIX` so several
 independent stores can share one bucket without crossing key spaces.
+
+Credentials recognized by the built-in filter are replaced with `[REDACTED]` in
+the relayed copy only; the local record keeps its original text. Events already
+on the relay are not rewritten, so rotate any credential shared earlier.
 
 ### Saved project topics
 

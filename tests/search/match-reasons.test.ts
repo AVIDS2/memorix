@@ -20,6 +20,36 @@ describe('labelMatchReasons', () => {
 });
 
 describe('promoteOverlappingNeighbors', () => {
+  it('allows one vector rescue without letting isolated Chinese fragments take over the window', () => {
+    const query = '上次那个文件为什么看不清楚了';
+    const entries = ['A', 'B', 'C', 'D', 'E', 'F', 'G', '上次会议', '那个例子'].map(title => ({ title }));
+    const ranked = promoteOverlappingNeighbors(entries, 5, queryOverlapTokens(query), { query });
+    expect(ranked.slice(0, 5).map(entry => entry.title)).toEqual(['A', '上次会议', 'C', 'D', 'E']);
+  });
+
+  it('preserves vector order on ties even if only the outside hit matches a standalone term', () => {
+    const query = 'Git 上次那个文件为什么看不清楚了';
+    const entries = [{ title: 'A' }, { title: '文件编码' }, { title: 'Git config' }];
+    expect(promoteOverlappingNeighbors(entries, 2, queryOverlapTokens(query), { query })).toEqual(entries);
+  });
+
+  it('skips a weak supplement but keeps looking for an explicit technical term', () => {
+    const query = 'Git测试结果怎么看 PowerShell';
+    const entries = ['A', 'B', '测试账号', 'PowerShell'].map(title => ({ title }));
+    const ranked = promoteOverlappingNeighbors(entries, 2, queryOverlapTokens(query), { query, isSupplement: () => true });
+    expect(ranked[1]).toBe(entries[3]);
+  });
+
+  it.each([
+    ['上次那个文件为什么看不清楚了', '文件为什么乱码'],
+    ['文件 上次那个文件为什么看不清楚了', '文件备份'],
+    ['Git 上次那个文件为什么看不清楚了', 'GIT config'],
+    ['上次的密钥怎么处理了', '凭据轮换'],
+  ])('still promotes supported matches for %s', (query, title) => {
+    const entries = [{ title: 'A' }, { title: 'B' }, { title }];
+    expect(promoteOverlappingNeighbors(entries, 2, queryOverlapTokens(query), { query, isSupplement: () => true })[1]).toBe(entries[2]);
+  });
+
   it('swaps a zero-overlap card inside the window with an overlapping neighbor outside it', () => {
     const entries = [
       { title: 'clash yaml 双端' },

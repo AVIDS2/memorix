@@ -183,7 +183,8 @@ The CLI is for direct terminal use, not a 1:1 mirror of MCP tool names. It does 
 
 `memorix sync store` is an explicit, opt-in multi-device observation relay. It
 uses the current Git project as its namespace by default (`--scope project`),
-or every local project with `--scope user`. It excludes personal/agent-targeted
+or every local project with `--scope user`. `MEMORIX_SYNC_PROJECTS` limits a
+device to the listed project ids. It excludes personal/agent-targeted
 and unqualified records, keeps a local retry outbox, and stores cursors locally.
 The default `status` action is preview-only. GitHub stores immutable JSONL event
 blobs; it does not receive `memorix.db`, `memorix.db-wal`, or `memorix.db-shm`.

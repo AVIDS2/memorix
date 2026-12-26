@@ -168,6 +168,8 @@ export interface SyncReport {
   tombstoned: number;
   eligible: number;
   excluded: number;
+  /** Remote changes not applied because their project is not allowed here. */
+  withheld: number;
   conflicts: number;
   pending: number;
   dryRun: boolean;

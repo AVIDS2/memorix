@@ -50,6 +50,7 @@
     "README.zh-CN.md",
     "assets",
     "docs",
+    "deploy/cloudflare-sync",
     "!docs/dev-log",
     "!docs/memcode",
     "!docs/superpowers",

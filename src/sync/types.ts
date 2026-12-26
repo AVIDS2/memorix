@@ -168,6 +168,8 @@ export interface SyncReport {
   tombstoned: number;
   eligible: number;
   excluded: number;
+  /** Eligible notes whose shared copy has credentials redacted. */
+  redacted: number;
   conflicts: number;
   pending: number;
   dryRun: boolean;

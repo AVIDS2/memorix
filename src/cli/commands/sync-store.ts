@@ -50,6 +50,7 @@ function renderReport(report: SyncReport): string {
     `- Applied deletes:  ${report.tombstoned}`,
     `- Skipped (older):  ${report.skipped}`,
     `- Excluded locally:  ${report.excluded}`,
+    `- Shared redacted:   ${report.redacted}`,
     `- Conflicts recorded: ${report.conflicts}`,
     `- Pending outbox:    ${report.pending}`,
   ];

@@ -122,7 +122,7 @@ export default defineCommand({
     if (!config.enabled || !config.provider) {
       emitResult(
         { enabled: false },
-        'Store sync is disabled. Set MEMORIX_SYNC_PROVIDER=fs|github|s3|postgres to enable it.',
+        'Store sync is disabled. Set MEMORIX_SYNC_PROVIDER=fs|github|s3|postgres|cloudflare to enable it.',
         asJson,
       );
       return;

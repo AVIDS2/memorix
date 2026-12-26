@@ -776,7 +776,7 @@ the value is required so operators sharing one remote cannot silently share a
 default namespace.
 
 ```text
-MEMORIX_SYNC_PROVIDER=fs|github|s3|postgres
+MEMORIX_SYNC_PROVIDER=fs|github|s3|postgres|cloudflare
 MEMORIX_SYNC_USER_NAMESPACE=your-stable-user-id   # required with --scope user
 ```
 
@@ -800,6 +800,10 @@ MEMORIX_SYNC_S3_SECRET_ACCESS_KEY=...
 MEMORIX_SYNC_S3_REGION=auto
 MEMORIX_SYNC_S3_PREFIX=memorix       # optional, relative key prefix
 ```
+
+For a self-hosted Cloudflare Worker backed by D1, see the
+[Cloudflare relay setup and cost limits](../deploy/cloudflare-sync/README.md).
+This is a separate provider from S3-compatible R2.
 
 S3-compatible and Postgres details are documented in the multi-device sync
 [plan and acceptance contract](MULTI-DEVICE-SYNC-RESEARCH.md). Credentials are

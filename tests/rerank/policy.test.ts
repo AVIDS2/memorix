@@ -3,11 +3,23 @@ import {
   DEFAULT_RERANK_TIMEOUT_MS,
   RERANK_TIMEOUT_MAX_MS,
   RERANK_TIMEOUT_MIN_MS,
+  parseRerankCandidateLimit,
   parseRerankTimeoutMs,
   resolveRerankTimeoutMs,
   shouldAttemptHttpRerank,
   shouldAttemptLlmRerank,
 } from '../../src/rerank/policy.js';
+
+describe('parseRerankCandidateLimit', () => {
+  it.each([5, 6, 7, 8, 9, 10])('accepts %i candidates', (count) => {
+    expect(parseRerankCandidateLimit(String(count))).toBe(count);
+  });
+
+  it.each([undefined, '', ' ', '4', '11', '9.5', '8abc', '1e1', '0xA'])(
+    'defaults to five candidates for %j',
+    (value) => expect(parseRerankCandidateLimit(value)).toBe(5),
+  );
+});
 
 describe('parseRerankTimeoutMs', () => {
   it('returns 30s when the env var is unset or empty', () => {

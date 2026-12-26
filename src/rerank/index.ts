@@ -4,7 +4,7 @@
 
 import { getResolvedRerankLane, type ResolvedLaneOptions } from '../config/resolved-config.js';
 import { rerankViaHttp } from './http-provider.js';
-import { resolveRerankTimeoutMs } from './policy.js';
+import { MAX_RERANK_CANDIDATE_LIMIT, resolveRerankTimeoutMs } from './policy.js';
 
 export {
   DEFAULT_RERANK_TIMEOUT_MS,
@@ -23,8 +23,6 @@ export interface NeuralRerankCandidate {
   score: number;
   narrative?: string;
 }
-
-const MAX_RERANK = 10;
 
 /**
  * True when an HTTP `/rerank` endpoint is configured.
@@ -47,8 +45,8 @@ export async function neuralRerankCandidates(
 
   const lane = getResolvedRerankLane(options);
   if (!lane.canSendRequest || !lane.baseUrl) return null;
-  const toRerank = candidates.slice(0, MAX_RERANK);
-  const rest = candidates.slice(MAX_RERANK);
+  const toRerank = candidates.slice(0, MAX_RERANK_CANDIDATE_LIMIT);
+  const rest = candidates.slice(MAX_RERANK_CANDIDATE_LIMIT);
   const documents = toRerank.map((candidate) => candidateText(candidate));
 
   const ranked = await rerankViaHttp(query, documents, {

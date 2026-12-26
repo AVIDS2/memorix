@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - `memorix_store` now names the memory that Formation matched and gives the reason when it stores a related memory separately or skips a duplicate.
+- `memorix_store` now skips a write that exactly repeats an existing explicit memory, and names that memory. Formation previously compared search ranking scores with similarity thresholds, so identical memories were stored twice.
 
 ## [2.5.0] - 2026-12-24
 

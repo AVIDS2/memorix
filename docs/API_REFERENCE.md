@@ -171,6 +171,7 @@ memorix sync store status --json
 memorix sync store push
 memorix sync store pull
 memorix sync store push --scope user
+memorix sync store watch --scope user --interval 300
 memorix sync store device rotate
 memorix ingest image --path ./diagram.png
 memorix media import --path ./architecture.png
@@ -191,6 +192,14 @@ directions by default. Use `--pull-only` to prevent uploads or `--push-only`
 to prevent downloads; the flags cannot be combined.
 GitHub stores immutable JSONL event
 blobs; it does not receive `memorix.db`, `memorix.db-wal`, or `memorix.db-shm`.
+`memorix sync store watch` starts an opt-in foreground loop suitable for a
+process supervisor. It syncs immediately, then waits 300 seconds by default
+(`--interval` accepts whole seconds from 5 to 3600). Use `--pull-only` or
+`--push-only` to restrict the direction, and `--dry` to preview changes. With
+`--json`, each completed cycle writes one JSON object to stdout; retry
+warnings go to stderr. Interrupting the command prevents another cycle from
+starting and lets any active transfer finish.
+
 Use `memorix sync store compact --dry --through device=sequence` to preview
 remote log cleanup; add `--yes` only when the acknowledged cutoffs are correct.
 The S3 adapter supports an optional `MEMORIX_SYNC_S3_PREFIX` so several

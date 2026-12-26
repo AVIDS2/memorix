@@ -32,6 +32,17 @@ export function projectSyncPrefix(projectId: string): string {
   return `p:${encodeURIComponent(projectId)}:`;
 }
 
+/** Project id encoded in a sync key, or undefined when the key carries none. */
+export function sourceProjectIdFromSyncKey(syncKey: string): string | undefined {
+  const match = /^p:([^:]+):/.exec(syncKey);
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Device IDs are path segments in the filesystem relay and keys elsewhere. */
 export function isSafeSyncDeviceId(value: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);

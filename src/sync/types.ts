@@ -170,6 +170,8 @@ export interface SyncReport {
   excluded: number;
   /** Eligible notes whose shared copy has credentials redacted. */
   redacted: number;
+  /** Remote changes not applied because their project is not allowed here. */
+  withheld: number;
   conflicts: number;
   pending: number;
   dryRun: boolean;

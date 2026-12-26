@@ -10,9 +10,9 @@ import { randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
 import type { ObservationStore } from '../store/obs-store.js';
 import { getDatabase } from '../store/sqlite-db.js';
-import { CREATE_SYNC_TABLES } from './journal.js';
+import { contentHash, CREATE_SYNC_TABLES } from './journal.js';
 import { syncNamespace, userSyncNamespace, USER_SYNC_SCOPE_ID } from './namespace.js';
-import type { SyncStorePort } from './engine.js';
+import { UnshippedLocalChangeError, type SyncStorePort } from './engine.js';
 import type { SyncConflict, SyncCursor, SyncPendingBatch, SyncRowState } from './types.js';
 import type { SyncScope } from './policy.js';
 
@@ -39,6 +39,7 @@ export function createSqliteSyncStore(
   const getMeta = db.prepare('SELECT value FROM sync_meta WHERE key = ?');
   const setMeta = db.prepare('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)');
   const selState = db.prepare('SELECT projectId, syncKey, obsId, revision, writer, kind, contentHash, shippedSeq FROM sync_row_state WHERE projectId = ?');
+  const getState = db.prepare('SELECT obsId, kind, contentHash FROM sync_row_state WHERE projectId = ? AND syncKey = ?');
   const upState = db.prepare(
     `INSERT INTO sync_row_state (projectId, syncKey, obsId, revision, writer, kind, contentHash, shippedSeq)
      VALUES (@projectId, @syncKey, @obsId, @revision, @writer, @kind, @contentHash, @shippedSeq)
@@ -75,6 +76,18 @@ export function createSqliteSyncStore(
         SET deviceId = ?, batchJson = ?
       WHERE projectId = ? AND namespace = ? AND deviceId = ? AND sequence = ?`,
   );
+
+  // Run inside the same write transaction as the remote update/delete.
+  // A content change or a missing row can be a local edit made after the push
+  // scan (or on a pull-only replica). Never discard it or advance its cursor.
+  function protectLocalChange(existing: Observation | undefined, incoming: SyncRowState): void {
+    const prior = getState.get(incoming.projectId, incoming.syncKey) as Pick<SyncRowState, 'obsId' | 'kind' | 'contentHash'> | undefined;
+    if (!prior || prior.kind !== 'upsert' || prior.obsId == null) return;
+    if (!existing && incoming.kind === 'tombstone') return; // Both sides deleted it.
+    if (!existing) throw new UnshippedLocalChangeError();
+    const hash = contentHash(existing);
+    if (hash !== prior.contentHash && hash !== incoming.contentHash) throw new UnshippedLocalChangeError();
+  }
 
   const namespace = scope === 'user' ? userSyncNamespace() : syncNamespace(projectId);
   const deviceFingerprint = process.env.MEMORIX_SYNC_DEVICE_FINGERPRINT?.trim()
@@ -234,6 +247,7 @@ export function createSqliteSyncStore(
         if (existing && existing.projectId !== row.projectId) {
           throw new Error('[memorix] sync refused to overwrite an observation from another project');
         }
+        protectLocalChange(existing, state);
         if (existing) await tx.update(row);
         else await tx.insert(row);
         upState.run(state);
@@ -252,6 +266,7 @@ export function createSqliteSyncStore(
         if (existing && existing.projectId !== expectedProjectId) {
           throw new Error('[memorix] sync refused to remove an observation from another project');
         }
+        protectLocalChange(existing, state);
         await tx.remove(id);
         upState.run(state);
       });

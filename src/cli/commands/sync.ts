@@ -64,6 +64,10 @@ export default defineCommand({
       description: 'Store sync: only pull remote changes',
       required: false,
     },
+    interval: {
+      type: 'string',
+      description: 'Store sync watch: seconds between runs (5–3600, default 300)',
+    },
     through: {
       type: 'string',
       description: 'Store sync compaction cutoff: device=sequence[,device=sequence]',

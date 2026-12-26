@@ -1,3 +1,8 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { once } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CLI_HEAP_MB,
@@ -29,6 +34,28 @@ describe('CLI heap selection', () => {
     expect(resolveCliHeapMb(['serve'], { MEMORIX_HOOK_HEAP_MB: '256' })).toBe(DEFAULT_CLI_HEAP_MB);
     expect(resolveCliHeapMb(['hook'], { MEMORIX_HOOK_HEAP_MB: 'nope' })).toBe(DEFAULT_HOOK_HEAP_MB);
     expect(resolveCliHeapMb(['serve'], { MEMORIX_HEAP_MB: '2048' })).toBe(2048);
+  });
+
+  it.skipIf(process.platform === 'win32')('lets the packaged sync watcher receive SIGTERM directly', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'memorix-cli-watch-'));
+    try {
+      const entry = path.join(dir, 'index.mjs');
+      await writeFile(entry, `${buildCliHeapBannerPrelude()}
+process.once('SIGTERM', () => process.exit(0));
+console.log(process.pid);
+setTimeout(() => process.exit(2), 3000);
+`);
+      const env = { ...process.env };
+      delete env.__MEMORIX_HEAP;
+      const child = execFile(process.execPath, [entry, 'sync', '--json', 'store', '--scope', 'user', 'watch'], { env }, () => {});
+      const exited = once(child, 'exit');
+      const [data] = await once(child.stdout!, 'data');
+      child.kill('SIGTERM');
+      expect(Number(data.toString().trim())).toBe(child.pid);
+      expect(await exited).toEqual([0, null]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('bakes hook-aware heap selection into the CLI respawn banner', () => {

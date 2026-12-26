@@ -811,6 +811,18 @@ publish:
 memorix sync store device rotate
 ```
 
+For automatic sync, run `memorix sync store watch --scope user --interval 300`
+in a process supervisor with the same opt-in relay settings. It does not
+install a service or start automatically with Memorix. Use one watcher per
+local data directory and add `--pull-only` on devices that must not upload.
+Each watcher waits for the previous run to finish. After consecutive errors,
+it doubles the wait up to one hour and resets the interval on success.
+If a pull would replace an unshipped local edit or undo a local deletion,
+it stops without acknowledging the incoming batch. Keep the local changes;
+resolve the conflict before relying on a pull-only replica to be current.
+The watcher uses the current Node.js heap settings; set `NODE_OPTIONS` if
+it needs a larger heap.
+
 Use `memorix sync store status --json` first. It reports the current project
 namespace, eligible/excluded records, pending outbox work, and conflicts without
 creating a remote branch or uploading anything.

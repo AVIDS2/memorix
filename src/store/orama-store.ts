@@ -1845,6 +1845,10 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   if (hasQuery && originalQuery && projectIds && lanceOrderUsed) {
     const overlapTokens = queryOverlapTokens(originalQuery);
     const lexical = await searchPersistentLexically(options, projectIds, (options.limit ?? 20) * 3);
+    // FTS scores and reciprocal vector ranks are on different scales. Continue
+    // the ranked list so a later tie-break sort cannot turn a supplement into #1.
+    // Exact titles have their own score anchoring and session demotion below.
+    const leadingScore = exactKeys.size ? undefined : intermediate[0]?.score;
     for (const hit of lexical?.hits ?? []) {
       const doc = hit.document as unknown as MemorixDocument;
       if (!projectIds.includes(doc.projectId)) continue;
@@ -1868,7 +1872,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
         icon: OBSERVATION_ICONS[doc.type as ObservationType] ?? '[UNKNOWN]',
         title: doc.title,
         tokens: doc.tokens,
-        score: hit.score ?? 0,
+        score: leadingScore === undefined ? hit.score ?? 0 : leadingScore / (1 + intermediate.length),
         projectId: doc.projectId,
         source: (doc.source || 'agent') as 'agent' | 'git' | 'manual',
         sourceDetail: (doc.sourceDetail || undefined) as 'explicit' | 'hook' | 'git-ingest' | undefined,
@@ -1883,7 +1887,11 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     }
     // A qualified supplement can displace an unqualified literal fallback.
     if (exactKeys.size) intermediate = applyAdmissionPreference(intermediate);
-    intermediate = promoteOverlappingNeighbors(intermediate, options.limit ?? 20, overlapTokens);
+    const supplementKeys = new Set(lexicalSupplements.map(doc => makeEntryKey(doc.projectId, doc.observationId)));
+    intermediate = promoteOverlappingNeighbors(intermediate, options.limit ?? 20, overlapTokens, exactKeys.size ? undefined : {
+      query: originalQuery,
+      isSupplement: entry => supplementKeys.has(makeEntryKey(entry.projectId, entry.id)),
+    });
     if (!exactKeys.size) {
       intermediate = promoteComplementaryNeighbors(intermediate, Math.min(options.limit ?? 20, 3), originalQuery);
     }

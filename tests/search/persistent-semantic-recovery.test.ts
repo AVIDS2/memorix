@@ -166,6 +166,52 @@ describe('persistent semantic search recovery', () => {
     expect(state.vectorUpserts).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['为什么测试总是卡住', 2],
+    ['为什么 测试 总是卡住', 3],
+  ] as const)('distinguishes incidental CJK overlap from a standalone term in %s', async (query, expectedSecond) => {
+    const seed = observation();
+    const store = getObservationStore();
+    await store.insert({ ...seed, id: 2, title: '进程死锁排查' });
+    await store.insert({ ...seed, id: 3, title: '测试账号清单' });
+    state.semanticHits.mockResolvedValue([
+      { observationId: 1, projectId: seed.projectId, distance: 0.01 },
+      { observationId: 2, projectId: seed.projectId, distance: 0.02 },
+    ]);
+    vi.stubEnv('MEMORIX_RETRIEVAL_CJK', 'vector');
+    try {
+      const options = { query, projectId: seed.projectId, quality: 'balanced' as const, trackAccess: false };
+      const pool = await searchObservations({ ...options, limit: 3 });
+      expect(pool.map(e => e.id)).toEqual([1, 2, 3]);
+      expect(pool[1].matchedFields).toContain('vector');
+      expect(pool[2].matchedFields).not.toContain('vector');
+      const entries = await searchObservations({ ...options, limit: 2 });
+      expect(entries.map(e => e.id)).toEqual([1, expectedSecond]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('does not let raw FTS scores overtake the vector leader when entity affinity re-sorts the window', async () => {
+    const seed = observation();
+    const supplement = { ...seed, id: 3, title: 'Recovery settings', entityName: 'other' };
+    state.semanticHits.mockResolvedValue([{ observationId: 1, projectId: seed.projectId, distance: 0.01 }]);
+    const lookup = vi.spyOn(getObservationStore(), 'searchLexical').mockResolvedValue([
+      { observation: supplement, score: 16.5 },
+    ]);
+    vi.stubEnv('MEMORIX_RETRIEVAL_CJK', 'vector');
+    try {
+      const entries = await searchObservations({
+        query: 'recovery 的配置应该保存在哪里', projectId: seed.projectId, limit: 2, trackAccess: false,
+      });
+      expect(entries.map(entry => entry.id)).toEqual([1, 3]);
+      expect(entries[0].score).toBeGreaterThan(entries[1].score!);
+    } finally {
+      lookup.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('explains lexical supplements without attributing them to vector search', async () => {
     const vector = observation();
     const lexical = { ...vector, id: 2, entityName: 'fixture', title: 'Maintenance', narrative: 'Recovery steps', concepts: [] };

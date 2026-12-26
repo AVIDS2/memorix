@@ -49,7 +49,8 @@ memorix git-hook-uninstall
 memorix ingest commit
 ```
 
-You can also target a specific ref:
+Use `--ref` to select a commit. If a branch and a file share a name, Memorix
+uses the branch. It rejects a path that does not resolve to a revision.
 
 ```bash
 memorix ingest commit --ref HEAD~3

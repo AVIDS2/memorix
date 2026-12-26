@@ -77,7 +77,8 @@ export function getCommitInfo(cwd: string, ref = 'HEAD', maxDiffChars = 500): Co
   const cap = Number.isFinite(maxDiffChars) ? Math.max(0, Math.floor(maxDiffChars)) : 500;
   const FORMAT = '%H%n%h%n%aN%n%aI%n%P%n%s%n%b';
   const revision = normalizeCommitRef(ref);
-  const raw = runGit(cwd, ['log', '-1', `--format=${FORMAT}`, '--end-of-options', revision]).trim();
+  // End the revision list explicitly so Git never treats a ref as a path filter.
+  const raw = runGit(cwd, ['log', '-1', `--format=${FORMAT}`, '--end-of-options', revision, '--']).trim();
 
   const lines = raw.split('\n');
   const hash = lines[0];

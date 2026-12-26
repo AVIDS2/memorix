@@ -219,9 +219,9 @@ export function launchDetachedVectorBackfill(
   try {
     const child = (options.spawn ?? spawn)(process.execPath, [runnerPath], {
       cwd: request.projectRoot,
-      // Windows creates a console for detached children. This worker is backed
-      // by the durable queue, so unref alone is sufficient there.
-      detached: process.platform !== 'win32',
+      // On Windows, libuv puts non-detached children in a kill-on-close job.
+      // unref() lets the CLI exit but cannot keep the worker alive at exit.
+      detached: true,
       stdio: 'ignore',
       // The request contains only local project metadata, never credentials.
       // Environment transport avoids a live stdin pipe keeping the CLI alive.

@@ -10,6 +10,18 @@ export const DEFAULT_RERANK_TIMEOUT_MS = 30_000;
 export const RERANK_TIMEOUT_MIN_MS = 1_000;
 export const RERANK_TIMEOUT_MAX_MS = 300_000;
 export const MIN_RERANK_CANDIDATES = 3;
+export const DEFAULT_RERANK_CANDIDATE_LIMIT = 5;
+export const MAX_RERANK_CANDIDATE_LIMIT = 10;
+
+/** Only an explicit decimal integer can expand the HTTP document window. */
+export function parseRerankCandidateLimit(raw: string | undefined): number {
+  const value = raw?.trim();
+  if (!value || !/^[1-9]\d*$/.test(value)) return DEFAULT_RERANK_CANDIDATE_LIMIT;
+  const limit = Number(value);
+  return limit >= DEFAULT_RERANK_CANDIDATE_LIMIT && limit <= MAX_RERANK_CANDIDATE_LIMIT
+    ? limit
+    : DEFAULT_RERANK_CANDIDATE_LIMIT;
+}
 
 /**
  * Parse and validate MEMORIX_RERANK_TIMEOUT_MS.

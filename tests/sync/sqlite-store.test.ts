@@ -198,4 +198,43 @@ describe('real SQLite multi-device sync', () => {
     expect(() => cloned.assertCanPublish()).not.toThrow();
     store.close();
   });
+
+  it('only relays a redacted copy and keeps the original in the local database', async () => {
+    const secret = 'synthetic-value-1';
+    const dataA = await mkdtemp(path.join(os.tmpdir(), 'memorix-sync-redact-a-'));
+    const dataB = await mkdtemp(path.join(os.tmpdir(), 'memorix-sync-redact-b-'));
+    const remoteDir = await mkdtemp(path.join(os.tmpdir(), 'memorix-sync-redact-relay-'));
+    roots.push(dataA, dataB, remoteDir);
+
+    const storeA = new SqliteBackend();
+    const storeB = new SqliteBackend();
+    await storeA.init(dataA);
+    await storeB.init(dataB);
+    await storeA.insert({ ...observation(1, 'deploy notes'), facts: [`password=${secret}`] });
+
+    const namespace = syncNamespace('org/project');
+    const syncA = createSqliteSyncStore(dataA, storeA, 'org/project');
+    const syncB = createSqliteSyncStore(dataB, storeB, 'org/project');
+    const remote = () => new FsRemote({ root: remoteDir, namespace });
+    const both = { push: true, pull: true, dryRun: false };
+
+    const report = await runSync(syncA, remote(), { deviceId: syncA.deviceId(), ...both });
+    await runSync(syncB, remote(), { deviceId: syncB.deviceId(), ...both });
+    const again = await runSync(syncA, remote(), { deviceId: syncA.deviceId(), ...both });
+
+    expect(report.redacted).toBe(1);
+    expect(again.pushed).toBe(0);
+    expect((await storeA.loadByProject('org/project'))[0].facts).toEqual([`password=${secret}`]);
+    expect((await storeB.loadByProject('org/project'))[0].facts).toEqual(['password=[REDACTED]']);
+
+    const { readdir, readFile } = await import('node:fs/promises');
+    const files = (await readdir(remoteDir, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      expect(await readFile(path.join(file.parentPath, file.name), 'utf8')).not.toContain(secret);
+    }
+
+    storeA.close();
+    storeB.close();
+  });
 });

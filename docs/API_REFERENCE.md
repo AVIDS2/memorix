@@ -185,6 +185,9 @@ The CLI is for direct terminal use, not a 1:1 mirror of MCP tool names. It does 
 uses the current Git project as its namespace by default (`--scope project`),
 or every local project with `--scope user`. It excludes personal/agent-targeted
 and unqualified records, keeps a local retry outbox, and stores cursors locally.
+Credentials recognized by the built-in filter are replaced with `[REDACTED]` in
+the relayed copy only; the local record keeps its original text. Events already
+on the relay are not rewritten, so rotate any credential shared earlier.
 The default `status` action is preview-only. GitHub stores immutable JSONL event
 blobs; it does not receive `memorix.db`, `memorix.db-wal`, or `memorix.db-shm`.
 Use `memorix sync store compact --dry --through device=sequence` to preview

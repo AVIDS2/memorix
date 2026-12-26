@@ -11,6 +11,7 @@ import { computeChanges, contentHash, nowIso } from './journal.js';
 import { compareVersion, mergeOne } from './merge.js';
 import { eligibleObservations, type SyncScope } from './policy.js';
 import { isSafeSyncDeviceId } from './namespace.js';
+import { redactObservation, restoreOriginals } from './redact.js';
 import type {
   ChangeBatch,
   SyncConflict,
@@ -93,6 +94,7 @@ export async function runSync(
     tombstoned: 0,
     eligible: 0,
     excluded: 0,
+    redacted: 0,
     conflicts: 0,
     pending: 0,
     dryRun: opts.dryRun,
@@ -114,8 +116,11 @@ export async function runSync(
 
     // ── Push ──────────────────────────────────────────────────────────
     if (opts.push) {
-      const pending = await store.loadPendingBatches();
+      let pending = await store.loadPendingBatches();
       report.pending = pending.length;
+      if (!opts.dryRun && await replaceUnredactedBatches(store, pending, opts.deviceId)) {
+        pending = await store.loadPendingBatches();
+      }
       if (!opts.dryRun) {
         for (const pendingBatch of pending) {
           validateBatches([pendingBatch.batch], store.projectId(), remote.namespace, store.scope());
@@ -133,6 +138,7 @@ export async function runSync(
       const filtered = eligibleObservations(current, store.projectId(), store.scope());
       report.eligible = filtered.eligible.length;
       report.excluded = filtered.excluded;
+      report.redacted = filtered.eligible.filter((row) => redactObservation(row) !== row).length;
       const state = await store.loadState();
       const changes = computeChanges({
         current: filtered.eligible,
@@ -201,10 +207,13 @@ export async function runSync(
             }
             const { decision, action } = mergeOne({ incoming: entry, local, incomingHash });
             recordDecision(report, decision);
-            if (local && entry.version.revision === local.revision && entry.version.writer !== local.writer) {
+            const concurrent = local !== undefined
+              && entry.version.revision === local.revision
+              && entry.version.writer !== local.writer;
+            if (local && concurrent) {
               const currentRow = local.obsId == null ? undefined : await store.getById(local.obsId);
               if (opts.dryRun) report.conflicts++;
-              else await recordConcurrentConflict(store, report, local, entry, action.type === 'noop' ? entry.row : currentRow);
+              else await recordConflict(store, report, local, entry, action.type === 'noop' ? entry.row : currentRow, 'concurrent versions shared the same logical revision');
             }
             if (opts.dryRun || action.type === 'noop') {
               if (!opts.dryRun && action.type === 'noop' && decision.outcome === 'apply') {
@@ -231,7 +240,15 @@ export async function runSync(
               next = { projectId: store.projectId(), syncKey: entry.syncKey, obsId: newId, revision: action.version.revision, writer: action.version.writer, kind: 'upsert', contentHash: action.contentHash, shippedSeq: local?.shippedSeq ?? 0 };
               await store.applyInsert(row, next);
             } else if (action.type === 'update') {
-              const row = { ...entry.row!, id: action.obsId };
+              const currentRow = await store.getById(action.obsId);
+              const restored = currentRow
+                ? restoreOriginals(entry.row!, currentRow)
+                : { row: entry.row!, lostOriginal: false };
+              // A concurrent conflict has already kept the local row above.
+              if (local && restored.lostOriginal && !concurrent) {
+                await recordConflict(store, report, local, entry, currentRow, 'incoming version replaced local text that was only shared redacted');
+              }
+              const row = { ...restored.row, id: action.obsId };
               next = { projectId: store.projectId(), syncKey: entry.syncKey, obsId: action.obsId, revision: action.version.revision, writer: action.version.writer, kind: 'upsert', contentHash: action.contentHash, shippedSeq: local?.shippedSeq ?? 0 };
               await store.applyUpdate(row, next);
             } else {
@@ -317,12 +334,53 @@ function chunkChanges<T extends { entry: ChangeBatch['entries'][number] }>(chang
   return chunks;
 }
 
-async function recordConcurrentConflict(
+/**
+ * Batches queued before redaction existed may still hold credentials. They may
+ * also have reached the relay already, so their replacement gets a new sequence
+ * and newer row versions instead of changing the payload of an existing one.
+ */
+async function replaceUnredactedBatches(
+  store: SyncStorePort,
+  pending: SyncPendingBatch[],
+  deviceId: string,
+): Promise<boolean> {
+  let replaced = false;
+  for (const { batch, states } of pending) {
+    if (batch.deviceId !== deviceId) continue; // rejected by the push loop
+    if (!batch.entries.some((entry) => entry.row && redactObservation(entry.row) !== entry.row)) continue;
+    const stateByKey = new Map(states.map((state) => [state.syncKey, state]));
+    const changes = batch.entries.map((entry) => {
+      const row = entry.row && redactObservation(entry.row);
+      const version = { ...entry.version, revision: entry.version.revision + 1 };
+      const hash = row ? contentHash(row) : '';
+      const state = stateByKey.get(entry.syncKey);
+      return {
+        entry: { ...entry, version, contentHash: hash, ...(row ? { row } : {}) },
+        state: state && { ...state, revision: version.revision, contentHash: hash },
+      };
+    });
+    for (const chunk of chunkChanges(changes)) {
+      const sequence = await store.nextSequence();
+      await store.enqueueBatch({
+        batch: { ...batch, sequence, producedAt: nowIso(), entries: chunk.map((change) => change.entry) },
+        states: chunk.flatMap(({ state }) => (state ? [{ ...state, shippedSeq: sequence }] : [])),
+      });
+    }
+    // Drop the original last: an interruption repeats the replacement with
+    // identical row versions instead of losing it.
+    await store.markBatchShipped(batch.sequence);
+    replaced = true;
+  }
+  return replaced;
+}
+
+async function recordConflict(
   store: SyncStorePort,
   report: SyncReport,
   local: SyncRowState,
   incoming: ChangeBatch['entries'][number],
   localRow: Observation | undefined,
+  reason: string,
 ): Promise<void> {
   const incomingWins = compareVersion(incoming.version, { revision: local.revision, writer: local.writer }) > 0;
   const loser = incomingWins ? { revision: local.revision, writer: local.writer } : incoming.version;
@@ -339,7 +397,7 @@ async function recordConcurrentConflict(
     loserKind: incomingWins ? local.kind : incoming.kind,
     loserRow,
     createdAt: nowIso(),
-    reason: 'concurrent versions shared the same logical revision',
+    reason,
   });
   report.conflicts++;
 }

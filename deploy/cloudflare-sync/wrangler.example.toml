@@ -1,0 +1,16 @@
+name = "memorix-sync"
+main = "worker.mjs"
+compatibility_date = "2026-07-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+# One namespace per deployment. Copy it from `memorix sync store status --json`.
+SYNC_NAMESPACE = "user-example"
+SYNC_DAILY_REQUESTS = "1000"
+SYNC_MONTHLY_REQUESTS = "20000"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "memorix-sync"
+database_id = "00000000-0000-0000-0000-000000000000"

@@ -1706,6 +1706,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       };
     });
 
+  // Only in-range matches can displace command logs or unqualified candidates.
+  intermediate = applyTemporalRangeFilter(intermediate, options.since, options.until);
+
   // ── Knowledge-Layer Boost (Phase 3a, step 3) ─────────────────
   // Explicit layer-aware ranking: promoted knowledge gets a mild boost
   // for general queries, evidence gets a boost for evidence-seeking queries.
@@ -1835,9 +1838,6 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
 
   // ── Session dedup (demote, never remove) ────────────────────────
   if (!exactKeys.size) intermediate = applySurfacedDemotion(intermediate, options.surfacedIds);
-
-  // Temporal filtering: since/until date range
-  intermediate = applyTemporalRangeFilter(intermediate, options.since, options.until);
 
   // 近邻只补向量序。词法和 hybrid 自己的候选已经在窗口里，再搜一次会把
   // probe、个人可见性和会话去重的基线改掉。补进来的词法行仍走同一套可见性过滤。

@@ -10,7 +10,7 @@ import type { Observation } from '../types.js';
 import { computeChanges, contentHash, nowIso } from './journal.js';
 import { compareVersion, mergeOne } from './merge.js';
 import { eligibleObservations, type SyncScope } from './policy.js';
-import { isSafeSyncDeviceId } from './namespace.js';
+import { isSafeSyncDeviceId, sourceProjectIdFromSyncKey } from './namespace.js';
 import type {
   ChangeBatch,
   SyncConflict,
@@ -30,6 +30,8 @@ import { createHash } from 'node:crypto';
 export interface SyncStorePort {
   projectId(): string;
   scope(): SyncScope;
+  /** Projects this device may exchange; undefined means no restriction. */
+  allowedProjects?(): ReadonlySet<string> | undefined;
   namespace(): string;
   /** Stable device id for this replica. */
   deviceId(): string;
@@ -93,11 +95,14 @@ export async function runSync(
     tombstoned: 0,
     eligible: 0,
     excluded: 0,
+    withheld: 0,
     conflicts: 0,
     pending: 0,
     dryRun: opts.dryRun,
     decisions: [],
   };
+
+  const allowed = store.allowedProjects?.();
 
   if (remote.namespace !== store.namespace()) {
     throw new Error('[memorix] sync refused: store and remote namespaces do not match');
@@ -122,6 +127,10 @@ export async function runSync(
           if (pendingBatch.batch.deviceId !== opts.deviceId) {
             throw new Error('[memorix] sync outbox rejected: batch belongs to another device');
           }
+          if (!pendingBatch.batch.entries.every((entry) => isAllowedEntry(entry, allowed))) {
+            await withdrawBatch(store, pendingBatch);
+            continue;
+          }
           await remote.push(pendingBatch.batch);
           await store.saveState(pendingBatch.states);
           await store.markBatchShipped(pendingBatch.batch.sequence);
@@ -130,10 +139,19 @@ export async function runSync(
         report.pending = 0;
       }
       const current = await store.loadAll();
-      const filtered = eligibleObservations(current, store.projectId(), store.scope());
+      const shareable = allowed ? current.filter((row) => allowed.has(row.projectId)) : current;
+      const filtered = eligibleObservations(shareable, store.projectId(), store.scope());
       report.eligible = filtered.eligible.length;
-      report.excluded = filtered.excluded;
+      report.excluded = filtered.excluded + current.length - shareable.length;
       const state = await store.loadState();
+      if (allowed) {
+        // Without this, rows of a project that is not allowed would look
+        // deleted and be shipped as tombstones.
+        const hidden = new Set(current.filter((row) => !allowed.has(row.projectId)).map((row) => row.id));
+        for (const [syncKey, row] of state) {
+          if (!isAllowedKey(syncKey, allowed) || (row.obsId != null && hidden.has(row.obsId))) state.delete(syncKey);
+        }
+      }
       const changes = computeChanges({
         current: filtered.eligible,
         state,
@@ -187,6 +205,10 @@ export async function runSync(
             continue;
           }
           for (const entry of batch.entries) {
+            if (!isAllowedEntry(entry, allowed)) {
+              report.withheld++;
+              continue;
+            }
             const local = state.get(entry.syncKey);
             const incomingHash = entry.row ? contentHash(entry.row) : '';
             if (entry.contentHash !== incomingHash) {
@@ -254,6 +276,34 @@ export async function runSync(
   } finally {
     await remote.close();
   }
+}
+
+function isAllowedKey(syncKey: string, allowed: ReadonlySet<string> | undefined): boolean {
+  if (!allowed) return true;
+  const projectId = sourceProjectIdFromSyncKey(syncKey);
+  return projectId !== undefined && allowed.has(projectId);
+}
+
+function isAllowedEntry(entry: ChangeBatch['entries'][number], allowed: ReadonlySet<string> | undefined): boolean {
+  if (!allowed) return true;
+  return isAllowedKey(entry.syncKey, allowed) && (!entry.row || allowed.has(entry.row.projectId));
+}
+
+/**
+ * Drop a queued batch that holds a project which is no longer allowed. The
+ * relay may already have it, so its versions stay used; the empty hash marks
+ * the rows as changed and the next push ships them under a newer version.
+ */
+async function withdrawBatch(store: SyncStorePort, pending: SyncPendingBatch): Promise<void> {
+  const state = await store.loadState();
+  await store.saveState(pending.states.map((next) => ({
+    // A deletion is detected from the live state it replaces, so keep that.
+    ...(next.kind === 'tombstone' ? state.get(next.syncKey) ?? next : next),
+    revision: next.revision,
+    writer: next.writer,
+    contentHash: '',
+  })));
+  await store.markBatchShipped(pending.batch.sequence);
 }
 
 function validateBatches(batches: ChangeBatch[], projectId: string, namespace: string, scope: SyncScope = 'project'): void {

@@ -30,7 +30,7 @@ import { withTimeout, withTimeoutSignal } from '../timeout.js';
 import { getObservationStore } from './obs-store.js';
 import { getResolvedConfig } from '../config/resolved-config.js';
 import { isCjkHeavyQuery } from '../config/retrieval-strategy.js';
-import { labelMatchReasons, promoteComplementaryNeighbors, promoteOverlappingNeighbors, queryOverlapTokens } from '../search/match-reasons.js';
+import { comparisonOperands, labelMatchReasons, promoteComplementaryNeighbors, promoteOverlappingNeighbors, queryOverlapTokens } from '../search/match-reasons.js';
 import { createSemanticDerivedView } from '../search/semantic-view.js';
 import {
   EXPLICIT_CANDIDATE_RECOVERY_LIMIT,
@@ -1387,6 +1387,19 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     ? Math.max((options.limit ?? 20) * 3, 40)
     : (options.limit ?? 20);
   const exactHits = hasQuery ? await searchExactTitles(options, projectIds, requestLimit) : [];
+  // A comparison can lose the second subject before ranking, especially in
+  // CJK lexical search. Recover only unambiguous, authorized title pairs.
+  if (hasQuery && !exactHits.length && !options.automaticRecall && (options.limit ?? 20) >= 2 && projectIds?.length === 1) {
+    const pair = comparisonOperands(options.query!);
+    if (pair && pair[0] !== pair[1] && pair.every(title => title.length >= 2)) {
+      const matches = await Promise.all(pair.map(query => searchExactTitles({ ...options, query }, projectIds, 2)));
+      if (matches.every(rows => rows.length === 1 &&
+          (!rows[0].document.admissionState || rows[0].document.admissionState === 'qualified')) &&
+          matches[0][0].document.observationId !== matches[1][0].document.observationId) {
+        exactHits.push(matches[0][0], matches[1][0]);
+      }
+    }
+  }
 
   // Default field boosts — overridden by intent-specific boosts when detected
   const defaultBoost: Record<string, number> = {

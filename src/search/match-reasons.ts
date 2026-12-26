@@ -77,8 +77,9 @@ export function promoteOverlappingNeighbors<T extends { title?: string; entityNa
   return next;
 }
 
-function comparisonOperands(query: string): [string, string] | null {
-  const normalized = query.normalize('NFKC').trim();
+export function comparisonOperands(query: string): [string, string] | null {
+  if (query.length > 1024) return null;
+  const normalized = query.normalize('NFKC').trim().replace(/[?？]$/u, '').trim();
   const englishPrefix = normalized.match(/^(?:compare|contrast|comparison\s+(?:of|between)|difference\s+between)\s+(.+)$/i);
   const chinesePrefix = normalized.match(/^(?:对比|比较|对照)\s*(.+)$/u);
   const chineseSuffix = normalized.match(/^(.+?)(?:有什么区别|有何区别|的区别|的差异|相比|对比|比较|对照)$/u);

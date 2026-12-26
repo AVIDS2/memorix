@@ -279,4 +279,102 @@ describe('single-owner companion v1', () => {
     expect((await m.list()).map(row => row.narrative)).toEqual(['我不再喜欢咖啡。', '我喜欢绿茶', 'I no longer like running']);
     expect(await m.observe({ role: 'user', text: 'Remember what I ate?' })).toBeUndefined();
   });
+
+  it('pauses an instance, resumes into a fresh generation, and still accepts withdrawal while paused', async () => {
+    const m = client.companion();
+    const old = await m.observe({ role: 'user', text: 'Remember my timezone is UTC+8' });
+    expect(m.pause()).toBe(true);
+    expect(m.isPaused()).toBe(true);
+    expect(await m.observe({ role: 'user', text: 'Remember my preferred language is French' })).toBeUndefined();
+    expect(await m.onTurn({ role: 'user', text: 'I like coffee' })).toEqual([]);
+    expect(await m.recall('timezone')).toEqual([]);
+    await m.onTurn({ role: 'user', text: 'Forget my timezone' });
+    expect((await client.get(old!.id))?.status).toBe('resolved');
+    expect(m.resume()).toBe(true);
+    expect(m.isPaused()).toBe(false);
+    expect(await m.onTurn({ role: 'user', text: '我喜欢乌龙茶' })).toMatchObject([{ text: '我喜欢乌龙茶' }]);
+    expect((await m.list()).map(row => row.narrative)).toEqual(['我喜欢乌龙茶']);
+  });
+
+  it('rolls back a correction paused inside the transaction and keeps the previous fact', async () => {
+    const m = client.companion();
+    const old = await m.observe({ role: 'user', text: 'Remember my timezone is UTC' });
+    expect(await m.correct(old!.id, 'Actually, I like tea')).toBeUndefined();
+    const store = (await import('../../src/store/obs-store.js')).getObservationStore();
+    const atomic = store.atomic.bind(store);
+    vi.spyOn(store, 'atomic').mockImplementationOnce(fn => atomic(async tx => {
+      const update = tx.update.bind(tx);
+      tx.update = async row => {
+        await update(row);
+        m.pause();
+        m.resume();
+      };
+      return fn(tx);
+    }));
+    expect(await m.correct(old!.id, 'Actually, my timezone is Asia/Shanghai')).toBeUndefined();
+    expect((await m.list()).map(r => r.narrative)).toEqual(['my timezone is UTC']);
+    await client.close();
+    client = await open('personal-a');
+    expect((await client.get(old!.id))?.narrative).toBe('my timezone is UTC');
+    await client.companion().correct(old!.id, 'Actually, my timezone is Asia/Shanghai');
+    expect(await client.history(old!.id)).toEqual([]);
+  });
+
+  it('invalidates an embedding result when pause and resume happen during the callback', async () => {
+    let finish!: (vectors: number[][]) => void;
+    let markStarted!: () => void;
+    const vectors = new Promise<number[][]>(resolve => { finish = resolve; });
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
+    const m = client.companion({ embed: async () => { markStarted(); return vectors; } });
+    await m.observe({ role: 'user', text: 'I like tea' });
+
+    const pending = m.recall('tea');
+    await started;
+    m.pause();
+    m.resume();
+    finish([[1], [1]]);
+    expect(await pending).toEqual([]);
+  });
+
+  it('drops a host-model answer if the owner pauses during generation', async () => {
+    let finish!: () => void;
+    let markStarted!: () => void;
+    const wait = new Promise<void>(resolve => { finish = resolve; });
+    const started = new Promise<void>(resolve => { markStarted = resolve; });
+    const m = client.companion();
+    await m.observe({ role: 'user', text: 'Remember my favorite tea is oolong' });
+    const pending = m.answer('What tea do I like?', async () => {
+      markStarted();
+      await wait;
+      return 'Oolong';
+    });
+    await started;
+    m.pause();
+    finish();
+    expect(await pending).toBeUndefined();
+  });
+
+  it('corrects only a selected safe record and exports active content with origin', async () => {
+    const m = client.companion({ inferStyle: true });
+    const automatic = await m.observe({ role: 'user', text: 'I like coffee' });
+    const explicit = await m.observe({ role: 'user', text: 'Please remember my preferred language is English' });
+    await m.observe({ role: 'user', text: 'Keep it short', sessionId: 'one' });
+    expect(await m.correct(automatic!.id, 'Maybe I like tea?')).toBeUndefined();
+    expect(await m.correct(automatic!.id, 'Actually, I like tea')).toMatchObject({
+      id: automatic!.id, narrative: 'I like tea', sourceDetail: 'hook',
+    });
+    expect(await m.correct(explicit!.id, 'Remember my password is secret')).toBeUndefined();
+    expect(await m.correct(999_999, 'Actually, I like tea')).toBeUndefined();
+
+    const exported = await m.export();
+    expect(exported.schemaVersion).toBe(1);
+    expect(exported.records.map(({ id, text, origin }) => ({ id, text, origin }))).toEqual([
+      { id: automatic!.id, text: 'I like tea', origin: 'captured' },
+      { id: explicit!.id, text: 'my preferred language is English', origin: 'explicit' },
+      { id: expect.any(Number), text: 'brief', origin: 'inferred-style' },
+    ]);
+    expect(exported.records.every(row => !('sessionId' in row))).toBe(true);
+    expect(await m.forget(explicit!.id)).toBe(true);
+    expect((await m.export()).records.map(row => row.id)).toEqual([automatic!.id, expect.any(Number)]);
+  });
 });

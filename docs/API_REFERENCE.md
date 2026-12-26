@@ -229,6 +229,22 @@ history. Missing, inactive, out-of-date and unauthorized topics produce
 the same no-match response. The CLI exits nonzero. A later authorized
 write with the same key reactivates the record. In the CLI, `memorix memory store --json` includes `restoredFrom` on reactivation. The SDK exposes the same optional field on the store result. A plain CLI or MCP receipt says, for example, `restored from archived`. Use a different key if the previous record should stay archived.
 
+### Topic history
+
+Since 2.6.0, each counted update to an eligible SQLite topic saves its previous body in the same transaction. Search, briefs, exports and MCP detail still use the current record. Earlier text already lost before this upgrade cannot be reconstructed.
+
+```bash
+memorix memory history --id 42 --json
+memorix memory restore --id 42 --revision 1
+```
+
+Use the observation ID returned by detail. Inspect the revision before restoring. Restore writes the selected title, text, facts, file list and concepts as a new revision under the current topic's access and expiration rules. It requires write access. If the topic changes during restore, inspect it again. It does not undo code changes.
+
+- In Dashboard, expand the observation and choose **Previous versions** to see up to 20 earlier entries. The unbound dashboard has project visibility only.
+- In the SDK, `await client.history(id)` returns retained readable versions in revision order, including the current one. `await client.getAsOf(id, isoTimestamp)` looks up recorded time, which can differ from the event date. Both apply current permissions as well as restrictions on each snapshot.
+- Up to 50 prior versions per observation are kept. Inactive and expired records are unavailable. Resolving, archiving or deleting the observation clears its stored revisions. Reactivation cannot recover that history. Backups and files previously exported by the owner are separate.
+- Personal companion topics are excluded. The [companion controls](COMPANION.md#owner-controls) operate on active records only.
+
 ### Memory Autopilot, Code State, and Context Packs
 
 Memory Autopilot is the default agent-facing path for coding context. It builds a bounded task Workset instead of dumping old chat text: current project facts, Code State, selected observations, source-backed claims, matching knowledge/workflow starts, cautions, and verification hints. Code State stores versioned local file, symbol, import-edge, and memory-to-code reference facts beside project memory. It is not a replacement for normal file reads. Its job is to help agents decide which memories still point at current code, which ones are stale, and which files/symbols deserve inspection next.

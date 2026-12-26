@@ -30,8 +30,12 @@ import { withTimeout, withTimeoutSignal } from '../timeout.js';
 import { getObservationStore } from './obs-store.js';
 import { getResolvedConfig } from '../config/resolved-config.js';
 import { isCjkHeavyQuery } from '../config/retrieval-strategy.js';
-import { labelMatchReasons, promoteOverlappingNeighbors, queryOverlapTokens } from '../search/match-reasons.js';
+import { labelMatchReasons, promoteComplementaryNeighbors, promoteOverlappingNeighbors, queryOverlapTokens } from '../search/match-reasons.js';
 import { createSemanticDerivedView } from '../search/semantic-view.js';
+import {
+  EXPLICIT_CANDIDATE_RECOVERY_LIMIT,
+  recoverMissingCandidateVectors,
+} from '../search/candidate-vector-recovery.js';
 import { createRetrievalPlan, type RetrievalReceipt } from '../core/retrieval-contracts.js';
 import {
   applyAdmissionPreference,
@@ -661,6 +665,93 @@ async function searchPersistentSemantically(
     // LanceDB is a derived optional accelerator. If it is unavailable or its
     // table is mid-rebuild, the caller retains the Orama fallback.
     return null;
+  }
+}
+
+/**
+ * During an explicit local semantic search, fill only a few missing vectors
+ * from the already-filtered lexical candidate page. Automatic recall never
+ * gets a candidate-generation lane, and remote providers never receive record
+ * text from this recovery path.
+ */
+async function recoverExplicitCandidateVectors(
+  options: SearchOptions,
+  projectIds: string[] | null,
+  provider: EmbeddingProvider,
+): Promise<void> {
+  if (options.automaticRecall || provider.local !== true || !options.query?.trim()) return;
+  const store = getOptionalObservationStore();
+  if (!store?.hasLexicalIndex?.() || !store.searchLexical) return;
+
+  const statusFilter = options.status ?? 'active';
+  const explicitAsOfMs = options.asOf ? Date.parse(options.asOf) : Number.NaN;
+  const hasExplicitAsOf = Number.isFinite(explicitAsOfMs);
+  const enforceBiTemporal = hasExplicitAsOf || (statusFilter !== 'all' && options.includeExpired !== true);
+  const effectiveAsOfMs = hasExplicitAsOf ? explicitAsOfMs : Date.now();
+  const allowedProjectIds = projectIds ?? undefined;
+  let rows: Awaited<ReturnType<NonNullable<typeof store.searchLexical>>>;
+  try {
+    rows = await store.searchLexical({
+      query: options.query,
+      projectId: projectIds ?? options.projectId,
+      status: statusFilter,
+      type: options.type,
+      source: options.source,
+      limit: EXPLICIT_CANDIDATE_RECOVERY_LIMIT * 2,
+    });
+  } catch {
+    return;
+  }
+
+  const candidates: Array<{ observation: Observation; revision?: ReturnType<NonNullable<typeof store.vectorRevision>> }> = [];
+  const seen = new Set<string>();
+  for (const hit of rows) {
+    const observation = hit.observation;
+    const key = semanticVectorKey(observation.projectId, observation.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (projectIds && !projectIds.includes(observation.projectId)) continue;
+    if (statusFilter !== 'all' && (observation.status ?? 'active') !== statusFilter) continue;
+    if (options.type ? observation.type !== options.type : observation.type === 'probe') continue;
+    if (options.source && (observation.source ?? 'agent') !== options.source) continue;
+    if (!canReadObservation(observation, options.reader, allowedProjectIds)) continue;
+    if (!applyTemporalRangeFilter([{ rawTime: observation.createdAt }], options.since, options.until).length) continue;
+    if (enforceBiTemporal && !isValidAtTimestamp(observation, effectiveAsOfMs)) continue;
+
+    // Re-read canonical state immediately before embedding. If its searchable
+    // content or scope changed after FTS selected it, leave it for a later read.
+    let current: Observation | undefined;
+    try {
+      current = await store.getById(observation.id);
+    } catch {
+      continue;
+    }
+    if (!current || current.projectId !== observation.projectId ||
+        current.title !== observation.title || current.narrative !== observation.narrative ||
+        JSON.stringify(current.facts ?? []) !== JSON.stringify(observation.facts ?? [])) continue;
+    if (projectIds && !projectIds.includes(current.projectId)) continue;
+    if (statusFilter !== 'all' && (current.status ?? 'active') !== statusFilter) continue;
+    if (options.type ? current.type !== options.type : current.type === 'probe') continue;
+    if (options.source && (current.source ?? 'agent') !== options.source) continue;
+    if (!canReadObservation(current, options.reader, allowedProjectIds)) continue;
+    if (!applyTemporalRangeFilter([{ rawTime: current.createdAt }], options.since, options.until).length) continue;
+    if (enforceBiTemporal && !isValidAtTimestamp(current, effectiveAsOfMs)) continue;
+
+    candidates.push({
+      observation: current,
+      ...(store.vectorRevision ? { revision: store.vectorRevision(current) } : {}),
+    });
+    if (candidates.length >= EXPLICIT_CANDIDATE_RECOVERY_LIMIT) break;
+  }
+  if (candidates.length === 0) return;
+
+  try {
+    const { getObservationDataDir } = await import('../memory/observations.js');
+    const dataDir = getObservationDataDir();
+    if (!dataDir) return;
+    await recoverMissingCandidateVectors({ dataDir, provider, candidates, signal: options.signal });
+  } catch {
+    // Candidate recovery is best-effort. Lexical retrieval remains authoritative.
   }
 }
 
@@ -1414,6 +1505,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   let results: SearchResultLike | Awaited<ReturnType<typeof search>>;
   let lanceOrderUsed = false;
   let persistent: SearchResultLike | null = null;
+  if (queryVector && embeddingProviderForSearch?.local === true && quality !== 'fast' && !options.automaticRecall) {
+    await recoverExplicitCandidateVectors(options, projectIds, embeddingProviderForSearch);
+  }
   if (queryVector && embeddingProviderForSearch) {
     const retrieval = getResolvedConfig().retrieval;
     mark('resolveRetrievalConfig');
@@ -1777,6 +1871,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     // A qualified supplement can displace an unqualified literal fallback.
     if (exactKeys.size) intermediate = applyAdmissionPreference(intermediate);
     intermediate = promoteOverlappingNeighbors(intermediate, options.limit ?? 20, overlapTokens);
+    if (!exactKeys.size) {
+      intermediate = promoteComplementaryNeighbors(intermediate, Math.min(options.limit ?? 20, 3), originalQuery);
+    }
   }
 
   // Supplementary lexical scores have a different scale than Lance ranks.

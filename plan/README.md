@@ -1,5 +1,7 @@
 # Memorix 全局治理与长期迭代计划 (`plan/`)
 
+**v2.6.0**　[可信赖的长期记忆](../docs/API_REFERENCE.md#topic-history)覆盖主题修订与恢复、互补证据检索、引用核对、助手控制、冷启动及跨进程回归。评测将证据覆盖与最终回答分开计量。
+
 **v2.5.0**　优先保护用户配置和自定义钩子。以[通用助手 SDK](../docs/COMPANION.md)提供可选记忆，保留原接入默认值。验收覆盖跨进程召回、隔离、更正和撤回。
 
 **v2.4.0**　统一[个人配置与思考等级](../docs/CONFIGURATION.md)，完善[编程工具接入](../docs/CLIENT_COMPATIBILITY.md)，验证项目绑定、主题恢复和代码索引。发布记录见 [ACTIVE_WORK](../ACTIVE_WORK.md)。

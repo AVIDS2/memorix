@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
 import type { ExactTitleSearchOptions, ObservationStore, PersistentBrowseOptions, StoreTransaction, VectorRevision } from './obs-store.js';
 import { getDatabase, closeDatabase } from './sqlite-db.js';
+import { capturePriorTopicRevision } from './observation-history-store.js';
 import { retrySqliteBusy } from './sqlite-reliability.js';
 import {
   isObservationLexicalIndexEnabled,
@@ -661,10 +662,14 @@ export class SqliteBackend implements ObservationStore {
   // ── Public write (each bumps generation) ─────────────────────────
 
   private writeObservation(obs: Observation) {
+    if (obs.topicKey) {
+      const existingObservation = this.rawGetById(obs.id);
+      if (existingObservation) capturePriorTopicRevision(this.db, existingObservation, obs);
+    }
     this.stmtInsert.run(obsToRow(obs));
     const id = String(obs.id);
-    const previous = this.stmtVerifiedHash.get(obs.projectId, id);
-    if (previous) reviewEditedObservation(this.db, obs.projectId, id, previous.verified_hash);
+    const previousHash = this.stmtVerifiedHash.get(obs.projectId, id);
+    if (previousHash) reviewEditedObservation(this.db, obs.projectId, id, previousHash.verified_hash);
   }
 
   async insert(obs: Observation): Promise<void> {

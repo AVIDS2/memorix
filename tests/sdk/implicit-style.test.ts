@@ -46,6 +46,18 @@ describe('opt-in implicit style hints', () => {
     ]);
   });
 
+  it('respects a one-turn exception without creating another style signal', async () => {
+    const m = client.companion({ inferStyle: true });
+    for (const sessionId of ['a', 'b']) await m.observe({ role: 'user', text: 'Keep it short', sessionId });
+    for (const text of ['这次回答，详细一点', 'For this answer, explain in detail']) {
+      const result = await m.context({ role: 'user', text, sessionId: 'c' });
+      expect(result.hints).toEqual([{ aspect: 'length', value: 'detailed', basis: 'temporary', sourceIds: [] }]);
+    }
+    expect(await m.preferences('off the record')).toEqual([]);
+    expect(await m.list()).toHaveLength(2);
+    expect(await m.preferences()).toMatchObject([{ value: 'brief', basis: 'inferred' }]);
+  });
+
   it('defers both aspects to combined directives and respects a durable veto', async () => {
     const m = client.companion({ inferStyle: true });
     for (const sessionId of ['a', 'b']) {

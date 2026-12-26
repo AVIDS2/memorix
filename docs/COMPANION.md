@@ -1,6 +1,6 @@
 # General assistant memory · SDK companion v1
 
-Available as an opt-in preview since 2.5.0 through `MemoryClient.companion()`. Existing SDK search, MCP sessions and Memcode keep their current behavior. No migration or background daemon is required. To disable capture and recall, stop calling the hook.
+Available as an opt-in preview since 2.5.0 through `MemoryClient.companion()`. Existing SDK search, MCP sessions and Memcode keep their current behavior. No migration or background daemon is required. For a persistent opt-out, store consent in your host and stop calling the hook.
 
 ## Connect a personal assistant
 
@@ -40,6 +40,20 @@ Serialize turns for each owner with one writer. Call `onTurn` once per user turn
 An expired item stops appearing immediately. On the next eligible user turn, the hook marks up to 32 expired automatic items resolved and releases their topic keys. Fresh observations can then start a new record. Call `cleanup()` to run one batch explicitly and inspect the resolved IDs. These operations leave the original rows in SQLite. Withdrawal retains the key to prevent automatic resurrection. Physical erasure, backups and external provider retention need separate handling.
 
 The transaction checks the workspace, revision, status, topic and expiration again. If another writer has changed the fact, maintenance skips it and a stale capture fails. Read the latest state before deciding whether to retry. Do not replay changes blindly.
+
+## Owner controls
+
+Version 2.6 adds per-instance controls. Keep one instance per authenticated owner. A pause blocks capture and recall and invalidates pending model results, even after resume. It cannot recall a request already sent to a provider. Listing, export and explicit withdrawal remain available. A new instance starts unpaused.
+
+```ts
+memory.pause()
+const { records } = await memory.export()
+memory.resume()
+const zone = records.find(r => r.topicKey?.endsWith('/attribute/timezone'))
+if (zone) await memory.correct(zone.id, 'Actually, my timezone is Asia/Shanghai')
+```
+
+Export returns the active records and origins, including stored style signals, to the caller in memory. Treat it as private. For corrections use an explicit user statement such as “Remember …” or a recognized correction. Named fields must keep their meaning. Invalid, sensitive or expired inputs do not replace the old value. A one-off instruction such as “For this answer, explain in detail” can yield a temporary hint with no saved signal.
 
 ## Answer with evidence
 
@@ -106,6 +120,12 @@ else askForClarification()
 An audit returns `{"verdict":"revised","answer":"Tuesday","lines":[2,5]}` or uses `supported`, `insufficient` or `conflict`. The SDK maps numbered lines back to source IDs, dates, roles and excerpt text. Display that text only to the authorized owner. Missing or out-of-range citations, invalid JSON and unresolved claims yield no answer. Matching a line proves where it came from. It cannot prove the line entails every claim. Callback failures propagate to the host.
 
 The usual cost is two calls. A larger retry budget permits one further review after a weak audit with partial evidence. It orders sources by observation time when all dates can be parsed. Event dates can differ. A changed authorized snapshot after any call discards the result. Use `reviewMemory(question, load, draft, audit, options)` for a separately authorized archive of sessions, including historical corrections. The companion only reads currently visible records. Neither path automatically saves a proposed answer.
+
+### Optional passage ranking and quotation checks
+
+For an authorized archive, pass a stable list of up to 20 passages to `rerankMemoryPassages(question, passages)` inside your load callback. It blends the original order with lexical matches across the entire passage, user turns and the best matching turn. It does not expand the authorized set. Evaluate it against your own retrieval order before enabling it.
+
+For answers that must quote records, pass `{ strictAttribution: true }` to `reviewMemory` or `memory.review`. Every returned sentence must match a complete sentence in the cited lines, and every citation must support at least one such sentence. A mismatch returns an invalid verdict without an answer. This conservative option can reject valid paraphrases, arithmetic or translations. A copied sentence can still be misleading or outdated. Keep the host's factual checks and allow abstention.
 
 ## Tentative formatting preferences
 

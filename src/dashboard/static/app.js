@@ -45,6 +45,12 @@ const i18n = {
     evidenceNoCards: 'No evidence cards',
     evidenceNoCardsDesc: 'Store or sync project memories to build a provenance view.',
     evidenceEvents: 'Audit events',
+    previousVersions: 'Previous versions',
+    historyScope: 'Saved at the time of each edit. These versions are excluded from current recall.',
+    historyMore: 'Showing the 20 most recent edits.',
+    historyEmpty: 'No earlier versions saved.',
+    historyUnavailable: 'History unavailable. Reload this project to check access.',
+    historyLoading: 'Loading previous versions…',
     untitled: 'Untitled',
     unknown: 'unknown',
     lowQuality: 'cleanup candidate',
@@ -503,6 +509,12 @@ const i18n = {
     evidenceNoCards: '暂无证据卡',
     evidenceNoCardsDesc: '写入或同步项目记忆后，这里会显示来源和审计信息。',
     evidenceEvents: '审计事件',
+    previousVersions: '查看历史版本',
+    historyScope: '时间为各版本的记录时间。以下旧版本不参与当前召回。',
+    historyMore: '仅显示最近 20 次修改。',
+    historyEmpty: '没有已保存的历史版本。',
+    historyUnavailable: '历史版本不可用，请重新加载项目并检查权限。',
+    historyLoading: '正在读取历史版本…',
     untitled: '无标题',
     unknown: '未知',
     lowQuality: '清理候选',
@@ -1055,6 +1067,7 @@ let currentPage = 'dashboard';
 
 function navigate(page) {
   if (!pages.includes(page)) return;
+  clearObservationHistory();
   currentPage = page;
 
   // Update nav
@@ -1517,6 +1530,7 @@ async function initProjectSwitcher() {
         const project = allProjects.find(p => p.id === id);
         if (!project) return;
 
+        clearObservationHistory();
         selectedProject = project.id;
         updateTrigger(project);
         switcher.classList.remove('open');
@@ -2975,6 +2989,10 @@ function renderObsList() {
              ${obs.status ? `<span>Verification: ${obs.status === 'resolved' ? 'verified' : obs.status === 'archived' ? 'conflicted' : 'unverified'}</span>` : ''}
            </div>
          </div>
+        ${obs.topicKey ? `<details class="obs-history" onclick="event.stopPropagation()" ontoggle="loadObservationHistory(this, ${obs.id})">
+          <summary>${t('previousVersions')}</summary>
+          <div class="obs-versions" aria-live="polite"></div>
+        </details>` : ''}
         <div class="obs-detail-actions">
           <button class="delete-btn" onclick="deleteObs(${obs.id}, event)">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h12M5 4V3a1 1 0 011-1h4a1 1 0 011 1v1M6 7v5M10 7v5M3 4l1 9a1 1 0 001 1h6a1 1 0 001-1l1-9"/></svg>
@@ -3083,6 +3101,39 @@ async function loadRetention() {
 // Observation Interactions
 // ============================================================
 
+function clearObservationHistory(root = document) {
+  root.querySelectorAll('.obs-history').forEach(panel => {
+    panel.open = false;
+    panel.querySelector('.obs-versions').replaceChildren();
+  });
+}
+
+async function loadObservationHistory(panel, id) {
+  const body = panel.querySelector('.obs-versions');
+  body.replaceChildren();
+  if (!panel.open) return;
+  const project = selectedProject;
+  const loading = document.createTextNode(t('historyLoading'));
+  body.append(loading);
+  const data = await api(`observations/${id}/history`);
+  if (!panel.isConnected || !panel.open || project !== selectedProject || body.firstChild !== loading) return;
+  if (!Array.isArray(data?.previous) || !data.previous.length) {
+    body.textContent = t(Array.isArray(data?.previous) ? 'historyEmpty' : 'historyUnavailable');
+    return;
+  }
+  body.textContent = t('historyScope') + (data.truncated ? ' ' + t('historyMore') : '');
+  for (const version of data.previous) {
+    const entry = document.createElement('div');
+    const stamp = document.createElement('time');
+    stamp.dateTime = version.revisionAt;
+    stamp.textContent = `v${version.revision} · ${new Date(version.revisionAt).toLocaleString()}`;
+    const title = document.createElement('strong');
+    title.textContent = version.title;
+    entry.append(stamp, title, [version.narrative, ...version.facts].filter(Boolean).join('\n'));
+    body.append(entry);
+  }
+}
+
 function toggleObsDetail(id) {
   const detail = document.getElementById(`obs-detail-${id}`);
   const card = detail?.closest('.obs-card');
@@ -3091,6 +3142,7 @@ function toggleObsDetail(id) {
   const isOpen = card.classList.contains('expanded');
 
   if (isOpen) {
+    clearObservationHistory(detail);
     // Collapse: only animate max-height + opacity (inner div has padding/border)
     detail.style.transition = 'none';
     detail.style.maxHeight = detail.scrollHeight + 'px';

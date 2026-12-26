@@ -33,6 +33,7 @@ import {
 } from './maintenance.js';
 import {
     deleteDashboardObservation,
+    sendDashboardHistory,
     dispatchDashboardMaintenanceAction,
     sendDashboardExportResponse,
     serveDashboardStaticAsset,
@@ -198,6 +199,13 @@ async function handleApi(
     prepareDashboardConfig(effectiveProjectRoot);
 
     try {
+        const history = apiPath.match(/^\/observations\/([1-9]\d*)\/history$/);
+        if (history && req.method === 'GET') {
+            await sendDashboardHistory(res, {
+                dataDir: effectiveDataDir, projectId: effectiveProjectId, observationId: Number(history[1]),
+            });
+            return;
+        }
         switch (apiPath) {
             case '/maintenance/cleanup/preview':
             case '/maintenance/cleanup/execute':

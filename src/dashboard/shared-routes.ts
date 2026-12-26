@@ -42,6 +42,26 @@ const NO_CACHE_HEADERS = {
   'Expires': '0',
 };
 
+// History is requested separately. Never attach old content to the observations
+// feed, exports or the search index. Both dashboard hosts have no agent identity.
+export async function sendDashboardHistory(
+  res: ServerResponse,
+  input: { dataDir: string; projectId: string; observationId: number },
+) {
+  const { listObservationRevisions } = await import('../memory/observation-history.js');
+  const { projectId, observationId } = input;
+  const versions = projectId && Number.isSafeInteger(observationId) && observationId > 0
+    ? await listObservationRevisions({ ...input, reader: { projectId } }) : [];
+  res.writeHead(versions.length ? 200 : 404, { ...NO_CACHE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' });
+  if (!versions.length) {
+    res.end(JSON.stringify({ error: 'Not found' }));
+    return;
+  }
+  const previous = versions.slice(-21, -1).reverse().map(({ revision, revisionAt, title, narrative, facts }) =>
+    ({ revision, revisionAt, title, narrative, facts }));
+  res.end(JSON.stringify({ previous, truncated: versions.length > 21 }));
+}
+
 /**
  * Serve static SPA assets with strict `path.relative` traversal defense.
  */

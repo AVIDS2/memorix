@@ -1737,6 +1737,14 @@ export default defineCommand({
           return;
         }
 
+        const historyMatch = apiPath.match(/^\/observations\/([1-9]\d*)\/history$/);
+        if (historyMatch && req.method === 'GET') {
+          const { dataDir, projectId } = await resolveRequestProject(url);
+          await getDashboardObservationStore(dataDir);
+          await sharedDash.sendDashboardHistory(res, { dataDir, projectId, observationId: Number(historyMatch[1]) });
+          return;
+        }
+
         // DELETE /api/observations/:id — delete a single observation
         const deleteMatch = apiPath.match(/^\/observations\/(\d+)$/);
         if (deleteMatch && req.method === 'DELETE') {

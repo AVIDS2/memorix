@@ -5,6 +5,7 @@ import type { Observation } from '../../types.js';
 import { defineCommand } from 'citty';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
 import { resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
+import { listObservationRevisions } from '../../memory/observation-history.js';
 import { formatGraphContextPrompt } from '../../memory/graph-context.js';
 import { readProjectGraphContext } from '../../memory/project-graph-context.js';
 import { applyDeduplicationPlan, planMemoryDeduplication } from '../../memory/deduplication.js';
@@ -44,6 +45,7 @@ export default defineCommand({
     visibility: { type: 'string', description: 'Memory visibility: project (default), personal, or team' },
     ids: { type: 'string', description: 'Comma-separated observation IDs' },
     id: { type: 'string', description: 'Single observation ID' },
+    revision: { type: 'string', description: 'Observation revision to restore' },
     status: { type: 'string', description: 'Resolved or archived' },
     topicKey: { type: 'string', description: 'Stable project key for store or exact detail lookup' },
     action: { type: 'string', description: 'Secondary action for advanced memory commands' },
@@ -84,7 +86,7 @@ export default defineCommand({
     const asJson = !!args.json;
 
     try {
-      const readOnlyActions = new Set(['', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'project-md', 'export-md']);
+      const readOnlyActions = new Set(['', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
       const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
       const context = readOnlyActions.has(action) || longTermReadOnly
@@ -292,6 +294,78 @@ export default defineCommand({
             return;
           }
           emitResult({ project, timeline: result.timeline }, result.formatted, asJson);
+          return;
+        }
+
+        case 'history': {
+          let id: number;
+          try {
+            id = parseObservationId(args.id ?? positional[0]);
+          } catch {
+            emitError('Provide --id <n> for "memorix memory history"', asJson);
+            return;
+          }
+          const revisions = listObservationRevisions({ dataDir, projectId: project.id, observationId: id, reader });
+          if (revisions.length === 0) {
+            emitError(`No readable topic-key history found for observation #${id}.`, asJson);
+            return;
+          }
+          emitResult(
+            { project, revisions },
+            revisions.map((revision, index) =>
+              `- r${revision.revision}${index === revisions.length - 1 ? ' (current)' : ''} ${revision.revisionAt} ${revision.title}`,
+            ).join('\n'),
+            asJson,
+          );
+          return;
+        }
+
+        case 'restore': {
+          let id: number;
+          let revisionNumber: number;
+          try {
+            id = parseObservationId(args.id ?? positional[0]);
+            revisionNumber = parseObservationId(args.revision);
+          } catch {
+            emitError('Provide --id <n> and --revision <n> for "memorix memory restore"', asJson);
+            return;
+          }
+          const current = await getObservationStore().getById(id);
+          if (!current || current.projectId !== project.id || !current.topicKey || !canManageObservation(current, reader)) {
+            emitError('Observation revision was not found or is outside the active write scope.', asJson);
+            return;
+          }
+          const revisions = listObservationRevisions({ dataDir, projectId: project.id, observationId: id, reader });
+          const revision = revisions.find((item) => item.revision === revisionNumber);
+          if (!revision || revision.topicKey !== current.topicKey
+            || revisionNumber === (current.revisionCount ?? 1)) {
+            emitError('Choose a readable earlier revision for the current topic.', asJson);
+            return;
+          }
+          const result = await storeObservation({
+            entityName: current.entityName,
+            type: current.type,
+            title: revision.title,
+            narrative: revision.narrative,
+            facts: revision.facts,
+            filesModified: revision.filesModified,
+            concepts: revision.concepts,
+            projectId: project.id,
+            topicKey: current.topicKey,
+            source: 'manual',
+            visibilityReader: reader,
+            expectedTopic: current,
+            sessionId: current.sessionId,
+            progress: current.progress,
+            attachments: current.attachments,
+            validFrom: current.validFrom,
+            validUntil: current.validUntil,
+          });
+          emitResult(
+            { project, observation: result.observation, restoredRevision: revisionNumber, upserted: result.upserted },
+            `Restored revision ${revisionNumber} as revision ${result.observation.revisionCount ?? 1} for observation #${id}.`,
+            asJson,
+          );
           return;
         }
 
@@ -775,6 +849,8 @@ function printMemoryUsage(): void {
   console.log('  memorix memory detail --id 42');
   console.log('  memorix memory detail obs:42@org/project');
   console.log('  memorix memory timeline --id 42 [--before 3 --after 3]');
+  console.log('  memorix memory history --id 42');
+  console.log('  memorix memory restore --id 42 --revision 1');
   console.log('  memorix memory resolve --ids 42,43 [--status resolved|archived] [--dry-run]');
   console.log('  memorix memory deduplicate [--query "..."] [--dryRun]');
   console.log('  memorix memory consolidate [--action preview|execute] [--threshold 0.45]');

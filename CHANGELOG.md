@@ -4,7 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-26
+
+### Added
+- Inspect prior versions of a saved topic in the CLI, SDK or Dashboard. Restore an earlier body as a new revision. SQLite keeps up to 50 previous versions going forward and removes history when a topic is retired or deleted (#492).
+- Pause and resume a companion, export active records with their origin and correct individual preferences. Temporary formatting requests override the corresponding hint for one turn.
+- Opt into passage reranking and strict sentence-level quotation checks in the SDK. Existing reader behavior remains the default.
+
 ### Fixed
+- Improve complementary evidence selection for comparison queries and recover a bounded set of missing vectors on explicit local searches (#495).
+- Disambiguate Git refs that share a filename (#491). Keep plugin hosts alive when a hook command cannot start (#496). Preserve pending Windows CLI vector backfill after exit (#497).
+- Integrate the community's formation receipts and duplicate handling (#493, #494).
 - `memorix_store` now names the memory that Formation matched and gives the reason when it stores a related memory separately or skips a duplicate.
 - `memorix_store` now skips a write that exactly repeats an existing explicit memory, and names that memory. Formation previously compared search ranking scores with similarity thresholds, so identical memories were stored twice.
 

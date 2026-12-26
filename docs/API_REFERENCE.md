@@ -185,7 +185,10 @@ The CLI is for direct terminal use, not a 1:1 mirror of MCP tool names. It does 
 uses the current Git project as its namespace by default (`--scope project`),
 or every local project with `--scope user`. It excludes personal/agent-targeted
 and unqualified records, keeps a local retry outbox, and stores cursors locally.
-The default `status` action is preview-only. GitHub stores immutable JSONL event
+The default `status` action is preview-only. `push` and `pull` sync in both
+directions by default. Use `--pull-only` to prevent uploads or `--push-only`
+to prevent downloads; the flags cannot be combined.
+GitHub stores immutable JSONL event
 blobs; it does not receive `memorix.db`, `memorix.db-wal`, or `memorix.db-shm`.
 Use `memorix sync store compact --dry --through device=sequence` to preview
 remote log cleanup; add `--yes` only when the acknowledged cutoffs are correct.

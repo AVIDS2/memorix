@@ -83,6 +83,11 @@ export default defineCommand({
   run: async ({ args }) => {
     const asJson = Boolean(args.json);
     const action = (args._ as string[])?.[0] || 'status';
+    if ((action === 'push' || action === 'pull') && args['push-only'] && args['pull-only']) {
+      emitError('--push-only and --pull-only cannot be combined', asJson);
+      process.exitCode = 2;
+      return;
+    }
     let scope: SyncScope;
     try {
       scope = parseScope(args.scope);
@@ -198,8 +203,8 @@ export default defineCommand({
       return;
     }
 
-    const doPush = action === 'push' || !args['pull-only'];
-    const doPull = action === 'pull' || !args['push-only'];
+    const doPush = !args['pull-only'];
+    const doPull = !args['push-only'];
 
     let remote;
     try {

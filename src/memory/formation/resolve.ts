@@ -188,7 +188,7 @@ ${existingMemories.map(m => `[ID:${m.id}] ${m.title} | ${m.content} | Facts: ${m
 
     if (action !== 'ADD' && !existingMemories.some(memory => memory.id === targetId)) return null;
     if (action === 'NOOP') {
-      return { action: 'discard', targetId, reason: `LLM: ${reason}` };
+      return { action: 'discard', targetId, reason: `Already covered by #${targetId} (LLM: ${reason})` };
     }
     if (action === 'ADD') {
       return { action: 'new', reason: `LLM: ${reason}` };

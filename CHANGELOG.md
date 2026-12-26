@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `memorix_store` now names the memory that Formation matched and gives the reason when it stores a related memory separately or skips a duplicate.
+
 ## [2.5.0] - 2026-12-24
 
 ### Added

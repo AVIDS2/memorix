@@ -302,6 +302,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
               }],
             };
           }
+          formationNote += `\nRelated memory: #${targetId} (${action}: ${reason}). Stored separately; #${targetId} was not changed.`;
         } else if (action === 'discard') {
           // Skip storing entirely
           return {

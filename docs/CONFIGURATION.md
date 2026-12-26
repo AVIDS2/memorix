@@ -591,6 +591,18 @@ or timeout, Memorix keeps the original order and does not fall through to
 LLM rerank. LLM rerank remains available when HTTP rerank is off, on the
 existing thorough/heavy/ambiguous gate.
 
+For explicit `thorough` searches, set `MEMORIX_RERANK_CANDIDATE_LIMIT=10`
+to let the HTTP reranker consider up to ten eligible candidates even when
+you request five results. The default is five. Only decimal integers from
+6 through 10 opt into expansion. Other values keep the default behavior.
+The search must already qualify for HTTP reranking and request at least
+three results. The setting uses available candidates and does not fetch
+more records. It does not expand automatic recall or LLM reranking.
+
+A wider window can send additional titles and narrative excerpts (up to
+200 characters each) to the configured endpoint, increasing latency and
+provider costs. Unset the variable to restore the default window.
+
 Image analysis (visual description for ingested images) runs on the LLM lane
 through an OpenAI-compatible vision endpoint, so it can also use OpenRouter
 with a multimodal model — for example `qwen/qwen3-vl-8b-instruct` via

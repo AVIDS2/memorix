@@ -25,7 +25,14 @@ import * as embeddingRuntime from '../embedding/provider.js';
 import { calculateProjectAffinity, extractProjectKeywords, type AffinityContext, type MemoryContent } from './project-affinity.js';
 import { detectQueryIntent, applyIntentBoost } from '../search/intent-detector.js';
 import { maybeExpandSearchQuery } from '../search/query-expansion.js';
-import { parseRerankTimeoutMs, shouldAttemptHttpRerank, shouldAttemptLlmRerank } from '../rerank/policy.js';
+import {
+  DEFAULT_RERANK_CANDIDATE_LIMIT,
+  MIN_RERANK_CANDIDATES,
+  parseRerankCandidateLimit,
+  parseRerankTimeoutMs,
+  shouldAttemptHttpRerank,
+  shouldAttemptLlmRerank,
+} from '../rerank/policy.js';
 import { withTimeout, withTimeoutSignal } from '../timeout.js';
 import { getObservationStore } from './obs-store.js';
 import { getResolvedConfig } from '../config/resolved-config.js';
@@ -1903,6 +1910,8 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   }
 
   // Project over-fetching and canonical title additions can exceed the request limit.
+  // Keep the filtered tail separate from local tie-breaking and fallback order.
+  const filteredCandidates = intermediate;
   if (projectIds || exactKeys.size) {
     intermediate = intermediate.slice(0, options.limit ?? 20);
   }
@@ -2012,8 +2021,16 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       const doc = hit.document as unknown as MemorixDocument;
       narrativeMap.set(makeEntryKey(doc.projectId, doc.observationId), doc.narrative);
     }
-    const RERANK_TOP_K = 5;
-    const toRerank = intermediate.slice(0, RERANK_TOP_K);
+    const { isNeuralRerankEnabled, neuralRerankCandidates } = await import('../rerank/index.js');
+    const httpConfigured = isNeuralRerankEnabled();
+    const candidateLimit = httpConfigured && httpGate && !options.automaticRecall
+      && (options.limit ?? 20) >= MIN_RERANK_CANDIDATES
+      ? parseRerankCandidateLimit(process.env.MEMORIX_RERANK_CANDIDATE_LIMIT)
+      : DEFAULT_RERANK_CANDIDATE_LIMIT;
+    const toRerank = intermediate.slice(0, candidateLimit);
+    if (candidateLimit > DEFAULT_RERANK_CANDIDATE_LIMIT && intermediate.length < candidateLimit) {
+      toRerank.push(...filteredCandidates.slice(intermediate.length, candidateLimit));
+    }
     const candidates = toRerank.map((e, index) => ({
       id: `r${index + 1}`,
       title: e.title,
@@ -2023,9 +2040,6 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     }));
     const RERANK_TIMEOUT_MS = parseRerankTimeoutMs(process.env.MEMORIX_RERANK_TIMEOUT_MS);
     const candidateMap = new Map(candidates.map((candidate, index) => [candidate.id, toRerank[index]]));
-    const { isNeuralRerankEnabled, neuralRerankCandidates } = await import('../rerank/index.js');
-    const httpConfigured = isNeuralRerankEnabled();
-
     if (httpConfigured && httpGate) {
       try {
         const neural = await withTimeout(
@@ -2038,7 +2052,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
             .map((row) => candidateMap.get(row.id))
             .filter((entry): entry is NonNullable<typeof entry> => entry != null);
           if (rerankedTop.length > 0) {
-            intermediate = [...rerankedTop, ...intermediate.slice(RERANK_TOP_K)];
+            intermediate = [...rerankedTop.slice(0, intermediate.length), ...intermediate.slice(candidateLimit)];
             setMode(requestMode + ' + neural rerank');
             mark('rerank(usedNeural=true)');
           }
@@ -2061,7 +2075,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
             .map((row) => candidateMap.get(row.id))
             .filter((entry): entry is NonNullable<typeof entry> => entry != null);
           if (rerankedTop.length > 0) {
-            intermediate = [...rerankedTop, ...intermediate.slice(RERANK_TOP_K)];
+            intermediate = [...rerankedTop, ...intermediate.slice(candidateLimit)];
           }
         }
       } catch {

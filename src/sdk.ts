@@ -67,12 +67,14 @@ export * from './types.js';
 export {
   prepareMemoryReader, readMemory, type ReaderOptions, type MemoryRequest, type MemoryResponder, type MemoryPassage,
 } from './search/memory-reader.js';
+export { rerankMemoryPassages } from './search/passage-ranking.js';
+export type { ObservationRevisionView } from './memory/observation-history.js';
 export { reviewMemory, type EvidenceLine, type EvidenceResult, type EvidenceVerdict, type ReviewOptions } from './search/evidence-review.js';
 export {
   readAdaptiveMemory, type AdaptiveReaderOptions, type AdaptiveReadResult, type ReadDecision, type ReadTrigger,
 } from './search/adaptive-reader.js';
 export type { StyleHint } from './memory/preference-signals.js';
-export type { CompanionOptions, CompanionTurn } from './memory/companion.js';
+export type { CompanionOptions, CompanionTurn, CompanionExport, CompanionExportRecord } from './memory/companion.js';
 export {
   rankConversation, conversationExcerpt, type ConversationVector, type ConversationEmbedder,
 } from './search/conversation.js';
@@ -287,10 +289,10 @@ export class MemoryClient {
         const row = await this._obsStore.getObservationStore().findByTopicKey(this._projectId, key);
         return row && canReadObservation(row, this._reader) ? row : undefined;
       },
-      save: (input, previous) => {
+      save: (input, previous, beforeCommit) => {
         this._ensureOpen();
         return this._observations.storeObservation({
-          ...input, projectId: this._projectId, visibilityReader: this._reader, expectedTopic: previous,
+          ...input, projectId: this._projectId, visibilityReader: this._reader, expectedTopic: previous, onPersisted: beforeCommit,
         });
       },
       close: async (rows, expire) => {
@@ -370,6 +372,24 @@ export class MemoryClient {
     const observation = await this._obsStore.getObservationStore().getById(id);
     if (observation?.projectId !== this._projectId) return undefined;
     return observation && canReadObservation(observation, this._reader) ? observation : undefined;
+  }
+
+  /** Explicit inspection only. Old versions never participate in ordinary search. */
+  async history(observationId: number) {
+    const { listObservationRevisions } = await import('./memory/observation-history.js');
+    this._ensureOpen();
+    return listObservationRevisions({
+      dataDir: this._dataDir, projectId: this._projectId, observationId, reader: this._reader,
+    });
+  }
+
+  /** What version was recorded at this instant, under the caller's current scope? */
+  async getAsOf(observationId: number, asOf: string) {
+    const { readObservationRevisionAsOf } = await import('./memory/observation-history.js');
+    this._ensureOpen();
+    return readObservationRevisionAsOf({
+      dataDir: this._dataDir, projectId: this._projectId, observationId, reader: this._reader, asOf,
+    });
   }
 
   /**

@@ -224,9 +224,31 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
                 narrative: o.narrative,
                 facts: o.facts,
                 topicKey: o.topicKey,
+                projectId: o.projectId,
+                status: o.status,
+                validFrom: o.validFrom,
+                validUntil: o.validUntil,
+                supersededBy: o.supersededBy,
+                admissionState: o.admissionState,
+                visibility: o.visibility,
+                sharedWithAgentIds: o.sharedWithAgentIds,
+                sourceDetail: o.sourceDetail,
+                filesModified: o.filesModified,
+                concepts: o.concepts,
+                attachments: o.attachments,
+                relatedCommits: o.relatedCommits,
+                relatedEntities: o.relatedEntities,
               };
             },
             getEntityNames: () => ctx.graphManager.getEntityNames(),
+            exactDuplicatePolicy: {
+              visibility: effectiveVisibility,
+              filesModified: safeFiles,
+              concepts: safeConcepts,
+              attachments,
+              relatedCommits,
+              relatedEntities,
+            },
             onStageEvent: onFormationStageEvent,
           };
 
@@ -302,6 +324,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
               }],
             };
           }
+          formationNote += `\nRelated memory: #${targetId} (${action}: ${reason}). Stored separately; #${targetId} was not changed.`;
         } else if (action === 'discard') {
           // Skip storing entirely
           return {

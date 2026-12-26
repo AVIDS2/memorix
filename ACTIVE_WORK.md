@@ -4,7 +4,7 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-24
+**Last updated:** 2026-12-26
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
@@ -12,6 +12,12 @@
 tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
+
+## v2.6.0 release scope
+
+- Preserve bounded SQLite topic history, keep current retrieval isolated from old text and expose owner controls through the SDK. See [topic history](docs/API_REFERENCE.md#topic-history) and [companion](docs/COMPANION.md).
+- Cover complementary retrieval, cold local candidates, evidence quotation, host startup and write receipts. Community integration includes #491, #493, #494, #496 and #497. Address #492 and retain #495 as workload-specific feedback.
+- A disposable upgrade from 2.5.0 exercised CLI writes, an HTTP MCP session, dashboard history, restore and deletion. Independent research results stay outside the published package.
 
 ## v2.5.0 release scope
 

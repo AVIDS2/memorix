@@ -109,6 +109,34 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 `;
 
+// Bounded snapshots of prior topic-key revisions. The foreign key makes a
+// physical observation delete erase its retained body history in the same
+// SQLite transaction.
+const CREATE_OBSERVATION_REVISIONS_TABLE = `
+CREATE TABLE IF NOT EXISTS observation_revisions (
+  observation_id INTEGER NOT NULL,
+  project_id     TEXT NOT NULL,
+  revision       INTEGER NOT NULL CHECK (revision > 0),
+  revision_at    TEXT NOT NULL,
+  snapshot_json  TEXT NOT NULL,
+  PRIMARY KEY (observation_id, revision),
+  FOREIGN KEY (observation_id) REFERENCES observations(id) ON DELETE CASCADE
+);
+`;
+
+const CREATE_OBSERVATION_REVISION_LIFECYCLE_TRIGGER = `
+CREATE TRIGGER IF NOT EXISTS observation_revisions_purge_hidden
+AFTER UPDATE OF status, validUntil, projectId, topicKey ON observations
+WHEN new.status <> 'active'
+  OR (new.validUntil IS NOT NULL AND
+      (julianday(new.validUntil) IS NULL OR julianday(new.validUntil) <= julianday('now')))
+  OR new.projectId IS NOT old.projectId
+  OR new.topicKey IS NOT old.topicKey
+BEGIN
+  DELETE FROM observation_revisions WHERE observation_id = old.id;
+END;
+`;
+
 // ── Phase 4a: Orchestration Coordination Tables ─────────────────────
 
 const CREATE_TEAM_AGENTS_TABLE = `
@@ -899,6 +927,7 @@ CREATE INDEX IF NOT EXISTS idx_observations_project_status_id ON observations(pr
 CREATE INDEX IF NOT EXISTS idx_observations_project_admission ON observations(projectId, status, admissionState, id);
 CREATE INDEX IF NOT EXISTS idx_observations_project_visibility ON observations(projectId, status, visibility, id);
 CREATE INDEX IF NOT EXISTS idx_observations_project_validity ON observations(projectId, status, validUntil, id);
+CREATE INDEX IF NOT EXISTS idx_observation_revisions_project_observation ON observation_revisions(project_id, observation_id, revision);
 CREATE INDEX IF NOT EXISTS idx_mini_skills_projectId ON mini_skills(projectId);
 CREATE INDEX IF NOT EXISTS idx_sessions_projectId ON sessions(projectId);
 CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(projectId, status);
@@ -1269,6 +1298,17 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       db.exec(`CREATE INDEX IF NOT EXISTS idx_transfer_support
         ON memory_feedback_states(project_id, updated_at DESC, candidate_id)
         WHERE candidate_kind = 'observation' AND verified_hash IS NOT NULL`);
+    },
+  },
+  {
+    id: '2.6-observation-topic-revisions',
+    apply: (db) => {
+      // Older SQLite stores predate topic-key upserts. Add the columns before
+      // creating the lifecycle trigger or indexes that use them.
+      addColumnIfMissing(db, 'observations', 'topicKey', 'topicKey TEXT');
+      addColumnIfMissing(db, 'observations', 'revisionCount', 'revisionCount INTEGER DEFAULT 1');
+      db.exec(CREATE_OBSERVATION_REVISIONS_TABLE);
+      db.exec(CREATE_OBSERVATION_REVISION_LIFECYCLE_TRIGGER);
     },
   },
 ];

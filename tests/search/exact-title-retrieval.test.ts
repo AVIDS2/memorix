@@ -138,6 +138,39 @@ describe('explicit exact observation title', () => {
     expect(result.entries[0]?.id).toBe(target.id);
   });
 
+  it('recovers both named records beyond the candidate window without exposing a private title', async () => {
+    const first = row(1, { title: 'site22缓存清理方案' });
+    const second = row(2, { title: 'site22令牌刷新方案' });
+    const secret = row(3, { title: 'site22密钥轮换方案', visibility: 'personal', createdByAgentId: 'other' });
+    const store = await prepare([first, second, secret]);
+    vi.spyOn(store, 'searchLexical').mockResolvedValue([{ observation: first, score: 1 }]);
+    const ask = (subject: string) => compactSearch({
+      query: '比较' + first.title + '与' + subject, projectId, reader, limit: 2, quality: 'balanced', trackAccess: false,
+    }, 'cli');
+    expect((await ask(second.title)).entries.map(item => item.id).sort()).toEqual([1, 2]);
+    expect((await ask(secret.title)).entries.map(item => item.id)).not.toContain(3);
+  });
+
+  it('uses the second result slot for complementary Chinese evidence under a short budget', async () => {
+    vi.stubEnv('MEMORIX_RETRIEVAL_CJK', 'vector');
+    mocked.enabled = true;
+    const query = '比较前端缓存清理方案与后端令牌刷新方案';
+    const first = row(1, { title: '前端缓存清理方案' });
+    const nearDuplicate = row(2, { title: '前端缓存清理方案细节后端方案' });
+    const complementary = row(3, { title: '后端令牌刷新方案' });
+    const store = await prepare([first, nearDuplicate, complementary]);
+    vi.spyOn(store, 'searchLexical').mockResolvedValue([]);
+    mocked.vectorHits = [
+      { observationId: first.id, projectId, distance: 0.01 },
+      { observationId: nearDuplicate.id, projectId, distance: 0.02 },
+      { observationId: complementary.id, projectId, distance: 0.1 },
+    ];
+
+    const result = await compactSearch({ query, projectId, reader, limit: 2, quality: 'balanced', trackAccess: false }, 'cli');
+
+    expect(result.entries.map((entry) => entry.id)).toEqual([first.id, complementary.id]);
+  });
+
   it.each(['candidate', 'ephemeral'] as const)(
     'does not promote %s literals over qualified supplementary evidence',
     async (admissionState) => {

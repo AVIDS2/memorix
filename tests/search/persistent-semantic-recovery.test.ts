@@ -6,10 +6,16 @@ import type { Observation } from '../../src/types.js';
 
 const state = vi.hoisted(() => ({
   semanticHits: vi.fn(),
+  vectorKeys: new Set<string>(),
+  vectorUpserts: vi.fn(async (_dataDir: string, _profile: unknown, records: Array<{ projectId: string; observationId: number }>) => {
+    for (const record of records) state.vectorKeys.add(`${record.projectId}:${record.observationId}`);
+  }),
   provider: {
     name: 'recovery-test-provider',
     dimensions: 2,
+    local: false,
     embed: vi.fn(async () => [1, 0]),
+    embedBatch: vi.fn(async (texts: string[]) => texts.map(() => [0, 1])),
   },
 }));
 
@@ -22,8 +28,10 @@ vi.mock('../../src/embedding/provider.js', () => ({
 vi.mock('../../src/search/semantic-index.js', () => ({
   createSemanticIndexProfile: vi.fn(() => ({ key: 'recovery-test-provider:2', provider: 'recovery-test-provider', dimensions: 2 })),
   semanticVectorKey: (project: string, id: number) => project + ':' + id,
+  findSemanticVectorKeys: vi.fn(async (_dataDir: string, _profile: unknown, candidates: Array<{ projectId: string; observationId: number }>) =>
+    new Set(candidates.map((candidate) => `${candidate.projectId}:${candidate.observationId}`).filter((key) => state.vectorKeys.has(key)))),
   searchSemanticVectors: state.semanticHits,
-  upsertSemanticVectors: vi.fn(async () => undefined),
+  upsertSemanticVectors: state.vectorUpserts,
 }));
 
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
@@ -59,6 +67,10 @@ describe('persistent semantic search recovery', () => {
   beforeEach(async () => {
     dataDir = await mkdtemp(path.join(tmpdir(), 'memorix-semantic-recovery-'));
     process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = '1';
+    state.vectorKeys.clear();
+    state.provider.local = false;
+    state.provider.embedBatch.mockClear();
+    state.vectorUpserts.mockClear();
     await initObservationStore(dataDir);
     await getObservationStore().insert(observation());
     await initObservations(dataDir);
@@ -74,6 +86,10 @@ describe('persistent semantic search recovery', () => {
     closeAllDatabases();
     await resetDb();
     state.semanticHits.mockReset();
+    state.vectorKeys.clear();
+    state.provider.local = false;
+    state.provider.embedBatch.mockClear();
+    state.vectorUpserts.mockClear();
     if (previousThreshold === undefined) delete process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD;
     else process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD = previousThreshold;
     if (dataDir) await rm(dataDir, { recursive: true, force: true });
@@ -97,6 +113,57 @@ describe('persistent semantic search recovery', () => {
 
     expect(entries[0]?.title).toBe('Maintenance search recovery');
     expect(calls).toBe(2);
+  });
+
+  it('persists a bounded local candidate vector on cold search, reuses it warm, and filters it after a scope change', async () => {
+    const store = getObservationStore();
+    state.provider.local = true;
+    state.semanticHits.mockImplementation(async ({ projectId }: { projectId?: string | string[] }) => {
+      const allowed = projectId ? (Array.isArray(projectId) ? projectId : [projectId]) : null;
+      return [...state.vectorKeys]
+        .map((key) => {
+          const separator = key.lastIndexOf(':');
+          return { projectId: key.slice(0, separator), observationId: Number(key.slice(separator + 1)), distance: 0.01 };
+        })
+        .filter((hit) => !allowed || allowed.includes(hit.projectId));
+    });
+    const options = {
+      query: 'maintenance search recovery notes',
+      projectId: 'recovery-project',
+      reader: { projectId: 'recovery-project', agentId: 'reader' },
+      quality: 'balanced' as const,
+      limit: 5,
+      trackAccess: false,
+    };
+
+    const cold = await searchObservations(options);
+    expect(cold.map((entry) => entry.id)).toContain(1);
+    expect(state.provider.embedBatch).toHaveBeenCalledTimes(1);
+    expect(state.vectorKeys.has('recovery-project:1')).toBe(true);
+    expect(state.vectorUpserts).toHaveBeenCalledTimes(1);
+
+    const warm = await searchObservations(options);
+    expect(warm.map((entry) => entry.id)).toContain(1);
+    expect(state.provider.embedBatch).toHaveBeenCalledTimes(1);
+
+    await store.update({ ...observation(), visibility: 'personal', createdByAgentId: 'owner' });
+    const afterScopeChange = await searchObservations(options);
+    expect(afterScopeChange.map((entry) => entry.id)).not.toContain(1);
+    expect(state.provider.embedBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not recover candidate vectors during automatic recall', async () => {
+    state.provider.local = true;
+    await searchObservations({
+      query: 'maintenance search recovery notes',
+      projectId: 'recovery-project',
+      automaticRecall: true,
+      quality: 'balanced',
+      limit: 5,
+      trackAccess: false,
+    });
+    expect(state.provider.embedBatch).not.toHaveBeenCalled();
+    expect(state.vectorUpserts).not.toHaveBeenCalled();
   });
 
   it('explains lexical supplements without attributing them to vector search', async () => {

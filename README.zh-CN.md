@@ -48,7 +48,7 @@
 
 周五同事修好了构建，周一换个助手，它又建议你试一遍已经失败两次的方案。让它先查项目记忆，就能看到之前试过什么、最后怎么改，以及对应的提交。Memorix 用 Git 识别项目，将记录保存在本机 SQLite 中。
 
-**[2.5.0 更新](CHANGELOG.md#250---2026-12-24)** · [通用助手 SDK](docs/COMPANION.md) · [WorkBuddy 与 Qwen Code](#快速开始) · [模型配置与思考等级](#配置) · [项目选择与记忆恢复](#记忆模型)
+**[2.6.0 更新](CHANGELOG.md#260---2026-12-26)** · [通用助手 SDK](docs/COMPANION.md) · [WorkBuddy 与 Qwen Code](#快速开始) · [模型配置与思考等级](#配置) · [项目选择与记忆恢复](#记忆模型)
 
 <h2 id="支持你的-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="支持你的 Agent" height="32" /></picture></h2>
 
@@ -244,15 +244,16 @@ memorix search "测试缓存"
 
 | 你遇到的情况 | 可以怎么做 |
 | --- | --- |
+| 助手把以前记对的配置改错了 | 打开[主题历史](docs/API_REFERENCE.md#topic-history)，选中正确的旧版本，恢复为一条新修订。 |
 | 这台机器得用一个特殊路径才能构建 | 给路径和启动参数起个固定键名，随时按名字读取。 |
 | 接手项目，想知道当年为什么要绕开某个问题 | 从记忆查回原始依据、相关提交与代码符号。 |
 | 同事已经改了方案，旧建议还在流传 | 查当前生效的决策，也可以回看某天有效的做法。 |
 | 换到另一个编程助手，任务做了一半 | 先取一份任务摘要，需要细节时再打开原始记录。 |
 | 想把个人经验交给团队 | 复核依据，选择共享范围，再导出方便审阅的 Markdown。 |
 
-**想给自己的助手接入记忆？** 可选的 [Companion SDK](docs/COMPANION.md) 能跨会话记住用户偏好，并在用户更正后更新记录。证据不足时，助手可以在指定预算内多读一次。请为每位已验证身份的用户分配独立工作区。
+**想给自己的助手接入记忆？** 可选的 [Companion SDK](docs/COMPANION.md) 能跨会话记住偏好。用户可以暂停记忆、导出当前记录、更正或撤回某一条。证据不足时，助手可以在指定预算内多读一次。请为每位已验证身份的用户分配独立工作区。
 
-[查看完整能力矩阵与命令速查](docs/API_REFERENCE.md#capability-guide) · [2.5.0 完整更新记录](CHANGELOG.md#250---2026-12-24)
+[查看完整能力矩阵与命令速查](docs/API_REFERENCE.md#capability-guide) · [2.6.0 完整更新记录](CHANGELOG.md#260---2026-12-26)
 
 <h3 id="实测性能">本地性能实测</h3>
 

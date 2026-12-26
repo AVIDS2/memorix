@@ -24,6 +24,10 @@ function spawnCommandAsync(command: string, args: string[], input: string): Prom
     let stdout = '';
     let stderr = '';
     let settled = false;
+    // Declared before finish(): spawn() can throw synchronously (E2BIG, or
+    // ENOEXEC on macOS for a script without an interpreter line), and the catch
+    // below settles before any timer exists.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (outcome: SpawnOutcome) => {
       if (settled) return;
       settled = true;
@@ -44,7 +48,7 @@ function spawnCommandAsync(command: string, args: string[], input: string): Prom
       return;
     }
 
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       try {
         child.kill();
       } catch {
@@ -87,7 +91,9 @@ async function runMemorixHook(payload: Record<string, unknown>): Promise<Record<
   if (!preferLegacyCli) {
     result = await spawnCommandAsync(hookBin, ['--agent', 'openclaw'], input);
     const missingBin =
-      result.error?.code === 'ENOENT' ||
+      // ENOEXEC/EACCES: present but not runnable, e.g. a memorix-hook shipped
+      // without its interpreter line. `memorix hook` still works there.
+      ['ENOENT', 'ENOEXEC', 'EACCES'].includes(result.error?.code ?? '') ||
       result.status === 127 ||
       (process.platform === 'win32' && result.status === 1 && /is not recognized/i.test(result.stderr));
     if (missingBin) {

@@ -267,4 +267,173 @@ describe('Formation Stage 2: Resolve', () => {
       expect(jwtCount).toBe(1); // No duplicates
     }
   });
+
+  it('discards an exact duplicate before rules scoring or LLM resolution', async () => {
+    const callLLM = vi.fn(async () => ({ content: JSON.stringify({ action: 'NOOP', targetId: 7 }) }));
+    vi.doMock('../../../src/llm/provider.js', () => ({ callLLM }));
+    try {
+      const result = await runResolve(
+        makeExtract({
+          title: 'Redis session timeout',
+          narrative: 'Redis session cache uses a 30 second timeout.',
+          facts: ['Timeout: 30s'],
+          entityName: 'redis',
+          type: 'gotcha',
+        }),
+        'test-project',
+        async () => [makeHit({
+          observationId: 7,
+          title: 'Redis session timeout',
+          narrative: 'Redis session cache uses a 30 second timeout.',
+          facts: 'Timeout: 30s',
+          entityName: 'redis',
+          type: 'gotcha',
+          score: 12.5,
+        })],
+        () => makeRef({
+          id: 7,
+          title: 'Redis session timeout',
+          narrative: 'Redis session cache uses a 30 second timeout.',
+          facts: ['Timeout: 30s'],
+          entityName: 'redis',
+          type: 'gotcha',
+          projectId: 'test-project',
+          status: 'active',
+          visibility: 'project',
+          sourceDetail: 'explicit',
+        }),
+        true,
+        undefined,
+        { visibility: 'project' },
+      );
+      expect(result).toMatchObject({ action: 'discard', targetId: 7 });
+      expect(result.reason).toContain('#7');
+      expect(callLLM).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('../../../src/llm/provider.js');
+    }
+  });
+
+  it('keeps records with only whitespace or indentation differences', async () => {
+    const result = await runResolve(
+      makeExtract({
+        title: 'Authentication   timeout',
+        narrative: 'Café sessions\n  keep the default timeout.',
+        facts: ['Timeout: 30s', 'Refresh: enabled'],
+        entityName: 'auth-module',
+        type: 'discovery',
+      }),
+      'test-project',
+      async () => [makeHit({ observationId: 8, score: 9.1 })],
+      () => makeRef({
+        id: 8,
+        title: 'Authentication timeout',
+        narrative: 'Café sessions keep the default timeout.',
+        facts: ['Refresh: enabled', 'Timeout: 30s'],
+        entityName: 'auth-module',
+        type: 'discovery',
+        projectId: 'test-project',
+        status: 'active',
+        visibility: 'project',
+        sourceDetail: 'explicit',
+      }),
+      false,
+      undefined,
+      { visibility: 'project' },
+    );
+    expect(result.action).toBe('new');
+  });
+
+  it('keeps an exact duplicate new when the write adds metadata or widens visibility', async () => {
+    const exact = makeExtract({
+      title: 'Redis session timeout',
+      narrative: 'Redis session cache uses a 30 second timeout.',
+      facts: ['Timeout: 30s'],
+      entityName: 'redis',
+      type: 'gotcha',
+    });
+    const existing = () => makeRef({
+      id: 9,
+      title: 'Redis session timeout',
+      narrative: 'Redis session cache uses a 30 second timeout.',
+      facts: ['Timeout: 30s'],
+      entityName: 'redis',
+      type: 'gotcha',
+      projectId: 'test-project',
+      status: 'active',
+      visibility: 'personal',
+      sourceDetail: 'explicit',
+    });
+
+    const widened = await runResolve(
+      exact,
+      'test-project',
+      async () => [makeHit({ observationId: 9, score: 9.1 })],
+      existing,
+      false,
+      undefined,
+      { visibility: 'project' },
+    );
+    const withFiles = await runResolve(
+      exact,
+      'test-project',
+      async () => [makeHit({ observationId: 9, score: 9.1 })],
+      existing,
+      false,
+      undefined,
+      { visibility: 'personal', filesModified: ['src/session.ts'] },
+    );
+    const same = await runResolve(
+      exact,
+      'test-project',
+      async () => [makeHit({ observationId: 9, score: 9.1 })],
+      existing,
+      false,
+      undefined,
+      { visibility: 'personal', filesModified: [] },
+    );
+
+    expect(widened.action).toBe('new');
+    expect(withFiles.action).toBe('new');
+    expect(same).toMatchObject({ action: 'discard', targetId: 9 });
+  });
+
+  const exactDisqualifiers: Array<[string, Partial<ExistingMemoryRef>]> = [
+    ['validUntil', { validUntil: '2999-01-01T00:00:00.000Z' }],
+    ['topicKey', { topicKey: 'redis/session-timeout' }],
+    ['supersededBy', { supersededBy: 12 }],
+    ['future validFrom', { validFrom: '2999-01-01T00:00:00.000Z' }],
+    ['non-explicit sourceDetail', { sourceDetail: 'hook' }],
+  ];
+
+  it.each(exactDisqualifiers)('keeps exact content new when existing has %s', async (_label, overrides) => {
+    const result = await runResolve(
+      makeExtract({
+        title: 'Redis session timeout',
+        narrative: 'Redis session cache uses a 30 second timeout.',
+        facts: ['Timeout: 30s'],
+        entityName: 'redis',
+        type: 'gotcha',
+      }),
+      'test-project',
+      async () => [makeHit({ observationId: 11, score: 9.1 })],
+      () => makeRef({
+        id: 11,
+        title: 'Redis session timeout',
+        narrative: 'Redis session cache uses a 30 second timeout.',
+        facts: ['Timeout: 30s'],
+        entityName: 'redis',
+        type: 'gotcha',
+        projectId: 'test-project',
+        status: 'active',
+        visibility: 'project',
+        sourceDetail: 'explicit',
+        ...overrides,
+      }),
+      false,
+      undefined,
+      { visibility: 'project' },
+    );
+    expect(result.action).toBe('new');
+  });
 });

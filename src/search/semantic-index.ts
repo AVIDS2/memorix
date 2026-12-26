@@ -337,6 +337,41 @@ export async function listSemanticVectorKeys(
   return keys;
 }
 
+/** Check a small candidate page without reading every key in the semantic table. */
+export async function findSemanticVectorKeys(
+  dataDir: string,
+  profile: SemanticIndexProfile,
+  candidates: readonly Pick<SemanticVectorRecord, 'observationId' | 'projectId'>[],
+): Promise<Set<string> | null> {
+  const unique = new Map<string, Pick<SemanticVectorRecord, 'observationId' | 'projectId'>>();
+  for (const candidate of candidates) {
+    if (!candidate.projectId || !Number.isSafeInteger(candidate.observationId)) continue;
+    unique.set(semanticVectorKey(candidate.projectId, candidate.observationId), candidate);
+  }
+  if (unique.size === 0) return new Set();
+
+  const state = await getState(dataDir, profile);
+  if (!state) return null;
+  if (!state.table) return new Set();
+
+  const predicate = [...unique.values()].map((candidate) =>
+    `(project_id = '${escapeSqlString(candidate.projectId)}' AND observation_id = ${Math.trunc(candidate.observationId)})`,
+  ).join(' OR ');
+  const rows = await state.table.query()
+    .where(predicate)
+    .select(['observation_id', 'project_id'])
+    .toArray();
+  const found = new Set<string>();
+  for (const row of rows) {
+    const observationId = Number(row.observation_id);
+    const projectId = String(row.project_id ?? '');
+    if (!Number.isSafeInteger(observationId) || !projectId) continue;
+    const key = semanticVectorKey(projectId, observationId);
+    if (unique.has(key)) found.add(key);
+  }
+  return found;
+}
+
 /** Return persisted vector IDs without loading vector payloads. */
 export async function listSemanticVectorIds(
   dataDir: string,

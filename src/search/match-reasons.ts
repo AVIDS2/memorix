@@ -76,3 +76,78 @@ export function promoteOverlappingNeighbors<T extends { title?: string; entityNa
   }
   return next;
 }
+
+export function comparisonOperands(query: string): [string, string] | null {
+  if (query.length > 1024) return null;
+  const normalized = query.normalize('NFKC').trim().replace(/[?？]$/u, '').trim();
+  const englishPrefix = normalized.match(/^(?:compare|contrast|comparison\s+(?:of|between)|difference\s+between)\s+(.+)$/i);
+  const chinesePrefix = normalized.match(/^(?:对比|比较|对照)\s*(.+)$/u);
+  const chineseSuffix = normalized.match(/^(.+?)(?:有什么区别|有何区别|的区别|的差异|相比|对比|比较|对照)$/u);
+  const directEnglishVersus = normalized.match(/^(.+?)\s+(?:versus|vs\.?)\s+(.+)$/i);
+
+  if (directEnglishVersus) return [directEnglishVersus[1], directEnglishVersus[2]];
+
+  const chinese = Boolean(chinesePrefix || chineseSuffix);
+  const body = englishPrefix?.[1] ?? chinesePrefix?.[1] ?? chineseSuffix?.[1];
+  if (!body) return null;
+
+  const parts = chinese
+    ? body.match(/^(.+?)\s*(?:与|和|跟|及)\s*(.+)$/u)
+    : body.match(/^(.+?)\s+(?:and|with|against|versus|vs\.?|to)\s+(.+)$/i);
+  return parts ? [parts[1].trim(), parts[2].trim()] : null;
+}
+
+/**
+ * For explicit comparisons, keep the first-ranked result fixed and let a
+ * strongly supported second operand pass a near-duplicate of the first. The
+ * high-precision query shape and bounded candidate pool prevent an isolated
+ * tail word from displacing an otherwise relevant neighbor.
+ */
+export function promoteComplementaryNeighbors<T extends { title?: string; entityName?: string }>(
+  entries: readonly T[],
+  limit: number,
+  query: string,
+): T[] {
+  const next = [...entries];
+  const requestedLimit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
+  const window = Math.min(requestedLimit, next.length);
+  if (window <= 1) return next;
+
+  const operands = comparisonOperands(query);
+  if (!operands) return next;
+  const groups = operands.map((operand) => [...new Set(queryOverlapTokens(operand))]);
+  if (groups[0].length === 0 || groups[1].length === 0) return next;
+
+  const textOf = (entry: T) => `${entry.title ?? ''} ${entry.entityName ?? ''}`.normalize('NFKC').toLowerCase();
+  const coverageOf = (entry: T, tokens: readonly string[]) => {
+    const text = `${entry.title ?? ''} ${entry.entityName ?? ''}`.normalize('NFKC').toLowerCase();
+    return tokens.filter((token) => text.includes(token));
+  };
+  const supportsOperand = (entry: T, operand: string, tokens: readonly string[]) => {
+    const text = textOf(entry);
+    const matchedCount = coverageOf(entry, tokens).length;
+    const literal = operand.normalize('NFKC').trim().toLowerCase();
+    const required = Math.max(2, Math.ceil(tokens.length * 0.4));
+    return { matchedCount, supported: Boolean(literal) && text.includes(literal) || matchedCount >= required };
+  };
+
+  const firstSupports = groups.map((tokens, index) => supportsOperand(next[0], operands[index], tokens).supported);
+  const targetGroup = firstSupports[0] && !firstSupports[1] ? 1 : firstSupports[1] && !firstSupports[0] ? 0 : -1;
+  if (targetGroup === -1) return next;
+
+  const current = supportsOperand(next[1], operands[targetGroup], groups[targetGroup]);
+  const poolEnd = Math.min(next.length, 12);
+  let strongestIndex = -1;
+  let strongestCoverage = current.matchedCount;
+  for (let candidateIndex = 2; candidateIndex < poolEnd; candidateIndex += 1) {
+    const candidate = supportsOperand(next[candidateIndex], operands[targetGroup], groups[targetGroup]);
+    if (candidate.supported && candidate.matchedCount > strongestCoverage) {
+      strongestCoverage = candidate.matchedCount;
+      strongestIndex = candidateIndex;
+    }
+  }
+
+  if (strongestIndex !== -1) [next[1], next[strongestIndex]] = [next[strongestIndex], next[1]];
+
+  return next;
+}

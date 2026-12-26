@@ -2271,6 +2271,38 @@ body {
   font-size: 11px !important;
 }
 
+.obs-history {
+  margin-top: 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+  cursor: text;
+}
+
+.obs-history summary {
+  padding: 6px 0;
+  color: var(--accent-blue);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.obs-versions {
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.obs-versions > div {
+  margin: 12px 0 0 3px;
+  border-left: 2px solid var(--border-medium);
+  padding: 0 12px;
+  white-space: pre-wrap;
+}
+
+.obs-versions time, .obs-versions strong { display: block; }
+.obs-versions time { color: var(--accent-purple); font-size: 12px; }
+.obs-versions strong { color: var(--text-primary); margin: 3px 0; }
+
 /* Delete Button */
 .obs-detail-actions {
   display: flex;

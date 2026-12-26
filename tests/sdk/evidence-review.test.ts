@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readMemory, reviewMemory, type MemoryPassage } from '../../src/sdk.js';
+import { checkEvidenceReview, type EvidenceLine } from '../../src/search/evidence-review.js';
 
 const short: MemoryPassage = {
   id: 11, at: '2026-05-01', turns: [{ role: 'user', text: 'The appointment is on May 4.' }],
@@ -74,6 +75,40 @@ describe('evidence review', () => {
     }
   });
 
+  it('preserves negation, speaker, Chinese quotes and required subjects', () => {
+    const audit = (question: string, text: string, answer: string, role: 'user' | 'assistant' = 'user') =>
+      checkEvidenceReview(JSON.stringify({ verdict: 'supported', answer, lines: [1] }),
+        [{ sourceId: 1, at: 'today', role, text }], { question, strictAttribution: true }).verdict;
+    expect(audit('What did I buy?', 'I did not buy tea.', 'I buy tea.')).toBe('invalid');
+    expect(audit('What did I buy?', 'I bought tea.', 'I bought tea.', 'assistant')).toBe('invalid');
+    expect(audit('“甲”和“乙”用了什么？', '甲用水。乙用茶。', '甲用水。')).toBe('invalid');
+    expect(audit('“甲”和“乙”用了什么？', '甲用水。乙用茶。', '甲用水。乙用茶。')).toBe('supported');
+  });
+
+  it('strictly attributes each claim across multiple sources and rejects irrelevant citations', () => {
+    const lines: EvidenceLine[] = [
+      { sourceId: 31, at: '2026-05-01', role: 'user', text: 'Alpha launched May 2.' },
+      { sourceId: 32, at: '2026-05-03', role: 'user', text: 'Beta launched May 4.' },
+      { sourceId: 33, at: '2026-05-05', role: 'user', text: 'A glass vase fell in the kitchen.' },
+    ];
+    const question = 'What did Alpha and Beta each launch?';
+    const answer = 'Alpha launched May 2. Beta launched May 4.';
+
+    expect(checkEvidenceReview(JSON.stringify({ verdict: 'supported', answer, lines: [1, 2] }), lines, {
+      strictAttribution: true, question,
+    })).toMatchObject({ verdict: 'supported', evidence: [lines[0], lines[1]] });
+    expect(checkEvidenceReview(JSON.stringify({ verdict: 'supported', answer, lines: [1] }), lines, {
+      strictAttribution: true, question,
+    })).toMatchObject({ verdict: 'invalid', evidence: [] });
+
+    const irrelevantCitation = JSON.stringify({ verdict: 'supported', answer: 'Alpha launched May 2.', lines: [1, 3] });
+    expect(checkEvidenceReview(irrelevantCitation, lines, { strictAttribution: true, question })).toMatchObject({
+      verdict: 'invalid', evidence: [],
+    });
+    // Existing callers keep the permissive response contract unless they opt in.
+    expect(checkEvidenceReview(irrelevantCitation, lines).verdict).toBe('supported');
+  });
+
   it('retries weak temporal reviews with expanded, chronological multi-session evidence', async () => {
     const sources: MemoryPassage[] = [
       { id: 22, at: '2026-06-10', partial: true, turns: [{ role: 'user', text: 'On June 10, the project moved to beta. ' + 'detail '.repeat(180) }] },
@@ -111,5 +146,24 @@ describe('evidence review', () => {
       expect(await reviewMemory('When?', load, respond, review)).toBeUndefined();
       expect(review).toHaveBeenCalledTimes(changeAt === 'after-draft' ? 0 : 1);
     }
+  });
+
+  it('drops a strict result if one of its cited sources is revoked during review', async () => {
+    const sources: MemoryPassage[] = [
+      { id: 41, at: '2026-05-01', turns: [{ role: 'user', text: 'Alpha launched May 2.' }] },
+      { id: 42, at: '2026-05-03', turns: [{ role: 'user', text: 'Beta launched May 4.' }] },
+    ];
+    let available = sources;
+    const result = await reviewMemory(
+      'What did Alpha and Beta each launch?',
+      async () => available,
+      async () => 'Alpha launched May 2. Beta launched May 4.',
+      async () => {
+        available = [sources[0]];
+        return JSON.stringify({ verdict: 'supported', answer: 'Alpha launched May 2. Beta launched May 4.', lines: [1, 2] });
+      },
+      { strictAttribution: true },
+    );
+    expect(result).toBeUndefined();
   });
 });

@@ -192,6 +192,10 @@ remote log cleanup; add `--yes` only when the acknowledged cutoffs are correct.
 The S3 adapter supports an optional `MEMORIX_SYNC_S3_PREFIX` so several
 independent stores can share one bucket without crossing key spaces.
 
+Credentials recognized by the built-in filter are replaced with `[REDACTED]` in
+the relayed copy only; the local record keeps its original text. Events already
+on the relay are not rewritten, so rotate any credential shared earlier.
+
 ### Saved project topics
 
 A topic key gives a project convention a stable name. Use a short, non-secret

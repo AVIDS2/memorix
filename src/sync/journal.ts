@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 
 import type { Observation } from '../types.js';
 import { nextVersion } from './merge.js';
+import { redactObservation } from './redact.js';
 import type { ChangeEntry, SyncRowState } from './types.js';
 
 export const CREATE_SYNC_TABLES = [
@@ -122,17 +123,23 @@ export function computeChanges(input: ComputeInput): ComputedChange[] {
     // Reuse the recorded key for this row if one exists (its origin device may
     // differ from us); otherwise derive a fresh one.
     const priorEntry = findStateByObsId(state, obs.id);
-    const syncKey = priorEntry?.syncKey ?? deriveSyncKey(obs, deviceId);
+    const row = redactObservation(obs);
+    const syncKey = priorEntry?.syncKey ?? deriveSyncKey(row, deviceId);
     seenKeys.add(syncKey);
 
-    const hash = contentHash(obs);
+    // Only the redacted copy leaves this device, so it is also the basis for
+    // change detection. The local row keeps its original text.
+    const hash = contentHash(row);
     const prior = state.get(syncKey);
-    if (prior && prior.kind === 'upsert' && prior.obsId === obs.id && prior.contentHash === hash) {
-      continue; // unchanged since last ship
+    if (prior && prior.kind === 'upsert' && prior.obsId === obs.id) {
+      if (prior.contentHash === hash) continue; // unchanged since last ship
+      // Another device shipped this row unredacted. Its writer replaces it;
+      // if every replica did, each would produce a competing version.
+      if (row !== obs && prior.writer !== deviceId && prior.contentHash === contentHash(obs)) continue;
     }
     const version = nextVersion(prior, deviceId, at);
     changes.push({
-      entry: { syncKey, kind: 'upsert', version, contentHash: hash, row: obs },
+      entry: { syncKey, kind: 'upsert', version, contentHash: hash, row },
       nextState: { projectId, syncKey, obsId: obs.id, revision: version.revision, writer: deviceId, kind: 'upsert', contentHash: hash, shippedSeq: 0 },
     });
   }

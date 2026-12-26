@@ -321,6 +321,111 @@ describe('runSync end-to-end', () => {
   });
 });
 
+describe('credential redaction', () => {
+  const SECRET = 'synthetic-value-1';
+  const raw = (partial: Partial<Observation> = {}) =>
+    obs({ id: 1, topicKey: 'deploy', title: 'deploy notes', facts: [`password=${SECRET}`, 'region: north'], ...partial });
+
+  it('ships a redacted copy, keeps the local original, and stays quiet afterwards', async () => {
+    const remote = new FakeRemote();
+    const A = new FakeStore('A', [raw({ narrative: `api_key: ${SECRET}` })]);
+    const B = new FakeStore('B');
+    const report = await runSync(A, remote, { deviceId: 'A', ...both });
+    expect(report.redacted).toBe(1);
+    expect(JSON.stringify(remote.batches)).not.toContain(SECRET);
+    expect(A.rows.get(1)!.facts[0]).toBe(`password=${SECRET}`);
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    expect(B.find('deploy notes')!.facts).toEqual(['password=[REDACTED]', 'region: north']);
+    expect((await runSync(A, remote, { deviceId: 'A', ...both })).pushed).toBe(0);
+    expect((await runSync(B, remote, { deviceId: 'B', ...both })).pushed).toBe(0);
+  });
+
+  it('keeps the local original when another device edits a different part of the note', async () => {
+    const remote = new FakeRemote();
+    const A = new FakeStore('A', [raw()]);
+    const B = new FakeStore('B');
+    await runSync(A, remote, { deviceId: 'A', ...both });
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    const copy = B.find('deploy notes')!;
+    B.rows.set(copy.id, { ...copy, title: 'edited on B', facts: [...copy.facts, 'added on B'] });
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    await runSync(A, remote, { deviceId: 'A', ...both });
+    expect(A.rows.get(1)!.title).toBe('edited on B');
+    expect(A.rows.get(1)!.facts).toEqual([`password=${SECRET}`, 'region: north', 'added on B']);
+    expect(A.conflicts).toHaveLength(0);
+    expect((await runSync(A, remote, { deviceId: 'A', ...both })).pushed).toBe(0);
+  });
+
+  it('records the local original when the redacted part itself was replaced', async () => {
+    const remote = new FakeRemote();
+    const A = new FakeStore('A', [raw()]);
+    const B = new FakeStore('B');
+    await runSync(A, remote, { deviceId: 'A', ...both });
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    const copy = B.find('deploy notes')!;
+    B.rows.set(copy.id, { ...copy, facts: ['credential moved to the vault'] });
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    await runSync(A, remote, { deviceId: 'A', ...both });
+    expect(A.rows.get(1)!.facts).toEqual(['credential moved to the vault']);
+    expect(A.conflicts).toHaveLength(1);
+    expect(A.conflicts[0].loserRow!.facts[0]).toBe(`password=${SECRET}`);
+    expect(JSON.stringify(remote.batches)).not.toContain(SECRET);
+  });
+
+  it('replaces a row this device shipped unredacted before the upgrade', async () => {
+    const remote = new FakeRemote();
+    const A = new FakeStore('A', [raw()]);
+    A.state.set('p:p:t:deploy', {
+      projectId: 'p', syncKey: 'p:p:t:deploy', obsId: 1, revision: 1, writer: 'A',
+      kind: 'upsert', contentHash: contentHash(raw()), shippedSeq: 1,
+    });
+    A.seq = 1;
+    await runSync(A, remote, { deviceId: 'A', ...both });
+    expect(remote.batches[0].entries[0].version.revision).toBe(2);
+    expect(JSON.stringify(remote.batches)).not.toContain(SECRET);
+  });
+
+  it('leaves replacing an unredacted row to the device that wrote it', async () => {
+    const remote = new FakeRemote();
+    remote.batches.push({
+      formatVersion: 3, namespace: syncNamespace('p'), projectId: 'p', deviceId: 'old', sequence: 1,
+      producedAt: '2026-01-01T00:00:00.000Z',
+      entries: [{ syncKey: 'p:p:t:deploy', kind: 'upsert', version: { revision: 1, writer: 'old' }, contentHash: contentHash(raw()), row: raw() }],
+    });
+    const B = new FakeStore('B');
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    expect((await runSync(B, remote, { deviceId: 'B', ...both })).pushed).toBe(0);
+  });
+
+  it('never sends an unredacted batch left in the outbox and supersedes its versions', async () => {
+    const remote = new FakeRemote();
+    const A = new FakeStore('A', [raw()]);
+    const hash = contentHash(raw());
+    A.seq = 1;
+    A.pending.push({
+      batch: {
+        formatVersion: 3, namespace: syncNamespace('p'), projectId: 'p', deviceId: 'A', sequence: 1,
+        producedAt: '2026-01-01T00:00:00.000Z',
+        entries: [
+          { syncKey: 'p:p:t:deploy', kind: 'upsert', version: { revision: 1, writer: 'A' }, contentHash: hash, row: raw() },
+          { syncKey: 'p:p:t:gone', kind: 'tombstone', version: { revision: 2, writer: 'A' }, contentHash: '' },
+        ],
+      },
+      states: [
+        { projectId: 'p', syncKey: 'p:p:t:deploy', obsId: 1, revision: 1, writer: 'A', kind: 'upsert', contentHash: hash, shippedSeq: 1 },
+        { projectId: 'p', syncKey: 'p:p:t:gone', obsId: null, revision: 2, writer: 'A', kind: 'tombstone', contentHash: '', shippedSeq: 1 },
+      ],
+    });
+    await runSync(A, remote, { deviceId: 'A', ...both });
+    expect(JSON.stringify(remote.batches)).not.toContain(SECRET);
+    expect(remote.batches).toHaveLength(1);
+    expect(remote.batches[0].sequence).toBe(2);
+    expect(remote.batches[0].entries.map((entry) => entry.version.revision)).toEqual([2, 3]);
+    expect(A.pending).toHaveLength(0);
+    expect((await runSync(A, remote, { deviceId: 'A', ...both })).pushed).toBe(0);
+  });
+});
+
 describe('sync journal fingerprints', () => {
   it('canonicalizes nested object keys and excludes local replica fields', () => {
     const first = obs({

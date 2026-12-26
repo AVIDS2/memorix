@@ -63,6 +63,13 @@ export interface SyncStorePort {
   nextSequence(): Promise<number>;
 }
 
+export class UnshippedLocalChangeError extends Error {
+  constructor() {
+    super('[memorix] pull paused to protect an unshipped local change');
+    this.name = 'UnshippedLocalChangeError';
+  }
+}
+
 const PULL_PAGE_SIZE = 100;
 const MAX_BATCH_BYTES = 750_000;
 

@@ -1,17 +1,20 @@
 /**
- * `memorix sync store <push|pull|status>` — multi-device store replication.
+ * `memorix sync store <push|pull|watch|status>` — multi-device store replication.
  *
  * Separated from `memorix sync rules|workspace` (cross-agent rules) so the two
  * meanings of "sync" never collide. Store sync is opt-in and provider-agnostic;
  * the remote is selected by `MEMORIX_SYNC_PROVIDER`.
  */
 
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { defineCommand } from 'citty';
 
 import { getCliProjectContext, emitError, emitResult } from './operator-shared.js';
 import { getObservationStore, initObservationStore } from '../../store/obs-store.js';
 import { getProjectDataDir } from '../../store/persistence.js';
-import { runSync } from '../../sync/engine.js';
+import { acquireLock, releaseLock } from '../../store/file-lock.js';
+import { runSync, UnshippedLocalChangeError } from '../../sync/engine.js';
 import { createSqliteSyncStore } from '../../sync/store-port.js';
 import { resolveSyncConfig, createRemote } from '../../sync/remote-factory.js';
 import { USER_SYNC_SCOPE_ID } from '../../sync/namespace.js';
@@ -30,6 +33,7 @@ async function openSyncStore(scope: SyncScope) {
     await initObservationStore(dataDir);
     return {
       projectId: USER_SYNC_SCOPE_ID,
+      dataDir,
       syncStore: createSqliteSyncStore(dataDir, getObservationStore(), USER_SYNC_SCOPE_ID, { scope: 'user' }),
     };
   }
@@ -37,6 +41,7 @@ async function openSyncStore(scope: SyncScope) {
   await initObservationStore(dataDir);
   return {
     projectId: project.id,
+    dataDir,
     syncStore: createSqliteSyncStore(dataDir, getObservationStore(), project.id),
   };
 }
@@ -62,6 +67,53 @@ function renderReport(report: SyncReport): string {
   return lines.join('\n');
 }
 
+async function withSyncLock<T>(dataDir: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const lock = path.join(dataDir, '.memorix-sync.lock');
+  await acquireLock(lock, signal);
+  try {
+    signal?.throwIfAborted();
+    return await run();
+  } finally {
+    await releaseLock(lock);
+  }
+}
+
+async function watchSync(intervalMs: number, run: (signal: AbortSignal) => Promise<void>, asJson: boolean): Promise<void> {
+  const stop = new AbortController();
+  const shutdown = () => stop.abort();
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  let retryMs = intervalMs;
+  try {
+    while (!stop.signal.aborted) {
+      let waitMs = intervalMs;
+      try {
+        await run(stop.signal);
+        retryMs = intervalMs;
+      } catch (err) {
+        if (stop.signal.aborted) break;
+        // Network and storage errors may include credentials or paths. Keep watch logs safe.
+        waitMs = retryMs;
+        retryMs = Math.min(retryMs * 2, 3_600_000);
+        const warning = err instanceof UnshippedLocalChangeError
+          ? 'Store pull paused to protect an unshipped local change; retrying'
+          : 'Store sync did not complete; retrying';
+        console.error(asJson ? JSON.stringify({ warning, retryInSeconds: waitMs / 1000 }) : `${warning} in ${waitMs / 1000}s.`);
+      }
+      if (!stop.signal.aborted) {
+        try {
+          await delay(waitMs, undefined, { signal: stop.signal });
+        } catch (err) {
+          if (!stop.signal.aborted) throw err;
+        }
+      }
+    }
+  } finally {
+    process.off('SIGINT', shutdown);
+    process.off('SIGTERM', shutdown);
+  }
+}
+
 export default defineCommand({
   meta: {
     name: 'sync-store',
@@ -74,6 +126,7 @@ export default defineCommand({
     'pull-only': { type: 'boolean', description: 'Only pull remote changes', default: false },
     through: { type: 'string', description: 'Compaction cutoff: device=sequence,device=sequence' },
     yes: { type: 'boolean', description: 'Confirm destructive remote compaction', default: false },
+    interval: { type: 'string', description: 'Seconds between watch runs (5–3600, default 300)' },
     scope: {
       type: 'string',
       description: 'project (default: current Git project) or user (all local projects)',
@@ -99,13 +152,26 @@ export default defineCommand({
         return;
       }
       // Device identity is per data directory, not per Git project.
-      const { projectId, syncStore } = await openSyncStore('user');
-      const deviceId = syncStore.rotateDevice();
+      const { projectId, dataDir, syncStore } = await openSyncStore('user');
+      const deviceId = await withSyncLock(dataDir, async () => syncStore.rotateDevice());
       emitResult({ project: projectId, scope: 'user', deviceId, rotated: true }, `Sync device identity rotated: ${deviceId}`, asJson);
       return;
     }
-    if (action !== 'push' && action !== 'pull' && action !== 'status' && action !== 'compact') {
-      emitError(`unknown action "${action}" (expected push|pull|status|compact|device rotate)`, asJson);
+    if (action !== 'push' && action !== 'pull' && action !== 'status' && action !== 'compact' && action !== 'watch') {
+      emitError(`unknown action "${action}" (expected push|pull|watch|status|compact|device rotate)`, asJson);
+      process.exitCode = 2;
+      return;
+    }
+
+    const interval = String(args.interval ?? '300');
+    const intervalSeconds = Number(interval);
+    if (action === 'watch' && (!/^\d+$/.test(interval) || intervalSeconds < 5 || intervalSeconds > 3600)) {
+      emitError('--interval must be a whole number between 5 and 3600 seconds', asJson);
+      process.exitCode = 2;
+      return;
+    }
+    if (action === 'watch' && args['push-only'] && args['pull-only']) {
+      emitError('--push-only and --pull-only cannot be combined', asJson);
       process.exitCode = 2;
       return;
     }
@@ -128,7 +194,26 @@ export default defineCommand({
       return;
     }
 
-    const { projectId, syncStore } = await openSyncStore(scope);
+    const provider = config.provider;
+    if (action === 'watch') {
+      await watchSync(intervalSeconds * 1000, async (signal) => {
+        const { projectId, dataDir, syncStore } = await openSyncStore(scope);
+        const report = await withSyncLock(dataDir, async () => {
+          const remote = await createRemote(provider, syncStore.namespace());
+          return runSync(syncStore, remote, {
+            deviceId: syncStore.deviceId(),
+            dryRun: Boolean(args.dry),
+            push: !args['pull-only'],
+            pull: !args['push-only'],
+          });
+        }, signal);
+        if (asJson) console.log(JSON.stringify({ project: projectId, ...report }));
+        else emitResult(report, renderReport(report));
+      }, asJson);
+      return;
+    }
+
+    const { projectId, dataDir, syncStore } = await openSyncStore(scope);
 
     if (action === 'compact') {
       if (!args.yes && !args.dry) {
@@ -162,8 +247,10 @@ export default defineCommand({
         return;
       }
       try {
-        await remote.init({ create: false });
-        const result = await remote.compact(through, { dryRun: Boolean(args.dry) });
+        const result = await withSyncLock(dataDir, async () => {
+          await remote.init({ create: false });
+          return remote.compact(through, { dryRun: Boolean(args.dry) });
+        });
         emitResult({ project: projectId, scope, through, ...result, dryRun: Boolean(args.dry) }, `Compaction candidates: ${result.candidates}; deleted: ${result.deleted}`, asJson);
       } catch (err) {
         emitError((err as Error).message, asJson);
@@ -201,21 +288,15 @@ export default defineCommand({
     const doPush = action === 'push' || !args['pull-only'];
     const doPull = action === 'pull' || !args['push-only'];
 
-    let remote;
     try {
-      remote = await createRemote(config.provider, syncStore.namespace());
-    } catch (err) {
-      emitError((err as Error).message, asJson);
-      process.exitCode = 1;
-      return;
-    }
-
-    try {
-      const report = await runSync(syncStore, remote, {
-        deviceId: syncStore.deviceId(),
-        dryRun: Boolean(args.dry),
-        push: doPush,
-        pull: doPull,
+      const report = await withSyncLock(dataDir, async () => {
+        const remote = await createRemote(provider, syncStore.namespace());
+        return runSync(syncStore, remote, {
+          deviceId: syncStore.deviceId(),
+          dryRun: Boolean(args.dry),
+          push: doPush,
+          pull: doPull,
+        });
       });
       emitResult({ project: projectId, ...report }, renderReport(report), asJson);
     } catch (err) {

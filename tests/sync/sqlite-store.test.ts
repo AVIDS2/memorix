@@ -80,6 +80,46 @@ describe('real SQLite multi-device sync', () => {
     storeB.close();
   });
 
+  it.each(['remote update', 'remote deletion', 'local deletion'] as const)(
+    'keeps an unshipped local change during a pull: %s', async (scenario) => {
+      const dataA = await mkdtemp(path.join(os.tmpdir(), 'memorix-sync-conflict-a-'));
+      const dataB = await mkdtemp(path.join(os.tmpdir(), 'memorix-sync-conflict-b-'));
+      const remoteDir = await mkdtemp(path.join(os.tmpdir(), 'memorix-sync-conflict-relay-'));
+      roots.push(dataA, dataB, remoteDir);
+      const storeA = new SqliteBackend();
+      const storeB = new SqliteBackend();
+      await storeA.init(dataA);
+      await storeB.init(dataB);
+      const project = 'org/project';
+      await storeA.insert(observation(1, 'shared fixture'));
+      const a = createSqliteSyncStore(dataA, storeA, project);
+      const b = createSqliteSyncStore(dataB, storeB, project);
+      const relay = () => new FsRemote({ root: remoteDir, namespace: syncNamespace(project) });
+      const push = () => runSync(a, relay(), { deviceId: a.deviceId(), push: true, pull: false, dryRun: false });
+      const pull = (remote = relay()) => runSync(b, remote, { deviceId: b.deviceId(), push: false, pull: true, dryRun: false });
+      await push();
+      await pull();
+      const [local] = await storeB.loadAll();
+      if (scenario === 'remote deletion') await storeA.remove(1);
+      else await storeA.update({ ...(await storeA.getById(1))!, title: 'remote fixture edit' });
+      await push();
+      const remote = relay();
+      const read = remote.pull.bind(remote);
+      remote.pull = async (...args) => {
+        const page = await read(...args);
+        if (scenario === 'local deletion') await storeB.remove(local.id);
+        else await storeB.update({ ...local, title: 'unshipped local fixture edit' });
+        return page;
+      };
+      const cursor = await b.loadCursor();
+      await expect(pull(remote)).rejects.toThrow(/unshipped local change/i);
+      expect(await b.loadCursor()).toEqual(cursor);
+      expect((await storeB.getById(local.id))?.title).toBe(scenario === 'local deletion' ? undefined : 'unshipped local fixture edit');
+      storeA.close();
+      storeB.close();
+    },
+  );
+
   it('replicates every project under --scope user without copying the database', async () => {
     const dataA = await mkdtemp(path.join(os.tmpdir(), 'memorix-sync-user-a-'));
     const dataB = await mkdtemp(path.join(os.tmpdir(), 'memorix-sync-user-b-'));

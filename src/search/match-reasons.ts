@@ -16,8 +16,12 @@ const OVERLAP_SYNONYMS: Array<[string, string[]]> = [
   ['复盘', ['收尾']],
 ];
 
+function queryTerms(query: string): string[] {
+  return query.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
+}
+
 export function queryOverlapTokens(query: string): string[] {
-  const raw = query.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
+  const raw = queryTerms(query);
   const tokens = new Set<string>();
   for (const token of raw) {
     if (token.length > 1) tokens.add(token);
@@ -45,16 +49,30 @@ export function promoteOverlappingNeighbors<T extends { title?: string; entityNa
   entries: readonly T[],
   limit: number,
   tokens: readonly string[],
+  context?: { query: string; isSupplement?: (entry: T) => boolean },
 ): T[] {
   const next = [...entries];
   if (tokens.length === 0 || limit <= 1) return next;
-  const overlapOf = (entry: T) => textOverlap(`${entry.title ?? ''} ${entry.entityName ?? ''}`, tokens);
+  // A single sliding bigram from a longer Chinese phrase is weak evidence.
+  // Keep standalone terms and explicit synonym expansions eligible on their own.
+  const standalone = new Set(context ? queryTerms(context.query) : tokens);
+  for (const [needle, extras] of OVERLAP_SYNONYMS) {
+    if (tokens.includes(needle)) {
+      standalone.add(needle);
+      for (const extra of extras) standalone.add(extra);
+    }
+  }
+  const strongTokens = tokens.filter(token => !/^[\u4e00-\u9fff]{2}$/u.test(token) || standalone.has(token));
+  const textOf = (entry: T) => `${entry.title ?? ''} ${entry.entityName ?? ''}`;
+  // Allow one semantic neighbor to benefit from a partial match. Otherwise
+  // repeated fragments can evict every paraphrase except the first hit.
+  let promotedFragment = false;
   for (;;) {
     let weakestIndex = -1;
     let weakestOverlap = Number.POSITIVE_INFINITY;
     const window = Math.min(limit, next.length);
     for (let index = 1; index < window; index += 1) {
-      const overlap = overlapOf(next[index]);
+      const overlap = textOverlap(textOf(next[index]), tokens);
       if (overlap < weakestOverlap) {
         weakestOverlap = overlap;
         weakestIndex = index;
@@ -62,14 +80,20 @@ export function promoteOverlappingNeighbors<T extends { title?: string; entityNa
     }
     let strongestIndex = -1;
     let strongestOverlap = -1;
+    let strongestIsFragment = false;
     for (let index = limit; index < next.length; index += 1) {
-      const overlap = overlapOf(next[index]);
+      const text = textOf(next[index]);
+      const overlap = textOverlap(text, tokens);
       if (overlap > strongestOverlap) {
+        const fragment = overlap === 1 && !textOverlap(text, strongTokens);
+        if (fragment && (promotedFragment || context?.isSupplement?.(next[index]))) continue;
+        strongestIsFragment = fragment;
         strongestOverlap = overlap;
         strongestIndex = index;
       }
     }
     if (weakestIndex === -1 || strongestIndex === -1 || strongestOverlap <= weakestOverlap) break;
+    if (strongestIsFragment) promotedFragment = true;
     const displaced = next[weakestIndex];
     next[weakestIndex] = next[strongestIndex];
     next[strongestIndex] = displaced;

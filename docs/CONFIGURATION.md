@@ -778,7 +778,17 @@ default namespace.
 ```text
 MEMORIX_SYNC_PROVIDER=fs|github|s3|postgres
 MEMORIX_SYNC_USER_NAMESPACE=your-stable-user-id   # required with --scope user
+MEMORIX_SYNC_PROJECTS=org/app,org/site            # optional, per device
 ```
+
+`MEMORIX_SYNC_PROJECTS` limits which projects this device exchanges. Notes of
+other projects are neither sent nor stored, and new notes of a listed project
+follow automatically. Removing a project from the list stops the exchange but
+deletes nothing, neither here nor on the relay or other devices. Adding one
+later also fetches its earlier notes that are still on the relay. Leave the
+variable unset to allow every project; a list that names no project is an error.
+The list is a local filter, not access control: any device that can read the
+relay can still read everything stored there.
 
 The filesystem relay needs `MEMORIX_SYNC_FS_ROOT`. The GitHub relay needs a
 private relay repository and token:

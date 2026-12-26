@@ -6,15 +6,15 @@
  * This is the only place the engine touches persistence in production.
  */
 import os from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
 import type { ObservationStore } from '../store/obs-store.js';
 import { getDatabase } from '../store/sqlite-db.js';
 import { CREATE_SYNC_TABLES } from './journal.js';
-import { syncNamespace, userSyncNamespace, USER_SYNC_SCOPE_ID } from './namespace.js';
+import { sourceProjectIdFromSyncKey, syncNamespace, userSyncNamespace, USER_SYNC_SCOPE_ID } from './namespace.js';
 import type { SyncStorePort } from './engine.js';
 import type { SyncConflict, SyncCursor, SyncPendingBatch, SyncRowState } from './types.js';
-import type { SyncScope } from './policy.js';
+import { allowedSyncProjects, type SyncScope } from './policy.js';
 
 const SEQ_KEY = 'local_sequence';
 const DEVICE_KEY = 'device_id';
@@ -35,6 +35,7 @@ export function createSqliteSyncStore(
   const db = getDatabase(dataDir);
   const scope: SyncScope = options.scope ?? 'project';
   const scopeId = scope === 'user' ? USER_SYNC_SCOPE_ID : projectId;
+  const allowedProjects = allowedSyncProjects();
   ensureSyncSchema(db, scope === 'user' ? LEGACY_PROJECT_ID : projectId);
   const getMeta = db.prepare('SELECT value FROM sync_meta WHERE key = ?');
   const setMeta = db.prepare('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)');
@@ -105,12 +106,17 @@ export function createSqliteSyncStore(
   }
 
   function cursorKey(): string {
-    return `cursor:${namespace}`;
+    if (!allowedProjects) return `cursor:${namespace}`;
+    // A cursor only covers the projects it was read with. Each list gets its
+    // own, so a project allowed later is read from the start of the relay.
+    const list = createHash('sha256').update(JSON.stringify([...allowedProjects].sort())).digest('hex');
+    return `cursor:${namespace}:${list}`;
   }
 
   return {
     projectId: () => scopeId,
     scope: () => scope,
+    allowedProjects: () => allowedProjects,
     namespace: () => namespace,
     deviceId: ensureDevice,
     assertCanPublish,
@@ -280,16 +286,6 @@ export function createSqliteSyncStore(
       return next;
     },
   };
-}
-
-function sourceProjectIdFromSyncKey(syncKey: string): string | undefined {
-  const match = /^p:([^:]+):/.exec(syncKey);
-  if (!match) return undefined;
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return undefined;
-  }
 }
 
 function ensureSyncSchema(db: any, projectId: string): void {

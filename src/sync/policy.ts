@@ -50,3 +50,18 @@ export function eligibleObservations(
   }
   return { eligible, excluded };
 }
+
+/**
+ * Projects this device may exchange, from `MEMORIX_SYNC_PROJECTS`. `undefined`
+ * means no restriction. A list that names no project is refused, because
+ * reading it as "no restriction" would share everything by accident.
+ */
+export function allowedSyncProjects(env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> | undefined {
+  const raw = env.MEMORIX_SYNC_PROJECTS;
+  if (raw === undefined) return undefined;
+  const projects = raw.split(',').map((value) => value.trim()).filter(Boolean);
+  if (projects.length === 0) {
+    throw new Error('[memorix] MEMORIX_SYNC_PROJECTS names no project; list project ids separated by commas, or unset it to allow every project');
+  }
+  return new Set(projects);
+}

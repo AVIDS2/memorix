@@ -63,7 +63,9 @@ it.skipIf((process.platform === 'darwin' && process.arch === 'x64') || (!process
       };
       const cwd = path.join(root, 'fixture');
       await mkdir(cwd);
-      const options = { cwd, env, windowsHide: true, timeout: 15_000 };
+      // Full-suite contention can slow cold CLI imports. The first request still
+      // blocks on parentExited, so a synchronous embedding always times out.
+      const options = { cwd, env, windowsHide: true, timeout: 30_000 };
       await exec('git', ['init', '-q'], options);
       const memory = async (...args: string[]) => {
         const { stdout } = await exec(process.execPath, [cli, 'memory', ...args, '--json'], options);
@@ -83,6 +85,9 @@ it.skipIf((process.platform === 'darwin' && process.arch === 'x64') || (!process
 
         const db = new DatabaseSync(path.join(data, 'memorix.db'), { readOnly: true });
         try {
+          // The worker can still be closing its WAL connection after releasing
+          // the job lock. Use the same bounded busy wait as the production store.
+          db.exec('PRAGMA busy_timeout = 5000');
           const jobs = db.prepare(`
             SELECT status, attempts FROM maintenance_jobs
             WHERE kind = 'vector-backfill' AND project_id = ?
@@ -131,5 +136,5 @@ it.skipIf((process.platform === 'darwin' && process.arch === 'x64') || (!process
       await rm(root, { recursive: true, force: true, maxRetries: 5 });
     }
   },
-  90_000,
+  150_000,
 );

@@ -1,4 +1,9 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+let dataDir: string;
 
 const mocks = vi.hoisted(() => ({ runSync: vi.fn(), createRemote: vi.fn(), emitError: vi.fn() }));
 vi.mock('../../src/sync/engine.js', () => ({ runSync: mocks.runSync }));
@@ -7,7 +12,7 @@ vi.mock('../../src/sync/remote-factory.js', () => ({
   createRemote: mocks.createRemote,
 }));
 vi.mock('../../src/cli/commands/operator-shared.js', () => ({
-  getCliProjectContext: async () => ({ project: { id: 'example-project' }, dataDir: '/unused' }),
+  getCliProjectContext: async () => ({ project: { id: 'example-project' }, dataDir }),
   emitResult: vi.fn(),
   emitError: mocks.emitError,
 }));
@@ -20,11 +25,15 @@ import sync from '../../src/cli/commands/sync.js';
 
 describe('store sync direction flags', () => {
   const originalExitCode = process.exitCode;
-  beforeEach(() => {
+  beforeEach(async () => {
+    dataDir = await mkdtemp(path.join(tmpdir(), 'memorix-direction-'));
     vi.clearAllMocks();
     mocks.runSync.mockResolvedValue({ decisions: [] });
   });
-  afterEach(() => { process.exitCode = originalExitCode; });
+  afterEach(async () => {
+    process.exitCode = originalExitCode;
+    await rm(dataDir, { recursive: true, force: true });
+  });
 
   it.each([
     ['pull', 'pull-only', false, true],

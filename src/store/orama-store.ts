@@ -1902,9 +1902,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     intermediate = applySurfacedDemotion(intermediate, options.surfacedIds);
   }
 
-  // Project over-fetching and canonical title additions can exceed the request limit.
-  if (projectIds || exactKeys.size) {
-    intermediate = intermediate.slice(0, options.limit ?? 20);
+  // Session demotion can over-fetch even when no project or exact title is selected.
+  if (intermediate.length > retrievalPlan.limit) {
+    intermediate = intermediate.slice(0, retrievalPlan.limit);
   }
 
   // ── Provenance Tiebreaker (standard tier only) ──────────────────

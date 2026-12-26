@@ -13,6 +13,11 @@ tests directly with Node/npm on the E: workspace. Do not start Docker or add
 local Docker data. The Dockerfile and image workflow remain deployment
 artifacts for the VPS/hosted build path only.
 
+**Release cadence:** bundle routine fixes, refinements and compatible extensions
+in patch releases. Start from the latest published version. After 2.6.0 the
+next routine version is 2.6.1. Reserve minor and major increments for substantial
+milestones. Test maintenance alone does not require a package release.
+
 ## v2.6.0 release scope
 
 - Preserve bounded SQLite topic history, keep current retrieval isolated from old text and expose owner controls through the SDK. See [topic history](docs/API_REFERENCE.md#topic-history) and [companion](docs/COMPANION.md).

@@ -429,10 +429,17 @@ model registry is unchanged. The default model is text-only, so image analysis
 needs an explicitly selected vision model (for example
 `google-aistudio/gemini-4-neon`).
 
+### Direct OpenAI model
+
+If no model is specified, the direct OpenAI preset uses `gpt-5.6-luna`, the
+[recommended replacement](https://developers.openai.com/api/docs/deprecations)
+for `gpt-4.1-nano`. A configured model always wins. Remove a retired model
+override or select a model available to your account.
+
 ### TrustedRouter memory preset
 
-[TrustedRouter](https://trustedrouter.com?utm_source=memorix) is an OpenAI-compatible LLM router
-whose gateways run in attested confidential computing. It is available in
+[TrustedRouter](https://trustedrouter.com) is an OpenAI-compatible LLM router.
+It is available in
 `memorix init` and the configuration TUI as an optional memory LLM preset.
 
 ```toml
@@ -452,8 +459,8 @@ processing with this preset may incur charges. Memory requests carry a fixed
 `model` accepts any chat model ID from the public list at
 https://api.trustedrouter.com/v1/models, for example `openai/gpt-6.2-sol`,
 `anthropic/claude-sonnet-5.5`, `google/gemini-3.8-flash` or
-`z-ai/glm-5.3-flash`. See https://trustedrouter.com/docs?utm_source=memorix and create a key at
-https://trustedrouter.com/console/api-keys?utm_source=memorix.
+`z-ai/glm-5.3-flash`. See https://trustedrouter.com/docs and create a key at
+https://trustedrouter.com/console/api-keys.
 
 `TRUSTEDROUTER_API_KEY` is used only when this memory preset is selected, and
 the preset does not borrow other providers' keys. Setting the key alone does
@@ -817,6 +824,12 @@ Common keys:
 
 ### Optional store sync
 
+Configure `MEMORIX_SYNC_*` in the process environment or your personal
+`~/.memorix/.env`. Move any existing project-local relay settings there before
+upgrading. The project `.env` cannot select a relay, widen a device's project
+list or increase the HTTP reranking window. Before enabling a watcher,
+preview the result with `memorix sync store status` in the intended scope.
+
 Store sync is disabled unless `MEMORIX_SYNC_PROVIDER` is explicitly set. It
 replicates approved project-visible observation events, never the live SQLite
 file or its `-wal` / `-shm` companions. The local SQLite store remains the
@@ -838,8 +851,11 @@ follow automatically. Removing a project from the list stops the exchange but
 deletes nothing, neither here nor on the relay or other devices. Adding one
 later also fetches its earlier notes that are still on the relay. Leave the
 variable unset to allow every project; a list that names no project is an error.
-The list is a local filter, not access control: any device that can read the
-relay can still read everything stored there.
+The list filters local imports and exports. Anyone with read access to the
+relay can still read all its batches. Use separate relays for different trust
+boundaries. Only credentials recognized by the built-in filter are redacted
+in outbound copies. Prior relay data is unchanged. Rotate previously exposed
+credentials and check backups before resuming sync.
 
 The filesystem relay needs `MEMORIX_SYNC_FS_ROOT`. The GitHub relay needs a
 private relay repository and token:

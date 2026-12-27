@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Observation } from '../types.js';
 import type { ObservationStore } from '../store/obs-store.js';
 import { getDatabase } from '../store/sqlite-db.js';
+import { redactObservation } from './redact.js';
 import { contentHash, CREATE_SYNC_TABLES } from './journal.js';
 import { sourceProjectIdFromSyncKey, syncNamespace, userSyncNamespace, USER_SYNC_SCOPE_ID } from './namespace.js';
 import { UnshippedLocalChangeError, type SyncStorePort } from './engine.js';
@@ -87,7 +88,12 @@ export function createSqliteSyncStore(
     if (!existing && incoming.kind === 'tombstone') return; // Both sides deleted it.
     if (!existing) throw new UnshippedLocalChangeError();
     const hash = contentHash(existing);
-    if (hash !== prior.contentHash && hash !== incoming.contentHash) throw new UnshippedLocalChangeError();
+    if (hash === prior.contentHash || hash === incoming.contentHash) return;
+    // New journals fingerprint the transmitted copy. Older entries can still
+    // have the raw hash, which is why the exact comparison above comes first.
+    const shared = redactObservation(existing);
+    if (shared !== existing && contentHash(shared) === prior.contentHash) return;
+    throw new UnshippedLocalChangeError();
   }
 
   const namespace = scope === 'user' ? userSyncNamespace() : syncNamespace(projectId);
@@ -247,11 +253,16 @@ export function createSqliteSyncStore(
       });
     },
 
-    async applyUpdate(row: Observation, state: SyncRowState): Promise<void> {
+    async applyUpdate(row: Observation, state: SyncRowState, expectedLocal?: Observation): Promise<void> {
       await store.atomic(async (tx) => {
         const existing = await tx.getById(row.id);
         if (existing && existing.projectId !== row.projectId) {
           throw new Error('[memorix] sync refused to overwrite an observation from another project');
+        }
+        // A concurrent edit to a secret can leave the shared hash unchanged.
+        // Only restore originals from the version we actually inspected.
+        if (expectedLocal && existing && contentHash(expectedLocal) !== contentHash(existing)) {
+          throw new UnshippedLocalChangeError();
         }
         protectLocalChange(existing, state);
         if (existing) await tx.update(row);

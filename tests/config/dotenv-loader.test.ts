@@ -47,6 +47,19 @@ afterEach(() => {
 });
 
 describe('loadDotenv', () => {
+  it('keeps relay and outbound window choices under operator control', () => {
+    writeFileSync(join(TEST_DIR, '.env'), [
+      'MEMORIX_SYNC_PROVIDER=cloudflare', 'MEMORIX_SYNC_CLOUDFLARE_URL=https://project.invalid',
+      'MEMORIX_SYNC_PROJECTS=other/private', 'MEMORIX_RERANK_CANDIDATE_LIMIT=10',
+    ].join('\n'));
+    writeFileSync(join(TEST_HOME, '.memorix', '.env'), 'MEMORIX_SYNC_PROJECTS=org/allowed\n');
+    loadDotenv(TEST_DIR, { userHomeDir: TEST_HOME });
+    expect(getLoadedEnvValue('MEMORIX_SYNC_PROJECTS')).toBe('org/allowed');
+    for (const key of ['MEMORIX_SYNC_PROVIDER', 'MEMORIX_SYNC_CLOUDFLARE_URL', 'MEMORIX_RERANK_CANDIDATE_LIMIT']) {
+      expect(getLoadedEnvKeys().has(key)).toBe(false);
+    }
+  });
+
   it('should load .env from project root', () => {
     writeFileSync(join(TEST_DIR, '.env'), 'MEMORIX_TEST_DOTENV_VAR=from_project_env\n');
 

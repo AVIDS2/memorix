@@ -267,6 +267,17 @@ describe('real SQLite multi-device sync', () => {
     expect((await storeA.loadByProject('org/project'))[0].facts).toEqual([`password=${secret}`]);
     expect((await storeB.loadByProject('org/project'))[0].facts).toEqual(['password=[REDACTED]']);
 
+    // A peer can edit a different field on its redacted copy. Comparing the
+    // raw local hash to the shipped hash would incorrectly block this pull.
+    const peer = (await storeB.loadByProject('org/project'))[0];
+    await storeB.update({ ...peer, title: 'peer edit after redaction' });
+    await runSync(syncB, remote(), { deviceId: syncB.deviceId(), ...both });
+    await runSync(syncA, remote(), { deviceId: syncA.deviceId(), ...both });
+    const restored = (await storeA.loadByProject('org/project'))[0];
+    expect(restored.title).toBe('peer edit after redaction');
+    expect(restored.facts).toEqual([`password=${secret}`]);
+    expect((await runSync(syncA, remote(), { deviceId: syncA.deviceId(), ...both })).pushed).toBe(0);
+
     const { readdir, readFile } = await import('node:fs/promises');
     const files = (await readdir(remoteDir, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
     expect(files.length).toBeGreaterThan(0);

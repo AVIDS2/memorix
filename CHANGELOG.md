@@ -5,9 +5,17 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
-- Added the optional TrustedRouter memory preset.
+- Add the optional TrustedRouter memory preset (#498).
+- Opt into store sync on a timer, per-device project selection and a self-hosted Cloudflare Workers/D1 relay (#508, #515, #507).
+- Allow a larger HTTP reranking window on explicit thorough searches (#511).
+
+### Migration
+- Move project-local `MEMORIX_SYNC_*` overrides into the process environment or `~/.memorix/.env` before upgrading. The same rule applies to `MEMORIX_RERANK_CANDIDATE_LIMIT`.
 
 ### Fixed
+- Honor explicit one-way sync and protect pending local edits during pulls (#505, #508).
+- Apply date bounds before fallback selection, honor global limits after session demotion and keep weak Chinese fragments from crowding out semantic results (#501, #503, #510).
+- Use `gpt-5.6-luna` for direct OpenAI defaults, including new CLI/TUI configurations. Existing model overrides remain intact (#517).
 - `memorix sync store` now redacts recognized credentials in the copy it relays. The local memory keeps its original text, and `status` reports how many notes are shared redacted.
 
 ## [2.6.0] - 2026-12-26

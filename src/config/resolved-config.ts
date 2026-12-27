@@ -1,3 +1,4 @@
+import { parseRerankCandidateLimit } from '../rerank/policy.js';
 import type { ThinkingLevel } from './toml-loader.js';
 import { getMediaConfig } from './media-config.js';
 import { homedir } from 'node:os';
@@ -62,6 +63,7 @@ export interface ResolvedMemorixConfig {
   };
   rerank: {
     provider: 'off' | 'http';
+    candidateLimit: number;
     model?: string;
     baseUrl?: string;
     apiKey?: string;
@@ -364,6 +366,7 @@ function getEnvSourceNames(): string[] {
     'MEMORIX_RETRIEVAL_CJK',
     'MEMORIX_RETRIEVAL_ASCII',
     'MEMORIX_RERANK_PROVIDER',
+    'MEMORIX_RERANK_CANDIDATE_LIMIT',
     'MEMORIX_RERANK_MODEL',
     'MEMORIX_RERANK_BASE_URL',
     'MEMORIX_RERANK_API_KEY',
@@ -465,7 +468,8 @@ function resolveRerankLane(args: {
   const canSendRequest = provider === 'http' && Boolean(baseUrl)
     && (Boolean(apiKey) || !args.memoryLlmApiKey || sameEndpoint);
 
-  return { provider, model, baseUrl, apiKey, canSendRequest };
+  const candidateLimit = parseRerankCandidateLimit(process.env.MEMORIX_RERANK_CANDIDATE_LIMIT);
+  return { provider, model, baseUrl, apiKey, canSendRequest, candidateLimit };
 }
 
 /**

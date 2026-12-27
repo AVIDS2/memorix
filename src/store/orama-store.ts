@@ -28,7 +28,6 @@ import { maybeExpandSearchQuery } from '../search/query-expansion.js';
 import {
   DEFAULT_RERANK_CANDIDATE_LIMIT,
   MIN_RERANK_CANDIDATES,
-  parseRerankCandidateLimit,
   parseRerankTimeoutMs,
   shouldAttemptHttpRerank,
   shouldAttemptLlmRerank,
@@ -2033,7 +2032,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     const httpConfigured = isNeuralRerankEnabled();
     const candidateLimit = httpConfigured && httpGate && !options.automaticRecall
       && (options.limit ?? 20) >= MIN_RERANK_CANDIDATES
-      ? parseRerankCandidateLimit(process.env.MEMORIX_RERANK_CANDIDATE_LIMIT)
+      ? getResolvedConfig().rerank.candidateLimit
       : DEFAULT_RERANK_CANDIDATE_LIMIT;
     const toRerank = intermediate.slice(0, candidateLimit);
     if (candidateLimit > DEFAULT_RERANK_CANDIDATE_LIMIT && intermediate.length < candidateLimit) {

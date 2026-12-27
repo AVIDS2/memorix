@@ -54,7 +54,7 @@ export interface SyncStorePort {
   /** Insert an imported observation and its sync state atomically. */
   applyInsert(row: Observation, state: SyncRowState): Promise<void>;
   /** Update an existing observation and its sync state atomically. */
-  applyUpdate(row: Observation, state: SyncRowState): Promise<void>;
+  applyUpdate(row: Observation, state: SyncRowState, expectedLocal?: Observation): Promise<void>;
   /** Remove an observation and persist its tombstone state atomically. */
   applyRemove(id: number, state: SyncRowState): Promise<void>;
   getById(id: number): Promise<Observation | undefined>;
@@ -279,7 +279,7 @@ export async function runSync(
               }
               const row = { ...restored.row, id: action.obsId };
               next = { projectId: store.projectId(), syncKey: entry.syncKey, obsId: action.obsId, revision: action.version.revision, writer: action.version.writer, kind: 'upsert', contentHash: action.contentHash, shippedSeq: local?.shippedSeq ?? 0 };
-              await store.applyUpdate(row, next);
+              await store.applyUpdate(row, next, currentRow);
             } else {
               next = { projectId: store.projectId(), syncKey: entry.syncKey, obsId: null, revision: action.version.revision, writer: action.version.writer, kind: 'tombstone', contentHash: '', shippedSeq: local?.shippedSeq ?? 0 };
               await store.applyRemove(action.obsId, next);

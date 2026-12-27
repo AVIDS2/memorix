@@ -1602,7 +1602,7 @@ body {
   transition: transform var(--transition-fast);
 }
 
-.project-switcher.open .project-chevron {
+.project-trigger[aria-expanded="true"] .project-chevron {
   transform: rotate(180deg);
 }
 
@@ -1622,7 +1622,7 @@ body {
   animation: dropdownIn 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
 
-.project-switcher.open .project-dropdown {
+.project-trigger[aria-expanded="true"] + .project-dropdown {
   display: block;
 }
 

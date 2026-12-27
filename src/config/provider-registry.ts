@@ -47,7 +47,7 @@ export const PROVIDER_REGISTRY: Readonly<Record<LLMProviderId, LLMProviderSpec>>
   openai: {
     id: 'openai',
     defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4.1-nano',
+    defaultModel: 'gpt-5.6-luna',
     apiKeyEnv: 'OPENAI_API_KEY',
     usesPresetKeyOnly: false,
     openaiCompatible: true,

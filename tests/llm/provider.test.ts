@@ -70,6 +70,45 @@ describe('initLLM config scopes', () => {
     setLLMConfig(null);
   });
 
+  it('defaults OpenAI memory and agent to gpt-5.6-luna and preserves explicit models', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'openai';
+    process.env.MEMORIX_LLM_API_KEY = 'sk-memory';
+    process.env.MEMORIX_AGENT_PROVIDER = 'openai';
+    process.env.MEMORIX_AGENT_API_KEY = 'sk-agent';
+    const options = { projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+    for (const scope of ['memory', 'agent'] as const) {
+      expect(initLLM({ ...options, scope })).toMatchObject({
+        provider: 'openai', model: 'gpt-5.6-luna', baseUrl: 'https://api.openai.com/v1',
+      });
+    }
+    process.env.MEMORIX_LLM_MODEL = 'gpt-4.1-nano';
+    process.env.MEMORIX_AGENT_MODEL = 'agent-model';
+    expect(initLLM({ ...options, scope: 'memory' })?.model).toBe('gpt-4.1-nano');
+    expect(initLLM({ ...options, scope: 'agent' })?.model).toBe('agent-model');
+  });
+
+  it('sends direct OpenAI gpt-5.6-luna completion tokens and mapped reasoning effort', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      Response.json({ choices: [{ message: { content: 'ok' } }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      for (const [thinking, effort] of [['off', 'none'], ['minimal', 'low'], ['xhigh', 'xhigh']] as const) {
+        fetchMock.mockClear();
+        setLLMConfig({ provider: 'openai', apiKey: 'sk-test', model: 'gpt-5.6-luna',
+          baseUrl: 'https://api.openai.com/v1', thinking });
+        expect((await callLLM('Summarize.', 'A fact.')).content).toBe('ok');
+        const [url, options] = fetchMock.mock.calls[0];
+        expect(url).toBe('https://api.openai.com/v1/chat/completions');
+        const body = JSON.parse(options.body);
+        expect(body).toMatchObject({ model: 'gpt-5.6-luna', max_completion_tokens: 1024, reasoning_effort: effort });
+        expect(body).not.toHaveProperty('max_tokens');
+        expect(body).not.toHaveProperty('temperature');
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('initializes the optional Atlas memory preset and preserves explicit overrides', () => {
     process.env.MEMORIX_LLM_PROVIDER = 'atlascloud';
     process.env.MEMORIX_LLM_API_KEY = 'atlas-test-key';

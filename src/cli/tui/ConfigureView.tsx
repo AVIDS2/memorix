@@ -183,6 +183,7 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
   const SESSION_OPTIONS = [
     { key: 'full', label: 'Full' },
     { key: 'minimal', label: 'Minimal (default)' },
+    { key: 'auto', label: 'Auto (recall on relevant prompts with supported hooks)' },
     { key: 'silent', label: 'Silent' },
     { key: 'back', label: 'Back', color: COLORS.muted },
   ];

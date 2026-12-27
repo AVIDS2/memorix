@@ -86,6 +86,66 @@ async function check(prompt, expected, mode = "recall", onSecondRequest) {
   console.log('native', prompt, pattern.map(p => p ? 'recalled' : 'skipped').join(' -> '));
 }
 
+async function checkLocalRepair() {
+  const invoke = (args, input) => JSON.parse(execFileSync(process.execPath, [operator, ...args, '--json'],
+    { cwd, input, windowsHide: true, encoding: 'utf8' }));
+  const local = action => ['memory', 'local', action, 'z7'];
+  invoke(local('set'), 'amber-canary at 192.0.2.55');
+  await check('连一下 Z7', true);
+  await check('连一下 Z7', false, 'manual');
+  await check('Skip memory, connect Z7', false);
+  writeFileSync(join(cwd, 'probe.txt'), 'probe-read-ok');
+  await check('ssh z7', true, 'recall', () => invoke(local('revoke')));
+  await check('ssh z7', false);
+  invoke(['memory', 'local', 'set', '周会'], 'amber-canary / room 207');
+  await check('周会的会议室在哪？', true, 'auto');
+  await check('旧周会的会议室在哪？', false, 'auto');
+  invoke(['memory', 'local', 'forget', '周会']);
+  await check('周会的会议室在哪？', false, 'auto');
+  invoke(['memory', 'local', 'auto', 'on']);
+  await request('My Orion exports always go to /data/amber-canary.', 'auto');
+  await check('Where do Orion exports go?', true, 'recall');
+  await request('My Orion exports now go to /media/revised.', 'auto');
+  await check('Where do Orion exports go?', false, 'recall');
+  assert.match(JSON.stringify(requests[0]), /media\/revised/);
+  invoke(['memory', 'local', 'auto', 'off']);
+  await check('Where do Orion exports go?', false, 'recall');
+  assert.doesNotMatch(JSON.stringify(requests[0]), /media\/revised/);
+  const before = { id: 'r1', suite: 'tests/queue.spec.js', passed: 0, failed: 1, exit: 1 };
+  const after = { ...before, id: 'r2', passed: 1, failed: 0, exit: 0 };
+  const receipt = JSON.stringify({
+    symbol: 'WrappedQueue', title: 'Queue rollover', lesson: 'Check amber-canary offsets.', before, after,
+  });
+  const { id } = invoke(['memory', 'learn'], receipt);
+  assert.equal(invoke(['memory', 'learn'], receipt).experience.checks, 1);
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ private: true, scripts: { test: 'node fixture.cjs' } }));
+  writeFileSync(join(cwd, 'fixture.cjs'), 'console.error("FAIL tests/queue.spec.js"); process.exitCode = 1;');
+  lookupTool = 'bash';
+  handoff = { command: 'npm test' };
+  for (const expected of [true, false]) {
+    await request('Reproduce the test failure', 'recall');
+    assert.equal(requests.length, 2);
+    const tools = JSON.stringify(requests[1].filter(m => m.role === 'tool'));
+    assert.match(tools, /FAIL tests\/queue.spec.js/);
+    assert.equal(tools.includes('amber-canary'), expected);
+    if (expected) invoke(['feedback', 'record', '--id', id, '--signal', 'verification-failure', '--source', 'r3']);
+  }
+  assert.equal(invoke(['memory', 'learn'], receipt).experience.hold, 'verification-failure');
+  const pytest = 'tests/test_structures.py';
+  invoke(['memory', 'learn'], JSON.stringify({ ...JSON.parse(receipt),
+    before: { ...before, id: 'py-red', suite: pytest }, after: { ...after, id: 'py-green', suite: pytest } }));
+  for (const [name, expected] of [['test_date_format', false], ['test_wrapped_queue', true]]) {
+    const line = 'FAILED ' + pytest + '::' + name;
+    writeFileSync(join(cwd, 'fixture.cjs'), 'console.error(' + JSON.stringify(line) + '); process.exitCode = 1;');
+    await request('Reproduce the test failure', 'recall');
+    assert.equal(requests.length, 2);
+    const tools = JSON.stringify(requests[1].filter(m => m.role === 'tool'));
+    assert.ok(tools.includes(line));
+    assert.equal(tools.includes('amber-canary'), expected);
+  }
+  console.log('Native failed-suite recall and withdrawal passed.');
+}
+
 async function checkTransfer(client) {
   const ids = [];
   const record = (id, signal, source) => JSON.parse(execFileSync(process.execPath, [operator, 'feedback', 'record',
@@ -286,6 +346,7 @@ async function run() {
     writeFileSync(join(dir,'models.json'),JSON.stringify({providers:{fixture}}));
   }
   execFileSync('git', ['init','--quiet',cwd], {windowsHide:true});
+  if (process.argv.includes('--local-repair')) return checkLocalRepair();
   const { createMemoryClient } = await import('../dist/sdk.js');
   client = await createMemoryClient({ projectRoot: cwd, silent: true });
   if (process.argv.includes('--transfer')) {

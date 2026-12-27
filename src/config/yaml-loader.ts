@@ -98,7 +98,7 @@ export interface MemorixYamlConfig {
   /** Behavior settings */
   behavior?: {
     /** Session start injection mode */
-    sessionInject?: 'full' | 'minimal' | 'silent';
+    sessionInject?: 'full' | 'minimal' | 'silent' | 'auto';
     /** Show sync advisory on first search */
     syncAdvisory?: boolean;
     /** Auto-archive expired memories on startup */

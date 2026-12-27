@@ -21,11 +21,11 @@ async function projectContext(cwd: string, requireGit = false) {
 async function capture() {
   const { captureCompactionCheckpoint } = await import('../memory/compaction.js');
   const { sanitizeCredentials } = await import('../memory/secret-filter.js');
-  const { handleHookEvent } = await import('../hooks/handler.js');
+  const { handleHookEvent, createTurnCapture } = await import('../hooks/handler.js');
   const { initObservations, storeObservation } = await import('../memory/observations.js');
   type HookRecord = Omit<Parameters<typeof storeObservation>[0], 'projectId' | 'sessionId' | 'sourceDetail'>;
   return {
-    captureCompactionCheckpoint, sanitizeCredentials, handleHookEvent,
+    captureCompactionCheckpoint, sanitizeCredentials, handleHookEvent, createTurnCapture,
     async saveHook(observation: HookRecord, metadata: { cwd: string; sessionId: string }) {
       const { dataDir, canonicalId } = await projectContext(metadata.cwd || process.cwd(), true);
       const { initObservationStore } = await import('../store/obs-store.js');
@@ -43,6 +43,10 @@ async function capture() {
 export const capabilities = {
   project: async () => ({ projectContext }),
   capture,
+  async localNotes() {
+    const { manageLocalContext, learnLocalPrompt } = await import('../memory/local-context.js');
+    return { manageLocalContext, learnLocalPrompt };
+  },
   async defaults() {
     const { getResolvedConfigForCwd } = await import('../config/resolved-config.js');
     return { getResolvedConfigForCwd: (cwd: string) => ({ agent: getResolvedConfigForCwd(cwd).agent }) };
@@ -74,7 +78,11 @@ export const capabilities = {
     const { countTextTokens } = await import('../compact/token-budget.js');
     const { isValidAtTimestamp } = await import('../core/retrieval-policy.js');
     const { redactCredentials } = await import('../memory/secret-filter.js');
-    return { countTextTokens, isValidAtTimestamp, redactCredentials };
+    const { openLocalContext } = await import('../memory/local-context.js');
+    const { declinesMemory } = await import('../memory/prompt-privacy.js');
+    const { openRepairLead } = await import('../memory/repair-experience.js');
+    const { pickGitHistory } = await import('../search/automatic-recall.js');
+    return { countTextTokens, isValidAtTimestamp, redactCredentials, openLocalContext, declinesMemory, openRepairLead, pickGitHistory };
   },
   async feedback() {
     const { MemoryFeedbackStore, observationIdFromRef } = await import('../memory/feedback.js');

@@ -31,6 +31,10 @@ export function memoryQuery(prompt: string, branch?: () => readonly HistoryEntry
 		}
 	}
 	if (requestsTransfer(query)) return query.length <= 500 ? query : "";
+	if (/[?？]|(?:只|请)(?:给|回答|回复|说|返回|输出)|(?:存|记|留)(?:了|下|过|着)|\b(?:saved|stored|recall|remind|give|return|reply|retrieve|look up|tell me|show me)\b/iu.test(query)) {
+		return query.length <= 500 ? query : "";
+	}
+	if (/\b(?:ssh|connect|rsync|scp|ping|bookmark|portal|dashboard|vault|notes?|checklist|clash|proxy|where is|resume)\b|连接|连一下|连上|直连|登录|联调|上板|入口|网址|后台|笔记|备忘|会议室|路径|在哪|放哪|怎么进|怎么走|注意事项|注意什么|凭据位置|密码管理器|代理|交接|接着做/iu.test(query)) return query.length <= 500 ? query : "";
 	return development.test(query) ? query.slice(0, 500) : "";
 }
 
@@ -56,14 +60,23 @@ export function createTurnMemory() {
 		const controller = new AbortController();
 		active = controller;
 		const { signal } = controller;
-		const timer = setTimeout(() => controller.abort(), 300);
+		// A cold, local notebook read includes opening the project and checking
+		// the user's grant. Give it room for disk contention without extending
+		// the deadline for ordinary project retrieval or waiting on a model.
+		const localOnly = !development.test(query) && !requestsTransfer(query);
+		const timer = setTimeout(() => controller.abort(), localOnly ? 1000 : 300);
 		try {
 			const packet = await Promise.race([
 				resolveMemorixProjectContext(ctx.cwd).then(project =>
-					project.rootPath ? recallMemory(project, query, { signal }) : undefined),
+					project.rootPath ? recallMemory(project, query, {
+						signal, localOnly,
+					}) : undefined),
 				new Promise<undefined>(resolve => signal.addEventListener("abort", () => resolve(undefined), { once: true })),
 			]);
-			if (!signal.aborted && packet && scope(ctx) === owner) current = { owner, packet };
+			if (!signal.aborted && packet && scope(ctx) === owner) {
+				current = { owner, packet };
+				return packet.local;
+			}
 		} catch {
 			// Memory is optional. A failed binding must never fall back to an unscoped query.
 		} finally {

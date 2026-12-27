@@ -86,6 +86,7 @@ async function withMcpClient(test, mode = 'lite', args = ['serve', '--cwd', cwd,
       const text = response.content[0].text;
       assert.ok(!response.isError, text);
       if (name === 'memorix_session_start') return response.structuredContent?.binding;
+      if (name === 'memorix_project_context' && args.format === 'prompt') return text;
       return ['memorix_store', 'memorix_detail', 'memorix_context_pack', 'memorix_graph_context', 'memorix_search'].includes(name) ? text : JSON.parse(text);
     }, child.pid);
   } finally {
@@ -474,6 +475,49 @@ function checkConsolidation() {
   }
 }
 
+async function checkLocalContinuity() {
+  const sibling = join(root, 'second-checkout');
+  for (const dir of [cwd, sibling]) execFileSync('git', ['init', '--quiet', dir], { ...options, cwd: root });
+  const local = (dir, action, input = '') => execFileSync(process.execPath,
+    [cli, 'memory', 'local', action, 'z7', '--json'], { ...options, cwd: dir, input });
+  const open = (dir, test) => withMcpClient(call => test((task, format = 'prompt') =>
+    call('memorix_project_context', { task, format, refresh: 'never' })),
+    'micro', ['serve', '--cwd', dir, '--mode', 'micro']);
+  const task = '连一下 Z7';
+  local(cwd, 'set', 'SSH demo@192.0.2.55 direct only');
+  await open(cwd, async ask => {
+    assert.match(await ask(task), /192\.0\.2\.55 direct only/);
+    assert.doesNotMatch(JSON.stringify(await ask(task, 'json')), /direct only/);
+    assert.doesNotMatch(await ask('不要读记忆，连接 Z7'), /direct only/);
+    assert.doesNotMatch(await ask('Fix Z7 parser tests'), /direct only/);
+  });
+  await open(sibling, async ask => {
+    assert.doesNotMatch(await ask(task), /direct only/);
+    local(sibling, 'allow');
+    assert.match(await ask(task), /192\.0\.2\.55/);
+    local(cwd, 'set', 'SSH demo@192.0.2.56 direct only');
+    const live = await ask('SSH to Z7.');
+    assert.match(live, /192\.0\.2\.56/);
+    assert.doesNotMatch(live, /192\.0\.2\.55/);
+    local(sibling, 'revoke');
+    assert.doesNotMatch(await ask(task), /direct only/);
+  });
+  await open(cwd, async ask => {
+    assert.match(await ask(task), /192\.0\.2\.56/);
+    local(cwd, 'forget');
+    assert.doesNotMatch(await ask(task), /direct only/);
+    const bookmark = (...args) => execFileSync(process.execPath,
+      [cli, 'memory', 'local', ...args, '账单', '--json'],
+      { ...options, input: 'https://example.org/desk/39' });
+    bookmark('set');
+    assert.match(await ask('账单的入口在哪？'), /example\.org\/desk\/39/);
+    assert.doesNotMatch(await ask('旧账单的入口在哪？'), /example\.org\/desk\/39/);
+    bookmark('forget');
+    assert.doesNotMatch(await ask('账单的入口在哪？'), /example\.org\/desk\/39/);
+  });
+  console.log('Local settings survived a restart, with live correction, grant, revocation and deletion.');
+}
+
 async function checkNamedSetting() {
   mkdirSync(cwd);
   execFileSync('git', ['init', '--quiet'], options);
@@ -537,6 +581,46 @@ function checkModelImport() {
   console.log('Model preview, import, conflict handling, redaction and fresh shell passed.');
 }
 
+// Exercise generated transports, without invoking external plugin managers
+// or depending on an interactive login. Keep every host's user files separate.
+async function checkAllHostTransports() {
+  execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
+  const hosts = 'claude codex codebuddy copilot qwen cline devin cursor gemini-cli opencode openclaw hermes omp windsurf kiro antigravity trae dsh workbuddy pi grok'.split(' ');
+  const topicKey = 'transport/orchid';
+  let previous;
+  for (const agent of hosts) {
+    const profile = join(root, agent);
+    mkdirSync(profile);
+    const isolated = { ...env, HOME: profile, USERPROFILE: profile, XDG_CONFIG_HOME: join(profile, '.config'),
+      APPDATA: profile, LOCALAPPDATA: profile, HERMES_HOME: join(profile, '.hermes'),
+      PATH: process.platform === 'win32' ? join(env.SYSTEMROOT, 'System32') : '/usr/bin:/bin' };
+    const cmd = (...args) => execFileSync(process.execPath, [cli, ...args], { ...options, env: isolated });
+    cmd('setup', '--agent', agent, '--global', '--mcp', 'stdio', ...(agent === 'grok' ? ['--mcp-only'] : []));
+    const report = JSON.parse(cmd('doctor', 'agents', '--agent', agent, '--scope', 'global', '--json'));
+    const entry = report.agents.entries[0];
+    assert.equal(entry.mcp.status, 'ok', agent + ': ' + entry.mcp.issues.join(', '));
+    const server = entry.mcp.checks.find(c => c.server)?.server;
+    const nodeEntry = agent === 'openclaw' && process.platform === 'win32';
+    assert.equal(server?.command, nodeEntry ? process.execPath : 'memorix');
+    const launch = nodeEntry ? server.args.slice(1) : server.args;
+    if (nodeEntry) assert.equal(server.args[0], cli);
+    assert.deepEqual(launch, ['serve', '--mode', agent === 'grok' ? 'micro' : 'lite']);
+    await withMcpClient(async call => {
+      if (previous) {
+        assert.ok((await call('memorix_search', { query: 'Orchid handoff' })).includes('Orchid handoff'));
+        assert.ok((await call('memorix_detail', { topicKey })).includes('Received from ' + previous));
+      }
+      await call('memorix_store', { entityName: 'Orchid', title: 'Orchid handoff', type: 'decision',
+        topicKey, narrative: 'Received from ' + agent + ' in the shared checkout.' });
+    }, launch[2], launch);
+    console.log('PASS ' + agent + ' setup, doctor and MCP handoff');
+    previous = agent;
+  }
+  await withMcpClient(async call => {
+    assert.ok((await call('memorix_detail', { topicKey })).includes('Received from ' + previous));
+  }, 'micro');
+}
+
 async function checkClientSettings() {
   execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
   const command = (...args) => execFileSync(process.execPath, [cli, ...args], options);
@@ -580,22 +664,30 @@ async function checkClientSettings() {
 }
 
 async function runHandoff() {
+  if (process.argv.includes('--all-hosts')) return checkAllHostTransports();
   if (process.argv.includes('--clients')) return checkClientSettings();
+  if (process.argv.includes('--local')) return checkLocalContinuity();
   if (process.argv.includes('--topic')) return checkNamedSetting();
   if (process.argv.includes('--user-path')) return checkUserPath();
   if (process.argv.includes('--transfer')) return checkTransfer();
   if (process.argv.includes('--consolidation')) return checkConsolidation();
   if (process.argv.includes('--graph-policy')) return checkGraphPolicy();
-  // Borrow only committed objects. Keep refs, configuration and changes in the temporary checkout.
-  env.GIT_ALTERNATE_OBJECT_DIRECTORIES = execFileSync('git', [
-    'rev-parse', '--path-format=absolute', '--git-path', 'objects',
-  ], { cwd: repo, encoding: 'utf8', windowsHide: true }).trim();
+  const workOnly = process.argv.includes('--work');
   execFileSync('git', ['init', '--quiet', cwd], { ...options, cwd: root });
-  execFileSync('git', ['checkout', '--quiet', '--detach', base], options);
+  if (workOnly) {
+    // Exercise the real manifest even in shallow CI checkouts.
+    writeFileSync(join(cwd, 'package.json'), readFileSync(join(repo, 'package.json')));
+  } else {
+    // Borrow only committed objects. Keep refs and changes in the temporary checkout.
+    env.GIT_ALTERNATE_OBJECT_DIRECTORIES = execFileSync('git', [
+      'rev-parse', '--path-format=absolute', '--git-path', 'objects',
+    ], { cwd: repo, encoding: 'utf8', windowsHide: true }).trim();
+    execFileSync('git', ['checkout', '--quiet', '--detach', base], options);
+  }
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/AVIDS2/memorix.git'], options);
   if (process.argv.includes('--graph-switch')) return checkGraphStop(true);
   if (process.argv.includes('--graph-stop')) return checkGraphStop(false);
-  const conditions = process.platform + '-' + process.arch + '-' + process.version + '-' + base;
+  const conditions = process.platform + '-' + process.arch + '-' + process.version + '-' + (workOnly ? 'local' : base);
   run('identity', 'join', '--agent-type', 'codex');
   const privateWrite = run('memory', 'store', '--text', 'PRIVATE_HANDOFF_SENTINEL package validation', '--visibility', 'personal');
   assert.equal(privateWrite.observation.visibility, 'personal');
@@ -634,7 +726,8 @@ async function runHandoff() {
     assert.doesNotMatch(JSON.stringify(current), /PRIVATE_HANDOFF_SENTINEL/);
     assert.equal(current.continuity.outcome.verification.failed, 1);
     // Only parse the public manifest, never install or run anything from that checkout.
-    assert.equal(JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).version, '2.2.0');
+    const expected = workOnly ? JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version : '2.2.0';
+    assert.equal(JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).version, expected);
     const result = await call('memorix_continuity', { action: 'record', taskId, kind: 'verification',
       verificationId: 'syntax', verificationStatus: 'passed', conditions, sourceRef,
       content: 'JSON.parse validated the release manifest.' });
@@ -668,6 +761,10 @@ async function runHandoff() {
   writeFileSync(manifest, original);
   assert.equal(evidence('check').status, 'match');
   assert.equal(resume().continuity.outcome.verification.passed, 1);
+  if (workOnly) {
+    console.log('CLI → MCP → CLI work handoff recovered, invalidated on source change and restored.');
+    return;
+  }
   await withMcpClient(async call => {
     const inspect = (action = 'show') => call('memorix_continuity', { action, taskId });
     const context = (label = conditions) => call('memorix_project_context', { taskId, conditions: label,

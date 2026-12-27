@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
-import { createObservationStore, resetObservationStore, setObservationStore } from '../../src/store/obs-store.js';
+import { createObservationStore, getObservationStore, resetObservationStore, setObservationStore } from '../../src/store/obs-store.js';
 import { getEmbeddingProvider } from '../../src/embedding/provider.js';
 import type { Observation } from '../../src/types.js';
 
@@ -82,6 +82,71 @@ describe('persistent lexical fallback when a configured embedding provider fails
 
     expect(entries.length).toBeGreaterThan(0);
     expect(entries[0]?.title).toContain('ErpStockProcessServiceImpl');
+  });
+
+  it('uses topic keys in the large-corpus path and keeps nearby round numbers distinct', async () => {
+    const { resetDb, searchObservations } = await import('../../src/store/orama-store.js');
+    const store = getObservationStore();
+    await store.insert(observation({
+      id: 2,
+      title: '阶段 1/5 · 跨窗口日常记忆与工作交接验收',
+      narrative: 'Verify retrieval and work handoff across agent windows.',
+      topicKey: 'workflow/engineering-round27',
+    }));
+    await store.insert(observation({
+      id: 3,
+      title: '工作交接 Round 20 adaptive retrieval',
+      narrative: 'Older retrieval tuning notes.',
+      topicKey: 'workflow/engineering-round20',
+    }));
+    await store.insert(observation({
+      id: 4,
+      title: 'Private round92 key',
+      narrative: 'Must not leak through the topic-key index.',
+      topicKey: 'workflow/private-round92',
+      visibility: 'personal',
+      createdByAgentId: 'owner-agent',
+    }));
+    await resetDb();
+
+    const direct = await searchObservations({
+      query: 'round27',
+      projectId: 'project-large-corpus',
+      limit: 5,
+    });
+    expect(direct[0]?.id).toBe(2);
+    expect(direct.map((entry) => entry.id)).not.toContain(3);
+
+    const mixed = await searchObservations({
+      query: '阶段 1 工作交接 round27',
+      projectId: 'project-large-corpus',
+      limit: 5,
+    });
+    expect(mixed[0]?.id).toBe(2);
+    expect(mixed.map((entry) => entry.id)).not.toContain(3);
+
+    const wrongNumber = await searchObservations({
+      query: '阶段 1 工作交接 round92',
+      projectId: 'project-large-corpus',
+      limit: 5,
+    });
+    expect(wrongNumber.map((entry) => entry.id)).not.toContain(2);
+    expect(wrongNumber.map((entry) => entry.id)).not.toContain(3);
+
+    const privateKey = await searchObservations({
+      query: 'round92',
+      projectId: 'project-large-corpus',
+      reader: { projectId: 'project-large-corpus', agentId: 'other-agent' },
+      limit: 5,
+    });
+    expect(privateKey).toEqual([]);
+
+    const unrelated = await searchObservations({
+      query: 'mercurycache wrong-file-nebula',
+      projectId: 'project-large-corpus',
+      limit: 5,
+    });
+    expect(unrelated).toEqual([]);
   });
 
   it('falls back when the runtime provider dimensions differ from the index', async () => {

@@ -10,7 +10,7 @@ import { getResolvedConfig } from './resolved-config.js';
 import { detectProject } from '../project/detector.js';
 
 export interface BehaviorConfig {
-  sessionInject: 'full' | 'minimal' | 'silent';
+  sessionInject: 'full' | 'minimal' | 'silent' | 'auto';
   syncAdvisory: boolean;
   autoCleanup: boolean;
   formationMode: 'shadow' | 'active' | 'fallback';
@@ -31,7 +31,7 @@ const DEFAULTS: BehaviorConfig = {
 const cache = new Map<string, BehaviorConfig>();
 
 function isSessionInject(value: unknown): value is BehaviorConfig['sessionInject'] {
-  return value === 'full' || value === 'minimal' || value === 'silent';
+  return value === 'full' || value === 'minimal' || value === 'silent' || value === 'auto';
 }
 
 function isFormationMode(value: unknown): value is BehaviorConfig['formationMode'] {

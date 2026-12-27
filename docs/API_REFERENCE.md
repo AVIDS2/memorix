@@ -33,7 +33,9 @@ It also exposes a CLI for terminal workflows. The CLI is not a raw mirror of MCP
 | **Workbench, Dashboard & HTTP** | Interactive terminal TUI, local Web Dashboard, and shared HTTP MCP control plane with preview-first maintenance | `memorix workbench`, `memorix dashboard`, `memorix background start` |
 | **Orchestration & Team Locks** | Multi-worker task planning, worktree isolation, file locks, inbox messaging, and verification gates | `memorix orchestrate`, `memorix team`, `memorix lock` |
 | **Built-in `memcode`, CLI & SDK** | Bundled `memcode` terminal agent with its memory extension, operator CLI, and typed `createMemoryClient()` SDK | `memorix`, `memcode`, `memorix/sdk` |
-| **Optional Multi-Device Sync** | Privacy-filtered event relay (GitHub JSONL, filesystem, S3, or Postgres) keeping local SQLite canonical | `memorix sync store status\|push\|pull` |
+| **Verify an installation** | Write, find and read a disposable note across processes | `memorix doctor verify` |
+| **[Local notes and repairs](LOCAL_CONTEXT_AND_REPAIRS.md)** | Control which checkouts may recall a named note and review evidence for a repair | `memorix memory local list`, `memorix memory learn --json` |
+| **Optional Multi-Device Sync** | Privacy-filtered event relay (GitHub JSONL, filesystem, S3, Postgres or Cloudflare Workers/D1) keeping local SQLite canonical | `memorix sync store status\|push\|pull\|watch` |
 
 ## TypeScript SDK
 

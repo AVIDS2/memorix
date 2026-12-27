@@ -81,6 +81,8 @@ async function prepareMemoryProject(cwd: string, options: { searchIndex?: boolea
 
 /** Context passed to every command handler. */
 export interface MemoryCommandContext {
+	inputNote?: (label: string) => Promise<string | undefined>;
+	confirmNote?: (question: string) => Promise<boolean>;
 	diagnostics?: import("../../memory/memorix-runtime-context.ts").MemoryDiagnostics;
 	/** Current working directory (for project resolution). */
 	cwd: string;
@@ -522,7 +524,42 @@ export async function executeDelete(id: number, ctx: MemoryCommandContext): Prom
 // Command registry
 // ============================================================================
 
+// UI only. The note body never enters slash history or an agent tool argument.
+const handleLocal: MemoryCommandHandler = async (args, ctx) => {
+	const [op, alias, extra] = (args.trim() || "list").split(/\s+/);
+	const error = (msg: string) => ({ toast: { msg, type: "error" as const } });
+	if (extra || (op === "list" ? alias : !alias || !["set","allow","revoke","forget","auto"].includes(op))) {
+		return error("Use /memory local list, auto on|off|status or set|allow|revoke|forget <alias>. Enter the note in the dialog.");
+	}
+	try {
+		const { dataDir, rootPath } = await resolveMemorixProjectContext(ctx.cwd);
+		if (!dataDir || !rootPath) return error("Open a project before managing personal notes.");
+		const { manageLocalContext } = await memoryService("localNotes");
+		if (op === "auto") {
+			if (alias === "on" && !await ctx.confirmNote?.("Remember personal facts from user prompts as plain text for " + rootPath + "? Agents here can receive them.")) return { message: "No changes." };
+			const { enabled } = await manageLocalContext(dataDir, rootPath, op, alias);
+			return { message: "Personal notebook here · " + (enabled ? "on" : "off") };
+		}
+		if (op === "list") {
+			const rows: { alias: string; allowed: number }[] = await manageLocalContext(dataDir, rootPath, op);
+			return { message: rows.map(row => row.alias + (row.allowed ? " · allowed here" : " · not shared here")).join("\n")
+				|| "No personal notes. Try /memory local set lab-node" };
+		}
+		const note = op === "set" ? await ctx.inputNote?.(alias) : undefined;
+		if (op === "set" && !note?.trim()) return { message: "No changes." };
+		const question = op === "forget" ? "Forget " + alias + " in every checkout?"
+			: op === "set" ? "Save or replace " + alias + " for all its authorized checkouts and allow " + rootPath + "?"
+			: op + " " + alias + " for " + rootPath + "?";
+		if (!await ctx.confirmNote?.(question)) return { message: "No changes." };
+		await manageLocalContext(dataDir, rootPath, op, alias, note);
+		return { message: "Local note · " + op + " · " + alias };
+	} catch (e) {
+		return error(e instanceof Error ? e.message : "Local notes unavailable.");
+	}
+};
+
 export const MEMORY_COMMANDS: Record<string, MemoryCommandHandler> = {
+	local: handleLocal,
 	status: handleStatus,
 	stats: handleStats,
 	search: handleSearch,

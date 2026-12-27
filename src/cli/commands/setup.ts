@@ -41,10 +41,13 @@ import { GrokMCPAdapter } from '../../workspace/mcp-adapters/grok.js';
 import {
   getSetupAgentTargets as readSetupAgentTargets,
   getSetupIntegrationRows as readSetupIntegrationRows,
+  PROMPT_RECALL_EVENTS,
+  userOnlyTargets,
 } from '../../integrations/registry.js';
 import { OFFICIAL_MEMORIX_SKILLS } from '../../hooks/official-skills.js';
 import { applyHostHookSettings, hostTimeoutSeconds } from '../../hooks/installers/host-settings.js';
 import { getCliVersion } from '../version.js';
+import { directMcpContent, directTargets } from './direct-mcp.js';
 import { loadTomlConfig } from '../../config/toml-loader.js';
 
 export type SetupAgent = AgentName | 'all';
@@ -65,6 +68,7 @@ export type SetupAction =
   | 'opencode-local-plugin';
 
 export interface SetupPlan {
+  direct?: 'add' | 'remove';
   agent: SetupAgent;
   mcp: SetupMcpTransport;
   actions: SetupAction[];
@@ -195,6 +199,16 @@ export function getSetupAgentTargets(): AgentName[] {
 
 export const getSetupIntegrationRows = readSetupIntegrationRows;
 
+export function promptRecallHint(plan: SetupPlan): string {
+  if (plan.agent === 'all' || !PROMPT_RECALL_EVENTS[plan.agent]) {
+    return 'No automatic prompt recall in this integration.';
+  }
+  if (!plan.includeHooks) {
+    return 'No prompt hook installed by this setup. MCP tools alone require agent calls.';
+  }
+  return 'Optional prompt recall: review the host hook and set inject = "auto" under [memory] in memorix.toml.';
+}
+
 export function buildSetupPlan(options: {
   agent: SetupAgent;
   mcp?: SetupMcpTransport;
@@ -202,13 +216,36 @@ export function buildSetupPlan(options: {
   rules?: boolean;
   plugin?: boolean;
   global?: boolean;
+  mcpOnly?: boolean;
+  remove?: boolean;
 }): SetupPlan {
+  if (options.mcpOnly) {
+    const { agent, mcp = 'stdio' } = options;
+    if (agent === 'all' || !directTargets.has(agent) || mcp === 'none') {
+      throw new Error('Choose a single supported --mcp-only target with stdio or http. See memorix setup --list.');
+    }
+    if (!options.global && userOnlyTargets.has(agent)) throw new Error(agent + ' requires --global for MCP.');
+    return { agent, mcp, actions: [mcp === 'stdio' ? 'mcp-stdio' : 'http-control-plane'],
+      direct: options.remove ? 'remove' : 'add', includePlugin: false, includeHooks: false, includeRules: false };
+  }
   // Grok MCP stays host-owned by default (`grok mcp`). An explicit
   // `--mcp http` is the exception: write the shared control-plane URL.
   const mcp = options.agent === 'grok'
     ? (options.mcp === 'http' ? 'http' : 'none')
     : options.mcp ?? 'stdio';
   const actions: SetupAction[] = [];
+  // Only an explicit request may create a project Codex config. A plugin
+  // installation is user-scoped and owns its own skills and hooks.
+  if (options.agent === 'codex') {
+    const includePlugin = Boolean(options.global && (options.plugin ?? true));
+    if (options.global) {
+      if (mcp === 'stdio') actions.push('mcp-stdio');
+      if (mcp === 'http') actions.push('http-control-plane');
+      if (includePlugin) actions.push('plugin-package');
+    }
+    return { agent: options.agent, mcp, actions, includePlugin,
+      includeHooks: includePlugin && (options.hooks ?? true), includeRules: false };
+  }
   const isPackageOwnedAgent = options.agent !== 'all' && PACKAGE_OWNED_INTEGRATION_AGENTS.has(options.agent);
   const mcpOnly = options.agent === 'cline' || options.agent === 'devin';
   const includeHooks = !mcpOnly && options.agent !== 'workbuddy' && (options.hooks ?? true);
@@ -350,16 +387,7 @@ async function stripHookCaptureFromOpenClawBundle(bundlePath: string): Promise<v
 }
 
 function mergeHermesPluginEnabled(existingContent: string | null, pluginName: string): string {
-  let config: Record<string, unknown> = {};
-  try {
-    const loaded = existingContent ? parseYaml(existingContent) : {};
-    config = loaded && typeof loaded === 'object' && !Array.isArray(loaded)
-      ? loaded as Record<string, unknown>
-      : {};
-  } catch {
-    config = {};
-  }
-
+  const config = hermesSettings(existingContent);
   const pluginsValue = config.plugins;
   const plugins = pluginsValue && typeof pluginsValue === 'object' && !Array.isArray(pluginsValue)
     ? pluginsValue as Record<string, unknown>
@@ -440,6 +468,20 @@ function configuredMcpUrl(): string {
 
 export function configuredMcpTransport(): 'stdio' | 'http' {
   return loadTomlConfig().server?.transport === 'http' ? 'http' : 'stdio';
+}
+
+/** OpenClaw spawns without a shell. Windows cannot exec npm's .cmd shim. */
+export function openClawNodeEntry(): string | undefined {
+  if (process.platform !== 'win32') return;
+  const entry = fileURLToPath(import.meta.url);
+  return /[\\/]dist[\\/]cli[\\/]index\.js$/i.test(entry) ? entry : undefined;
+}
+
+function useOpenClawLauncher(server: MCPServerEntry): void {
+  const entry = openClawNodeEntry();
+  if (!entry || server.url) return;
+  server.command = process.execPath;
+  server.args = [entry, ...server.args];
 }
 
 export function buildMemorixServer(mcp: Exclude<SetupMcpTransport, 'none'>): MCPServerEntry {
@@ -549,11 +591,8 @@ function mergeJsonMcpConfig(existingContent: string | null, generatedContent: st
     let parsed: unknown;
     try {
       parsed = JSON.parse(existingContent);
-    } catch (error) {
-      throw new Error(
-        `Refusing to overwrite MCP config${configPath ? ` ${configPath}` : ''}: existing content is not valid JSON `
-        + `(${error instanceof Error ? error.message : String(error)}). Fix or remove it, then re-run setup.`,
-      );
+    } catch {
+      throw new Error('Refusing to overwrite MCP config ' + (configPath ?? '') + ': existing content is not valid JSON. Fix it, then re-run setup.');
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error(
@@ -594,18 +633,48 @@ function mergeJsonMcpConfig(existingContent: string | null, generatedContent: st
         mergedRecord.memorix = { ...kept, ...replacement };
       }
 
-      if (key === 'mcp') {
-        const existingServers = existingRecord.servers;
-        const generatedServers = generatedRecord.servers;
-        if (
-          existingServers && typeof existingServers === 'object' && !Array.isArray(existingServers) &&
-          generatedServers && typeof generatedServers === 'object' && !Array.isArray(generatedServers)
-        ) {
-          mergedRecord.servers = {
-            ...(existingServers as Record<string, unknown>),
-            ...(generatedServers as Record<string, unknown>),
-          };
+      if (key === 'mcp' && generatedRecord.memorix) {
+        const nested = 'servers' in existingRecord;
+        const servers = nested ? existingRecord.servers : existingRecord;
+        if (!servers || typeof servers !== 'object' || Array.isArray(servers) || (nested && 'memorix' in existingRecord)) {
+          throw new Error('Existing OpenCode MCP settings preserved. Check mcp.servers in ' + configPath);
         }
+        const current = (servers as Record<string, unknown>).memorix;
+        const next = generatedRecord.memorix as Record<string, unknown>;
+        if (current !== undefined && (!current || typeof current !== 'object' || Array.isArray(current))) {
+          throw new Error('Existing OpenCode MCP entry preserved in ' + configPath);
+        }
+        const options = { ...current } as Record<string, unknown>;
+        if (next.command) {
+          delete options.url;
+          delete options.headers;
+        } else {
+          delete options.command;
+          delete options.environment;
+          if (options.url !== next.url) delete options.headers;
+        }
+        const updated = { ...options, ...next };
+        if (nested) {
+          delete mergedRecord.memorix;
+          mergedRecord.servers = { ...servers, memorix: updated };
+        } else mergedRecord.memorix = updated;
+      } else if (key === 'mcp' && generatedRecord.servers && existingRecord.servers !== undefined) {
+        const servers = existingRecord.servers;
+        if (!servers || typeof servers !== 'object' || Array.isArray(servers)) {
+          throw new Error('Refusing to replace invalid mcp.servers in ' + configPath);
+        }
+        const old = (servers as Record<string, unknown>).memorix;
+        const next = (generatedRecord.servers as Record<string, unknown>).memorix;
+        if (old && typeof old === 'object' && !Array.isArray(old)) {
+          const options = { ...old } as Record<string, unknown>;
+          for (const key of ['command', 'args', 'url', 'serverUrl', 'transport']) delete options[key];
+          const url = (next as Record<string, unknown>).url;
+          if (!url || url !== (old as Record<string, unknown>).url) delete options.headers;
+          if (url) delete options.env;
+          mergedRecord.servers = { ...servers, memorix: { ...options, ...next as object } };
+        } else if (old !== undefined) {
+          throw new Error('Existing OpenClaw MCP entry preserved in ' + configPath);
+        } else mergedRecord.servers = { ...servers, memorix: next };
       }
 
       merged[key] = mergedRecord;
@@ -805,17 +874,25 @@ export async function migrateLegacyCodexIntegration(options: {
   return { mcp, projectHooks, pluginFolder };
 }
 
-function mergeYamlMcpConfig(existingContent: string | null, generatedContent: string): string {
-  let existing: Record<string, unknown> = {};
+function hermesSettings(content: string | null): Record<string, unknown> {
+  if (!content?.trim()) return {};
   try {
-    const loaded = existingContent ? parseYaml(existingContent) : {};
-    existing = loaded && typeof loaded === 'object' && !Array.isArray(loaded)
-      ? loaded as Record<string, unknown>
-      : {};
-  } catch {
-    existing = {};
-  }
+    const config = parseYaml(content);
+    if (config && typeof config === 'object' && !Array.isArray(config)) {
+      for (const key of ['plugins', 'mcp_servers']) {
+        const value = config[key];
+        if (value !== undefined && !(value && typeof value === 'object' && !Array.isArray(value))) throw new Error();
+      }
+      if (config.plugins?.enabled !== undefined && (!Array.isArray(config.plugins.enabled)
+        || !config.plugins.enabled.every((value: unknown) => typeof value === 'string'))) throw new Error();
+      return config;
+    }
+  } catch { /* Do not expose a parser excerpt containing user credentials. */ }
+  throw new Error('Existing Hermes config.yaml preserved. Check YAML, plugins.enabled and mcp_servers before setup.');
+}
 
+function mergeYamlMcpConfig(existingContent: string | null, generatedContent: string): string {
+  const existing = hermesSettings(existingContent);
   let generated: Record<string, unknown> = {};
   try {
     const loaded = parseYaml(generatedContent);
@@ -899,11 +976,14 @@ export async function installMcpConfig(options: {
   projectRoot?: string;
   global?: boolean;
   mcp: Exclude<SetupMcpTransport, 'none'>;
+  direct?: 'add' | 'remove';
 }): Promise<McpConfigInstallResult> {
   const adapter = getMcpAdapter(options.agent);
   const projectRoot = options.global ? undefined : (options.projectRoot ?? process.cwd());
   const configPath = adapter.getConfigPath(projectRoot);
   const server = buildMemorixServer(options.mcp);
+  if (options.direct && options.mcp === 'stdio') server.args = ['serve', '--mode', 'micro'];
+  if (options.agent === 'openclaw') useOpenClawLauncher(server);
   if (options.agent === 'claude' && options.mcp === 'stdio') {
     server.alwaysLoad = true;
   }
@@ -917,6 +997,14 @@ export async function installMcpConfig(options: {
   }
 
   const generated = adapter.generate([server]);
+  if (options.direct) {
+    const content = directMcpContent(options.agent, existingContent ?? '', generated, options.direct === 'remove');
+    if (content !== (existingContent ?? '')) {
+      await mkdir(path.dirname(configPath), { recursive: true });
+      await writeFile(configPath, content, { encoding: 'utf8', mode: 0o600 });
+    }
+    return { agent: options.agent, configPath, transport: options.mcp };
+  }
   const content = options.agent === 'codex' || options.agent === 'grok'
     ? mergeTomlMcpConfig(existingContent, generated)
     : options.agent === 'hermes'
@@ -940,9 +1028,14 @@ async function upsertCodexMarketplace(marketplacePath: string, pluginPath: strin
   };
   try {
     catalog = JSON.parse(await readFile(marketplacePath, 'utf-8'));
-    if (!Array.isArray(catalog.plugins)) catalog.plugins = [];
+    if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog) ||
+        (catalog.plugins !== undefined && !Array.isArray(catalog.plugins))) throw new Error();
+    catalog.plugins ??= [];
     if (!catalog.name) catalog.name = 'personal';
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw new Error('Existing Codex marketplace preserved. Check the JSON and plugins array in ' + marketplacePath);
+    }
     catalog = {
       name: 'personal',
       interface: { displayName: 'Personal' },
@@ -1216,9 +1309,6 @@ export async function installHermesPluginPackage(
 
   const hermesHome = resolveHermesHome(options.homeDir);
   const pluginPath = path.join(hermesHome, 'plugins', 'memorix');
-  await copyDir(source, pluginPath);
-  await writeOfficialSkills(path.join(pluginPath, 'skills'));
-
   const configPath = path.join(hermesHome, 'config.yaml');
   let existingContent: string | null = null;
   try {
@@ -1227,8 +1317,10 @@ export async function installHermesPluginPackage(
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     existingContent = null;
   }
-  await mkdir(path.dirname(configPath), { recursive: true });
-  await writeFile(configPath, mergeHermesPluginEnabled(existingContent, 'memorix'), 'utf-8');
+  const config = mergeHermesPluginEnabled(existingContent, 'memorix');
+  await copyDir(source, pluginPath);
+  await writeOfficialSkills(path.join(pluginPath, 'skills'));
+  if (config !== existingContent) await writeFile(configPath, config, { encoding: 'utf-8', mode: 0o600 });
 
   return {
     agent: 'hermes',
@@ -1605,8 +1697,23 @@ export async function applyHostHookSettingsToBundle(root: string): Promise<void>
 }
 
 export async function installAgentSetup(agent: AgentName, plan: SetupPlan, global: boolean): Promise<void> {
+  if (plan.direct && plan.mcp !== 'none' && agent !== 'memcode') {
+    const result = await installMcpConfig({ agent, global, mcp: plan.mcp, direct: plan.direct });
+    p.log.success(agent + (plan.direct === 'add' ? ' MCP only -> ' : ' Direct entry absent -> ') + result.configPath);
+    return;
+  }
   const { installAgentGuidance, installHooks } = await import('../../hooks/installers/index.js');
   const targetRoot = global ? homedir() : process.cwd();
+  if (agent === 'codex' && !global) {
+    if (plan.actions.length === 0 || plan.mcp === 'none') {
+      p.log.info('Codex unchanged. Use --mcp-only for this project or --global for the user plugin.');
+      return;
+    }
+    const result = await installMcpConfig({ agent, projectRoot: targetRoot, mcp: plan.mcp, direct: 'add' });
+    p.log.success(`Codex project MCP only -> ${result.configPath}`);
+    if (plan.mcp === 'http') p.log.info('Start the HTTP service with `memorix background start`.');
+    return;
+  }
   const hasPluginPackage = plan.actions.includes('plugin-package') && PLUGIN_PACKAGE_AGENTS.has(agent);
   const hasExtensionPackage = plan.actions.includes('extension-package') && agent === 'gemini-cli';
   const hasPiPackage = plan.actions.includes('pi-package') && agent === 'pi';
@@ -1619,7 +1726,6 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
   // project-local .codex/config.toml as an implicit fallback.
   // Grok MCP stays host-owned unless the caller passed --mcp http.
   const wantsMcpConfig = plan.mcp !== 'none'
-    && !(agent === 'codex' && !global)
     && !(agent === 'grok' && plan.mcp !== 'http');
   const rewrittenBundledMcpFiles: string[] = [];
   const registerBundledMcpRoot = async (root: string): Promise<void> => {
@@ -1701,6 +1807,12 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
 
   if (hasOpenClawBundle) {
     const result = await installOpenClawBundlePackage({ includeHooks: plan.includeHooks });
+    if (plan.mcp === 'stdio' && openClawNodeEntry()) {
+      const manifest = path.join(result.bundlePath, '.mcp.json');
+      const config = JSON.parse(await readFile(manifest, 'utf8'));
+      useOpenClawLauncher(config.mcpServers.memorix);
+      await writeFile(manifest, JSON.stringify(config, null, 2) + '\n');
+    }
     await registerBundledMcpRoot(result.bundlePath);
     p.log.success(`${agent}: compatible bundle -> ${result.bundlePath}`);
     if (plan.includeHooks) {
@@ -1772,8 +1884,6 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
       const result = await installMcpConfig({ agent: agent as McpConfigAgent, projectRoot: targetRoot, global, mcp });
       p.log.success(`${agent}: MCP config -> ${result.configPath}`);
     }
-  } else if (agent === 'codex' && !global && plan.mcp !== 'none') {
-    p.log.info('codex: project-local .codex config is intentionally untouched. Run `memorix setup --agent codex --global` to install the user-level plugin.');
   }
 
   if (hasPluginPackage) {
@@ -1795,14 +1905,14 @@ export async function installAgentSetup(agent: AgentName, plan: SetupPlan, globa
     p.log.info(`${agent}: extension command, hook events, and skills are bundled in the Oh-my-Pi package`);
   } else if (hasExtensionPackage) {
     if (plan.actions.includes('hooks')) {
-      const result = await installHooks(agent, targetRoot, global);
+      const result = await installHooks(agent, targetRoot, global, plan.includeRules);
       p.log.success(`${agent}: integration files -> ${result.configPath}`);
     } else if (plan.actions.includes('project-guidance')) {
       const rulesPath = await installAgentGuidance(agent, targetRoot, global);
       p.log.success(`${agent}: guidance -> ${rulesPath}`);
     }
   } else if (plan.actions.includes('hooks')) {
-    const result = await installHooks(agent, targetRoot, global);
+    const result = await installHooks(agent, targetRoot, global, plan.includeRules);
     const note = (result.generated as Record<string, unknown>)?.note;
     if (result.configPath) {
       p.log.success(`${agent}: integration files -> ${result.configPath}`);
@@ -1847,16 +1957,19 @@ function parseMcp(raw: unknown): SetupMcpTransport {
 function printSetupIntegrationRows(): void {
   const rows = getSetupIntegrationRows();
   const table = [
-    'Agent                  Entry                Status   Install',
-    '-----                  -----                ------   -------',
+    'Agent                  Entry                Status  Auto hook  MCP only  Install',
+    '-----                  -----                ------  ---------  --------  -------',
     ...rows.map((row) => [
       row.name.padEnd(22),
       row.entry.padEnd(20),
       row.status.padEnd(8),
+      (PROMPT_RECALL_EVENTS[row.agent] ? 'opt-in' : '-').padEnd(11),
+      (directTargets.has(row.agent) ? 'yes' : '-').padEnd(10),
       row.install,
     ].join('')),
   ].join('\n');
   p.note(table, 'Memorix integrations');
+  p.log.info('Auto hook: set [memory] inject = "auto" in memorix.toml after installing and enabling the listed hooks.');
 }
 
 export default defineCommand({
@@ -1895,6 +2008,11 @@ export default defineCommand({
       description: 'Skip plugin package installation',
       required: false,
     },
+    'mcp-only': {
+      type: 'boolean',
+      description: 'Add one MCP entry without plugins, hooks, skills or instructions (stdio uses micro)',
+    },
+    remove: { type: 'boolean', description: 'With --mcp-only, remove only an unchanged standard entry at this scope' },
     dryRun: {
       type: 'boolean',
       description: 'Preview setup actions without changing files or agent settings',
@@ -1928,11 +2046,16 @@ export default defineCommand({
 
     let selectedAgent = args.agent as SetupAgent | undefined;
     if (!selectedAgent) {
+      if (args.remove || args['mcp-only']) {
+        p.log.error('Specify one --agent for --mcp-only. See memorix setup --list.');
+        process.exitCode = 1;
+        return;
+      }
       const selected = await p.select({
         message: 'Install Memorix for which agent?',
         options: [
           ...getSetupIntegrationRows()
-            .filter(row => args.global || row.agent !== 'cline')
+            .filter(row => args.global || !userOnlyTargets.has(row.agent))
             .map(row => ({ value: row.agent, label: row.name, hint: row.surfaces })),
           { value: 'all', label: 'All supported agents for this scope' },
         ],
@@ -1950,13 +2073,19 @@ export default defineCommand({
       return;
     }
 
-    if (selectedAgent === 'cline' && !args.global) {
-      p.log.error('Cline CLI has user-level MCP settings. Use memorix setup --agent cline --global.');
+    if (selectedAgent !== 'all' && userOnlyTargets.has(selectedAgent) && !args.global) {
+      p.log.error(selectedAgent + ' has user-level MCP settings. Use memorix setup --agent ' + selectedAgent + ' --global.');
+      process.exitCode = 1;
+      return;
+    }
+    const direct = Boolean(args['mcp-only']);
+    if ((args.remove && !direct) || (direct && (selectedAgent === 'all' || !directTargets.has(selectedAgent) || mcp === 'none'))) {
+      p.log.error('Use --mcp-only with one supported agent and stdio or http. --remove requires --mcp-only.');
       process.exitCode = 1;
       return;
     }
     const targets = selectedAgent === 'all'
-      ? SUPPORTED_SETUP_AGENTS.filter(agent => args.global || agent !== 'cline')
+      ? SUPPORTED_SETUP_AGENTS.filter(agent => args.global || !userOnlyTargets.has(agent))
       : [selectedAgent as AgentName];
 
     const plans = targets.map((agent) => buildSetupPlan({
@@ -1964,7 +2093,9 @@ export default defineCommand({
         mcp,
         hooks: !args.noHooks,
         rules: !args.noRules,
-        plugin: !args.noPlugin,
+        plugin: !args.noPlugin && (agent !== 'gemini-cli' || Boolean(args.global)),
+        mcpOnly: direct,
+        remove: Boolean(args.remove),
         global: Boolean(args.global),
       }));
     const dryRun = Boolean(args.dryRun || args['dry-run']);
@@ -1976,9 +2107,14 @@ export default defineCommand({
           [
             `Scope: ${args.global ? 'global user configuration' : 'current project only'}`,
             `MCP transport: ${plan.mcp}`,
-            `Actions: ${plan.actions.join(', ') || 'none'}`,
+            `Actions: ${plan.direct === 'remove' ? 'remove direct MCP entry' : plan.actions.join(', ') || 'none'}`,
+            ...(plan.direct ? ['File: ' + getMcpAdapter(plan.agent as McpConfigAgent).getConfigPath(args.global ? undefined : process.cwd())] : []),
             `Hooks: ${plan.includeHooks ? 'included' : 'skipped'}`,
+            promptRecallHint(plan),
             `Rules: ${plan.includeRules ? 'included' : 'skipped'}`,
+            ...(plan.agent === 'codex' && !args.global
+              ? [direct ? 'Target: .codex/config.toml (MCP only)' : 'Use --mcp-only for this project or --global for the user plugin.']
+              : []),
           ].join('\n'),
           plan.agent,
         );
@@ -1991,8 +2127,19 @@ export default defineCommand({
     for (const plan of plans) {
       const agent = plan.agent as AgentName;
       await installAgentSetup(agent, plan, Boolean(args.global));
+      if (plans.length === 1 && plan.actions.length && plan.direct !== 'remove') {
+        p.log.info(promptRecallHint(plan));
+        p.log.info('Check configuration with memorix doctor agents --agent ' + agent + ' --scope ' + (args.global ? 'global' : 'project'));
+        p.log.info('Test local storage and retrieval with memorix doctor verify.');
+        if (agent === 'claude' || agent === 'gemini-cli') {
+          p.log.info('Open the host in this folder. Review its trust prompt, then check the server with '
+            + (agent === 'claude' ? 'claude' : 'gemini') + ' mcp list.');
+        }
+        if (agent === 'openclaw' && plan.direct) p.log.info('Check the tools with openclaw mcp probe memorix.');
+      }
     }
 
-    p.outro('Setup finished. Restart the target agent so it can load new plugins, MCP servers, rules, or hooks.');
+    p.outro(plans.every(plan => !plan.actions.length) ? 'No setup actions selected. No changes made.'
+      : 'Setup finished. Restart the target agent so it can load new plugins, MCP servers, rules, or hooks.');
   },
 });

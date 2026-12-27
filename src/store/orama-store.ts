@@ -85,10 +85,46 @@ const CJK_RUN = new RegExp(`${CJK_CHARACTER.source}+`, 'gu');
  * those expanded tokens grows superlinearly on large Orama indexes. */
 export function resolveSearchFuzzyTolerance(query: string, quality: 'fast' | 'balanced' | 'thorough'): number | undefined {
   if (quality === 'fast') return undefined;
+  // Numeric identifiers are exact lookup terms: fuzzy traversal can turn
+  // round27 into round20 (or one issue/version number into another).
+  if (/[\p{L}_-]*\d[\p{L}\p{N}_-]*/u.test(query)) return undefined;
   const characters = [...query];
   const cjkCount = characters.filter((char) => CJK_CHARACTER.test(char)).length;
   if (characters.length > 0 && cjkCount / characters.length > 0.3) return undefined;
   return query.length > 6 ? 2 : 1;
+}
+
+function numericIdentifierTerms(query: string): string[] {
+  // Delimit both sides of an identifier, including 比较site22缓存与site23配置.
+  const segmented = query.normalize('NFKC').toLowerCase().replace(CJK_RUN, ' ');
+  const tokens = segmented.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  const identifiers = tokens.filter((token) => /\p{L}/u.test(token) && /\d/u.test(token));
+  for (let index = 0; index + 1 < tokens.length; index += 1) {
+    // Only known labels make a split identifier. "in 3 steps" and
+    // "worker 1.2.3" must not require literal tokens in3 and worker1.
+    if (/^(?:round|issue|pr|ticket|ts|http|v|rfc)$/u.test(tokens[index]) && /^\d+$/u.test(tokens[index + 1])) {
+      identifiers.push(`${tokens[index]}${tokens[index + 1]}`);
+    }
+  }
+  return [...new Set(identifiers)];
+}
+
+function documentMatchesNumericIdentifiers(doc: MemorixDocument, identifiers: string[]): boolean {
+  if (identifiers.length === 0) return true;
+  const text = [doc.topicKey, doc.title, doc.entityName, doc.narrative, doc.facts, doc.concepts, doc.filesModified, doc.attachments]
+    .filter(Boolean)
+    .join(' ')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(CJK_RUN, ' ');
+  const tokens = text.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  const available = new Set(tokens);
+  for (let index = 0; index + 1 < tokens.length; index += 1) {
+    if (/^[\p{Script=Latin}_]+$/u.test(tokens[index]) && /^\d+$/u.test(tokens[index + 1])) {
+      available.add(`${tokens[index]}${tokens[index + 1]}`);
+    }
+  }
+  return identifiers.every((identifier) => available.has(identifier));
 }
 const lastSearchModeByProject = new Map<string, string>();
 export interface SearchDiagnostics extends RetrievalReceipt {
@@ -221,6 +257,15 @@ export function createSearchTokenizer() {
     normalizationCache: defaultTokenizer.normalizationCache,
     tokenize(raw: string, language?: string, prop?: string, withCache = true): string[] {
       const defaultTokens = defaultTokenizer.tokenize(raw, language, prop, withCache);
+      const topicKeyWords = prop === 'topicKey'
+        ? raw.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []
+        : [];
+      const topicKeyTokens = [...topicKeyWords];
+      for (let index = 0; index + 1 < topicKeyWords.length; index += 1) {
+        if (/^[\p{L}_]+$/u.test(topicKeyWords[index]) && /^\d+$/u.test(topicKeyWords[index + 1])) {
+          topicKeyTokens.push(`${topicKeyWords[index]}${topicKeyWords[index + 1]}`);
+        }
+      }
       const cjkTokens: string[] = [];
       const normalized = raw.normalize('NFKC').toLowerCase();
 
@@ -232,7 +277,7 @@ export function createSearchTokenizer() {
         }
       }
 
-      return [...new Set([...defaultTokens, ...cjkTokens])];
+      return [...new Set([...defaultTokens, ...topicKeyTokens, ...cjkTokens])];
     },
   };
 }
@@ -291,6 +336,7 @@ function observationToSearchDocument(observation: Observation): MemorixDocument 
     type: observation.type,
     title: observation.title,
     narrative: observation.narrative,
+    topicKey: observation.topicKey ?? '',
     facts: observation.facts.join(' '),
     filesModified: observation.filesModified.join(' '),
     concepts: observation.concepts.join(', '),
@@ -859,6 +905,7 @@ async function initializeDb(
     type: 'string' as const,
     title: 'string' as const,
     narrative: 'string' as const,
+    topicKey: 'string' as const,
     facts: 'string' as const,
     filesModified: 'string' as const,
     concepts: 'string' as const,
@@ -1183,6 +1230,7 @@ export async function hydrateIndex(
           type: obs.type || 'discovery',
           title: obs.title || '',
           narrative: obs.narrative || '',
+          topicKey: obs.topicKey ?? '',
           facts: Array.isArray(obs.facts) ? obs.facts.join(' ') : '',
           filesModified: Array.isArray(obs.filesModified) ? obs.filesModified.join(' ') : '',
           concepts: Array.isArray(obs.concepts) ? obs.concepts.join(' ') : '',
@@ -1280,8 +1328,9 @@ export function hasObservationVector(projectId: string, observationId: number): 
  */
 export async function insertObservation(doc: MemorixDocument): Promise<void> {
   const database = await getDb();
-  await insert(database, doc);
-  rememberObservationDoc(doc);
+  const indexedDoc = { ...doc, topicKey: doc.topicKey ?? '' };
+  await insert(database, indexedDoc);
+  rememberObservationDoc(indexedDoc);
 }
 
 /**
@@ -1428,7 +1477,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     includeVectors: quality !== 'fast',
     ...(Object.keys(filters).length > 0 ? { where: filters } : {}),
     // Search specific fields (not tokens, accessCount, etc.)
-    properties: ['title', 'entityName', 'narrative', 'facts', 'concepts', 'filesModified', 'attachments'],
+    properties: ['title', 'entityName', 'narrative', 'facts', 'concepts', 'filesModified', 'attachments', 'topicKey'],
     // Field boosting: intent-aware or default
     boost: fieldBoost,
     // Fuzzy tolerance: allow 1-char typos for short queries, 2 for longer
@@ -1649,7 +1698,8 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   let omittedByValidity = 0;
 
   // Build intermediate results with rawTime for temporal filtering
-  let intermediate = results.hits
+  const numericTerms = numericIdentifierTerms(originalQuery ?? '');
+  const readableHits = (hits: typeof results.hits) => hits
     // Always post-filter by projectIds. Vector/hybrid search can leak hits even when
     // the `where` clause is present, so this keeps project isolation deterministic.
     .filter((hit) => {
@@ -1682,6 +1732,29 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       const doc = hit.document as unknown as MemorixDocument;
       return doc.type !== 'probe';
     })
+    // Numeric issue/version/round identifiers are exact constraints even when
+    // other query terms match a neighboring record.
+    .filter((hit) => {
+      if (!numericTerms.length) return true;
+      const doc = hit.document as unknown as MemorixDocument;
+      // An authorized exact comparison operand only contains its own identifier.
+      return exactKeys.has(makeEntryKey(doc.projectId, doc.observationId))
+        || documentMatchesNumericIdentifiers(doc, numericTerms);
+    });
+
+  let readable = readableHits(results.hits);
+  // A bounded Orama page can consist entirely of probes or private records.
+  // Retry a non-empty, fully filtered page through the scoped FTS reader,
+  // which widens the window without exposing or scoring rejected documents.
+  if (!readable.length && results.hits.length && !persistent && hasQuery && projectIds && !queryVector) {
+    const recovered = await searchPersistentLexically(options, projectIds, requestLimit);
+    if (recovered?.hits.length) {
+      results = recovered;
+      readable = readableHits(recovered.hits);
+      mark('sqliteFtsAfterFilteredPage');
+    }
+  }
+  let intermediate = readable
     .map((hit) => {
       const doc = hit.document as unknown as MemorixDocument;
       const obsType = doc.type as ObservationType;

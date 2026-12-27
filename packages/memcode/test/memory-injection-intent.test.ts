@@ -5,6 +5,7 @@ test.each(["你好", "今天天气怎么样我想看海", "hello", "继续", "wr
 	expect(memoryQuery(text)).toBe("");
 });
 test.each(["修复登录", "请帮我优化缓存策略", "Implement cache isolation", "Fix login regression",
+	"周会，我在补日历。该选哪一天？", "Redwood, which shelf did I use?",
 	"how did we decide on sqlite?", "修复 TUI 输出过程中滚动串台 bug", "src/login.ts:27"])("recognizes %s", text => {
 	expect(memoryQuery(text)).toBe(text);
 });

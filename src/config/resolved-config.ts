@@ -34,7 +34,7 @@ export interface ResolvedMemorixConfig {
     apiKey?: string;
   };
   memory: {
-    inject?: 'full' | 'minimal' | 'silent';
+    inject?: 'full' | 'minimal' | 'silent' | 'auto';
     formation?: 'active' | 'shadow' | 'fallback';
     formationTimeoutMs: number;
     oramaHydrationThreshold?: number;

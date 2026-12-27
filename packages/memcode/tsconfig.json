@@ -5,6 +5,7 @@
 		"jsx": "react-jsx",
 		"jsxImportSource": "@opentui/react",
 		"paths": {
+			"memorix/agent": ["../../dist/agent.d.ts"],
 			"@memorix/agent-core": ["../agent-core/src/index.ts"],
 			"@memorix/agent-core/*": ["../agent-core/src/*.ts"],
 			"@memorix/ai": ["../ai/src/index.ts"],

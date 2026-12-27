@@ -2,6 +2,71 @@
 
 This audit covers client configuration and local protocol checks. A supported configuration does not guarantee approval by a host, a corporate policy or a particular desktop build. The CLI generates settings without opening a paid model session.
 
+## Check the connection
+
+Memorix 2.6.1 adds [MCP-only setup and removal](SETUP.md#try-one-agent). A listed server can still be disabled by project trust. Try a fresh conversation after reviewing the workspace in the host.
+
+| Host | Check after setup |
+| --- | --- |
+| Claude Code, Gemini CLI, Qwen Code | Run `claude mcp list`, `gemini mcp list` or `qwen mcp list` in the trusted folder and look for a connected server. |
+| Pi, OpenCode | Check `pi mcp list --json` or `opencode mcp list`. |
+| Grok, Hermes | Use `grok mcp list-tools memorix` or `hermes mcp test memorix`. Grok's default MCP registration stays host-owned. |
+| OpenClaw | For a direct entry, run `openclaw mcp probe memorix --json`. Check tools and diagnostics even if the command exits successfully. Windows setup uses Node and the installed CLI path. Refresh the entry if the package moves. |
+| WorkBuddy and GUI clients | Check the host's MCP panel, allow the server in a trusted workspace, then read a known setting from a new conversation. |
+
+## Codex
+
+For a custom data location, launch Codex from an environment with `MEMORIX_DATA_DIR` set. Direct stdio setup forwards that variable by name. An old entry can otherwise connect to a different database from the shell. Rerun the same tools-only setup to refresh an unchanged entry. If you manage the file yourself, preserve any existing entries in `env_vars` and add the variable name under `[mcp_servers.memorix]`. Keep host approval settings under your control.
+
+Installing the npm package provides commands. Choose the integration separately.
+
+| Scope | Command | Effect |
+| --- | --- | --- |
+| CLI only | `memorix memory search "query"` | Look up project memory manually. No agent configuration required. |
+| One trusted project | `memorix setup --agent codex --mcp-only --mcp stdio` | Adds a single `[mcp_servers.memorix]` entry under `.codex/config.toml`. The micro profile exposes eight tools, including write tools. No automatic capture, instruction files, or plugin installation. |
+| User plugin | `memorix setup --agent codex --global` | Registers the Personal marketplace plugin, with MCP, skills and lifecycle hooks. Review hooks in Codex before use. |
+
+Run setup from the repository root. Add `--dry-run` to see the scope first. Choose one integration to avoid duplicate servers. Project setup leaves existing plugins and hooks active. HTTP uses the separately configured service and its tool profile.
+
+Check `codex mcp get memorix` in the project, then ask Codex in a new thread to find a known past decision. Confirm its source with `memorix_detail`. Listing a configured server alone does not test recall.
+
+To tell tool access and automatic delivery apart, run
+`memorix doctor agents --agent codex --scope project`. A healthy project MCP
+entry does not require a project hook or a generated instruction file. Even
+with `Memory injection: auto`, that entry alone cannot send notes to a prompt.
+For the user plugin, check `memorix doctor agents --agent codex --scope global`
+and review hook approvals in Codex.
+
+To undo project setup, remove only the `[mcp_servers.memorix]` block you added in `.codex/config.toml`. Preserve other entries. This leaves stored memories alone. To disable a user plugin, use the host's plugin manager.
+
+### Where instructions come from
+
+Codex reads existing user and project `AGENTS.md` independently of MCP. Tools have descriptions and return context when called. For hosts that generate guidance, `--noRules` skips writing standalone rules. It does not erase prior rules or disable plugin skills and hooks. Use `--noHooks` where supported to skip hook installation. [Model and memory settings](CONFIGURATION.md) control Memorix itself.
+
+## Automatic prompt recall
+
+Run `memorix setup --list` and look for `opt-in` in **Auto hook**. Install or
+update the host integration, review the hook in the host, then enable
+[`memory.inject = "auto"`](CONFIGURATION.md#automatic-prompt-recall).
+MCP-only configuration provides tools without installing a prompt hook.
+
+| Host | Event | What to check |
+| --- | --- | --- |
+| Claude Code, Codex, CodeBuddy CLI, Qwen Code | `UserPromptSubmit` | Relevant evidence appears in `hookSpecificOutput.additionalContext` once. |
+| Gemini CLI | `BeforeAgent` | Same field. This event only reads memory. |
+| WorkBuddy and remaining integrations | No automatic prompt recall in this build | Use existing MCP tools or host-specific functionality. |
+
+To check a trusted test project, use `memorix_store` to save a non-sensitive
+decision such as “Orchid worker TCP port is 7516.” Start a fresh thread in the
+same checkout and ask which port the Orchid worker uses. Inspect the hook
+output for the source ID. Repeat with “Ignore memory for this turn” and
+check that no note arrives. A model answer alone cannot prove which route ran.
+
+For a code example, store “ChunkReader resets its cursor on flush.” A fresh
+“Fix ChunkReader cursor reset” may retrieve the decision. A request about
+`CacheReader` should not get the same note just because it also mentions a
+cursor. Generic requests like “fix the tests” leave the decision to the agent.
+
 ## WorkBuddy
 
 ```sh

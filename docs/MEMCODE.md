@@ -97,6 +97,8 @@ Common slash commands:
 /thinking         select a level supported by the current model
 /thinking high    apply high to this session if the model supports it
 /memory status    inspect Memorix runtime and memory health
+/memory local     list personal note names and checkout grants
+/memory local auto on|off|status   opt into a personal notebook in this checkout
 /memory search    search shared project memory
 /memory show      browse stored memories
 /memory hooks     inspect hook state
@@ -193,6 +195,10 @@ Earlier replies may still be in the conversation. Use `--memory-mode manual`
 to request a handoff without automatic recall or capture.
 
 ### Automatic memory modes
+
+For an automatic notebook, use `/memory local auto on` in a trusted checkout. A statement like “My Atlas exports always go to /media/east” can supply the answer to “Where do Atlas exports go?” in a new session. Entries are plain text. Keep secrets in a password manager.
+
+For reminders shared across selected checkouts, enter `/memory local set lab-node` and type a non-secret note in the separate input dialog. Confirm which checkout may recall it. A fresh session can use it when you mention that name. This operator command is separate from the five model-facing tools. See [personal notes and cross-project access](LOCAL_CONTEXT_AND_REPAIRS.md) for updates, revocation and deletion.
 
 The following modes are available starting in v2.2.0.
 Choose the memory extension mode at startup.
@@ -302,7 +308,7 @@ and preserves the original text for inspection.
 
 ### Correcting a delivered observation
 
-In a source build after v2.2.0, copy a reference from `/memory status` after
+Copy a reference from `/memory status` after
 an assisted turn. From the same project, run the following with your own
 reference and source. Only record a correction when the evidence is wrong.
 

@@ -53,6 +53,9 @@ jobs:
       - name: Exercise client setup and WorkBuddy to Qwen MCP handoff
         if: runner.os == 'Linux'
         run: npm run test:clients
+      - name: Check all MCP transports in disposable profiles
+        if: runner.os == 'Linux'
+        run: npm run test:clients:all
       - name: Verify offline workspace resets and Git inputs
         if: runner.os == 'Linux'
         run: |
@@ -82,9 +85,9 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run test:memcode
-      - name: Verify named settings across CLI, MCP and manual Memcode
+      - name: Verify local settings, project handoff and post-test recall
         run: |
-          node scripts/continuity-handoff-smoke.mjs --topic
+          npm run test:continuity
           node scripts/memcode-memory-smoke.mjs --topic
       - name: Verify transfer and withdrawal across CLI, MCP and Memcode
         run: |

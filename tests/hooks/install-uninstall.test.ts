@@ -38,6 +38,30 @@ describe('Hooks install/uninstall lifecycle', () => {
     await cleanup(tmpDir);
   });
 
+  it('keeps user Memorix headings and trailing text across reinstall and uninstall', async () => {
+    const file = path.join(tmpDir, 'AGENTS.md');
+    await fs.writeFile(file, '# Memorix project notes\nMy own rules.\n');
+    await installHooks('codex', tmpDir);
+    await fs.appendFile(file, '\n## Local notes\nPreserve this too.\n');
+    await installHooks('codex', tmpDir);
+    const installed = await fs.readFile(file, 'utf8');
+    expect(installed.match(/<!-- memorix:begin/g)).toHaveLength(1);
+    expect(installed).toContain('Preserve this too.');
+    await uninstallHooks('codex', tmpDir);
+    const final = await fs.readFile(file, 'utf8');
+    expect(final).toContain('# Memorix project notes\nMy own rules.');
+    expect(final).toContain('## Local notes\nPreserve this too.');
+    expect(final).not.toContain('memorix_project_context');
+  });
+
+  it('leaves damaged guidance blocks untouched instead of overwriting a shared file', async () => {
+    const file = path.join(tmpDir, 'AGENTS.md');
+    const original = '<!-- memorix:begin v2 -->\n## Keep my notes\n';
+    await fs.writeFile(file, original);
+    await expect(installHooks('codex', tmpDir)).rejects.toThrow('Ambiguous');
+    expect(await fs.readFile(file, 'utf8')).toBe(original);
+  });
+
   it('should record audit entry when creating new AGENTS.md (codex)', async () => {
     const agentsMd = path.join(tmpDir, 'AGENTS.md');
 
@@ -67,9 +91,9 @@ describe('Hooks install/uninstall lifecycle', () => {
     expect(content).toContain('task-lensed brief');
     expect(content).toContain('memorix context "<task>" --fallback --brief-json');
     expect(content).toContain('memorix resume "<task>" --fallback --brief-json');
-    expect(content).toContain('Continuation fallback is mandatory');
+    expect(content).toContain('optional CLI fallback');
     expect(content).toContain('Do not call more Memorix retrieval tools');
-    expect(content).toContain('The absence of `.memorix` or visible memory files never proves project memory is empty.');
+    expect(content).not.toContain('Continuation fallback is mandatory');
     expect(content).toContain('memorix_search');
     expect(content).toContain('When to store memory');
     expect(content).toContain('longTerm');
@@ -204,9 +228,9 @@ describe('Hooks install/uninstall lifecycle', () => {
     expect(afterInstall).toContain('task-lensed brief');
     expect(afterInstall).toContain('memorix context "<task>" --fallback --brief-json');
     expect(afterInstall).toContain('memorix resume "<task>" --fallback --brief-json');
-    expect(afterInstall).toContain('Continuation fallback is mandatory');
+    expect(afterInstall).toContain('optional CLI fallback');
     expect(afterInstall).toContain('Do not call more Memorix retrieval tools');
-    expect(afterInstall).toContain('The absence of `.memorix` or visible memory files never proves project memory is empty.');
+    expect(afterInstall).not.toContain('Continuation fallback is mandatory');
     expect(afterInstall).not.toContain('Some old rules here.');
 
     // Audit should now have an entry

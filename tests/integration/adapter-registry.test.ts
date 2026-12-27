@@ -46,6 +46,15 @@ describe('integration capability registry', () => {
     });
   });
 
+  it('limits automatic prompt delivery to implemented hook contracts', () => {
+    const hosts = getAgentIntegrationEntries().filter(entry => entry.capabilities.hooks.promptRecall);
+    expect(hosts.map(entry => entry.agent).sort()).toEqual(['claude', 'codebuddy', 'codex', 'gemini-cli', 'qwen']);
+    for (const entry of hosts) {
+      expect(entry.capabilities.hooks.supported).toBe(true);
+      expect(entry.capabilities.hooks.events).toContain('user_prompt');
+    }
+  });
+
   it('passes registry validation and keeps setup rows derived from it', () => {
     expect(validateIntegrationRegistry()).toEqual([]);
     const setupRows = MEMORIX_INTEGRATIONS.filter(entry => entry.setup !== false && entry.agent !== 'memcode' && entry.agent !== 'any-mcp');

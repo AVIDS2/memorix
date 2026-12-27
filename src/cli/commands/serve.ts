@@ -109,6 +109,7 @@ export default defineCommand({
         allowUntrackedFallback: allowUntracked,
         deferProjectInitUntilBound: !allowUntracked,
         deferProjectRuntimeInit: true,
+        bindingTransport: 'stdio',
         toolProfile,
       });
 

@@ -48,7 +48,7 @@
 
 周五同事修好了构建，周一换个助手，它又建议你试一遍已经失败两次的方案。让它先查项目记忆，就能看到之前试过什么、最后怎么改，以及对应的提交。Memorix 用 Git 识别项目，将记录保存在本机 SQLite 中。
 
-**[2.6.0 更新](CHANGELOG.md#260---2026-12-26)** · [通用助手 SDK](docs/COMPANION.md) · [WorkBuddy 与 Qwen Code](#快速开始) · [模型配置与思考等级](#配置) · [项目选择与记忆恢复](#记忆模型)
+**[2.6.1 更新](CHANGELOG.md#261---2026-12-27)** · [通用助手 SDK](docs/COMPANION.md) · [WorkBuddy 与 Qwen Code](#快速开始) · [模型配置与思考等级](#配置) · [项目选择与记忆恢复](#记忆模型)
 
 <h2 id="支持你的-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="支持你的 Agent" height="32" /></picture></h2>
 
@@ -195,7 +195,12 @@
 
 ```sh
 npm install -g memorix
+memorix doctor verify
 ```
+
+**这条命令验证了什么？** Memorix 会在临时项目里存一条记忆，换个进程搜索并读回原文，随后清理测试数据。下一步再检查助手能否连接。
+
+**从旧版升级到 2.6.1？** 如果项目 `.env` 里配置了 `MEMORIX_SYNC_*` 或 `MEMORIX_RERANK_CANDIDATE_LIMIT`，请先把这些设置移到自己的终端环境或 `~/.memorix/.env`。[升级与恢复](docs/SETUP.md#upgrade-and-recovery)
 
 [精简安装](docs/SETUP.md#smaller-install) · [按助手选择安装命令](docs/SETUP.md#agent-setup-commands) · [手动配置 MCP](docs/SETUP.md#4-manual-mcp-client-setup)
 
@@ -203,15 +208,15 @@ npm install -g memorix
 
 ### 1. 接入一个助手
 
-以 WorkBuddy 为例，先预览，再安装和检查。重启 WorkBuddy，如果 MCP 面板提示需要授权，确认启用 Memorix。
+以 WorkBuddy 为例，在一个可信的项目里先预览，再接入记忆工具并检查配置。这个操作会保留原有提示词和 Hooks。
 
 ```sh
-memorix setup --agent workbuddy --global --dry-run
-memorix setup --agent workbuddy --global
-memorix doctor agents --agent workbuddy --scope global
+memorix setup --agent workbuddy --mcp-only --mcp stdio --dry-run
+memorix setup --agent workbuddy --mcp-only --mcp stdio
+memorix doctor agents --agent workbuddy --scope project
 ```
 
-全局安装只写入 `~/.workbuddy/mcp.json`。仅在当前项目使用时，去掉 `--global`，配置写入 `.workbuddy/mcp.json`，可附加 `AGENTS.md` 指引。WorkBuddy 与 CodeBuddy Code 的安装方式不同。
+重启 WorkBuddy，按提示启用服务。配置写入项目的 `.workbuddy/mcp.json`。CodeBuddy Code 的标识是 `codebuddy`。如需断开，给上面的第二条命令加上 `--remove`，已保存的记忆会保留。[接入与撤回](docs/SETUP.md#try-one-agent)
 
 ### 2. 记住一条项目约定
 
@@ -245,7 +250,9 @@ memorix search "测试缓存"
 | 你遇到的情况 | 可以怎么做 |
 | --- | --- |
 | 助手把以前记对的配置改错了 | 打开[主题历史](docs/API_REFERENCE.md#topic-history)，选中正确的旧版本，恢复为一条新修订。 |
-| 这台机器得用一个特殊路径才能构建 | 给路径和启动参数起个固定键名，随时按名字读取。 |
+| 多个项目都要用这台机器的特殊配置 | 存成[本地笔记](docs/LOCAL_CONTEXT_AND_REPAIRS.md#share-one-connection-note-across-selected-checkouts)，只授权需要它的项目目录。 |
+| 同一组测试又失败了 | Memcode 会查找[上次通过测试的修复记录](docs/LOCAL_CONTEXT_AND_REPAIRS.md#a-passing-run-has-a-scope)，有明确匹配时给出提示。 |
+| 两台电脑接着干同一件事 | 通过自己的中继[同步指定项目](docs/CONFIGURATION.md#optional-store-sync)。只接收更新的设备可以加 `--pull-only`。 |
 | 接手项目，想知道当年为什么要绕开某个问题 | 从记忆查回原始依据、相关提交与代码符号。 |
 | 同事已经改了方案，旧建议还在流传 | 查当前生效的决策，也可以回看某天有效的做法。 |
 | 换到另一个编程助手，任务做了一半 | 先取一份任务摘要，需要细节时再打开原始记录。 |
@@ -253,7 +260,7 @@ memorix search "测试缓存"
 
 **想给自己的助手接入记忆？** 可选的 [Companion SDK](docs/COMPANION.md) 能跨会话记住偏好。用户可以暂停记忆、导出当前记录、更正或撤回某一条。证据不足时，助手可以在指定预算内多读一次。请为每位已验证身份的用户分配独立工作区。
 
-[查看完整能力矩阵与命令速查](docs/API_REFERENCE.md#capability-guide) · [2.6.0 完整更新记录](CHANGELOG.md#260---2026-12-26)
+[查看完整能力矩阵与命令速查](docs/API_REFERENCE.md#capability-guide) · [2.6.1 完整更新记录](CHANGELOG.md#261---2026-12-27)
 
 <h3 id="实测性能">本地性能实测</h3>
 
@@ -318,11 +325,13 @@ memcode -p "summarize this repo"
 
 详细用法见 [docs/MEMCODE.md](docs/MEMCODE.md)。
 
-用 `memcode --memory-mode manual` 启动后，可以按需读写这些记录，同时关闭自动召回和采集。[四种记忆模式对照](docs/MEMCODE.md#automatic-memory-modes)
+**把 Memcode 当成随手记。** 在可信项目里使用自动模式，输入 `/memory local auto on`，然后说“我的 Atlas 导出文件都放在 /media/east”。在同一目录新开对话，问“Atlas 导出文件放在哪？”用 `/memory local auto off` 暂停，用 `/memory local list` 查看。笔记以明文保存，密码请放在密码管理器里。[授权和删除](docs/LOCAL_CONTEXT_AND_REPAIRS.md) · [四种记忆模式](docs/MEMCODE.md#automatic-memory-modes)
 
 <h2 id="配置"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-configuration.svg"><img src="assets/tags/section-configuration.svg" alt="配置" height="32" /></picture></h2>
 
-用 `memorix init --global` 创建个人配置 `~/.memorix/config.toml`。团队偏好放在 Git 根目录的 `memorix.toml`，密钥只放在个人文件或环境变量里。不要把密钥写进项目记忆。编程助手可能会把查到的内容发送给它使用的模型服务。
+运行 `memorix init --defaults` 创建个人配置 `~/.memorix/config.toml`，已有文件会保留。需要交互式引导时用 `memorix init --global`。密钥只放在个人配置或环境变量里。助手可能会把召回的内容发送给模型。
+
+**什么时候主动提醒？** 默认是 `minimal`。在项目 `memorix.toml` 的 `[memory]` 下设置 `inject = "auto"` 后，[支持自动召回的 Hooks](docs/CONFIGURATION.md#automatic-prompt-recall) 每次最多提示一条相关记忆。匹配弱或有歧义时保持安静。只接入 MCP 工具时，助手按需查询。
 
 **思考等级。** Memcode 和后台记忆整理可独立设置，默认均为 `off`。两者都可选择 `off`、`minimal`、`low`、`medium`、`high` 或 `xhigh`。编辑个人文件中已有的对应小节即可。
 
@@ -348,7 +357,7 @@ thinking = "off"
 | 打开交互式终端记忆控制台 | `memorix workbench` |
 | 启动内置终端 Coding Agent（`memcode`） | `memorix` 或 `memcode` |
 
-手动启动 stdio 默认使用 `micro`（8 个工具），自动生成的 stdio 配置使用 `lite`（21 个工具）。[选择运行方式](docs/SETUP.md#3-choose-your-runtime) · [CLI 与 Markdown 导出](docs/API_REFERENCE.md#cli-recipes) · [媒体](docs/API_REFERENCE.md#memorix-media) · [卸载](docs/SETUP.md#8-uninstall)
+手动启动 stdio 和 `--mcp-only --mcp stdio` 使用 `micro`（8 个工具），常规接入生成的 stdio 配置使用 `lite`（21 个工具）。[选择运行方式](docs/SETUP.md#3-choose-your-runtime) · [CLI 与 Markdown 导出](docs/API_REFERENCE.md#cli-recipes) · [媒体](docs/API_REFERENCE.md#memorix-media) · [卸载](docs/SETUP.md#8-uninstall)
 
 <h2 id="docker"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-docker.svg"><img src="assets/tags/section-docker.svg" alt="Docker" height="32" /></picture></h2>
 

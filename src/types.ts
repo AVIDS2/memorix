@@ -430,6 +430,8 @@ export interface MemorixDocument {
   facts: string;
   filesModified: string;
   concepts: string;
+  /** Topic key is searchable metadata, but remains optional for older callers. */
+  topicKey?: string;
   /** Searchable, display-safe attachment provenance (one entry per line). */
   attachments?: string;
   tokens: number;

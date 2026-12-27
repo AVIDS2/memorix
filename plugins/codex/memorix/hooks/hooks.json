@@ -31,8 +31,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "memorix hook --agent codex",
-            "commandWindows": "memorix.cmd hook --agent codex",
+            "command": "memorix-hook --agent codex",
+            "commandWindows": "memorix-hook.cmd --agent codex",
             "timeout": 30
           }
         ]

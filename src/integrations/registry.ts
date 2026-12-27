@@ -1,5 +1,7 @@
 import type { AgentName } from '../hooks/types.js';
 
+export const userOnlyTargets = new Set<AgentName>(['windsurf', 'trae', 'cline', 'hermes', 'dsh', 'grok', 'openclaw']);
+
 export type IntegrationEntry =
   | 'official-plugin'
   | 'official-extension'
@@ -14,6 +16,15 @@ export type IntegrationStatus = 'ready' | 'planned';
 export type IntegrationTransport = 'stdio' | 'http';
 export type IntegrationScope = 'project' | 'global';
 export type IntegrationLifecycleAction = 'install' | 'repair' | 'doctor' | 'uninstall';
+
+/** Only hosts with a documented response field for model-visible prompt context. */
+export const PROMPT_RECALL_EVENTS: Partial<Record<AgentName | 'any-mcp', 'BeforeAgent' | 'UserPromptSubmit'>> = {
+  claude: 'UserPromptSubmit',
+  codex: 'UserPromptSubmit',
+  codebuddy: 'UserPromptSubmit',
+  qwen: 'UserPromptSubmit',
+  'gemini-cli': 'BeforeAgent',
+};
 
 export interface IntegrationCapabilityManifest {
   schemaVersion: '1';
@@ -34,6 +45,7 @@ export interface IntegrationCapabilityManifest {
   hooks: {
     supported: boolean;
     events: string[];
+    promptRecall?: 'BeforeAgent' | 'UserPromptSubmit';
   };
   scopes: IntegrationScope[];
   lifecycle: Record<IntegrationLifecycleAction, boolean>;
@@ -90,7 +102,8 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     name: 'Codex',
     entry: 'official-plugin',
     status: 'ready',
-    install: 'memorix setup --agent codex',
+    install: 'memorix setup --agent codex --global',
+    note: 'For one trusted project, use memorix setup --agent codex --mcp-only instead of the user plugin.',
     surfaces: ['MCP', 'skills', 'hooks', 'Personal marketplace'],
   },
   {
@@ -159,7 +172,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     name: 'Gemini CLI',
     entry: 'official-extension',
     status: 'ready',
-    install: 'memorix setup --agent gemini-cli',
+    install: 'memorix setup --agent gemini-cli --global',
     surfaces: ['MCP', 'GEMINI.md context', 'hooks', 'skills'],
     note: 'Antigravity CLI has an official Gemini CLI migration path, but Gemini CLI remains an active standalone Google CLI target.',
   },
@@ -176,7 +189,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     name: 'OpenClaw',
     entry: 'official-bundle',
     status: 'ready',
-    install: 'memorix setup --agent openclaw',
+    install: 'memorix setup --agent openclaw --global',
     surfaces: ['MCP', 'skills', 'OpenClaw hook pack', 'compatible bundle'],
     note: 'OpenClaw support installs a compatible bundle with .mcp.json, skills, and OpenClaw-style HOOK.md/handler.ts hooks.',
   },
@@ -185,7 +198,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     name: 'Hermes Agent',
     entry: 'official-plugin',
     status: 'ready',
-    install: 'memorix setup --agent hermes',
+    install: 'memorix setup --agent hermes --global',
     surfaces: ['MCP', 'plugin', 'hooks', 'slash command', 'CLI command', 'skills'],
     note: 'Hermes support installs plugins/memorix under Hermes home, enables it in config.yaml, and keeps MCP in the official mcp_servers YAML format.',
   },
@@ -203,7 +216,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     name: 'Windsurf',
     entry: 'official-config',
     status: 'ready',
-    install: 'memorix setup --agent windsurf',
+    install: 'memorix setup --agent windsurf --global',
     surfaces: ['MCP', 'rules', 'hooks'],
   },
   {
@@ -228,7 +241,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     name: 'Trae',
     entry: 'official-config',
     status: 'ready',
-    install: 'memorix setup --agent trae',
+    install: 'memorix setup --agent trae --global',
     surfaces: ['MCP', 'rules'],
   },
   {
@@ -236,7 +249,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     name: 'DeepSeek Harness',
     entry: 'official-config',
     status: 'ready',
-    install: 'memorix setup --agent dsh',
+    install: 'memorix setup --agent dsh --global',
     surfaces: ['MCP', 'AGENTS.md', 'skills'],
     note: 'DeepSeek Harness support writes a @deepseek-ai/dsh-mcp-client row into $DSH_HOME/cordis.patch.yml (default ~/.dsh/cordis.patch.yml), guidance into the harness AGENTS.md, and skills under $DSH_HOME/skills.',
   },
@@ -334,8 +347,11 @@ function capabilityManifest(entry: Omit<MemorixIntegration, 'capabilities'>): In
       ...(defaultTransport === 'stdio' ? { command: 'memorix serve' } : {}),
     },
     artifacts: { packageFiles, hookFiles, ruleFiles, skillFiles, guidanceFiles },
-    hooks: { supported: hasHooks, events: hasHooks ? [...DEFAULT_HOOK_EVENTS] : [] },
-    scopes: ['project', 'global'],
+    hooks: {
+      supported: hasHooks, events: hasHooks ? [...DEFAULT_HOOK_EVENTS] : [],
+      ...(PROMPT_RECALL_EVENTS[entry.agent] ? { promptRecall: PROMPT_RECALL_EVENTS[entry.agent] } : {}),
+    },
+    scopes: entry.agent !== 'any-mcp' && userOnlyTargets.has(entry.agent) ? ['global'] : ['project', 'global'],
     lifecycle: {
       install: true,
       repair: entry.setup !== false,

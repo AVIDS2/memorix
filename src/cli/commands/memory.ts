@@ -86,7 +86,7 @@ export default defineCommand({
     const asJson = !!args.json;
 
     try {
-      const readOnlyActions = new Set(['', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
+      const readOnlyActions = new Set(['', 'local', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
       const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
       const context = readOnlyActions.has(action) || longTermReadOnly
@@ -95,6 +95,43 @@ export default defineCommand({
       const { project, dataDir, reader, identity } = context;
 
       switch (action) {
+        case 'local': {
+          const { manageLocalContext } = await import('../../memory/local-context.js');
+          const op = positional[0] || 'list';
+          const note = op === 'set' ? await readPipedText() : '';
+          const result = await manageLocalContext(dataDir, project.rootPath, op, positional[1], note);
+          emitResult({ result }, JSON.stringify(result, null, 2), asJson);
+          return;
+        }
+        case 'learn': {
+          if (args.visibility != null) throw new Error('Repair receipts are project-scoped.');
+          const input = await readPipedText();
+          const { formRepairExperience } = await import('../../memory/repair-experience.js');
+          const { MemoryFeedbackStore } = await import('../../memory/feedback.js');
+          let receipt: unknown;
+          try { receipt = JSON.parse(input.trim()); } catch { throw new Error('Expected JSON on stdin.'); }
+          const { sourceRef, ...experience } = formRepairExperience(receipt);
+          const prior = await getObservationStore().findByTopicKey(project.id, experience.topicKey);
+          if (prior && (prior.projectId !== project.id || prior.status !== 'active' || prior.supersededBy != null ||
+              resolveObservationVisibility(prior) !== 'project' || !canManageObservation(prior, reader) ||
+              prior.type !== 'problem-solution' || prior.title !== experience.title || prior.entityName !== experience.entityName ||
+              prior.narrative !== experience.narrative || JSON.stringify(prior.facts) !== JSON.stringify(experience.facts))) {
+            throw new Error('This run pair already has a different or retired record. Use fresh test runs.');
+          }
+          const observation = prior ?? (await storeObservation({
+            ...experience, projectId: project.id, source: 'manual', type: 'problem-solution',
+            ...resolveCliWriteScope({ reader, identity }, 'project'),
+          })).observation;
+          const feedback = new MemoryFeedbackStore();
+          await feedback.init(dataDir);
+          const id = String(observation.id);
+          const current = feedback.getState(project.id, 'observation', id);
+          const state = current.audit.some(event => event.sourceRef === sourceRef) ? current :
+            feedback.record({ projectId: project.id, candidateKind: 'observation',
+              candidateId: id, signal: 'verification-success', sourceRef }).state;
+          emitResult({ project, id, experience: state.experience }, 'Repair #' + id + ' · ' + state.experience.stage, asJson);
+          return;
+        }
         case 'transfer': {
           const query = getStringArg(args.query as string | undefined, positional);
           if (!query) {
@@ -835,8 +872,21 @@ function parseObservationIds(value: unknown): number[] {
   return values.map(parseObservationId);
 }
 
+async function readPipedText() {
+  if (process.stdin.isTTY) throw new Error('Pipe input on stdin.');
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) {
+    input += chunk;
+    if (input.length > 8192) throw new Error('Input exceeds 8192 characters.');
+  }
+  return input.trim();
+}
+
 function printMemoryUsage(): void {
   console.log('Memorix Memory Commands');
+  console.log('  memorix memory local <list|set|allow|show|revoke|forget> [alias] (set reads a note on stdin)');
+  console.log('  memorix memory learn (reads paired test receipts as JSON on stdin)');
   console.log('');
   console.log('Usage:');
   console.log('  memorix memory search --query "timeout bug" [--limit 10] [--quality fast|balanced|thorough]');

@@ -23,7 +23,7 @@ import { discoverLiteLLMModels, LITELLM_DEFAULT_BASE_URL, type LiteLLMModels } f
 
 type InitLlmProvider = 'none' | 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'atlara' | 'hopscotch' | 'trustedrouter' | 'litellm' | 'custom';
 type InitEmbeddingProvider = 'off' | 'api' | 'fastembed' | 'litellm';
-type InitInjectMode = 'minimal' | 'full' | 'silent';
+type InitInjectMode = 'minimal' | 'full' | 'silent' | 'auto';
 
 /** The LiteLLM proxy and the aliases picked from it. Never holds the key. */
 export interface InitLiteLLMSetup {
@@ -56,6 +56,10 @@ export default defineCommand({
     description: 'Initialize Memorix TOML configuration',
   },
   args: {
+    defaults: {
+      type: 'boolean',
+      description: 'Create a starter TOML without questions. Keep an existing file unchanged.',
+    },
     global: {
       type: 'boolean',
       description: 'Create global defaults under ~/.memorix',
@@ -70,8 +74,8 @@ export default defineCommand({
   run: async ({ args }) => {
     p.intro('Initialize Memorix Configuration');
 
-    let selectedScope: InitScope | undefined;
-    if (!args.global && !args.project) {
+    let selectedScope: InitScope | undefined = args.defaults ? 'global' : undefined;
+    if (!args.global && !args.project && !args.defaults) {
       const scope = await p.select({
         message: 'Where should Memorix start from?',
         options: [
@@ -99,6 +103,7 @@ export default defineCommand({
       scope = resolveInitScope(args, selectedScope);
     } catch (error) {
       p.log.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
       p.outro('Cancelled.');
       return;
     }
@@ -108,6 +113,21 @@ export default defineCommand({
     const targetPath = path.join(targetDir, isGlobal ? getInitConfigFilename() : getInitProjectConfigFilename());
 
     p.log.info(getInitScopeDescription(scope));
+
+    if (args.defaults) {
+      const content = buildInitTomlConfig({ scope, llmProvider: 'none', embeddingProvider: 'off',
+        gitAutoHook: false, sessionInject: 'minimal' });
+      mkdirSync(targetDir, { recursive: true });
+      try {
+        writeFileSync(targetPath, content, { flag: 'wx', encoding: 'utf8', mode: 0o600 });
+        p.log.success('Created ' + targetPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        p.log.info('Kept existing ' + targetPath);
+      }
+      p.outro('Check effective settings with memorix config models. Test local memory with memorix doctor verify.');
+      return;
+    }
 
     if (existsSync(targetPath)) {
       const overwrite = await p.confirm({
@@ -191,9 +211,10 @@ export default defineCommand({
     }
 
     const sessionInject = await p.select({
-      message: 'Session start injection mode:',
+      message: 'Memory injection mode:',
       options: [
         { value: 'minimal', label: 'Minimal', hint: 'one-line hint (default)' },
+        { value: 'auto', label: 'Auto', hint: 'Relevant project evidence on supported prompt hooks' },
         { value: 'full', label: 'Full', hint: 'inject top memories' },
         { value: 'silent', label: 'Silent', hint: 'no automatic injection' },
       ],

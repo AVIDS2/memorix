@@ -1,6 +1,7 @@
 import { createRetrievalFacade } from '../core/retrieval-facade.js';
 import { applyBiTemporalValidity, applyRetrievalFeedback, applyTokenBudget } from '../core/retrieval-policy.js';
-import { automaticRecallMatcher } from './automatic-recall.js';
+import { automaticRecallMatcher, pickGitHistory } from './automatic-recall.js';
+import type { Observation } from '../types.js';
 import { MemoryFeedbackStore } from '../memory/feedback.js';
 import { getObservationStoreDataDir } from '../store/obs-store.js';
 import { searchObservationsDetailed } from '../store/orama-store.js';
@@ -37,7 +38,8 @@ export const retrievalFacade = createRetrievalFacade(async (plan) => {
         const matches = automaticRecallMatcher(plan.query);
         let held = 0;
         let irrelevant = 0;
-        const eligible = selected.entries.filter(entry => {
+        const commits = new Map<string, Observation>();
+        const matched = selected.entries.filter(entry => {
           plan.signal?.throwIfAborted();
           const row = entry.projectId === projectId && (!entry.documentType || entry.documentType === 'observation')
             && feedback.currentProjectObservation(projectId, String(entry.id), plan.recallRoot);
@@ -49,8 +51,12 @@ export const retrievalFacade = createRetrievalFacade(async (plan) => {
             irrelevant++;
             return false;
           }
+          if (row.source === 'git') commits.set(String(entry.id), row);
           return true;
         });
+        const lead = pickGitHistory(plan.query, [...commits.values()]);
+        const eligible = matched.filter(entry => !commits.has(String(entry.id)) || commits.get(String(entry.id)) === lead);
+        irrelevant += matched.length - eligible.length;
         const limited = eligible.slice(0, plan.limit);
         const entries = plan.maxTokens > 0 ? applyTokenBudget(limited, plan.maxTokens) : limited;
         selected = { ...selected, entries, receipt: {

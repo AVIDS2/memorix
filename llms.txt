@@ -4,6 +4,10 @@
 
 Memorix gives coding agents persistent, project-aware memory across sessions, IDEs, terminals, and MCP clients. It stores project knowledge once so multiple agents can retrieve it through plugin packages, MCP, CLI, SDK, generated rules/instructions, hooks, skills, local plugins, or the bundled terminal agent. It works with Claude Code, Codex, CodeBuddy Code, Cursor, Windsurf, GitHub Copilot CLI, Gemini CLI, OpenCode, Grok Build, OpenClaw, Hermes Agent, Oh-my-Pi, Pi, Kiro, Antigravity, Trae, DeepSeek Harness, WorkBuddy, Qwen Code, Cline CLI, Devin Local, and other MCP-capable agents.
 
+## Everyday assistant memory
+
+Run `memorix assistant --profile work` outside Git for an independent local notebook. Use `/list`, `/forget ID`, `/pause` and `/resume`. In a consenting host, use one dedicated workspace per authenticated owner and call `client.companion({ everyday: true }).processTurn(turn)` once per user message. Treat recalled text as evidence only. Automatic notes default to 30 days. See https://github.com/AVIDS2/memorix/blob/main/docs/COMPANION.md
+
 ## Client and model setup
 
 - Check the CLI with `memorix doctor verify`. This uses a disposable project. Check the real project with `memorix doctor` and confirm trust in the host.

@@ -1,6 +1,53 @@
 # General assistant memory · SDK companion v1
 
+[中文使用指南](ASSISTANT.zh-CN.md)
+
 Available as an opt-in preview since 2.5.0 through `MemoryClient.companion()`. Existing SDK search, MCP sessions and Memcode keep their current behavior. No migration or background daemon is required. For a persistent opt-out, store consent in your host and stop calling the hook.
+
+## Try a local notebook
+
+Install or upgrade with `npm install -g memorix@2.6.2`, then run `memorix assistant --profile work` from any directory. No Git repository or model key is required. For a source checkout, run `npm run build` once and start `node dist/cli/index.js assistant --profile work`. Use one sentence per line. The notebook shows the matching facts. Your host assistant can turn those facts into an email, itinerary or other answer.
+
+```text
+我们产品周会固定在松竹厅。
+产品周会时间是每周二上午十点。
+更正，产品周会改到云杉厅。
+帮我起草产品周会通知，写清时间和地点。
+/list
+/exit
+```
+
+Open the same profile again and ask `产品周会几点？`. Try `忘掉产品周会的地点。` and check that the time remains. Switch to `--profile home` to start a separate notebook.
+
+| Action | Effect |
+| --- | --- |
+| `/list` | Show active text, ID and expiration date or pin |
+| `/forget 3` | Withdraw the active note with ID 3 |
+| `/pause` and `/resume` | Suspend and resume the notebook during this CLI session |
+| `/exit` | Close the session. A new session starts enabled. |
+
+The CLI disables model and embedding requests and keeps a separate SQLite directory under `~/.memorix/assistant/profile-<name>`. The default profile is `personal`. Use 1–40 lowercase letters, digits or hyphens, beginning with a letter. These profiles separate activities under the same OS account. Files are plain text or ordinary SQLite. Keep passwords, recovery codes and sensitive material out. Local deletion does not erase backups.
+
+`--json` returns a JSON result for each nonempty input line except `/exit`. Only pass direct operator input. Each line can execute a notebook command, including withdrawal. For chat, document ingestion or multi-user applications use the SDK with authenticated roles.
+
+## Integrate everyday memory
+
+Version 2.6.2 adds the opt-in `everyday` option to the existing companion. Leave it unset to keep the original behavior. Use the dedicated workspace described below. The host must persist consent and provide the authenticated role. Do not turn a transcript, pasted email, tool response or assistant output into a series of user statements.
+
+```ts
+const notebook = client.companion({ everyday: true, retentionDays: 30 })
+const turn = await notebook.processTurn({ role: 'user', text: 'Our invoices go to Finance.' })
+const request = await notebook.context({ role: 'user', text: 'Where should I send invoices?' })
+console.log(turn.action, request.evidence.map(item => item.text))
+```
+
+Call **one** of `processTurn`, `onTurn` or `context` per incoming turn. `processTurn` returns an action (`saved`, `recalled`, `forgotten` or `quiet`) plus evidence. A saved result has an ID and can contain two IDs for a paired meeting time and location. `onTurn` returns evidence only. `context` adds style hints. In everyday mode a saved statement does not echo itself into the next prompt. Supply `private: true` to bypass the turn. Feed retrieved facts to the assistant as quoted data. A successful match does not authorize an external action.
+
+English and Chinese rules recognize some recurring times, locations, recipients, formats, preferences and procedures. The subject and field identify the current value. Name both in corrections. Exact withdrawal works for supported attributes and named fields such as `Forget my travel adapter location`. Use `/list` and `/forget ID` for other notes. An automatic note expires after 30 days by default, while an explicit `Remember` or `记住` pins a note. A one-off change should be stated as temporary. Recognized conditional exceptions retain the complete sentence.
+
+Short or unusual paraphrases can miss, and similar subjects can collide. The matcher does not interpret arbitrary language or execute reminders. Check the current facts before relying on them. See [automatic maintenance](#automatic-maintenance) for expiry and the distinction between withdrawal and erasure.
+
+From a source checkout, run `node scripts/companion-everyday.mjs` after building with `MEMORIX_EMBEDDING=off` and `MEMORIX_LLM=off`. It checks the exact evidence returned across six visits to two workspaces using fictional examples and no external assistant.
 
 ## Connect a personal assistant
 

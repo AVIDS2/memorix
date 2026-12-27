@@ -10,6 +10,12 @@
 
 **Release cadence** — Bundle compatible changes into patch releases. Reserve larger increments for substantial milestones.
 
+## v2.6.2 release scope
+
+- Ship [everyday notebooks](docs/COMPANION.md) and the opt-in Companion SDK mode. Keep each owner's notes separate from project memory. No migration is required.
+- Verify both README examples across restarts, correction of a single field, withdrawal, expiry and independent profiles. Run `node scripts/companion-everyday.mjs` after building and `npm run test:installed` against the package.
+- Confirm [GitHub](https://github.com/AVIDS2/memorix/releases/tag/v2.6.2), [npm](https://registry.npmjs.org/memorix/2.6.2) and the [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.AVIDS2%2Fmemorix/versions/2.6.2) refer to the same release.
+
 ## v2.6.1 release scope
 
 - Verify installation, upgrade, client setup and removal against disposable projects. See [setup](docs/SETUP.md#try-one-agent).

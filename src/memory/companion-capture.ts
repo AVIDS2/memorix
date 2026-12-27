@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { containsCredential } from './secret-filter.js';
+import { routineFact, routineWithdrawal, skipEveryday, temporaryStatement } from './companion-routines.js';
 
 export interface CompanionTurn {
   role: 'user' | 'assistant' | 'tool' | 'system';
@@ -32,8 +33,10 @@ export function blockedText(text: string) {
 }
 
 /** Deliberately no fuzzy target search, bulk command, host topic or replay. */
-export function withdrawalKey(turn: CompanionTurn): string | undefined {
+export function withdrawalKey(turn: CompanionTurn, everyday = false): string | undefined {
   if (turn.private || turn.role !== 'user' || turn.observedAt !== undefined || turn.topic !== undefined) return;
+  const key = everyday && routineWithdrawal(turn.text);
+  if (key) return companionPrefix + key;
   const target = turn.text.trim().match(/^(?:(?:please )?forget my (time ?zone|preferred language|default language|unit preference)|请?忘(?:记|掉)我的(时区|首选语言|默认语言|单位偏好))[.。!！]?$/iu);
   if (!target) return;
   const name = target[1] ?? target[2];
@@ -54,7 +57,7 @@ function keyFor(text: string, topic: string | undefined, attr: string | undefine
   return companionPrefix + 'item/' + createHash('sha256').update(identity).digest('hex');
 }
 
-export function captureCandidate(turn: CompanionTurn) {
+export function captureCandidate(turn: CompanionTurn, everyday = false) {
   if (turn.role !== 'user' || turn.private || turn.text.length > 2048) return;
   const raw = turn.text.trim();
   if (blockedText(raw) || /[?？]$/u.test(raw)) return;
@@ -64,6 +67,12 @@ export function captureCandidate(turn: CompanionTurn) {
   const text = body.replace(correction, '').trim();
   if (!text || (durable && /^(?:when|what|how|where|why|if)\b/iu.test(text))) return;
   const attr = attributes.find(([, pattern]) => pattern.test(text))?.[0];
+  if (everyday) {
+    if (skipEveryday(text)) return;
+    const routine = !attr && turn.topic === undefined && routineFact(text);
+    if (routine) return { text, durable, corrected: corrected || routine.changed, topicKey: companionPrefix + routine.key };
+    if (!durable && temporaryStatement(text)) return;
+  }
   if (!durable && ((!attr && !preference.test(text)) || /[?？\r\n]|[.!。！]\s*\S/u.test(text) || temporary.test(text))) return;
   return { text, durable, corrected, topicKey: keyFor(text, turn.topic, attr) };
 }

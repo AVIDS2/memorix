@@ -51,6 +51,17 @@ try {
     });
   }
   console.log('Installed companion passed restart, isolation, correction and withdrawal.');
+  const notebook = (profile, lines) => run('memorix', ['assistant', '--profile', profile, '--json'], lines.join('\n') + '\n')
+    .trim().split(/\r?\n/).map(line => JSON.parse(line));
+  const [saved, changed] = notebook('office', ['客户例会固定在梅花厅。', '更正，客户例会改到水仙厅。']);
+  assert.equal(saved.action, 'saved');
+  assert.equal(changed.id, saved.id);
+  assert.equal(notebook('home', ['客户例会在哪里？'])[0].action, 'quiet');
+  const [read, forgotten, empty] = notebook('office', ['客户例会在哪里？', '/forget ' + saved.id, '/list']);
+  assert.equal(read.evidence[0].text, '客户例会改到水仙厅。');
+  assert.equal(forgotten.forgotten, true);
+  assert.deepEqual(empty.records, []);
+  console.log('Installed everyday notebooks passed profile isolation, restart, replacement and withdrawal.');
   // Reproduce the hosted logger even when running this smoke test locally.
   assert.equal(run('memorix', ['--version'], '', { ...env, CI: 'true' }).trim(), pkg.version);
   execFileSync(process.execPath, [join(root, 'scripts/continuity-handoff-smoke.mjs'), '--installed', '--user-path'],

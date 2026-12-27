@@ -9,8 +9,11 @@ import { reviewMemory, type ReviewOptions } from '../search/evidence-review.js';
 import { readAdaptiveMemory, type AdaptiveReaderOptions } from '../search/adaptive-reader.js';
 import { choiceCandidate, signalPrefix, styleHints } from './preference-signals.js';
 import { countTextTokens } from '../compact/token-budget.js';
+import { everydaySelection, pairedRoutine, skipEveryday } from './companion-routines.js';
 
 export interface CompanionOptions {
+  /** Opt into everyday routines and subject-scoped recall for a consenting owner. */
+  everyday?: boolean;
   /** Automatic preferences expire after 30 days by default. Explicit memories do not. */
   retentionDays?: number;
   /** Opt into low-risk formatting hints from repeated independent sessions. */
@@ -69,6 +72,7 @@ export function createCompanion(
   const days = options.retentionDays ?? 30;
   if (!Number.isInteger(days) || days < 1 || days > 3650) throw new RangeError('Invalid retention days');
   const embed = options.embed;
+  const everyday = options.everyday === true;
   let paused = false;
   let generation = 0;
 
@@ -140,7 +144,7 @@ export function createCompanion(
     const ticket = generation;
     if (!isCurrent(ticket)) return undefined;
     const choice = options.inferStyle ? choiceCandidate(turn, client.projectId) : undefined;
-    const candidate = choice ?? captureCandidate(turn);
+    const candidate = choice ?? captureCandidate(turn, everyday);
     if (!candidate || !isCurrent(ticket)) return undefined;
     const { text, topicKey } = candidate;
     const now = Date.now();
@@ -177,19 +181,27 @@ export function createCompanion(
     }, old ?? null, ticket);
   }
 
+  async function ranked(query: string, ticket: number) {
+    const all = await records();
+    if (!isCurrent(ticket)) return [];
+    const rows = everyday ? everydaySelection(query, all, !!embed) : all;
+    if (!rows.length) return [];
+    // An exact subject and aspect already identify the relevant records.
+    if (everyday && rows[0].topicKey?.startsWith(prefix + 'routine/')) return rows;
+    const hits = await rankConversation(query, rows.map(r => r.narrative), embed);
+    return hits.map(hit => rows[hit.index]);
+  }
+
   async function recallAt(query: string, budget: number, ticket: number) {
     if (!isCurrent(ticket)) return [];
     if (!Number.isSafeInteger(budget) || budget < 1 || budget > 32_768) throw new RangeError('Invalid token budget');
     if (query.length > 8192 || blockedText(query)) return [];
-    const rows = await records();
-    if (!isCurrent(ticket)) return [];
-    const hits = await rankConversation(query, rows.map(r => r.narrative), embed);
+    const rows = await ranked(query, ticket);
     if (!isCurrent(ticket)) return [];
     const result: Array<{ id: number; text: string; validFrom?: string; validUntil?: string; excerpted: boolean }> = [];
     let left = budget;
-    for (const hit of hits) {
+    for (const row of rows) {
       if (!left || result.length === 5) break;
-      const row = rows[hit.index];
       // A callback can take long enough for an edit, withdrawal or expiry.
       const current = await client.get(row.id);
       if (!isCurrent(ticket)) return [];
@@ -213,9 +225,10 @@ export function createCompanion(
     if (!isCurrent(ticket) || !Number.isSafeInteger(id) || id < 1 || typeof text !== 'string' || text.length > 2048) return undefined;
     const row = await client.get(id);
     if (!isCurrent(ticket) || !row || !live(row, Date.now()) || !row.topicKey || row.topicKey.startsWith(signalPrefix)) return undefined;
-    const candidate = captureCandidate({ role: 'user', text });
+    const candidate = captureCandidate({ role: 'user', text }, everyday);
     // A named attribute cannot silently become another field.
-    if (row.topicKey.startsWith(prefix + 'attribute/') && candidate?.topicKey !== row.topicKey) return undefined;
+    if ((row.topicKey.startsWith(prefix + 'attribute/') || row.topicKey.startsWith(prefix + 'routine/'))
+        && candidate?.topicKey !== row.topicKey) return undefined;
     if (!candidate || (!candidate.durable && !candidate.corrected)) return undefined;
     const current = await port.lookup(row.topicKey);
     if (!isCurrent(ticket) || !current || current.id !== row.id || current.revisionCount !== row.revisionCount
@@ -239,21 +252,41 @@ export function createCompanion(
     return (await port.close([row], false)).includes(id);
   }
   /** Convenience hook for hosts. Never send private turns or tool output to recall. */
-  async function onTurn(turn: CompanionTurn, budget = 640) {
-    if (turn.role !== 'user' || turn.private || turn.text.length > 8192) return [];
+  async function processTurn(turn: CompanionTurn, budget = 640) {
+    const quiet = { action: 'quiet' as const, evidence: [] };
+    if (turn.role !== 'user' || turn.private || turn.text.length > 8192) return quiet;
     if (!Number.isSafeInteger(budget) || budget < 1 || budget > 32_768) throw new RangeError('Invalid token budget');
-    const target = withdrawalKey(turn);
+    const target = withdrawalKey(turn, everyday);
     if (target) {
       const row = await port.lookup(target);
-      if (row && live(row, Date.now())) await port.close([row], false);
-      return [];
+      if (row && live(row, Date.now()) && (await port.close([row], false)).includes(row.id)) {
+        return { action: 'forgotten' as const, id: row.id, evidence: [] };
+      }
+      return quiet;
     }
     const ticket = generation;
-    if (!isCurrent(ticket) || blockedText(turn.text)) return [];
+    if (!isCurrent(ticket) || blockedText(turn.text) || (everyday && skipEveryday(turn.text))) return quiet;
     await cleanup();
-    if (!isCurrent(ticket)) return [];
-    await observe(turn);
-    return recallAt(turn.text, budget, ticket);
+    if (!isCurrent(ticket)) return quiet;
+    const pair = everyday && turn.topic === undefined && pairedRoutine(turn.text.trim());
+    if (pair) {
+      const ids: number[] = [];
+      for (const text of pair) {
+        if (!isCurrent(ticket)) return quiet;
+        const row = await observe({ ...turn, text });
+        if (row) ids.push(row.id);
+      }
+      return ids.length ? { action: 'saved' as const, id: ids[0], ids, evidence: [] } : quiet;
+    }
+    const saved = await observe(turn);
+    if (everyday && saved) return { action: 'saved' as const, id: saved.id, evidence: [] };
+    if (everyday && captureCandidate(turn, true)) return quiet;
+    const evidence = await recallAt(turn.text, budget, ticket);
+    return { action: evidence.length ? 'recalled' as const : 'quiet' as const, evidence };
+  }
+
+  async function onTurn(turn: CompanionTurn, budget = 640) {
+    return (await processTurn(turn, budget)).evidence;
   }
 
   /** Build a request for a trusted host. No model call or transcript persistence. */
@@ -270,16 +303,14 @@ export function createCompanion(
 
   async function authorizedSources(query: string, ticket: number, limit = 5) {
     if (!isCurrent(ticket)) return async () => [];
-    const rows = await records();
-    if (!isCurrent(ticket)) return async () => [];
-    const hits = (await rankConversation(query, rows.map(r => r.narrative), embed)).slice(0, limit);
+    const rows = (await ranked(query, ticket)).slice(0, limit);
     if (!isCurrent(ticket)) return async () => [];
     const load = async () => {
       if (!isCurrent(ticket)) return [];
-      const selected = await Promise.all(hits.map(hit => client.get(rows[hit.index].id)));
+      const selected = await Promise.all(rows.map(row => client.get(row.id)));
       if (!isCurrent(ticket)) return [];
       return selected.flatMap((current, i) => {
-        const original = rows[hits[i].index];
+        const original = rows[i];
         if (!current || !live(current, Date.now()) || current.revisionCount !== original.revisionCount
           || current.narrative !== original.narrative || current.topicKey !== original.topicKey) return [];
         return [{ id: current.id, at: current.validFrom, turns: [{ role: 'user' as const, text: current.narrative }] }];
@@ -310,7 +341,8 @@ export function createCompanion(
   }
 
   async function preferences(currentRequest = '') {
-    if (paused || currentRequest.length > 8192 || (currentRequest && blockedText(currentRequest))) return [];
+    if (paused || currentRequest.length > 8192 || (currentRequest && (blockedText(currentRequest)
+        || (everyday && skipEveryday(currentRequest))))) return [];
     const ticket = generation;
     const rows = await records(!!options.inferStyle);
     return isCurrent(ticket) ? styleHints(rows, currentRequest) : [];
@@ -347,7 +379,7 @@ export function createCompanion(
 
   return {
     observe, correct, recall, reader, answer, adaptiveAnswer, review, preferences, context,
-    clearStyleSignals, onTurn, list: () => records(!!options.inferStyle), export: exportSnapshot,
+    clearStyleSignals, onTurn, processTurn, list: () => records(!!options.inferStyle), export: exportSnapshot,
     forget, cleanup, pause, resume, isPaused: () => paused,
   };
 }

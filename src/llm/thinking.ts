@@ -38,7 +38,7 @@ export function generationOptions(config: LLMConfig, temperature: number, maxTok
     if (/^(?:o1|o3|o4-mini)(?:-mini|-\d{4}-\d\d-\d\d)?$/.test(model)) {
       return { ...tokens, reasoning_effort: effort === 'xhigh' ? 'high' : effort };
     }
-    if (/^gpt-5\.[1245](?:-mini|-nano)?(?:-\d{4}-\d\d-\d\d)?$/.test(model)) {
+    if (model === 'gpt-5.6-luna' || /^gpt-5\.[1245](?:-mini|-nano)?(?:-\d{4}-\d\d-\d\d)?$/.test(model)) {
       return { ...tokens, reasoning_effort: !on ? 'none' : model.startsWith('gpt-5.1') && effort === 'xhigh' ? 'high' : effort };
     }
   }

@@ -1412,22 +1412,34 @@ async function initProjectSwitcher() {
     nameEl.textContent = t('error');
   }
 
-  // Toggle dropdown
+  const isOpen = () => trigger.getAttribute('aria-expanded') === 'true';
+
+  function closeSwitcher(restoreFocus = false) {
+    if (!isOpen()) return;
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) trigger.focus();
+  }
+
   trigger.addEventListener('click', (e) => {
     e.stopPropagation();
-    switcher.classList.toggle('open');
-    if (switcher.classList.contains('open')) {
-      searchEl.value = '';
-      searchEl.focus();
-      renderProjectList(allProjects);
-    }
+    if (isOpen()) return closeSwitcher();
+    trigger.setAttribute('aria-expanded', 'true');
+    searchEl.value = '';
+    searchEl.focus();
+    renderProjectList(allProjects);
   });
 
-  // Close on outside click
+  // Let keyboard and pointer users leave without moving focus back over their destination.
   document.addEventListener('click', (e) => {
-    if (!switcher.contains(e.target)) {
-      switcher.classList.remove('open');
-    }
+    if (!switcher.contains(e.target)) closeSwitcher();
+  });
+  switcher.addEventListener('focusout', (e) => {
+    if (e.relatedTarget && !switcher.contains(e.relatedTarget)) closeSwitcher();
+  });
+  switcher.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing || !isOpen()) return;
+    e.preventDefault();
+    closeSwitcher(true);
   });
 
   // Search filter
@@ -1437,11 +1449,6 @@ async function initProjectSwitcher() {
       p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)
     );
     renderProjectList(filtered);
-  });
-
-  // Keyboard: Escape closes
-  searchEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') switcher.classList.remove('open');
   });
 
   function updateTrigger(project) {
@@ -1499,7 +1506,7 @@ async function initProjectSwitcher() {
     const tempSectionHtml = (temporary.length + placeholder.length) > 0
       ? `<div style="border-top:1px dashed var(--border);margin-top:6px;padding-top:4px;">
           <button class="project-item" style="width:100%;border:none;background:transparent;padding:8px 12px;cursor:pointer;color:var(--text-muted);font-size:11px;text-align:left;"
-                  data-toggle-temp="1">
+                  data-toggle-temp="1" aria-expanded="${projectShowTemp}">
             <span class="iconify" data-icon="${projectShowTemp ? 'lucide:chevron-down' : 'lucide:chevron-right'}" style="font-size:12px;vertical-align:middle;margin-right:4px;"></span>
             ${projectShowTemp ? t('switcherHideTemp') : t('switcherShowTemp')} <span style="color:var(--text-faint);">(${hideCount})</span>
           </button>
@@ -1520,8 +1527,10 @@ async function initProjectSwitcher() {
     if (tempToggle) {
       tempToggle.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        const hadFocus = document.activeElement === tempToggle;
         projectShowTemp = !projectShowTemp;
         renderProjectList(projects, activeOverride);
+        if (hadFocus) listEl.querySelector('[data-toggle-temp]')?.focus();
       });
     }
     listEl.querySelectorAll('.project-item[data-id]').forEach(item => {
@@ -1533,7 +1542,7 @@ async function initProjectSwitcher() {
         clearObservationHistory();
         selectedProject = project.id;
         updateTrigger(project);
-        switcher.classList.remove('open');
+        closeSwitcher(true);
 
         // Mark active
         listEl.querySelectorAll('.project-item').forEach(el => el.classList.remove('active'));

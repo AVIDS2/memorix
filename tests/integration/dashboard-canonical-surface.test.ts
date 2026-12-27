@@ -2,6 +2,21 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+describe('Dashboard project switcher', () => {
+  it('uses the expanded state of the trigger to show the project list', async () => {
+    const staticDir = path.join(process.cwd(), 'src', 'dashboard', 'static');
+    const [html, css] = await Promise.all([
+      fs.readFile(path.join(staticDir, 'index.html'), 'utf8'),
+      fs.readFile(path.join(staticDir, 'style.css'), 'utf8'),
+    ]);
+    const trigger = html.match(/<button\b[^>]*id="project-trigger"[^>]*>/)?.[0];
+    expect(trigger).toContain('aria-expanded="false"');
+    expect(trigger).toContain('aria-controls="project-dropdown"');
+    expect(html).toContain('id="project-dropdown"');
+    expect(css).toMatch(/\.project-trigger\[aria-expanded="true"\]\s*\+\s*\.project-dropdown\s*\{\s*display:\s*block/);
+  });
+});
+
 describe('Dashboard canonical graph surface', () => {
   it('ships one graph renderer while retaining the backend compatibility route', async () => {
     const staticDir = path.join(process.cwd(), 'src', 'dashboard', 'static');

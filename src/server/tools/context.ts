@@ -69,7 +69,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
       description:
         'Build a compact Memory Autopilot brief for the current coding task. ' +
         'Schedules Code Memory refresh when needed, includes Start here files, ' +
-        'reliable code-bound memories, stale/suspect cautions, and verification hints. Use this at the start of a new coding turn or after switching tasks.',
+        'reliable code-bound memories, stale/suspect cautions, and verification hints. For a named connection or deployment, include its alias in task for locally granted context. Skip self-contained tasks.',
       inputSchema: {
         task: z.string().optional().describe('Current coding task or question'),
         conditions: z.string().trim().min(1).max(200).optional().describe('Exact environment and revision label for task verification and outcomes'),
@@ -136,7 +136,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
           });
         },
       });
-      const text = format === 'json'
+      let text = format === 'json'
         ? JSON.stringify({ ...context, brief: buildAutoProjectBrief(context) }, null, 2)
         : format === 'receipt'
           ? JSON.stringify(buildBoundedContextReceipt({
@@ -146,6 +146,25 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
         : format === 'summary'
           ? formatAutoProjectContextSummary(context)
           : formatAutoProjectContextPrompt(context);
+
+      if (ctx.bindingTransport === 'stdio' && task && format === 'prompt') {
+        try {
+          const { localPromptContext } = await import('../../memory/local-context.js');
+          const local = await localPromptContext(ctx.projectDir, ctx.project.rootPath, task);
+          if (local) {
+            // A personal answer does not need the empty-project checklist.
+            // Keep actual project evidence, continuity and diagnostics intact.
+            const w = context.workset;
+            const projectEvidence = taskId || conditions || w.continuity || w.continuation ||
+              w.alwaysOn || w.codeEvolution || w.semanticCode || w.agentLoadout ||
+              w.evidenceIds.length || w.startHere.length || w.workflows.length ||
+              w.reliableMemory.length || w.cautionMemory.length || w.hiddenCautionMemoryCount ||
+              w.claims.length || w.pages.length || w.durableMemory.length || w.cautions.length ||
+              w.currentFacts.some(f => !/^Git: unavailable$/i.test(f));
+            text = projectEvidence ? local + '\n\n' + text : local;
+          }
+        } catch { /* Private context is optional. Keep the normal brief usable. */ }
+      }
 
       ctx.setAutopilotRetrievalBoundary({
         projectId: ctx.project.id,

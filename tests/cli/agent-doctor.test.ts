@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -63,6 +63,80 @@ describe('agent doctor and repair', () => {
     vi.mocked(spawnSync).mockReset();
   });
 
+  it('accepts Codex project MCP without adding instructions and checks that a local build exists', async () => {
+    mkdirSync('.codex');
+    writeFileSync('memorix.toml', '[memory]\ninject = "auto"\n');
+    const inspect = async () => (await inspectAgentIntegrations({ agent: 'codex', scope: 'project' })).entries[0];
+    const file = '.codex/config.toml';
+    writeFileSync(file, '[mcp_servers.memorix]\ncommand = "memorix"\nargs = ["serve", "--mode", "micro"]\n');
+    expect(await inspect()).toMatchObject({ guidance: { status: 'skipped' }, mcp: { status: 'ok' } });
+    const doctor = await runCommand(doctorCommand, { _: ['agents'], agent: 'codex', scope: 'project' });
+    expect(doctor.stdout).toContain('Memory injection: auto');
+    expect(doctor.stdout).toContain('project MCP alone provides tools');
+    expect(doctor.stdout).toContain('parity=ok');
+    expect(doctor.stdout).not.toContain('hooks-project-missing');
+    expect((await inspect()).capability.expectedArtifacts).toEqual([]);
+    writeFileSync('AGENTS.md', '# My own project rules\n');
+    const build = path.join(repoDir, 'dist/cli/index.js').replaceAll('\\', '/');
+    writeFileSync(file, `[mcp_servers.memorix]\ncommand = "node"\nargs = ["${build}", "serve", "--mode", "micro"]\n`);
+    expect((await inspect()).mcp.issues).toContain('stale-command-path');
+    mkdirSync('dist/cli', { recursive: true });
+    writeFileSync(build, '');
+    expect(await inspect()).toMatchObject({ guidance: { status: 'skipped' }, mcp: { status: 'ok' } });
+    await runCommand(repairCommand, { agent: 'codex', scope: 'project', json: true });
+    expect(readFileSync('AGENTS.md', 'utf8')).toBe('# My own project rules\n');
+    expect(readFileSync(file, 'utf8')).toContain(build);
+  });
+
+  it('rejects unknown agents and invalid scopes rather than broadening a check', async () => {
+    await expect(inspectAgentIntegrations({ agent: 'workbddy' })).rejects.toThrow(/Unknown agent/);
+    await expect(inspectAgentIntegrations({ agent: 'workbuddy', scope: 'globla' })).rejects.toThrow(/scope/i);
+  });
+
+  it('never repairs user settings as a side effect of project diagnostics', async () => {
+    await expect(inspectAgentIntegrations({ agent: 'windsurf', scope: 'project' })).rejects.toThrow(/global/);
+    const result = await inspectAgentIntegrations({ scope: 'project' });
+    expect(result.entries.map(e => e.agent)).not.toContain('windsurf');
+  });
+
+  it('does not demand guidance or a plugin for an explicit micro setup', async () => {
+    mkdirSync('.workbuddy');
+    writeFileSync('.workbuddy/mcp.json', JSON.stringify({
+      mcpServers: { memorix: { command: 'memorix', args: ['serve', '--mode', 'micro'] } },
+    }));
+    const result = await inspectAgentIntegrations({ scope: 'project', agent: 'workbuddy' });
+    expect(result.summary.ok).toBe(1);
+    expect(result.entries[0].capability.expectedArtifacts).toEqual([]);
+    await runCommand(repairCommand, { agent: 'workbuddy', scope: 'project' });
+    expect(existsSync('AGENTS.md')).toBe(false);
+  });
+
+  it.each([
+    ['claude', '.claude/plugins/marketplaces/memorix-local/plugins/memorix/.mcp.json'],
+    ['gemini-cli', '.gemini/extensions/memorix/gemini-extension.json'],
+    ['codebuddy', '.codebuddy/memorix-local/plugins/memorix/.mcp.json'],
+    ['openclaw', '.openclaw/extensions/memorix/.mcp.json'],
+    ['antigravity', '.gemini/config/plugins/memorix/mcp_config.json'],
+  ])('detects %s bundled stdio without creating a second standalone route', async (agent, file) => {
+    const config = path.join(sandboxRoot, file);
+    mkdirSync(path.dirname(config), { recursive: true });
+    const check = async () => (await inspectAgentIntegrations({ agent, scope: 'global' })).entries[0].mcp;
+    writeFileSync(config, JSON.stringify({ mcpServers: { memorix: { command: 'memorix', args: ['serve'] } } }));
+    expect(await check()).toMatchObject({ status: 'ok', checks: [{ managedByPlugin: true }] });
+    writeFileSync(config, '{invalid');
+    expect(await check()).toMatchObject({ status: 'repairable', checks: [{ managedByPlugin: true }] });
+  });
+
+  it('flags a disabled MCP entry and never re-enables it on repair', async () => {
+    mkdirSync('.workbuddy');
+    const original = JSON.stringify({ mcpServers: { memorix: { disabled: true, command: 'memorix', args: ['serve'] } } });
+    writeFileSync('.workbuddy/mcp.json', original);
+    const report = await inspectAgentIntegrations({ agent: 'workbuddy', scope: 'project' });
+    expect(report.entries[0].mcp.issues).toContain('memorix-server-disabled');
+    await runCommand(repairCommand, { agent: 'workbuddy', scope: 'project' });
+    expect(readFileSync('.workbuddy/mcp.json', 'utf8')).toBe(original);
+  });
+
   function writeStaleClaudeSetup() {
     writeFileSync(path.join(repoDir, 'CLAUDE.md'), [
       '# Memorix - Agent Instructions for Claude Code',
@@ -115,12 +189,13 @@ describe('agent doctor and repair', () => {
     writeFileSync(path.join(repoDir, 'CLAUDE.md'), [
       '# Memorix - Agent Instructions for Claude Code',
       '',
-      '## Memory Autopilot',
+      '<!-- memorix:begin v2 -->',
       '',
-      '- Default first step for non-trivial coding work: call `memorix_project_context` with the user task.',
-      '- Continuation fallback is mandatory: `memorix resume "<task>"` for prior work.',
+      '- Use `memorix_project_context` when prior work matters.',
+      '- Optional CLI fallback: `memorix resume "<task>"` for prior work.',
       '- Do not call more Memorix retrieval tools after a complete brief.',
       '- For read-only work, do not call `memorix_store` unless the user asks to preserve a record.',
+      '<!-- memorix:end -->',
       '',
     ].join('\n'), 'utf-8');
   }
@@ -227,12 +302,13 @@ describe('agent doctor and repair', () => {
     writeFileSync(path.join(codexDir, 'AGENTS.md'), [
       '# Memorix - Agent Instructions for Codex',
       '',
-      '## Memory Autopilot',
+      '<!-- memorix:begin v2 -->',
       '',
-      '- Default first step for non-trivial coding work: call `memorix_project_context` with the user task.',
-      '- Continuation fallback is mandatory: `memorix resume "<task>"` for prior work.',
+      '- Use `memorix_project_context` when prior work matters.',
+      '- Optional CLI fallback: `memorix resume "<task>"` for prior work.',
       '- Do not call more Memorix retrieval tools after a complete brief.',
       '- For read-only work, do not call `memorix_store` unless the user asks to preserve a record.',
+      '<!-- memorix:end -->',
       '',
     ].join('\n'), 'utf-8');
   }
@@ -303,7 +379,7 @@ describe('agent doctor and repair', () => {
     });
 
     const guidance = readFileSync(path.join(repoDir, 'CLAUDE.md'), 'utf-8');
-    expect(guidance).toContain('Default first step for non-trivial coding work');
+    expect(guidance).toContain('Skip self-contained tasks');
     expect(guidance).toContain('memorix_project_context');
     expect(guidance).not.toContain('read this first in every new session');
   });

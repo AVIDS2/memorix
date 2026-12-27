@@ -331,18 +331,9 @@ function getTypeIcon(type: string): string {
 function getProgressiveDisclosureHint(hasProject: boolean, surface: RetrievalSurface): string {
   const detailCommand = surface === 'cli' ? 'memorix memory detail' : 'memorix_detail';
   const timelineCommand = surface === 'cli' ? 'memorix memory timeline' : 'memorix_timeline';
-  const lines = [
-    '[TIP] **Progressive Disclosure:** This index shows WHAT exists and retrieval COST.',
-    `- Use \`${detailCommand}\` with typed refs (obs:42@org/project, skill:3) to fetch full details`,
-    `- Use \`${timelineCommand}\` to see chronological context around an observation`,
-    '- Critical types ([GOTCHA] gotcha, [DECISION] decision, [TRADEOFF] trade-off) are often worth fetching immediately',
-  ];
-
-  if (hasProject) {
-    lines.push('- Project-scoped refs already include `@projectId`; copy them as-is to avoid cross-project ID ambiguity');
-  }
-
-  return lines.join('\n');
+  const ref = hasProject ? 'obs:42@org/project' : 'obs:42';
+  return '[TIP] Progressive Disclosure · Copy refs (' + ref + ', skill:3) to ' +
+    detailCommand + ' for detail or ' + timelineCommand + ' for history.';
 }
 
 // ── Phase 3a display helpers ──────────────────────────────────────

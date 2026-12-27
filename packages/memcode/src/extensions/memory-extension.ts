@@ -8,6 +8,9 @@ import {
 	memorixStoreTool,
 } from "../tools/memory-tools.ts";
 import { createTurnMemory } from "../memory/memory-injection.ts";
+import { memoryService } from "../core/memorix-resolve.ts";
+import { resolveMemorixProjectContext } from "../memory/memorix-runtime-context.ts";
+import { createRepairReview } from "../memory/repair-review.ts";
 import { createMemorixHookBridge } from "../memory/memorix-hook-bridge.ts";
 import { getMemorixRuntimeContext, formatMemcodeFooterMemoryStatus } from "../memory/memorix-runtime-context.ts";
 import { MEMORY_COMMANDS } from "../tui/commands/memory-commands.ts";
@@ -55,12 +58,14 @@ export function createMemoryFooter() {
 export default function memoryExtension(pi: ExtensionAPI): void {
 	const nativeHooks = createMemorixHookBridge();
 	const turn = createTurnMemory();
+	const review = createRepairReview();
 	pi.registerFlag("memory-mode", {
 		type: "string", default: "auto", description: "Automatic memory behavior (auto, recall, capture, manual)",
 	});
 	const mode = () => pi.getFlag("memory-mode") ?? "auto";
 	const capture = () => mode() === "auto" || mode() === "capture";
 	const recall = () => mode() === "auto" || mode() === "recall";
+	let privateTurn = false;
 	const diagnostics = (ctx: ExtensionContext) => ({ hooks: nativeHooks.getStatus(), mode: String(mode()), refs: turn.refs(ctx) });
 
 	const footer = createMemoryFooter();
@@ -80,9 +85,11 @@ export default function memoryExtension(pi: ExtensionAPI): void {
 			}
 			const lines: string[] = [];
 			let error = false;
-			if (name === "delete" || name === "promote" || (name === "review" && rest.length > 1)) turn.reset();
+			if (name === "delete" || name === "local" || name === "promote" || (name === "review" && rest.length > 1)) turn.reset();
 			const result = await MEMORY_COMMANDS[name](rest.join(" "), {
 				cwd: ctx.cwd,
+				inputNote: alias => ctx.ui.input("Local note for " + alias, "Non-secret text only. Use a vault entry name for credentials."),
+				confirmNote: question => ctx.ui.confirm("Local note", question),
 				diagnostics: diagnostics(ctx),
 				getMessages: () => ctx.sessionManager.getBranch().flatMap(e => e.type === "message" ? [e.message] : []),
 				addMessage: msg => lines.push(msg),
@@ -106,6 +113,7 @@ export default function memoryExtension(pi: ExtensionAPI): void {
 	pi.registerTool(createMemoryStatusTool(diagnostics));
 
 	pi.on("session_start", (event, ctx) => {
+		review.reset();
 		turn.reset();
 		if (!["auto", "capture", "recall", "manual"].includes(String(mode()))) {
 			ctx.ui.notify("Unknown --memory-mode. Automatic recall and capture disabled.", "warning");
@@ -113,41 +121,64 @@ export default function memoryExtension(pi: ExtensionAPI): void {
 		if (capture()) void nativeHooks.captureSessionStart(event, ctx);
 		void footer.refresh(ctx);
 	});
-	pi.on("session_tree", () => turn.reset());
+	pi.on("session_tree", () => { turn.reset(); review.reset(); });
 	pi.on("before_agent_start", async (event, ctx) => {
 		turn.reset();
-		if (capture()) void nativeHooks.captureUserPrompt(event, ctx);
-		if (!pi.getActiveTools().includes("memorix_search")) return;
-		if (recall()) await turn.prepare(event.prompt, ctx);
+		review.reset();
+		privateTurn = false;
+		const enabled = pi.getActiveTools().includes("memorix_search");
+		if (enabled && capture() && event.prompt.length <= 320) {
+			try {
+				const { learnLocalPrompt } = await memoryService("localNotes");
+				if (learnLocalPrompt) {
+					const { dataDir, rootPath } = await resolveMemorixProjectContext(ctx.cwd);
+					if (rootPath && dataDir) privateTurn = await learnLocalPrompt(dataDir, rootPath, event.prompt);
+				}
+			} catch { /* Notebook is optional on older runtimes. */ }
+		}
+		if (enabled && recall() && !privateTurn) {
+			privateTurn = !!await turn.prepare(event.prompt, ctx);
+			if (!privateTurn) review.begin(event.prompt, ctx);
+		}
+		// A response or tool result may repeat private directions verbatim.
+		if (!privateTurn && capture()) void nativeHooks.captureUserPrompt(event, ctx);
+		if (!enabled) return;
 		if (!event.systemPrompt.includes(MEMORIX_GUIDANCE)) {
 			return { systemPrompt: event.systemPrompt + "\n\n" + MEMORIX_GUIDANCE };
 		}
 	});
-	pi.on("context", (event, ctx) => turn.context(event.messages, ctx));
+	pi.on("context", (event, ctx) => {
+		const main = turn.context(event.messages, ctx);
+		return review.context(main?.messages ?? event.messages, ctx) ?? main;
+	});
 
 	pi.on("session_before_compact", (event, ctx) => {
 		if (capture()) void nativeHooks.captureSessionBeforeCompact(event, ctx);
 	});
 	pi.on("session_compact", (event, ctx) => {
+		review.reset();
 		turn.reset();
 		if (capture()) void nativeHooks.captureSessionCompact(event, ctx);
 	});
 	pi.on("session_shutdown", async (event, ctx) => {
+		review.reset();
 		turn.reset();
 		footer.stop();
 		if (capture()) await nativeHooks.captureSessionShutdown(event, ctx);
 	});
 	pi.on("tool_result", (event, ctx) => {
 		if (event.toolName === "memorix_store") turn.reset();
-		if (capture()) void nativeHooks.captureToolResult(event, ctx);
+		if (!privateTurn && capture()) void nativeHooks.captureToolResult(event, ctx);
+		if (recall() && event.toolName === "bash") return review.observe(event, ctx);
 	});
 	pi.on("message_end", (event, ctx) => {
-		if (capture()) void nativeHooks.captureAssistantMessage(event, ctx);
+		if (!privateTurn && capture()) void nativeHooks.captureAssistantMessage(event, ctx);
 	});
 	pi.on("user_bash", (event, ctx) => {
 		if (capture()) void nativeHooks.captureUserBash(event, ctx);
 	});
 	pi.on("agent_end", (_event, ctx) => {
+		review.reset();
 		turn.finish();
 		void footer.refresh(ctx);
 	});

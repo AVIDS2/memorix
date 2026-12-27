@@ -41,7 +41,7 @@ export class OpenCodeMCPAdapter implements MCPConfigAdapter {
   parse(content: string): MCPServerEntry[] {
     try {
       const config = JSON.parse(content);
-      const servers = config.mcp ?? {};
+      const servers = config.mcp?.servers ?? config.mcp ?? {};
       return Object.entries(servers).map(([name, entry]: [string, any]) => {
         const result: MCPServerEntry = {
           name,
@@ -72,7 +72,7 @@ export class OpenCodeMCPAdapter implements MCPConfigAdapter {
         }
 
         // Disabled flag
-        if (entry.enabled === false) {
+        if (entry.enabled === false || entry.disabled === true) {
           result.disabled = true;
         }
 

@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveCliHeapMb } from './heap.js';
 import { readHookStdin, resolveHookStdinTimeoutMs } from '../hooks/lifecycle.js';
-import { isAntigravityAllowOnlyEvent } from '../hooks/fast-path.js';
+import { isAntigravityAllowOnlyEvent, quietPrompt } from '../hooks/fast-path.js';
+import { consumePreReadHookStdin, setPreReadHookStdin } from '../hooks/ipc-protocol.js';
 import { tryRunHookViaIpc } from '../hooks/ipc-client.js';
 
 const args = process.argv.slice(2);
@@ -32,6 +33,19 @@ const ipcResult = await tryRunHookViaIpc({ agent, event: event || undefined });
 if (ipcResult.handled) {
   await new Promise<void>((resolve) => process.stdout.write(ipcResult.stdout, () => resolve()));
   process.exit(0);
+}
+
+// On cold starts bypass the runtime for unambiguous no-ops only. Replay the
+// exact payload if the full handler is needed, including after IPC timeout.
+if (agent && ['codex', 'claude', 'gemini-cli', 'codebuddy', 'qwen'].includes(agent) &&
+    (!event || event === 'UserPromptSubmit' || event === 'BeforeAgent') && !process.env.MEMORIX_HOOK_HEAP_MB) {
+  const raw = consumePreReadHookStdin() ?? await readHookStdin(process.stdin, resolveHookStdinTimeoutMs());
+  const quiet = quietPrompt(agent, event, raw);
+  if (quiet) {
+    await new Promise<void>(resolve => process.stdout.write(quiet, () => resolve()));
+    process.exit(0);
+  }
+  setPreReadHookStdin(raw);
 }
 
 // Execute hook-runtime in-process by default to avoid an extra Node cold start.

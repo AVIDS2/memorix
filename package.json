@@ -1,7 +1,7 @@
 {
   "name": "memorix",
   "mcpName": "io.github.AVIDS2/memorix",
-  "version": "2.6.0",
+  "version": "2.6.1",
   "description": "Local-first shared memory layer for AI coding agents across MCP clients, Git history, reasoning context, and project sessions.",
   "type": "module",
   "sideEffects": false,
@@ -74,6 +74,9 @@
     "llms-full.txt"
   ],
   "scripts": {
+    "test:clients:all": "node scripts/continuity-handoff-smoke.mjs --all-hosts",
+    "test:product": "node scripts/product-smoke.mjs",
+    "test:continuity": "node scripts/continuity-handoff-smoke.mjs --local && node scripts/continuity-handoff-smoke.mjs --work && node scripts/continuity-handoff-smoke.mjs --topic && node scripts/memcode-memory-smoke.mjs --local-repair",
     "test:clients": "node scripts/continuity-handoff-smoke.mjs --clients",
     "build:workspaces": "npm --workspaces --if-present run build",
     "build:runtime": "tsup --config tsup.runtime.config.ts",

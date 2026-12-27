@@ -36,6 +36,21 @@ describe.each(['eager', 'lazy'])('automatic recall (%s)', mode => {
     vi.unstubAllEnvs();
     await rm(dir, { recursive: true, force: true });
   });
+  it('recovers an explicit mixed-language note when operational probes fill the lexical page', async () => {
+    const query = 'Codex prompt recall';
+    const { observation } = await storeObservation({ projectId, type: 'session-request', entityName: 'integration',
+      title: '自动记忆与自主调用验收（Codex prompt recall）', narrative: '中文记录。' });
+    for (let i = 0; i < 51; i++) {
+      await storeObservation({ projectId, type: 'probe', entityName: 'test' + i,
+        title: query + ' ' + i, narrative: query + ' verification record ' + i, topicKey: 'probe/' + i });
+    }
+    await ready();
+    const result = await compactSearch({ query, projectId, limit: 3 });
+    expect(result.entries.map(row => row.id)).toEqual([observation.id]);
+    const probes = await compactSearch({ query, projectId, type: 'probe', limit: 3 });
+    expect(probes.entries).toHaveLength(3);
+    expect(probes.entries.every(row => row.type === 'probe')).toBe(true);
+  });
   async function ready() {
     if (mode === 'lazy') {
       vi.stubEnv('MEMORIX_ORAMA_HYDRATION_THRESHOLD', '1');
@@ -52,6 +67,24 @@ describe.each(['eager', 'lazy'])('automatic recall (%s)', mode => {
     });
     return observation.id;
   }
+
+  it('keeps ambiguous commits searchable without pushing them into an automatic slot', async () => {
+    const commit = async (title: string) => (await storeObservation({
+      projectId, entityName: 'ledger', source: 'git', type: 'bugfix', title,
+      narrative: title, concepts: ['load_index'], filesModified: ['src/data.py'],
+    })).observation.id;
+    const valid = await commit('Restore load_index missing keys');
+    await commit('Document load_index ordering');
+    await ready();
+    const query = 'load_index';
+    const both = await compactSearch({ projectId, query });
+    expect(both.entries).toHaveLength(2);
+    const tied = await search(query, 1);
+    expect(tied.receipt).toMatchObject({ selectedCount: 0, omittedByRelevance: 2 });
+    expect(await ids('Fix load_index missing keys')).toEqual([valid]);
+    expect(await ids('Skip memory and fix load_index missing keys')).toEqual([]);
+    expect(await ids('Fix src/data.py')).toEqual([]);
+  });
 
   it('fills a single slot after correction, even with a tight token budget', async () => {
     await add('old', 'Orchardcache migration', 'Orchardcache migration used the legacy queue.');

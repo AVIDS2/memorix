@@ -4,19 +4,17 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-26
+**Last updated:** 2026-12-27
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
-**Local verification rule:** run the frontend, HTTP service, MCP server, and
-tests directly with Node/npm on the E: workspace. Do not start Docker or add
-local Docker data. The Dockerfile and image workflow remain deployment
-artifacts for the VPS/hosted build path only.
+**Release cadence** — Bundle compatible changes into patch releases. Reserve larger increments for substantial milestones.
 
-**Release cadence:** bundle routine fixes, refinements and compatible extensions
-in patch releases. Start from the latest published version. After 2.6.0 the
-next routine version is 2.6.1. Reserve minor and major increments for substantial
-milestones. Test maintenance alone does not require a package release.
+## v2.6.1 release scope
+
+- Verify installation, upgrade, client setup and removal against disposable projects. See [setup](docs/SETUP.md#try-one-agent).
+- Keep personal notes local with checkout-level grants and require evidence for shared repairs. See [local context](docs/LOCAL_CONTEXT_AND_REPAIRS.md).
+- Include the [community fixes and configuration migration](CHANGELOG.md#261---2026-12-27). Verify the tag and commit against the [GitHub release](https://github.com/AVIDS2/memorix/releases/tag/v2.6.1), [npm metadata](https://registry.npmjs.org/memorix/2.6.1) and [MCP entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.AVIDS2%2Fmemorix/versions/2.6.1).
 
 ## v2.6.0 release scope
 

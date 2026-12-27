@@ -99,6 +99,7 @@ export class CodexMCPAdapter implements MCPConfigAdapter {
         args: entry.args,
         ...(Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
         ...(entry.url ? { url: entry.url } : {}),
+        ...(entry.enabled === false ? { disabled: true } : {}),
       });
     }
 

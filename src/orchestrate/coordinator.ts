@@ -319,10 +319,10 @@ export async function runCoordinationLoop(config: CoordinatorConfig): Promise<Co
         break;
       }
 
-      // Heartbeat orchestrator BEFORE stale detection — prevents self-stale
+      // Keep the coordinator heartbeat fresh for external observers.
       try { teamStore.heartbeat(orchAgentId); } catch { /* best-effort */ }
 
-      // Stale detection (runs after heartbeat, so orchestrator is never stale)
+      // Stale detection excludes the coordinator itself; only peer agents can go stale here.
       try {
         // The coordinator owns its own lifetime. Exclude its row explicitly so
         // a delayed heartbeat cannot release tasks owned by this run.

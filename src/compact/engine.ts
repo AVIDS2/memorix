@@ -127,9 +127,8 @@ export async function compactSearch(options: SearchOptions, surface: RetrievalSu
             `Memories will start appearing after observations, session summaries, hook captures, or git-memory are written.`;
     } else {
       formatted =
-        `No memories found for the current query.\n\n` +
-        `This project does have stored Memorix memories, but none matched the current query/filter. ` +
-        `Try a more specific topic, use /memory status for runtime diagnostics, or ask for recent memory if you want a broad overview.`;
+        `No memories found for this search. This project does have stored Memorix memories. ` +
+        `Try one distinctive term or relax the filters.`;
     }
   }
 

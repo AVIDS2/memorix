@@ -114,6 +114,58 @@ describe('SQLite persistent lexical index', () => {
     await expect(store.searchLexical({ query: 'db-preflight', projectId: 'project-alpha', limit: 10 }))
       .resolves.toEqual([expect.objectContaining({ observation: expect.objectContaining({ id: 1 }) })]);
   });
+
+  it('searches topic keys containing numeric identifiers without matching neighboring numbers', async () => {
+    await store.insert(observation({
+      id: 20,
+      title: '阶段 1/5 · 跨窗口日常记忆与工作交接验收',
+      narrative: 'Validate retrieval across windows and carry over daily work.',
+      topicKey: 'workflow/engineering-round27',
+    }));
+    await store.insert(observation({
+      id: 21,
+      title: 'Round 20 adaptive retrieval',
+      narrative: 'Older retrieval tuning notes.',
+      topicKey: 'workflow/engineering-round20',
+    }));
+
+    const byIdentifier = await store.searchLexical({
+      query: 'round27',
+      projectId: 'project-alpha',
+      limit: 10,
+    });
+    expect(byIdentifier.map((hit) => hit.observation.id)).toContain(20);
+    expect(byIdentifier.map((hit) => hit.observation.id)).not.toContain(21);
+
+    const mixed = await store.searchLexical({
+      query: '阶段 1 工作交接 round27',
+      projectId: 'project-alpha',
+      limit: 10,
+    });
+    expect(mixed.map((hit) => hit.observation.id)).toContain(20);
+    expect(mixed.map((hit) => hit.observation.id)).not.toContain(21);
+    await expect(store.searchLexical({
+      query: '阶段 1 工作交接 round92',
+      projectId: 'project-alpha',
+      limit: 10,
+    })).resolves.toEqual([]);
+    const updated = observation({
+      id: 20,
+      title: '阶段 1/5 · 跨窗口日常记忆与工作交接验收',
+      narrative: 'Verify retrieval and work handoff across windows.',
+      topicKey: 'workflow/engineering-round92',
+    });
+    await store.update(updated);
+    await expect(store.searchLexical({ query: 'round27', projectId: 'project-alpha', limit: 10 }))
+      .resolves.toEqual([]);
+    await expect(store.searchLexical({ query: 'round92', projectId: 'project-alpha', limit: 10 }))
+      .resolves.toEqual([expect.objectContaining({ observation: expect.objectContaining({ id: 20 }) })]);
+    await store.remove(20);
+    await expect(store.searchLexical({ query: 'round92', projectId: 'project-alpha', limit: 10 }))
+      .resolves.toEqual([]);
+    await expect(store.searchLexical({ query: 'unrelated nebula', projectId: 'project-alpha', limit: 10 }))
+      .resolves.toEqual([]);
+  });
 });
 
 describe('initializeObservationLexicalIndex under contention', () => {
@@ -142,6 +194,32 @@ describe('initializeObservationLexicalIndex under contention', () => {
     expect(initializeObservationLexicalIndex(flaky)).toBe(true);
     expect(execCalls).toBeGreaterThan(1);
     expect(isObservationLexicalIndexEnabled(flaky)).toBe(true);
+  });
+
+  it('rolls back first topic-key index creation when the initial backfill fails', () => {
+    const realDb = getDatabase(dataDir);
+    realDb.exec(`
+      DROP TRIGGER IF EXISTS observations_topic_fts_ai;
+      DROP TRIGGER IF EXISTS observations_topic_fts_ad;
+      DROP TRIGGER IF EXISTS observations_topic_fts_au;
+      DROP TABLE IF EXISTS observations_topic_fts;
+    `);
+    const failingBackfill = {
+      exec: (sql: string) => {
+        if (sql.includes('observations_topic_fts') && sql.includes("VALUES ('rebuild')")) {
+          throw Object.assign(new Error('database is locked during topic backfill'), { code: 'SQLITE_BUSY' });
+        }
+        return realDb.exec(sql);
+      },
+      prepare: (sql: string) => realDb.prepare(sql),
+      transaction: (run: () => number) => realDb.transaction(run),
+    };
+
+    expect(initializeObservationLexicalIndex(failingBackfill)).toBe(true);
+    expect(realDb.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='observations_topic_fts'").get())
+      .toBeUndefined();
+    expect(realDb.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND name LIKE 'observations_topic_fts_%'").get()?.count)
+      .toBe(0);
   });
 
   it('does not retry a non-transient failure, and caches it as unavailable', () => {

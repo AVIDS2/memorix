@@ -8,6 +8,8 @@ Memorix uses TOML as its main configuration model:
 The project file is loaded only after Memorix has resolved the real project root
 from `.git`. Config files do not decide project identity.
 
+`memorix init --defaults` creates a starter file for the current user. For shared defaults run `memorix init --project --defaults` at the Git root. Existing files stay intact. No model is required to test basic memory. Run `memorix config models` to inspect which source supplied each setting. Use `memorix config migrate --global --models` to preview importing existing model environment variables. Add `--apply` only after checking the preview. Keep keys in private settings.
+
 Legacy `memorix.yml`, `.env`, and `~/.memorix/config.json` files are still read
 for compatibility, but new setup flows and docs use TOML.
 
@@ -723,7 +725,7 @@ Runtime memory behavior.
 
 Common keys:
 
-- `inject = "minimal"` (`full`, `minimal`, `silent`)
+- `inject = "minimal"` (`full`, `minimal`, `auto`, `silent`)
 - `formation = "active"` (`active`, `shadow`, `fallback`)
 - `auto_cleanup = true` schedules startup maintenance, including retention,
   consolidation, long-term memory maintenance and reflection. Background
@@ -735,6 +737,48 @@ Common keys:
 The same values are available in legacy YAML under `behavior.*`. Existing
 `~/.memorix/config.json` behavior settings are retained only as a fallback for
 older installs.
+
+#### Automatic prompt recall
+
+For opt-in, checkout-specific connection notes and paired test evidence, see
+[Local context and repair evidence](LOCAL_CONTEXT_AND_REPAIRS.md).
+
+In a trusted checkout, add this key to the existing `[memory]` section of
+`memorix.toml`. Use `~/.memorix/config.toml` for a user default. Restart any
+resident Memorix service and the host after changing settings.
+
+```toml
+[memory]
+inject = "auto"
+```
+
+This requires a [supported prompt hook](CLIENT_COMPATIBILITY.md#automatic-prompt-recall).
+It suppresses the ordinary startup brief. A question such as “Which port does
+the Orchid worker use?” can trigger local SQLite search in the current project.
+At most one eligible note is supplied with its observation ID. Ties, weak
+matches and a missing index can leave the prompt unchanged. The agent can
+still use MCP to look up more detail. Recovery after compaction is separate.
+
+For imported Git commits, Memorix checks the subject and
+indexed concepts before adding context. A shared filename or package name
+alone is too weak. An exact code symbol or multiple matching subject words
+can qualify one commit. If two leads tie for first place, neither is pushed.
+This also applies to Memcode automatic project retrieval. Explicit search
+can still show both commits. Personal notes keep their existing access rules.
+
+The note budget is 180 tokens including its label and source. Memorix counts
+whole sentences with the selected GPT vocabulary when recognized. For other
+models it estimates from o200k with a 30% margin. The host may count differently.
+Retrieval itself needs no model key. The host can send delivered text to its
+model provider. “Don't use memory” skips this prompt's capture and recall.
+It does not disable later events, explicit tool calls or the host's own logs.
+
+Automatic capture and recall have separate policies. A short setting such as
+“Remember DEV_PORT=2244” can become a private candidate on capture-capable
+hosts. Candidates do not immediately enter shared context. For a decision
+that needs to be available immediately, use `memorix_store` explicitly.
+Change `inject` back to `minimal` to restore the default, or use `silent` for
+no automatic injection. Neither setting removes the capture hooks.
 
 ### `[git]`
 

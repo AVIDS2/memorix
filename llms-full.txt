@@ -6,6 +6,9 @@ Memorix is a TypeScript/Node.js project that gives AI coding agents persistent, 
 
 ## Client and model setup
 
+- Check the CLI with `memorix doctor verify`. This uses a disposable project. Check the real project with `memorix doctor` and confirm trust in the host.
+- Use `memorix init --defaults` for optional starter settings. For a tools-only trial, preview `memorix setup --agent workbuddy --mcp-only --mcp stdio --dry-run`. Omit `--dry-run` to install and add `--remove` to disconnect an unchanged entry in that scope.
+- Local notebook capture requires opt-in in each checkout. Keep secrets in a password manager. See https://github.com/AVIDS2/memorix/blob/main/docs/LOCAL_CONTEXT_AND_REPAIRS.md
 - Run `memorix setup --list` to choose a target. For WorkBuddy desktop, preview `memorix setup --agent workbuddy --global --dry-run`, install without `--dry-run`, then run `memorix doctor agents --agent workbuddy --scope global`. Enable the server in WorkBuddy. Use `codebuddy` for CodeBuddy Code.
 - Qwen Code, Cline CLI and Devin Local use `qwen`, `cline` and `devin`. Cline CLI requires `--global`. See https://github.com/AVIDS2/memorix/blob/main/docs/CLIENT_COMPATIBILITY.md
 - Inspect sources with `memorix config models`. Preview `memorix config migrate --global --models` before applying changes. Both `agent.thinking` and `memory.llm.thinking` default to `off`.
@@ -44,7 +47,7 @@ It installs the recommended Memorix integration for the target agent:
 - Gemini CLI: local Gemini extension package with MCP and `GEMINI.md` context.
 - OpenCode: local plugin file, `opencode.json` MCP config, OpenCode skill, and `AGENTS.md` guidance.
 - Grok Build: native lifecycle hooks in `~/.grok/hooks/memorix.json` and `~/.grok/AGENTS.md` guidance. Grok owns its MCP configuration; project hooks require `/hooks-trust`.
-- Multi-device sync: opt-in `memorix sync store status|push|pull` relays only qualified project-visible observation events. Local SQLite remains canonical; GitHub JSONL, filesystem, S3, and Postgres are transport options. Personal, agent-targeted, candidate, ephemeral, and other-project records are excluded by default.
+- Multi-device sync: opt-in `memorix sync store status|push|pull|watch` relays only qualified project-visible observation events. Local SQLite remains canonical; GitHub JSONL, filesystem, S3, Postgres and Cloudflare Workers/D1 are transport options. Personal, agent-targeted, candidate, ephemeral, and other-project records are excluded by default.
 - Windsurf, Kiro, Antigravity, Trae: MCP config plus rules/hooks where supported.
 - DeepSeek Harness: MCP patch row (`$DSH_HOME/cordis.patch.yml`) plus `AGENTS.md` guidance and official skills.
 

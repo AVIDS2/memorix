@@ -9,9 +9,7 @@ import { countTextTokens } from '../../src/compact/token-budget.js';
  * Guidance-content exam: the generated agent guidance must teach the memory
  * hygiene rules this main line ships. Deterministic phrase checks, no model.
  *
- * Eval-first: before the guidance change, none of the required phrases exist
- * (baseline 0/4). After the change, all four must exist while the guidance
- * stays inside its token ceiling.
+ * Check both the retrieval budget and user control over writes.
  */
 
 const REQUIRED_RULES: Array<{ id: string; phrase: string }> = [
@@ -19,11 +17,11 @@ const REQUIRED_RULES: Array<{ id: string; phrase: string }> = [
   { id: 'dual-channel', phrase: 'not only what failed' },
   { id: 'verify-before-use', phrase: 'claim about the past' },
   { id: 'ignore-semantics', phrase: 'proceed as if memory were empty' },
-  { id: 'user-profile', phrase: 'Record the user profile' },
+  { id: 'user-profile', phrase: 'Save personal preferences only on request' },
   { id: 'session-summary', phrase: 'End sessions with a summary' },
 ];
 
-const TOKEN_CEILING = 2500;
+const TOKEN_CEILING = 500;
 
 let sandbox = '';
 

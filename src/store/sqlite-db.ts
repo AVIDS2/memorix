@@ -1311,6 +1311,33 @@ const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       db.exec(CREATE_OBSERVATION_REVISION_LIFECYCLE_TRIGGER);
     },
   },
+  {
+    id: '1.22-local-context',
+    apply: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS local_context (
+        owner TEXT NOT NULL, alias TEXT NOT NULL, note TEXT NOT NULL, updated TEXT NOT NULL,
+        PRIMARY KEY(owner, alias)
+      );
+      CREATE TABLE IF NOT EXISTS local_context_grants (
+        owner TEXT NOT NULL, root TEXT NOT NULL, alias TEXT NOT NULL,
+        PRIMARY KEY(owner, root, alias),
+        FOREIGN KEY(owner, alias) REFERENCES local_context(owner, alias) ON DELETE CASCADE
+      )`);
+    },
+  },
+  {
+    id: '1.23-personal-notebook',
+    apply: (db) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS notebook_scopes (
+        owner TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY(owner, root)
+      );
+      CREATE TABLE IF NOT EXISTS notebook_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, root TEXT NOT NULL,
+        note TEXT NOT NULL, updated TEXT NOT NULL, UNIQUE(owner, root, note)
+      );
+      CREATE INDEX IF NOT EXISTS notebook_recent ON notebook_entries(owner, root, updated DESC)`);
+    },
+  },
 ];
 
 function applySchemaMigrations(db: any): void {

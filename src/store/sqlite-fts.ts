@@ -9,6 +9,7 @@ export interface SqliteLexicalHit {
 
 const ftsAvailability = new WeakMap<object, boolean>();
 const FTS_TABLE = 'observations_fts';
+const TOPIC_FTS_TABLE = 'observations_topic_fts';
 const CJK_FTS_TABLE = 'observations_fts_cjk';
 const CJK_DIRTY_TABLE = 'observations_fts_cjk_dirty';
 const CJK_BOUNDARY_TOKEN = '\uE000';
@@ -16,6 +17,7 @@ const CJK_SYNC_BATCH_SIZE = 2000;
 const CJK_BROAD_QUERY_LIMIT = 96;
 const CJK_QUERY_TERM_LIMIT = 64;
 const cjkFtsAvailability = new WeakMap<object, boolean>();
+const topicFtsAvailability = new WeakMap<object, boolean>();
 
 const CREATE_OBSERVATION_FTS = `
 CREATE VIRTUAL TABLE IF NOT EXISTS observations_fts USING fts5(
@@ -46,6 +48,32 @@ CREATE TRIGGER IF NOT EXISTS observations_fts_au AFTER UPDATE ON observations BE
   VALUES ('delete', old.id, old.entityName, old.title, old.narrative, old.facts, old.filesModified, old.concepts, old.attachments);
   INSERT INTO observations_fts(rowid, entityName, title, narrative, facts, filesModified, concepts, attachments)
   VALUES (new.id, new.entityName, new.title, new.narrative, new.facts, new.filesModified, new.concepts, new.attachments);
+END;
+`;
+
+// Keep topic keys in a narrow auxiliary index so existing FTS schemas can be
+// upgraded additively and topic lookup remains bounded on large corpora.
+const CREATE_TOPIC_KEY_FTS = `
+CREATE VIRTUAL TABLE IF NOT EXISTS ${TOPIC_FTS_TABLE} USING fts5(
+  topicKey,
+  content='observations',
+  content_rowid='id',
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS observations_topic_fts_ai AFTER INSERT ON observations BEGIN
+  INSERT INTO ${TOPIC_FTS_TABLE}(rowid, topicKey) VALUES (new.id, COALESCE(new.topicKey, ''));
+END;
+
+CREATE TRIGGER IF NOT EXISTS observations_topic_fts_ad AFTER DELETE ON observations BEGIN
+  INSERT INTO ${TOPIC_FTS_TABLE}(${TOPIC_FTS_TABLE}, rowid, topicKey)
+  VALUES ('delete', old.id, COALESCE(old.topicKey, ''));
+END;
+
+CREATE TRIGGER IF NOT EXISTS observations_topic_fts_au AFTER UPDATE ON observations BEGIN
+  INSERT INTO ${TOPIC_FTS_TABLE}(${TOPIC_FTS_TABLE}, rowid, topicKey)
+  VALUES ('delete', old.id, COALESCE(old.topicKey, ''));
+  INSERT INTO ${TOPIC_FTS_TABLE}(rowid, topicKey) VALUES (new.id, COALESCE(new.topicKey, ''));
 END;
 `;
 
@@ -451,6 +479,47 @@ export function buildFtsQuery(query: string): string | null {
  */
 const FTS_INIT_MAX_ATTEMPTS = 3;
 
+function initializeTopicKeyLexicalIndex(db: any): boolean {
+  const known = topicFtsAvailability.get(db);
+  if (known !== undefined) return known;
+  for (let attempt = 1; attempt <= FTS_INIT_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      runSyncTransaction(db, () => {
+        const existed = Boolean(db.prepare(
+          "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?",
+        ).get(TOPIC_FTS_TABLE));
+        db.exec(CREATE_TOPIC_KEY_FTS);
+        if (!existed) {
+          // Create the additive FTS table and backfill it in one transaction.
+          // A failed first build rolls the DDL back so the next startup retries.
+          db.exec(`INSERT INTO ${TOPIC_FTS_TABLE}(${TOPIC_FTS_TABLE}) VALUES ('rebuild')`);
+        }
+        return 0;
+      });
+      topicFtsAvailability.set(db, true);
+      return true;
+    } catch (error) {
+      if (!isTransientSqliteError(error) || attempt === FTS_INIT_MAX_ATTEMPTS) break;
+    }
+  }
+  topicFtsAvailability.set(db, false);
+  return false;
+}
+
+function isTopicKeyLexicalIndexEnabled(db: any): boolean {
+  return topicFtsAvailability.get(db) === true;
+}
+
+function rebuildTopicKeyLexicalIndex(db: any): boolean {
+  if (!isTopicKeyLexicalIndexEnabled(db)) return false;
+  try {
+    db.exec(`INSERT INTO ${TOPIC_FTS_TABLE}(${TOPIC_FTS_TABLE}) VALUES ('rebuild')`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Create and reconcile the external-content FTS5 index for one SQLite handle.
  * FTS5 is an optional SQLite capability, so a genuinely unavailable extension
@@ -475,6 +544,7 @@ export function initializeObservationLexicalIndex(db: any): boolean {
       }
       ftsAvailability.set(db, true);
       initializeCjkObservationLexicalIndex(db);
+      initializeTopicKeyLexicalIndex(db);
       return true;
     } catch (error) {
       lastError = error;
@@ -503,6 +573,7 @@ export function rebuildObservationLexicalIndex(db: any): boolean {
   } catch {
     return false;
   }
+  rebuildTopicKeyLexicalIndex(db);
   if (isCjkLexicalIndexEnabled(db)) {
     try {
       db.exec(`INSERT INTO ${CJK_FTS_TABLE}(${CJK_FTS_TABLE}) VALUES ('delete-all')`);
@@ -524,6 +595,8 @@ export function rebuildObservationLexicalIndex(db: any): boolean {
 }
 
 export interface SqliteLexicalSearchOptions {
+  /** A prompt hook may abstain instead of rebuilding a large pending CJK index. */
+  backgroundRecall?: boolean;
   query: string;
   projectId?: string | string[];
   status?: string | 'all';
@@ -543,8 +616,15 @@ function searchObservationLexicallyCjk(db: any, options: SqliteLexicalSearchOpti
   const requestedLimit = Number.isFinite(options.limit) ? Math.floor(options.limit!) : 20;
   const limit = Math.max(1, Math.min(requestedLimit, 10_000));
 
-  while (syncCjkLexicalIndex(db) >= CJK_SYNC_BATCH_SIZE) {
-    // Drain all pending batches so large existing corpora are fully searchable on first CJK query.
+  if (options.backgroundRecall) {
+    // Defer the backlog to regular search. A partially refreshed index can
+    // omit a competing candidate, so don't pick a winner in that case.
+    if (db.prepare(`SELECT id FROM ${CJK_DIRTY_TABLE} LIMIT 1 OFFSET 32`).get()) return [];
+    syncCjkLexicalIndex(db);
+  } else {
+    while (syncCjkLexicalIndex(db) >= CJK_SYNC_BATCH_SIZE) {
+      // Regular search drains the backlog to provide complete results.
+    }
   }
 
   const queryCjkRows = (match: string): Array<{ row: Record<string, unknown>; base: number }> => {
@@ -564,11 +644,23 @@ function searchObservationLexicallyCjk(db: any, options: SqliteLexicalSearchOpti
     }));
   };
 
+  const identifierTerms = extractNumericIdentifierTerms(options.query);
+  const keepIdentifierMatches = <T extends { row: Record<string, unknown> }>(matches: T[]) => {
+    if (identifierTerms.length === 0) return matches;
+    return matches.filter(({ row }) => {
+      const searchable = [
+        row.topicKey, row.title, row.narrative, row.facts, row.filesModified, row.concepts, row.attachments,
+      ].filter((value) => typeof value === 'string').join(' ').normalize('NFKC').toLowerCase();
+      const tokens = new Set(segmentTextForCjkFts(searchable).match(/[\p{L}\p{N}_]+/gu) ?? []);
+      return identifierTerms.every((term) => tokens.has(term));
+    });
+  };
+
   const exactMatches = queryCjkRows(cjkQuery.exact);
   const exactIds = new Set(exactMatches.map((match) => Number(match.row.id)));
 
   if (exactMatches.length >= limit || cjkQuery.single) {
-    return exactMatches.map(({ row, base }) => ({ row, score: base }));
+    return keepIdentifierMatches(exactMatches.map(({ row, base }) => ({ row, score: base })));
   }
 
   const broadMatches = queryCjkRows(cjkQuery.broad)
@@ -577,10 +669,10 @@ function searchObservationLexicallyCjk(db: any, options: SqliteLexicalSearchOpti
   const broadMax = broadMatches.reduce((max, match) => Math.max(max, match.base), 0);
   const exactOffset = broadMax + 1;
 
-  return [
+  return keepIdentifierMatches([
     ...exactMatches.map(({ row, base }) => ({ row, score: exactOffset + base })),
     ...broadMatches.map(({ row, base }) => ({ row, score: base })),
-  ];
+  ]);
 }
 
 function buildScopedObservationFilters(
@@ -601,6 +693,13 @@ function buildScopedObservationFilters(
     clauses.push('o.status = ?');
     params.push(options.status);
   }
+  if (options.backgroundRecall) {
+    // Apply eligibility before LIMIT. Repeated private prompt captures can
+    // otherwise occupy every slot ahead of the original decision.
+    clauses.push("COALESCE(o.visibility, 'project') = 'project'",
+      "COALESCE(o.admissionState, 'qualified') = 'qualified'",
+      "COALESCE(o.valueCategory, '') <> 'ephemeral'", 'o.supersededBy IS NULL');
+  }
   if (options.type) {
     clauses.push('o.type = ?');
     params.push(options.type);
@@ -610,6 +709,92 @@ function buildScopedObservationFilters(
     params.push(options.source);
   }
   return { clauses, params };
+}
+
+function extractNumericIdentifierTerms(query: string): string[] {
+  const tokens = segmentTextForCjkFts(query.normalize('NFKC').toLowerCase()).match(/[\p{L}\p{N}_]+/gu) ?? [];
+  return [...new Set(tokens.filter((token) => /\p{L}/u.test(token) && /\d/u.test(token)))];
+}
+
+function buildTopicKeyMatch(query: string): { match: string; terms: string[]; queryTermCount: number } | null {
+  const tokens = query.normalize('NFKC').match(/[\p{L}\p{N}_]+/gu) ?? [];
+  const terms = new Set(tokens.map(normalizeFtsToken).filter(Boolean));
+  for (let index = 0; index + 1 < tokens.length; index += 1) {
+    const left = tokens[index];
+    const right = tokens[index + 1];
+    if (/^[\p{L}_]+$/u.test(left) && /^\d+$/u.test(right)) {
+      terms.add(normalizeFtsToken(`${left}${right}`));
+    }
+  }
+  const bounded = [...terms].slice(0, 64);
+  if (bounded.length === 0) return null;
+  return {
+    match: bounded.map((term) => `"${term}"`).join(' OR '),
+    terms: bounded.map((term) => term.replace(/""/g, '"').toLowerCase()),
+    queryTermCount: Math.max(1, new Set(tokens.map((token) => token.toLowerCase())).size),
+  };
+}
+
+function hasTopicKeySearchSignal(query: string): boolean {
+  const tokens = query.normalize('NFKC').match(/[\p{L}\p{N}_]+/gu) ?? [];
+  if (tokens.some((token) => /\p{L}/u.test(token) && /\d/u.test(token))) return true;
+  for (let index = 0; index + 1 < tokens.length; index += 1) {
+    if (/^[\p{L}_]+$/u.test(tokens[index]) && /^\d+$/u.test(tokens[index + 1])) return true;
+  }
+  return /[/:._-]/u.test(query);
+}
+
+function searchObservationTopicKeyLexically(
+  db: any,
+  options: SqliteLexicalSearchOptions,
+  limit: number,
+): SqliteLexicalHit[] {
+  if (!isTopicKeyLexicalIndexEnabled(db) || !hasTopicKeySearchSignal(options.query)) return [];
+  const query = buildTopicKeyMatch(options.query);
+  if (!query) return [];
+  const scope = buildScopedObservationFilters(options);
+  if (!scope) return [];
+  const where = [`${TOPIC_FTS_TABLE} MATCH ?`, ...scope.clauses];
+  const params: unknown[] = [query.match, ...scope.params, limit];
+  const rows = db.prepare(`
+    SELECT o.*, -bm25(${TOPIC_FTS_TABLE}) AS lexical_score
+    FROM ${TOPIC_FTS_TABLE}
+    JOIN observations AS o ON o.id = ${TOPIC_FTS_TABLE}.rowid
+    WHERE ${where.join(' AND ')}
+    ORDER BY bm25(${TOPIC_FTS_TABLE}) ASC, o.id DESC
+    LIMIT ?
+  `).all(...params) as Array<Record<string, unknown>>;
+
+  const identifierTerms = extractNumericIdentifierTerms(options.query);
+  return rows.filter((row) => {
+    if (identifierTerms.length === 0) return true;
+    const keyTokens = new Set(segmentTextForCjkFts(String(row.topicKey ?? '')).normalize('NFKC').toLowerCase()
+      .match(/[\p{L}\p{N}_]+/gu) ?? []);
+    return identifierTerms.every((term) => keyTokens.has(term));
+  }).map((row) => {
+    const keyTokens = new Set(String(row.topicKey ?? '').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []);
+    const matched = query.terms.reduce((count, term) => count + (keyTokens.has(term) ? 1 : 0), 0);
+    const coverage = Math.min(1, matched / query.queryTermCount);
+    return {
+      row,
+      score: 1 + coverage + Math.max(0, Number(row.lexical_score ?? 0)),
+    };
+  });
+}
+
+function mergeLexicalHits(
+  primary: SqliteLexicalHit[],
+  topicKeys: SqliteLexicalHit[],
+  limit: number,
+): SqliteLexicalHit[] {
+  const byId = new Map<number, SqliteLexicalHit>();
+  for (const hit of primary) byId.set(Number(hit.row.id), hit);
+  for (const hit of topicKeys) {
+    const id = Number(hit.row.id);
+    const current = byId.get(id);
+    byId.set(id, current ? { ...current, score: Math.max(current.score, hit.score) } : hit);
+  }
+  return [...byId.values()].sort((left, right) => right.score - left.score || Number(right.row.id) - Number(left.row.id)).slice(0, limit);
 }
 
 /**
@@ -655,21 +840,23 @@ function searchObservationLexicallySupplement(
  */
 export function searchObservationLexically(db: any, options: SqliteLexicalSearchOptions): SqliteLexicalHit[] {
   if (!isObservationLexicalIndexEnabled(db)) return [];
+  const requestedLimit = Number.isFinite(options.limit) ? Math.floor(options.limit!) : 20;
+  const limit = Math.max(1, Math.min(requestedLimit, 10_000));
   if (containsCjk(options.query) && isCjkLexicalIndexEnabled(db)) {
-    return searchObservationLexicallyCjk(db, options);
+    const primary = searchObservationLexicallyCjk(db, options);
+    const topicKeys = searchObservationTopicKeyLexically(db, options, limit);
+    return mergeLexicalHits(primary, topicKeys, limit);
   }
   const match = buildFtsQuery(options.query);
-  if (!match) return [];
+  if (!match) return searchObservationTopicKeyLexically(db, options, limit);
 
   const scope = buildScopedObservationFilters(options);
   if (!scope) return [];
   const where = [`${FTS_TABLE} MATCH ?`, ...scope.clauses];
   const params: unknown[] = [match, ...scope.params];
 
-  const requestedLimit = Number.isFinite(options.limit) ? Math.floor(options.limit!) : 20;
   // This is a per-query working-set guard, not a corpus limit. Large callers
   // can page or request up to 10k candidates without changing durable data.
-  const limit = Math.max(1, Math.min(requestedLimit, 10_000));
   params.push(limit);
 
   const rows = db.prepare(`
@@ -686,20 +873,23 @@ export function searchObservationLexically(db: any, options: SqliteLexicalSearch
     score: Math.max(0, Number(row.lexical_score ?? 0)),
   }));
 
-  if (hits.length >= limit || !isCjkLexicalIndexEnabled(db)) return hits;
-
-  try {
-    const supplement = searchObservationLexicallySupplement(
-      db,
-      options,
-      match,
-      new Set(hits.map((hit) => Number(hit.row.id))),
-      limit - hits.length,
-    );
-    return [...hits, ...supplement];
-  } catch {
-    return hits;
+  if (hits.length < limit && isCjkLexicalIndexEnabled(db)) {
+    try {
+      const supplement = searchObservationLexicallySupplement(
+        db,
+        options,
+        match,
+        new Set(hits.map((hit) => Number(hit.row.id))),
+        limit - hits.length,
+      );
+      hits.push(...supplement);
+    } catch {
+      // The primary FTS index remains usable when its CJK supplement is stale.
+    }
   }
+
+  const topicKeys = searchObservationTopicKeyLexically(db, options, limit);
+  return mergeLexicalHits(hits, topicKeys, limit);
 }
 
 /** Keep the import visible to TypeScript consumers that build store adapters. */

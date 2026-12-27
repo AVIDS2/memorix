@@ -4,7 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-27
+
 ### Added
+- Check a fresh installation with `memorix doctor verify`. It writes a disposable note, retrieves it in a new process and reads the source without a model key.
+- Create starter settings with `memorix init --defaults`. Preview an MCP-only connection and remove an unchanged entry without editing the user's instructions. See [setup and recovery](docs/SETUP.md#try-one-agent).
+- Keep recurring preferences in an opt-in, local notebook. Grant named notes to individual checkouts, correct them or revoke access. [Local notes](docs/LOCAL_CONTEXT_AND_REPAIRS.md)
+- Memcode can capture a failed test, edit and passing rerun as a private candidate. Review the evidence before sharing a repair. [Repair evidence](docs/LOCAL_CONTEXT_AND_REPAIRS.md#a-passing-run-has-a-scope)
+- Supported prompt hooks can return one relevant note in automatic mode and stay quiet on ambiguous requests. The default remains `minimal`.
 - Add the optional TrustedRouter memory preset (#498).
 - Opt into store sync on a timer, per-device project selection and a self-hosted Cloudflare Workers/D1 relay (#508, #515, #507).
 - Allow a larger HTTP reranking window on explicit thorough searches (#511).

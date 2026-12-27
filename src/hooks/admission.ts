@@ -28,6 +28,12 @@ const VALIDATION_PATTERN = /\b(test|tests|vitest|jest|pytest|playwright|cypress|
 const FOCUSED_VALIDATION_PATTERN = /(?:--run|--filter|--grep|\s-t\s|\.test\.|\.spec\.|::[\w-]+)/i;
 const ROUTINE_SUCCESS_PATTERN = /\b(added \d+ packages|up to date|passed|all tests pass|tests? passed|0 failures|success(?:fully)?)\b/i;
 
+// A short project preference can be more useful than a long command trace.
+// Retain an explicit setting as a private candidate, never as an approved fact.
+export function isExplicitSetting(text: string): boolean {
+  return /^(?:remember|we use|always use|记住|本项目用|以后用)[\s,:，：]*(?:[A-Z][A-Z0-9_]{2,})\s*=\s*[^\s?？]+[。.]?$/iu.test(text.trim());
+}
+
 function isCandidateType(type: ObservationType): boolean {
   return type === 'decision' ||
     type === 'gotcha' ||
@@ -76,6 +82,7 @@ export function assessHookAdmission(input: {
     return candidate(!failed && completed && hook.filePath ? EDIT_EVIDENCE : 'file edit outcome is unverified');
   }
   if (hook.event === 'user_prompt') {
+    if (isExplicitSetting(content)) return candidate('explicit user setting awaits project review', 'core');
     const technical = hasDecision || hasFailure || TASK_PATTERN.test(content) || /修改|修复|实现|测试|部署|升级|配置/.test(content);
     if (isTentative(content)) {
       return technical ? candidate('user proposal or question awaits confirmation')

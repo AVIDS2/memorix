@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "memorix hook",
+            "command": "memorix-hook --agent claude",
             "timeout": 30
           }
         ]

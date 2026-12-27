@@ -151,6 +151,18 @@ describe('explicit exact observation title', () => {
     expect((await ask(secret.title)).entries.map(item => item.id)).not.toContain(3);
   });
 
+  it('compares two different identifiers in Chinese without admitting neighboring IDs', async () => {
+    const first = row(1, { title: 'site22缓存策略' });
+    const second = row(2, { title: 'site23缓存策略' });
+    const near = row(3, { title: 'site21缓存策略' });
+    const store = await prepare([first, second, near]);
+    vi.spyOn(store, 'searchLexical').mockResolvedValue([{ observation: near, score: 1 }]);
+    const result = await compactSearch({
+      query: '比较site22缓存策略与site23缓存策略', projectId, reader, limit: 3, quality: 'balanced', trackAccess: false,
+    }, 'cli');
+    expect(result.entries.map(item => item.id).sort()).toEqual([1, 2]);
+  });
+
   it('uses the second result slot for complementary Chinese evidence under a short budget', async () => {
     vi.stubEnv('MEMORIX_RETRIEVAL_CJK', 'vector');
     mocked.enabled = true;

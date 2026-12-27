@@ -6,7 +6,9 @@ In the current release line, the normal path is:
 
 ```bash
 npm install -g memorix
-memorix init --global
+memorix --version
+memorix setup --list
+memorix setup --agent <agent> --global --dry-run
 memorix setup --agent <agent> --global
 ```
 
@@ -57,6 +59,35 @@ Initialize global defaults (optional):
 ```bash
 memorix init --global
 ```
+
+### Try one agent
+
+In 2.6.1 and later, `memorix doctor verify` runs a disposable local write, fresh-process search and detail read. It needs neither an API key nor a running daemon. Your project database and host approvals are separate checks.
+
+Use `memorix init --defaults` for an optional starter `~/.memorix/config.toml` or `memorix init --defaults --project` at the Git root for one repository. Both preserve existing files. Check effective settings and sources with `memorix config models`. Keep private credentials out of shared project files.
+
+For a low-impact first connection, pick a host marked **yes** in the **MCP only** column of `memorix setup --list`. Try one trusted WorkBuddy project.
+
+```sh
+memorix setup --agent workbuddy --mcp-only --mcp stdio --dry-run
+memorix setup --agent workbuddy --mcp-only --mcp stdio
+memorix doctor agents --agent workbuddy --scope project
+```
+
+Restart the host. Review the workspace and server prompt. Ask the assistant to store a non-sensitive setting, such as “Orchid uses port 7516”. In a new conversation in the same checkout, ask which port Orchid uses and inspect the original note. If it is missing, check the Git root, working directory and account.
+
+To disconnect that entry, run `memorix setup --agent workbuddy --mcp-only --mcp stdio --remove`. Match the installation scope and transport. Only an unchanged standard entry can be removed. Your memories, other servers and existing instructions stay in place. Existing hooks and plugins remain active until you disable them in the host. For standard setup, choose the integration below instead of adding a second connection.
+
+Cline, DSH, Grok, Hermes, OpenClaw, Trae and Windsurf use user-level settings. Use `--global` for these hosts. DeepSeek Harness and Hermes use their own formats and have no direct removal switch. The `stdio` tools-only profile exposes eight tools. A separately configured HTTP service determines its own tool list.
+
+### Upgrade and recovery
+
+**Before upgrading to 2.6.1**, check your repository’s `.env`. Move any `MEMORIX_SYNC_*` and `MEMORIX_RERANK_CANDIDATE_LIMIT` overrides to the process environment or your private `~/.memorix/.env`. Memorix ignores these overrides in project files. Review [store sync](CONFIGURATION.md#optional-store-sync) on each device before enabling a timer. Redaction covers recognized credentials in outgoing copies. Review any previously shared data separately.
+
+1. Record `memorix --version` and the exact setup command, scope and transport. Stop background services and close writing clients before copying the data directory and configuration for backup. Include any configured data location outside `~/.memorix`.
+2. Run `npm install -g memorix@latest` for a published update. Check the version in a new shell. Review the same setup command with `--dry-run` before refreshing a copied plugin or extension. Keep the existing integration if it is customized. Restart the host.
+3. Run `memorix doctor` and read a known note via `memorix memory detail --topic-key <key>`. Run `memorix doctor verify` separately to check the installation. If needed, reinstall the previous package with `npm install -g memorix@<previous-version>`. Use a matching backup if a schema downgrade is required. Reinstalling a CLI does not roll back database changes.
+4. To undo a single change to a named note, inspect `memorix memory history --id <id>` and use `memorix memory restore --id <id> --revision <n>`. The correction becomes a new revision.
 
 ### Smaller install
 

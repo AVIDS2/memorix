@@ -53,6 +53,24 @@ test("timeout and an intervening reset both discard late completions", async () 
 	} finally { vi.useRealTimers(); }
 });
 
+test("a cold notebook read can finish after 300ms but cannot block past one second", async () => {
+	vi.useFakeTimers();
+	try {
+		const turn = createTurnMemory();
+		const local = { ...packet, local: true };
+		recall.mockImplementationOnce(async () => new Promise(r => setTimeout(() => r(local), 450)));
+		const ready = turn.prepare("Where do Orion exports go?", ctx("1"));
+		await vi.advanceTimersByTimeAsync(451);
+		expect(await ready).toBe(true);
+		expect(recall.mock.lastCall?.[2]).toMatchObject({ localOnly: true });
+		recall.mockImplementationOnce(async () => new Promise(r => setTimeout(() => r(local), 1100)));
+		const slow = turn.prepare("Where do Orion exports go?", ctx("1"));
+		await vi.advanceTimersByTimeAsync(1101);
+		expect(await slow).toBeUndefined();
+		expect(turn.context(messages, ctx("1"))).toBeUndefined();
+	} finally { vi.useRealTimers(); }
+});
+
 test("no unscoped fallback when binding fails", async () => {
 	resolve.mockRejectedValueOnce(Error("missing binding"));
 	recall.mockClear();

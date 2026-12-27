@@ -139,7 +139,7 @@ when the user wants:
 - explicit task/message/handoff/lock coordination
 - one shared HTTP service process
 
-Default recommendation: if the user wants memory inside an existing IDE or agent, start with `memorix setup --agent <agent> --global`. Use `memorix serve` only for manual MCP wiring. Use the CLI for direct workflows and automation because it does not depend on an IDE's MCP session lifecycle. Use memcode only when the user wants the bundled terminal agent. Reach for HTTP only when a shared background service, multi-client MCP access, a VPS Docker deployment, or a live dashboard endpoint is actually needed. Local development runs Node directly.
+Start with `memorix setup --list` to confirm the supported scopes. For a trial without hooks or instruction changes, preview [MCP-only setup](SETUP.md#try-one-agent) on a supported host. For full integration across projects, preview `memorix setup --agent <agent> --global --dry-run`. Use `memorix serve` only for manual MCP wiring. Use the CLI for direct workflows and automation because it does not depend on an IDE's MCP session lifecycle. Use memcode only when the user wants the bundled terminal agent. Reach for HTTP only when a shared background service, multi-client MCP access, a VPS Docker deployment, or a live dashboard endpoint is actually needed. Local development runs Node directly.
 
 Use:
 
@@ -236,6 +236,17 @@ Use `memorix config models` to inspect `agent.thinking` and `memory.llm.thinking
 Use global config for personal provider credentials. Use project config for repo-specific model choices, memory behavior, server defaults, and Git Memory settings. Do not commit secrets.
 
 ### Step 4. Install the agent integration
+
+For Codex in one trusted repository, preview the smallest setup from the repository root.
+
+```bash
+memorix setup --agent codex --mcp-only --mcp stdio --dry-run
+memorix setup --agent codex --mcp-only --mcp stdio
+codex mcp get memorix
+memorix doctor agents --agent codex --scope project
+```
+
+This registers eight on-demand tools in `.codex/config.toml`. It leaves instruction files, skills, hooks and other projects alone. The CLI must be on the host's PATH. A plain project `setup --agent codex` makes no changes. For an existing customized entry, inspect it before switching. See [Codex setup and removal](CLIENT_COMPATIBILITY.md#codex).
 
 For an existing agent or IDE:
 
@@ -726,6 +737,8 @@ Use MCP tools:
 ---
 
 ## 10. Installation and Troubleshooting Checklist
+
+First check `memorix --version`. In 2.6.1 or later, run `memorix doctor verify` for a disposable two-process round trip. Check the actual project separately with `memorix doctor`. Use `memorix doctor agents --agent <name> --scope global` or `--scope project` to inspect the chosen route. A file check cannot establish that the host granted trust or delivered an event. Check the actual host before attempting repairs. For a deliberate tools-only installation, keep that choice during upgrades.
 
 If Memorix "doesn't work", check these in order.
 

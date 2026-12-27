@@ -178,5 +178,7 @@ describe('Progressive disclosure hint', () => {
 
     expect(output).toContain('Progressive Disclosure');
     expect(output).toContain('memorix_detail');
+    expect(output).toContain('memorix_timeline');
+    expect(output.slice(output.indexOf('Progressive Disclosure')).length).toBeLessThan(150);
   });
 });

@@ -192,7 +192,18 @@ async function defaultStoreObservation(
 }
 
 export function createMemorixHookBridge(options: MemorixHookBridgeOptions = {}): MemorixHookBridge {
-	const processHook = options.processHook ?? defaultProcessHook;
+	let processTurn: ProcessHook | undefined;
+	const processHook: ProcessHook = options.processHook ?? (async input => {
+		if (input.event === "pre_compact" || input.event === "post_compact") {
+			processTurn = undefined;
+			return defaultProcessHook(input);
+		}
+		if (input.event === "user_prompt") {
+			const { createTurnCapture } = await memoryService("capture");
+			processTurn = createTurnCapture?.();
+		}
+		return (processTurn ?? defaultProcessHook)(input);
+	});
 	const storeObservation = options.storeObservation ?? defaultStoreObservation;
 	const logger = options.logger ?? console;
 	let status = getMemorixHookBridgeStatus();

@@ -16,6 +16,11 @@ describe('Orama CJK tokenizer', () => {
     expect(resolveSearchFuzzyTolerance('缓存', 'fast')).toBeUndefined();
   });
 
+  it('keeps numeric identifiers exact instead of fuzzy matching a nearby number', () => {
+    expect(resolveSearchFuzzyTolerance('round27', 'balanced')).toBeUndefined();
+    expect(resolveSearchFuzzyTolerance('workflow/engineering-round27', 'balanced')).toBeUndefined();
+  });
+
   beforeEach(async () => {
     const { resetDb } = await import('../../src/store/orama-store.js');
     await resetDb();
@@ -87,5 +92,42 @@ describe('Orama CJK tokenizer', () => {
     });
 
     expect(entries[0]?.title).toBe('缓存过期时间设置');
+  });
+
+  it('searches topic keys and does not fuzzy-match a neighboring numeric identifier', async () => {
+    const { getDb, insertObservation, makeOramaObservationId, searchObservations } =
+      await import('../../src/store/orama-store.js');
+    const now = new Date().toISOString();
+    const insert = (observationId: number, title: string, topicKey: string) => insertObservation({
+      id: makeOramaObservationId('topic-key-project', observationId),
+      observationId,
+      entityName: 'workflow',
+      type: 'decision',
+      title,
+      narrative: 'Engineering workflow handoff.',
+      facts: '',
+      filesModified: '',
+      concepts: '',
+      topicKey,
+      tokens: 20,
+      createdAt: now,
+      projectId: 'topic-key-project',
+      accessCount: 0,
+      lastAccessedAt: now,
+      status: 'active',
+      source: 'agent',
+    });
+
+    await insert(1, '阶段 1/5 · 跨窗口日常记忆与工作交接验收', 'workflow/engineering-round27');
+    await insert(2, '工作交接 Round 20 adaptive retrieval', 'workflow/engineering-round20');
+
+    const database = await getDb();
+    expect(search(database, { term: 'round27', properties: ['topicKey'] }).count).toBe(1);
+    const entries = await searchObservations({ query: 'round27', projectId: 'topic-key-project', limit: 5 });
+    expect(entries.map((entry) => entry.id)).toEqual([1]);
+    expect((await searchObservations({ query: 'round 27', projectId: 'topic-key-project', limit: 5 }))
+      .map((entry) => entry.id)).toEqual([1]);
+    await expect(searchObservations({ query: 'round92', projectId: 'topic-key-project', limit: 5 }))
+      .resolves.toEqual([]);
   });
 });

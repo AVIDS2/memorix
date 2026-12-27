@@ -10,7 +10,7 @@ import { defineCommand } from 'citty';
 export default defineCommand({
   meta: {
     name: 'doctor',
-    description: 'Diagnose Memorix health — project identity, embedding, data, conflicts',
+    description: 'Check health, inspect agents, or run doctor verify for an isolated MCP round trip',
   },
   args: {
     agent: {
@@ -34,6 +34,19 @@ export default defineCommand({
   },
   run: async ({ args }) => {
     const positional = (args._ as string[]) ?? [];
+    if (positional[0] === 'verify') {
+      const { verifyMemory } = await import('./verify-memory.js');
+      const result = await verifyMemory();
+      if (args.json) console.log(JSON.stringify(result));
+      else {
+        console.log('Memorix ' + result.version + ' · temporary project, separate database, models off');
+        for (const step of result.passed) console.log('[OK] ' + step);
+        if (result.ok) console.log('Local memory works. Check agent activation separately with memorix doctor agents --agent <name> --scope <scope>.');
+        else console.error('[FAIL] ' + result.failed + '. Check Node, the installation and temporary directory permissions.');
+      }
+      if (!result.ok) process.exitCode = 1;
+      return;
+    }
     if (positional[0] === 'agents') {
       const { inspectAgentIntegrations, formatAgentIntegrationReport } = await import('./agent-integrations.js');
       const report = await inspectAgentIntegrations({

@@ -23,6 +23,13 @@ LFS is not a database merge engine and is not the production default. The
 runtime keeps SQLite local and treats each remote as an interchangeable event
 transport.
 
+For hosted services such as the proposal in [#313](https://github.com/AVIDS2/memorix/issues/313),
+keep the local write path available offline. A proposed adapter should demonstrate
+project namespace isolation, explicit export consent, credential handling,
+idempotent retries, conflict and deletion propagation, and recovery after a
+provider outage. A hosted read/write example alone does not establish these
+properties. No vendor account or paid API is required for local memory.
+
 The first supported contract is deliberately narrow:
 
 - **Scope:** the current Git project by default. A remote namespace includes the

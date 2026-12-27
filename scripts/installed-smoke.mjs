@@ -21,6 +21,8 @@ try {
   npm(root, 'pack', '--ignore-scripts', '--silent', '--pack-destination', dir);
   npm(dir, 'install', '--no-audit', '--no-fund', '--ignore-scripts', '--prefer-offline', `./memorix-${pkg.version}.tgz`);
   const installed = join(dir, 'node_modules', 'memorix');
+  execFileSync(process.execPath, [join(root, 'scripts/product-smoke.mjs'), installed],
+    { ...options, stdio: 'inherit', timeout: 300_000 });
   for (const path of Object.values(pkg.bin)) {
     assert.match(readFileSync(join(installed, path), 'utf8'), /^#!\/usr\/bin\/env node\r?\n/);
   }

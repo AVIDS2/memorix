@@ -14,7 +14,7 @@ export interface MemorixTomlConfig {
     api_key?: string;
   };
   memory?: {
-    inject?: 'full' | 'minimal' | 'silent';
+    inject?: 'full' | 'minimal' | 'silent' | 'auto';
     formation?: 'active' | 'shadow' | 'fallback';
     auto_cleanup?: boolean;
     sync_advisory?: boolean;

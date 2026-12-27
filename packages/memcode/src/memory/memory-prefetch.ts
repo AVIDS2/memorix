@@ -13,6 +13,7 @@ export async function projectTransfer(project: { canonicalId: string; dataDir?: 
 }
 
 export interface MemoryPacket {
+	local?: boolean;
 	text: string;
 	refs: string[];
 	revalidate(): MemoryPacket | undefined;
@@ -21,11 +22,26 @@ export interface MemoryPacket {
 export async function recallMemory(
 	project: { canonicalId: string; dataDir?: string; rootPath?: string },
 	query: string,
-	options: { maxResults?: number; maxTokens?: number; signal?: AbortSignal } = {},
+	options: { maxResults?: number; maxTokens?: number; signal?: AbortSignal; localOnly?: boolean } = {},
 ): Promise<MemoryPacket | undefined> {
 	const { canonicalId: projectId, dataDir } = project;
 	const { maxResults = 5, maxTokens = 600, signal } = options;
 	if (!projectId || !dataDir || !query || signal?.aborted || maxResults < 1 || maxTokens < 1) return;
+	const recall = await memoryService("recall");
+	if (signal?.aborted || recall.declinesMemory?.(query)) return;
+	if (project.rootPath && recall.openLocalContext) {
+		const read = await recall.openLocalContext(dataDir, project.rootPath, query);
+		const note = read?.();
+		if (note && read) {
+			if (signal?.aborted || recall.countTextTokens(note + "\n\n") > maxTokens) return;
+			const packet: MemoryPacket = {
+				text: note + "\n\n", refs: [], local: true,
+				revalidate: () => read() === note ? packet : undefined,
+			};
+			return packet;
+		}
+	}
+	if (options.localOnly) return;
 	// Explicit transfer requests receive only shared procedures. Raw search
 	// would bring back the old module's specifics when applicability failed.
 	if (requestsTransfer(query)) {
@@ -44,8 +60,9 @@ export async function recallMemory(
 		};
 		return packet;
 	}
-	const [observations, { compactSearch }, { openFeedback }, { countTextTokens, isValidAtTimestamp, redactCredentials }] =
-		await Promise.all([memoryService("records"), memoryService("retrieval"), memoryService("feedback"), memoryService("recall")]);
+	const { countTextTokens, isValidAtTimestamp, redactCredentials } = recall;
+	const [observations, { compactSearch }, { openFeedback }] =
+		await Promise.all([memoryService("records"), memoryService("retrieval"), memoryService("feedback")]);
 	if (signal?.aborted) return;
 	await observations.initObservations(dataDir);
 	// In lazy mode the array is empty. SQLite already supplies the lexical index.

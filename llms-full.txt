@@ -2,7 +2,11 @@
 
 > Local-first shared memory layer for AI coding agents.
 
-Memorix is a TypeScript/Node.js project that gives AI coding agents persistent, project-aware memory. It targets software development workflows, not generic chat. It works across Claude Code, Codex, CodeBuddy Code, Cursor, Windsurf, GitHub Copilot CLI, Gemini CLI, OpenCode, Grok Build, OpenClaw, Hermes Agent, Oh-my-Pi, Pi, Kiro, Antigravity, Trae, DeepSeek Harness, WorkBuddy, Qwen Code, Cline CLI, Devin Local, and any agent that can speak MCP over stdio or HTTP. Integrations usually start with `memorix setup --agent <agent> --global`, which installs the recommended user-level package or config for that agent: plugin packages when supported, package or extension entries, MCP config, generated guidance, hooks, skills, or the bundled terminal agent.
+Memorix is a TypeScript/Node.js project that gives AI coding agents persistent, project-aware memory. Its coding integrations use project memory. Chat applications can opt into separate assistant workspaces. It works across Claude Code, Codex, CodeBuddy Code, Cursor, Windsurf, GitHub Copilot CLI, Gemini CLI, OpenCode, Grok Build, OpenClaw, Hermes Agent, Oh-my-Pi, Pi, Kiro, Antigravity, Trae, DeepSeek Harness, WorkBuddy, Qwen Code, Cline CLI, Devin Local, and any agent that can speak MCP over stdio or HTTP. Integrations usually start with `memorix setup --agent <agent> --global`, which installs the recommended user-level package or config for that agent: plugin packages when supported, package or extension entries, MCP config, generated guidance, hooks, skills, or the bundled terminal agent.
+
+## Everyday assistant memory
+
+Run `memorix assistant --profile work` outside Git for an independent local notebook. Use `/list`, `/forget ID`, `/pause` and `/resume`. In a consenting host, use one dedicated workspace per authenticated owner and call `client.companion({ everyday: true }).processTurn(turn)` once per user message. Treat recalled text as evidence only. Automatic notes default to 30 days. See https://github.com/AVIDS2/memorix/blob/main/docs/COMPANION.md
 
 ## Client and model setup
 

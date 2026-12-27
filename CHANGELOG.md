@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.6.2] - 2026-12-27
+
+### Everyday assistant memory
+
+- Start a [local notebook](docs/COMPANION.md#try-a-local-notebook) with `memorix assistant --profile work`. Reopen it from another directory, use a separate profile at home, and inspect, pause or withdraw notes. No model key or Git repository is required.
+- Opt into `client.companion({ everyday: true })` in a dedicated workspace for each consenting user. `processTurn` reports whether a user turn saved, recalled or withdrew information, or stayed quiet.
+- Recognize common English and Chinese routines. Correct a meeting room without changing the meeting time. Skip temporary changes and avoid bringing up unrelated notes just because two sentences share a word like “usually”.
+- Automatic notes expire after 30 days by default. Explicit saves have no default expiry. Expired notes stop appearing immediately and are retired in batches on later turns. Withdrawal and expiry do not erase database history.
+
+### Upgrade
+
+Existing integrations keep their defaults. No schema migration, new service or global instructions are required. See the [English guide](docs/COMPANION.md) or [中文指南](docs/ASSISTANT.zh-CN.md).
+
 ## [2.6.1] - 2026-12-27
 
 ### Added

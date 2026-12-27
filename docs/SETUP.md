@@ -82,7 +82,9 @@ Cline, DSH, Grok, Hermes, OpenClaw, Trae and Windsurf use user-level settings. U
 
 ### Upgrade and recovery
 
-**Before upgrading to 2.6.1**, check your repository’s `.env`. Move any `MEMORIX_SYNC_*` and `MEMORIX_RERANK_CANDIDATE_LIMIT` overrides to the process environment or your private `~/.memorix/.env`. Memorix ignores these overrides in project files. Review [store sync](CONFIGURATION.md#optional-store-sync) on each device before enabling a timer. Redaction covers recognized credentials in outgoing copies. Review any previously shared data separately.
+**Everyday notebooks in 2.6.2.** Run `memorix assistant --profile work` without agent setup. An upgrade does not import your project notes or enable chat capture. The [notebook guide](COMPANION.md#try-a-local-notebook) covers correction, retention and withdrawal. Existing SDK callers can leave `everyday` unset.
+
+**When upgrading from a version older than 2.6.1**, check your repository’s `.env`. Move any `MEMORIX_SYNC_*` and `MEMORIX_RERANK_CANDIDATE_LIMIT` overrides to the process environment or your private `~/.memorix/.env`. Memorix ignores these overrides in project files. Review [store sync](CONFIGURATION.md#optional-store-sync) on each device before enabling a timer. Redaction covers recognized credentials in outgoing copies. Review any previously shared data separately.
 
 1. Record `memorix --version` and the exact setup command, scope and transport. Stop background services and close writing clients before copying the data directory and configuration for backup. Include any configured data location outside `~/.memorix`.
 2. Run `npm install -g memorix@latest` for a published update. Check the version in a new shell. Review the same setup command with `--dry-run` before refreshing a copied plugin or extension. Keep the existing integration if it is customized. Restart the host.

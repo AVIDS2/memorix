@@ -48,7 +48,7 @@
 
 A teammate fixed the build last Friday. Today a different agent suggests the same fix that failed twice. Memorix lets it look up the failed attempts, the decision you kept, and the commit that explains it. Git identifies the project. SQLite keeps the records on your machine.
 
-**[New in 2.6.1](CHANGELOG.md#261---2026-12-27)** · [Companion SDK](docs/COMPANION.md) · [WorkBuddy and Qwen Code](#quick-start) · [Model settings and thinking levels](#configuration) · [Project selection and topic restoration](#memory-model)
+**[New in 2.6.2](CHANGELOG.md#262---2026-12-27)** · [Everyday notebooks](docs/COMPANION.md#try-a-local-notebook) · [WorkBuddy and Qwen Code](#quick-start) · [Model settings and thinking levels](#configuration) · [Project selection and topic restoration](#memory-model)
 
 <h2 id="works-with-your-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="Works with every agent" height="32" /></picture></h2>
 
@@ -191,7 +191,7 @@ A teammate fixed the build last Friday. Today a different agent suggests the sam
 
 <h2 id="install"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-install.svg"><img src="assets/tags/section-install.svg" alt="Install" height="32" /></picture></h2>
 
-Use **Node.js 22.19.0 or later** and Git. Open a Git repository. Local storage and search work without a model key.
+Use **Node.js 22.19.0 or later**. For coding agents, open a Git repository. Local storage and search work without a model key.
 
 ```sh
 npm install -g memorix
@@ -200,7 +200,9 @@ memorix doctor verify
 
 **What did that check?** Memorix saves a sample in a temporary project, starts a fresh process, finds the note and reads it back. It cleans up afterward. The next step checks your assistant.
 
-**Upgrading to 2.6.1?** If your project `.env` sets `MEMORIX_SYNC_*` or `MEMORIX_RERANK_CANDIDATE_LIMIT`, move those settings to your shell or `~/.memorix/.env` first. [Upgrade and recovery](docs/SETUP.md#upgrade-and-recovery)
+**Just want a notebook?** Run `memorix assistant --profile work` in any folder. No Git repository or agent setup required. [Try a meeting update](docs/COMPANION.md#try-a-local-notebook)
+
+**Upgrading from before 2.6.1?** If your project `.env` sets `MEMORIX_SYNC_*` or `MEMORIX_RERANK_CANDIDATE_LIMIT`, move those settings to your shell or `~/.memorix/.env` first. [Upgrade and recovery](docs/SETUP.md#upgrade-and-recovery)
 
 [Smaller install](docs/SETUP.md#smaller-install) · [Choose your agent](docs/SETUP.md#agent-setup-commands) · [Manual MCP setup](docs/SETUP.md#4-manual-mcp-client-setup)
 
@@ -258,9 +260,20 @@ Using another client? [Find its config file and verification steps](docs/CLIENT_
 | Resume a task in another assistant | Ask for a short task brief, then open the original records you need. |
 | Share lessons with a team | Review the evidence, choose a scope and export a readable Markdown view. |
 
-**Building your own assistant?** The opt-in [Companion SDK](docs/COMPANION.md) remembers a user's preferences between sessions. You can pause recall, inspect active records, correct a fact or withdraw it. The reader can consult more evidence once, within a budget you set. Use a separate workspace for each authenticated owner.
+**What if the meeting moves?** In `memorix assistant --profile work`, enter one line at a time.
 
-[Browse the full capability and command reference](docs/API_REFERENCE.md#capability-guide) · [All 2.6.1 changes](CHANGELOG.md#261---2026-12-27)
+```text
+Our design review room is Maple.
+Our design review time is Tuesday at 10 am.
+Correction, our design review room is Cedar.
+/exit
+```
+
+Open the same profile again and ask `What time and room for the design review?` You should see Cedar and Tuesday at 10 am. Use `/list` to inspect notes or `/forget 1` to withdraw note 1. Choose `--profile home` for a separate notebook.
+
+The CLI returns matching notes. To use them in a chat app, enable `everyday: true` in the [Companion SDK](docs/COMPANION.md#integrate-everyday-memory) for each consenting user in a separate workspace. Automatic notes expire after 30 days by default. Start with `Remember` to keep a note until you withdraw it.
+
+[Browse the full capability and command reference](docs/API_REFERENCE.md#capability-guide) · [All 2.6.2 changes](CHANGELOG.md#262---2026-12-27)
 
 <h3 id="benchmarks">Local benchmarks</h3>
 

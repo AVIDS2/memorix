@@ -5,6 +5,14 @@ export interface CliCommandGuide {
 }
 
 const GUIDES: Record<string, CliCommandGuide> = {
+  assistant: {
+    summary: 'Local notebook for everyday routines. No Git repository or API key required.',
+    usage: ['memorix assistant', 'memorix assistant --profile work', 'memorix assistant --profile personal --json'],
+    notes: [
+      'Enter one sentence or question per line. Use /list to check notes, /forget ID to withdraw one, /pause and /resume for this session, /exit to stop.',
+      'Use only with your own input. Stored notes are plain text. Keep passwords in a password manager.',
+    ],
+  },
   memory: {
     summary: 'Store, search, inspect, resolve, consolidate, and promote project memory.',
     usage: [

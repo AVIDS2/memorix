@@ -48,7 +48,7 @@
 
 周五同事修好了构建，周一换个助手，它又建议你试一遍已经失败两次的方案。让它先查项目记忆，就能看到之前试过什么、最后怎么改，以及对应的提交。Memorix 用 Git 识别项目，将记录保存在本机 SQLite 中。
 
-**[2.6.1 更新](CHANGELOG.md#261---2026-12-27)** · [通用助手 SDK](docs/COMPANION.md) · [WorkBuddy 与 Qwen Code](#快速开始) · [模型配置与思考等级](#配置) · [项目选择与记忆恢复](#记忆模型)
+**[2.6.2 更新](CHANGELOG.md#262---2026-12-27)** · [日常笔记本](docs/ASSISTANT.zh-CN.md) · [WorkBuddy 与 Qwen Code](#快速开始) · [模型配置与思考等级](#配置) · [项目选择与记忆恢复](#记忆模型)
 
 <h2 id="支持你的-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="支持你的 Agent" height="32" /></picture></h2>
 
@@ -191,7 +191,7 @@
 
 <h2 id="安装"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-install.svg"><img src="assets/tags/section-install.svg" alt="安装" height="32" /></picture></h2>
 
-准备好 **Node.js 22.19.0 或更高版本** 和 Git，进入一个 Git 仓库。本地存储与检索无需模型密钥。
+准备好 **Node.js 22.19.0 或更高版本**。接入编程助手时，请进入 Git 仓库。本地存储与检索无需模型密钥。
 
 ```sh
 npm install -g memorix
@@ -200,7 +200,9 @@ memorix doctor verify
 
 **这条命令验证了什么？** Memorix 会在临时项目里存一条记忆，换个进程搜索并读回原文，随后清理测试数据。下一步再检查助手能否连接。
 
-**从旧版升级到 2.6.1？** 如果项目 `.env` 里配置了 `MEMORIX_SYNC_*` 或 `MEMORIX_RERANK_CANDIDATE_LIMIT`，请先把这些设置移到自己的终端环境或 `~/.memorix/.env`。[升级与恢复](docs/SETUP.md#upgrade-and-recovery)
+**只想记些日常安排？** 在任意目录运行 `memorix assistant --profile work`，无需 Git 仓库，也不用先配置智能体。[试试更改会议室](docs/ASSISTANT.zh-CN.md)
+
+**从 2.6.1 之前的版本升级？** 如果项目 `.env` 里配置了 `MEMORIX_SYNC_*` 或 `MEMORIX_RERANK_CANDIDATE_LIMIT`，请先把这些设置移到自己的终端环境或 `~/.memorix/.env`。[升级与恢复](docs/SETUP.md#upgrade-and-recovery)
 
 [精简安装](docs/SETUP.md#smaller-install) · [按助手选择安装命令](docs/SETUP.md#agent-setup-commands) · [手动配置 MCP](docs/SETUP.md#4-manual-mcp-client-setup)
 
@@ -258,9 +260,20 @@ memorix search "测试缓存"
 | 换到另一个编程助手，任务做了一半 | 先取一份任务摘要，需要细节时再打开原始记录。 |
 | 想把个人经验交给团队 | 复核依据，选择共享范围，再导出方便审阅的 Markdown。 |
 
-**想给自己的助手接入记忆？** 可选的 [Companion SDK](docs/COMPANION.md) 能跨会话记住偏好。用户可以暂停记忆、导出当前记录、更正或撤回某一条。证据不足时，助手可以在指定预算内多读一次。请为每位已验证身份的用户分配独立工作区。
+**周会换了会议室，时间还记得吗？** 运行 `memorix assistant --profile work`，每行输入一句。
 
-[查看完整能力矩阵与命令速查](docs/API_REFERENCE.md#capability-guide) · [2.6.1 完整更新记录](CHANGELOG.md#261---2026-12-27)
+```text
+我们产品周会固定在松竹厅。
+产品周会时间是每周二上午十点。
+更正，产品周会改到云杉厅。
+/exit
+```
+
+重新打开同一份笔记，问“产品周会的时间和地点是什么？”，应该能看到云杉厅和每周二上午十点。用 `/list` 查看记录，`/forget 1` 撤回编号为 1 的笔记。切换到 `--profile home` 就能把生活和工作分开。
+
+命令行只展示匹配的原话。要让聊天应用自动使用这些信息，请在用户同意后，为每人建立独立工作区并启用 [Companion SDK](docs/COMPANION.md#integrate-everyday-memory) 的 `everyday: true`。自动笔记默认保留 30 天，以“记住”开头的内容可长期保留，直到主动撤回。
+
+[查看完整能力矩阵与命令速查](docs/API_REFERENCE.md#capability-guide) · [2.6.2 完整更新记录](CHANGELOG.md#262---2026-12-27)
 
 <h3 id="实测性能">本地性能实测</h3>
 

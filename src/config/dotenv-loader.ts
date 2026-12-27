@@ -44,6 +44,7 @@ const injectedKeys = new Set<string>();
  */
 const PROTECTED_PROJECT_ENV_KEYS = new Set([
   'MEMORIX_PROJECT_ROOT',
+  'MEMORIX_RERANK_CANDIDATE_LIMIT',
   'MEMORIX_MCP_MEDIA_GENERATION',
   'MEMORIX_MCP_MEDIA_TRANSCRIPTION',
   'MINIMAX_IMAGE_BASE_URL',
@@ -68,7 +69,7 @@ function loadEnvFile(filePath: string, options: { allowProtected: boolean }): vo
 
   const parsed = parse(readFileSync(filePath, 'utf-8'));
   for (const [key, value] of Object.entries(parsed)) {
-    if (!options.allowProtected && PROTECTED_PROJECT_ENV_KEYS.has(key.toUpperCase())) {
+    if (!options.allowProtected && (PROTECTED_PROJECT_ENV_KEYS.has(key.toUpperCase()) || /^MEMORIX_SYNC_/i.test(key))) {
       continue;
     }
     if (!(key in process.env)) {

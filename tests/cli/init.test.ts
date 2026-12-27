@@ -63,6 +63,15 @@ describe('init-shared', () => {
 });
 
 describe('init TOML templates', () => {
+  it('uses the live direct OpenAI preset for new configurations', async () => {
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    const content = buildInitTomlConfig({
+      scope: 'project', llmProvider: 'openai', embeddingProvider: 'off',
+      gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-27',
+    });
+    expect(content).toContain('model = "gpt-5.6-luna"');
+  });
+
   it('offers an Atlas memory preset without embedding credentials in project config', async () => {
     const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
     const content = buildInitTomlConfig({

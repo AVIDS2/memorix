@@ -5,6 +5,7 @@
  * Supports both machine-level defaults and project-level overrides.
  */
 
+import { getProviderDefaults } from '../../config/provider-registry.js';
 import { defineCommand } from 'citty';
 import * as p from '@clack/prompts';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -123,7 +124,7 @@ export default defineCommand({
       message: 'LLM provider (for smart dedup and fact extraction):',
       options: [
         { value: 'none', label: 'None', hint: 'free heuristic mode' },
-        { value: 'openai', label: 'OpenAI', hint: 'gpt-4o-mini' },
+        { value: 'openai', label: 'OpenAI', hint: getProviderDefaults('openai').model },
         { value: 'anthropic', label: 'Anthropic', hint: 'claude-3-haiku' },
         { value: 'openrouter', label: 'OpenRouter', hint: 'multi-provider' },
         { value: 'requesty', label: 'Requesty', hint: 'multi-provider' },
@@ -275,7 +276,7 @@ export function buildInitTomlConfig(options: {
     lines.push('# enabled = false # disable memory model calls even when an API key is present');
     lines.push(`provider = "${options.llmProvider === 'custom' ? 'openai' : options.llmProvider}"`);
     if (options.llmProvider === 'openai') {
-      lines.push('model = "gpt-4o-mini"');
+      lines.push(`model = "${getProviderDefaults('openai').model}"`);
     } else if (options.llmProvider === 'anthropic') {
       lines.push('model = "claude-3-haiku-20240307"');
     } else if (options.llmProvider === 'openrouter') {

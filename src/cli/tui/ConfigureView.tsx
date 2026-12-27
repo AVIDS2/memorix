@@ -5,6 +5,7 @@
  * Supports: LLM, Embedding, Behavior, Show Config.
  */
 
+import { getProviderDefaults } from '../../config/provider-registry.js';
 import React, { useState, useEffect } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { COLORS, SEP, SYMBOLS, STATUS_DOTS } from './theme.js';
@@ -153,7 +154,7 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
 
   // ── LLM provider options ──
   const LLM_PROVIDERS = [
-    { key: 'openai', label: 'OpenAI', hint: 'gpt-4o-mini' },
+    { key: 'openai', label: 'OpenAI', hint: getProviderDefaults('openai').model },
     { key: 'anthropic', label: 'Anthropic', hint: 'claude-3-haiku' },
     { key: 'openrouter', label: 'OpenRouter', hint: 'multi-provider' },
     { key: 'requesty', label: 'Requesty', hint: 'multi-provider' },
@@ -458,6 +459,7 @@ export function ConfigureView({ onBack }: ConfigureViewProps): React.ReactElemen
 }
 
 function getDefaultModel(provider: string): string {
+  if (provider === 'openai') return getProviderDefaults(provider).model;
   if (provider === 'anthropic') return 'claude-3-haiku-20240307';
   if (provider === 'openrouter') return 'openai/gpt-4o-mini';
   if (provider === 'requesty') return 'openai/gpt-4o-mini';

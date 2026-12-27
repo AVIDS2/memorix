@@ -138,7 +138,7 @@ export default defineCommand({
   run: async ({ args }) => {
     const asJson = Boolean(args.json);
     const action = (args._ as string[])?.[0] || 'status';
-    if ((action === 'push' || action === 'pull') && args['push-only'] && args['pull-only']) {
+    if (['push', 'pull', 'watch'].includes(action) && args['push-only'] && args['pull-only']) {
       emitError('--push-only and --pull-only cannot be combined', asJson);
       process.exitCode = 2;
       return;
@@ -174,11 +174,6 @@ export default defineCommand({
     const intervalSeconds = Number(interval);
     if (action === 'watch' && (!/^\d+$/.test(interval) || intervalSeconds < 5 || intervalSeconds > 3600)) {
       emitError('--interval must be a whole number between 5 and 3600 seconds', asJson);
-      process.exitCode = 2;
-      return;
-    }
-    if (action === 'watch' && args['push-only'] && args['pull-only']) {
-      emitError('--push-only and --pull-only cannot be combined', asJson);
       process.exitCode = 2;
       return;
     }

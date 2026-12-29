@@ -1208,9 +1208,10 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
         return null; // miss — let API win
       });
 
+      const pendingEmbedding = apiCall();
       const result = await Promise.race([
         cacheRace,
-        apiCall().then(v => ({ __api: true, v } as const)),
+        pendingEmbedding.then(v => ({ __api: true, v } as const)),
       ]);
 
       if (result && typeof result === 'object' && '__api' in result) {
@@ -1220,8 +1221,8 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
         // Cache hit won the race
         return result as number[];
       } else {
-        // Cache loaded but missed — await the API call
-        embedding = await apiCall();
+        // A cache miss must not start a second request or mask the first error.
+        embedding = await pendingEmbedding;
       }
     } else {
       // No cache loading — just call API

@@ -2,7 +2,7 @@ import { access, mkdir, mkdtemp, writeFile, readFile, rm, stat } from 'node:fs/p
 import { acquireLock, releaseLock } from '../../src/store/file-lock.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   APIEmbeddingProvider,
   ensureDiskCacheLoaded,
@@ -32,6 +32,33 @@ describe('embedding cache jsonl + shrink guard', () => {
     if (previousDataDir === undefined) delete process.env.MEMORIX_DATA_DIR;
     else process.env.MEMORIX_DATA_DIR = previousDataDir;
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([false, true])('uses one API request when disk cache misses (first fails: %s)', async firstFails => {
+    const originalFetch = globalThis.fetch;
+    let requests = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const loading = ensureDiskCacheLoaded();
+      globalThis.fetch = async url => {
+        if (String(url).endsWith('/api/version')) return new Response(null, { status: 404 });
+        const request = ++requests;
+        await loading;
+        if (firstFails && request === 1) return new Response('first request failed', { status: 400 });
+        return Response.json({ data: [{ index: 0, embedding: [request, 0] }] });
+      };
+      const provider = new (APIEmbeddingProvider as any)({
+        baseUrl: 'https://example.invalid/v1', model: 'fixture', requestedDimensions: 2,
+      }, 2) as APIEmbeddingProvider;
+      const result = provider.embed('uncached', { retry: false });
+      if (firstFails) await expect(result).rejects.toThrow('first request failed');
+      else await expect(result).resolves.toEqual([1, 0]);
+      expect(requests).toBe(1);
+      await loading;
+    } finally {
+      globalThis.fetch = originalFetch;
+      vi.useRealTimers();
+    }
   });
 
   it('checkpoints a completed batch for the next process without a debounce wait', async () => {

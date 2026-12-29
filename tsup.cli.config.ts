@@ -4,7 +4,7 @@ import { cliBanner, cliExternal, cliNoExternal, define, hookBanner } from './tsu
 export default defineConfig([
   {
     entry: {
-      'cli/index': 'src/cli/index.ts',
+      'cli/index': 'src/cli/launcher.ts',
       'cli/memcode': 'src/cli/memcode.ts',
     },
     format: ['esm'],
@@ -26,9 +26,10 @@ export default defineConfig([
     onSuccess: 'node scripts/copy-static.cjs && node scripts/copy-memcode-runtime.cjs',
   },
   {
-    // Dedicated low-overhead hook entrypoints: no heap-respawn banner so
-    // per-tool hooks execute in a single Node process without extra forks.
+    // The runtime is loaded after heap selection. Like the dedicated hooks,
+    // it needs the ESM require shim but must never start another launcher.
     entry: {
+      'cli/index-runtime': 'src/cli/index.ts',
       'cli/hook': 'src/cli/hook-entry.ts',
       'cli/hook-runtime': 'src/cli/hook-runtime-entry.ts',
     },

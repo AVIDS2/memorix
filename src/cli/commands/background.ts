@@ -99,11 +99,14 @@ function parseBackgroundPort(value: string | undefined): number {
  * Resolve the CLI file that `background start` should spawn.
  * `process.argv[1]` follows the launcher shim and can point at a different
  * install (for example `$HOME/node_modules/memorix` after `bun add` in $HOME).
- * When this module is bundled into `dist/cli/index.js`, `../index.js` is the
- * library stdio entry (`dist/index.js`) — never spawn that.
+ * The bundled runtime must launch its sibling CLI, never the library stdio
+ * entry at `dist/index.js`.
  */
 function resolveBackgroundCliEntryFrom(here: string, argv1: string): string {
   const dir = path.dirname(here);
+  if (path.basename(here) === 'index-runtime.js' && path.basename(dir) === 'cli') {
+    return here.replace(/index-runtime\.js$/, 'index.js');
+  }
   if (path.basename(here) === 'index.js' && path.basename(dir) === 'cli') {
     return here;
   }

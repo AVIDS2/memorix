@@ -32,29 +32,6 @@ export function detectProject(cwd?: string): ProjectInfo | null {
 export function detectProjectWithDiagnostics(cwd?: string): DetectionResult {
   const basePath = cwd ?? process.cwd();
 
-  // Check: does the path exist?
-  if (!existsSync(basePath)) {
-    return {
-      project: null,
-      failure: { reason: 'path_not_found', path: basePath, detail: `Path does not exist: "${basePath}"` },
-    };
-  }
-
-  // Check: is it a directory?
-  try {
-    if (!statSync(basePath).isDirectory()) {
-      return {
-        project: null,
-        failure: { reason: 'not_a_directory', path: basePath, detail: `Path is not a directory: "${basePath}"` },
-      };
-    }
-  } catch {
-    return {
-      project: null,
-      failure: { reason: 'path_not_found', path: basePath, detail: `Cannot stat path: "${basePath}"` },
-    };
-  }
-
   // Check: git root
   const gitRootResult = getGitRootWithDiagnostics(basePath);
   if (!gitRootResult.root) {
@@ -87,7 +64,7 @@ export function detectProjectWithDiagnostics(cwd?: string): DetectionResult {
  * Get the Git repository root directory.
  * Returns null if not inside a git repository.
  */
-function getGitRoot(cwd: string): string | null {
+export function getGitRoot(cwd = process.cwd()): string | null {
   return getGitRootWithDiagnostics(cwd).root;
 }
 
@@ -96,6 +73,29 @@ function getGitRoot(cwd: string): string | null {
  * Distinguishes: no_git, git_worktree_error, git_safe_directory.
  */
 function getGitRootWithDiagnostics(cwd: string): { root: string | null; failure: DetectionFailure | null } {
+  // Check: does the path exist?
+  if (!existsSync(cwd)) {
+    return {
+      root: null,
+      failure: { reason: 'path_not_found', path: cwd, detail: `Path does not exist: "${cwd}"` },
+    };
+  }
+
+  // Check: is it a directory?
+  try {
+    if (!statSync(cwd).isDirectory()) {
+      return {
+        root: null,
+        failure: { reason: 'not_a_directory', path: cwd, detail: `Path is not a directory: "${cwd}"` },
+      };
+    }
+  } catch {
+    return {
+      root: null,
+      failure: { reason: 'path_not_found', path: cwd, detail: `Cannot stat path: "${cwd}"` },
+    };
+  }
+
   // Fast path: walk up to find .git directory (instant, no subprocess)
   let dir = path.resolve(cwd);
   const fsRoot = path.parse(dir).root;

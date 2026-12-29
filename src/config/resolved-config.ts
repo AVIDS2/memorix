@@ -3,7 +3,7 @@ import type { ThinkingLevel } from './toml-loader.js';
 import { getMediaConfig } from './media-config.js';
 import { homedir } from 'node:os';
 import { existsSync } from 'node:fs';
-import { detectProject } from '../project/detector.js';
+import { getGitRoot } from '../project/detector.js';
 import {
   getGlobalConfigTomlPath,
   getGlobalYamlPath,
@@ -103,7 +103,7 @@ export interface ResolvedMemorixConfig {
 
 export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMemorixConfig {
   const homeDir = options.homeDir ?? homedir();
-  const projectRoot = options.projectRoot === undefined ? detectProject()?.rootPath ?? null : options.projectRoot;
+  const projectRoot = options.projectRoot === undefined ? getGitRoot() : options.projectRoot;
 
   // Make .env a first-class config source so every consumer of this resolved
   // config (embedding API key, LLM base URL, etc.) sees values from
@@ -285,8 +285,7 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
 }
 
 export function getResolvedConfigForCwd(cwd = process.cwd()): ResolvedMemorixConfig {
-  const project = detectProject(cwd);
-  return getResolvedConfig({ projectRoot: project?.rootPath ?? null });
+  return getResolvedConfig({ projectRoot: getGitRoot(cwd) });
 }
 
 export function getResolvedAgentLane(options: ResolvedLaneOptions = {}): ResolvedMemorixConfig['agent'] {

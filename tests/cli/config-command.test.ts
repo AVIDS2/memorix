@@ -29,6 +29,7 @@ vi.mock('@clack/prompts', () => ({
 
 vi.mock('../../src/project/detector.js', () => ({
   detectProject: detectProjectMock,
+  getGitRoot: (cwd?: string) => detectProjectMock(cwd)?.rootPath ?? null,
 }));
 
 vi.mock('../../src/rules/syncer.js', () => ({

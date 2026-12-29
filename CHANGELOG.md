@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Added the optional MartLLM memory preset.
+
 ## [2.7.0] - 2026-12-29
 
 ### Embodied memory preview

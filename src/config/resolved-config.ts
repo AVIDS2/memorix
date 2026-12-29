@@ -392,6 +392,7 @@ function getEnvSourceNames(): string[] {
     'ATLARA_API_KEY',
     'HOPSCOTCH_API_KEY',
     'TRUSTEDROUTER_API_KEY',
+    'MARTLLM_API_KEY',
   ].filter((name) => process.env[name]);
 }
 

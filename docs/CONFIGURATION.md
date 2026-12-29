@@ -477,6 +477,45 @@ Embeddings and memcode's model registry are unchanged. The default model is
 text-only, so image analysis needs an explicitly selected vision model (for
 example `google/gemini-4-neon`).
 
+
+### MartLLM memory preset
+
+[MartLLM](https://martllm.com/?ref=agent:memorix) is an OpenAI-compatible API
+for chat, picture, video, music and speech models under one key. It is
+available in `memorix init` and the configuration TUI as an optional memory LLM
+preset.
+
+```toml
+[memory.llm]
+provider = "martllm"
+model = "deepseek/deepseek-v4-flash"
+```
+
+The preset uses `https://api.martllm.com/v1` and the existing OpenAI-compatible
+chat completion transport. Set `MARTLLM_API_KEY` or `MEMORIX_LLM_API_KEY`, or
+store `api_key` in your private global config. Keep credentials out of project
+TOML. Explicit `model` and `base_url` overrides still apply. Requests are billed
+to your prepaid MartLLM balance, so memory processing with this preset may incur
+charges.
+
+`model` accepts any chat model ID from the public list at
+https://api.martllm.com/v1/models (no key needed), for example
+`z-ai/glm-5.3-flash`, `moonshotai/kimi-k2.5` or `google/gemini-3.1-pro`. Create a
+key at https://martllm.com/signup?ref=agent:memorix&next=/dashboard/keys.
+
+`MARTLLM_API_KEY` is used only when this memory preset is selected, and the
+preset does not borrow other providers' keys. Setting the key alone does not
+enable paid background memory processing.
+
+When `[agent]` is omitted, memcode's agent lane falls back to `[memory.llm]`
+field by field, so it also uses MartLLM, this model and the same key. To keep
+the agent on a different provider, configure `[agent]` with its own `provider`,
+`model`, `base_url` and `api_key`.
+
+Embeddings and memcode's model registry are unchanged. The default model is
+text-only, so image analysis needs an explicitly selected vision model (for
+example `z-ai/glm-5.3-flash`).
+
 ### OrcaRouter custom endpoint
 
 OrcaRouter works through the generic OpenAI-compatible gateway path. Keep the

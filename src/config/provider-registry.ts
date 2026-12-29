@@ -24,6 +24,7 @@ export type LLMProviderId =
   | 'atlara'
   | 'hopscotch'
   | 'trustedrouter'
+  | 'martllm'
   | 'litellm'
   | 'custom';
 
@@ -143,6 +144,14 @@ export const PROVIDER_REGISTRY: Readonly<Record<LLMProviderId, LLMProviderSpec>>
     usesPresetKeyOnly: true,
     openaiCompatible: true,
     headers: { 'X-Title': 'Memorix' },
+  },
+  martllm: {
+    id: 'martllm',
+    defaultBaseUrl: 'https://api.martllm.com/v1',
+    defaultModel: 'deepseek/deepseek-v4-flash',
+    apiKeyEnv: 'MARTLLM_API_KEY',
+    usesPresetKeyOnly: true,
+    openaiCompatible: true,
   },
   litellm: {
     id: 'litellm',

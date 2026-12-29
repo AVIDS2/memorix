@@ -431,6 +431,38 @@ model registry is unchanged. The default model is text-only, so image analysis
 needs an explicitly selected vision model (for example
 `google-aistudio/gemini-4-neon`).
 
+### Anubis Router memory preset
+
+[Anubis Router](https://anubisrouter.com) is an OpenAI-compatible gateway to
+models from several makers. It is available in `memorix init` and the
+configuration TUI as an optional memory LLM preset.
+
+```toml
+[memory.llm]
+provider = "anubisrouter"
+model = "deepseek/deepseek-v4.1-flash"
+```
+
+The preset uses `https://api.anubisrouter.com/v1` and the existing
+OpenAI-compatible chat completion transport. Set `ANUBIS_ROUTER_API_KEY` or
+`MEMORIX_LLM_API_KEY`, or store `api_key` in your private global config. Keep
+credentials out of project TOML. Explicit `model` and `base_url` overrides
+still apply. Requests are billed to your Anubis Router account, so memory
+processing with this preset may incur charges. Model IDs use the `maker/model`
+form and are listed at https://anubisrouter.com/models, for example
+`z-ai/glm-5.3-flash` or `qwen/qwen4-35b-abliterated`. See
+https://anubisrouter.com/docs.
+
+`ANUBIS_ROUTER_API_KEY` is used only when this memory preset is selected, and
+the preset does not borrow other providers' keys. Setting the key alone does
+not enable paid background memory processing. As with the other presets,
+memcode's agent lane falls back to `[memory.llm]` when `[agent]` is omitted.
+
+This preset covers chat models only, and memcode's model registry is unchanged.
+Anubis Router has no embeddings endpoint. The default model also accepts
+images, so image analysis works with the preset default. Memorix does not send
+the `thinking` preference on this route, so each model keeps its own default.
+
 ### Direct OpenAI model
 
 If no model is specified, the direct OpenAI preset uses `gpt-5.6-luna`, the

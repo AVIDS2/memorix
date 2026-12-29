@@ -52,6 +52,7 @@ describe('image-loader', () => {
     ['morse', 'https://inference.trymorse.ai/v1', 'z-ai/glm-5.3-flash'],
     ['atlara', 'https://api.atlara.ai/v1', 'DeepSeek-V4.1-Flash'],
     ['hopscotch', 'https://api.hopscotchlabs.ai/v1', 'google-aistudio/gemini-4-neon'],
+    ['anubisrouter', 'https://api.anubisrouter.com/v1', 'deepseek/deepseek-v4.1-flash'],
     ['trustedrouter', 'https://api.trustedrouter.com/v1', 'google/gemini-4-neon'],
     ['requesty', 'https://router.requesty.ai/v1', 'openai/gpt-4o-mini'],
     ['openrouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4o-mini'],

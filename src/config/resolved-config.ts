@@ -391,6 +391,7 @@ function getEnvSourceNames(): string[] {
     'ATLASCLOUD_API_KEY',
     'ATLARA_API_KEY',
     'HOPSCOTCH_API_KEY',
+    'ANUBIS_ROUTER_API_KEY',
     'TRUSTEDROUTER_API_KEY',
   ].filter((name) => process.env[name]);
 }

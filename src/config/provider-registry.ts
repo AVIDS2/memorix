@@ -23,6 +23,7 @@ export type LLMProviderId =
   | 'atlascloud'
   | 'atlara'
   | 'hopscotch'
+  | 'anubisrouter'
   | 'trustedrouter'
   | 'litellm'
   | 'custom';
@@ -132,6 +133,14 @@ export const PROVIDER_REGISTRY: Readonly<Record<LLMProviderId, LLMProviderSpec>>
     defaultBaseUrl: 'https://api.hopscotchlabs.ai/v1',
     defaultModel: 'z-ai/glm-5.3',
     apiKeyEnv: 'HOPSCOTCH_API_KEY',
+    usesPresetKeyOnly: true,
+    openaiCompatible: true,
+  },
+  anubisrouter: {
+    id: 'anubisrouter',
+    defaultBaseUrl: 'https://api.anubisrouter.com/v1',
+    defaultModel: 'deepseek/deepseek-v4.1-flash',
+    apiKeyEnv: 'ANUBIS_ROUTER_API_KEY',
     usesPresetKeyOnly: true,
     openaiCompatible: true,
   },

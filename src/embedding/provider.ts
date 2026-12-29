@@ -30,6 +30,8 @@ import { isIP } from 'node:net';
  */
 
 export interface EmbeddingRequestOptions {
+  /** Give a recent persisted text query a bounded head start before a remote call. */
+  preferCachedQuery?: boolean;
   /** Bound one remote embedding request without changing the provider default. */
   timeoutMs?: number;
   /** Disable provider retries for latency-sensitive best-effort work. */

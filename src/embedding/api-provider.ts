@@ -907,6 +907,16 @@ async function writeSnapshot(): Promise<void> {
   diskCacheDirty = false;
 }
 
+/** Finish an outstanding debounced save when a one-shot command is done. */
+export async function flushPendingApiEmbeddingCache(): Promise<void> {
+  if (!diskSaveTimer) return;
+  clearTimeout(diskSaveTimer);
+  diskSaveTimer = null;
+  // A fast API response can arrive before the existing snapshot has loaded.
+  await ensureDiskCacheLoaded();
+  await saveDiskCacheNow();
+}
+
 function scheduleDiskSave(): void {
   if (diskSaveTimer) clearTimeout(diskSaveTimer);
   diskSaveTimer = setTimeout(() => {

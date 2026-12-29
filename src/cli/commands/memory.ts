@@ -831,6 +831,11 @@ export default defineCommand({
       }
     } catch (error) {
       emitError(error instanceof Error ? error.message : String(error), asJson);
+    } finally {
+      if (action === 'search') {
+        const { flushPendingApiEmbeddingCache } = await import('../../embedding/api-provider.js');
+        await flushPendingApiEmbeddingCache();
+      }
     }
   },
 });

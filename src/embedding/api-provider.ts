@@ -1045,6 +1045,7 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
 
   private config: APIEmbeddingConfig;
   private readonly cacheKeyNamespace: string;
+  private restoreWhen?: 'idle' | 'miss';
   private totalTokensUsed = 0;
   private totalApiCalls = 0;
 
@@ -1100,13 +1101,19 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
     // the 300MB JSONL parse here — that keeps one-shot CLI processes alive
     // after search already printed. getCachedEmbeddings() still loads the
     // cache when a later hybrid/attach path actually needs vectors.
+    const provider = new APIEmbeddingProvider(config, probeDimensions);
     if (allowNetworkProbe) {
       // Let the request that initialized the provider reach its first await
       // before parsing a large cache on this process's event loop.
-      setImmediate(startDiskCacheLoad);
+      provider.restoreWhen = 'idle';
+      setImmediate(() => {
+        if (provider.restoreWhen !== 'idle') return;
+        provider.restoreWhen = undefined;
+        startDiskCacheLoad();
+      });
     }
 
-    return new APIEmbeddingProvider(config, probeDimensions);
+    return provider;
   }
 
   private static resolveConfig(): APIEmbeddingConfig {
@@ -1210,6 +1217,8 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
 
     if (options?.preferCachedQuery && !diskCacheLoaded) {
       options.signal?.throwIfAborted();
+      // A one-shot hit needs no full snapshot. Leave any shared load alone.
+      if (this.restoreWhen === 'idle') this.restoreWhen = 'miss';
       const budget = AbortSignal.timeout(40);
       const signal = options.signal ? AbortSignal.any([options.signal, budget]) : budget;
       const recent = await raceWithAbort(readRecentQuery(hash, this.dimensions, signal), signal).catch(() => null);
@@ -1222,6 +1231,11 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
         cacheInsert(hash, recent, false);
         return recent;
       }
+    }
+
+    if (this.restoreWhen === 'miss') {
+      this.restoreWhen = undefined;
+      startDiskCacheLoad();
     }
 
     // Cold-start path: cache is still loading in background.

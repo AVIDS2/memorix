@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, type ReadStream } from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -20,7 +20,7 @@ vi.mock('node:fs', async importOriginal => {
 
 vi.mock('node:fs/promises', async importOriginal => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...fs, open: vi.fn(fs.open) };
+  return { ...fs, access: vi.fn(fs.access), open: vi.fn(fs.open) };
 });
 
 const config = { baseUrl: 'https://example.invalid/v1', model: 'fixture', requestedDimensions: 2 };
@@ -48,6 +48,29 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   resetApiEmbeddingCacheForTests();
   await rm(dir, { recursive: true, force: true });
+});
+
+it('defers the scheduled full restore on a recent hit, then restores on the next miss', async () => {
+  await writeFile(file, JSON.stringify({ h: hash, v: [1, 0] }) + '\n');
+  await writeFile(join(dir, '.embedding-dims-cache.json'), JSON.stringify({ ...config, dimensions: 2 }));
+  const resolve = vi.spyOn(APIEmbeddingProvider as any, 'resolveConfig').mockReturnValue(config);
+  try {
+    const cold = await APIEmbeddingProvider.create();
+    vi.mocked(access).mockClear();
+    const hit = cold.embed('search text', query);
+    await new Promise<void>(done => setImmediate(done));
+    expect(await hit).toEqual([1, 0]);
+    expect(post).not.toHaveBeenCalled();
+    expect(vi.mocked(access).mock.calls.some(([path]) => path === file)).toBe(false);
+    expect(await cold.embed('different text', query)).toEqual([0, 1]);
+    expect(post).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(getApiEmbeddingDiskCacheLoadCountForTests()).toBe(1));
+    expect(await cold.embed('search text', query)).toEqual([1, 0]);
+    expect(post).toHaveBeenCalledTimes(1);
+  } finally {
+    resolve.mockRestore();
+    await ensureDiskCacheLoaded();
+  }
 });
 
 it('reuses the newest complete query row without a POST or a full restore', async () => {

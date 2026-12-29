@@ -68,6 +68,23 @@ describe('memory store CLI argument coercion', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('flushes pending API embeddings after printing search results', async () => {
+    const shared = await import('../../src/cli/commands/operator-shared.js');
+    const api = await import('../../src/embedding/api-provider.js');
+    const emit = vi.spyOn(shared, 'emitResult');
+    const flush = vi.spyOn(api, 'flushPendingApiEmbeddingCache').mockResolvedValue(undefined);
+    try {
+      const result = await runCommand(memoryCommand, { _: ['search'], query: 'cache', json: true });
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout).entries).toEqual(expect.any(Array));
+      expect(flush).toHaveBeenCalledTimes(1);
+      expect(emit).toHaveBeenCalledBefore(flush);
+    } finally {
+      flush.mockRestore();
+      emit.mockRestore();
+    }
+  });
+
   it('reads the latest active project topic exactly and keeps similarly named topics distinct', async () => {
     const topicKey = 'env/LAB_CACHE';
     const call = (action: string, extra = {}) => runCommand(memoryCommand, { _: [action], topicKey, json: true, ...extra });

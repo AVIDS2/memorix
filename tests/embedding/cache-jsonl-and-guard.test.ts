@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   APIEmbeddingProvider,
   ensureDiskCacheLoaded,
+  flushPendingApiEmbeddingCache,
   getApiEmbeddingCachePayloadBytesForTests,
   getApiEmbeddingDiskCacheLoadCountForTests,
   getApiEmbeddingJsonlLineCountCallsForTests,
@@ -138,6 +139,43 @@ describe('embedding cache jsonl + shrink guard', () => {
     expect(first).toBe(1);
     expect(second).toBe(1);
     expect(getApiEmbeddingDiskCacheLoadCountForTests()).toBe(1);
+  });
+
+  it.each([false, true])('flushes pending embeddings without keeping the timer alive (write blocked: %s)', async blocked => {
+    const fetch = globalThis.fetch;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      globalThis.fetch = async url => String(url).endsWith('/api/version')
+        ? new Response(null, { status: 404 })
+        : Response.json({ data: [{ index: 0, embedding: [1, 0] }] });
+      const provider = new (APIEmbeddingProvider as any)({
+        baseUrl: 'https://example.invalid/v1', model: 'fixture', requestedDimensions: 2,
+      }, 2) as APIEmbeddingProvider;
+      const file = join(dir, '.embedding-api-cache.jsonl');
+      await writeFile(file, JSON.stringify({ h: 'other', v: [0, 1] }) + '\n');
+      // A directory at the temporary file path blocks the write even as root.
+      if (blocked) await mkdir(file + '.tmp');
+      expect(await provider.embed('document')).toEqual([1, 0]);
+      expect(vi.getTimerCount()).toBe(1);
+      await flushPendingApiEmbeddingCache();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await readFile(file, 'utf8')).toContain('"other"');
+      resetApiEmbeddingCacheForTests();
+      expect(await provider.getCachedEmbeddings(['document'])).toEqual([blocked ? null : [1, 0]]);
+    } finally {
+      globalThis.fetch = fetch;
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not load or write the cache when there is no pending save', async () => {
+    const file = join(dir, '.embedding-api-cache.jsonl');
+    const existing = JSON.stringify({ h: 'other', v: [0, 1] }) + '\n';
+    await writeFile(file, existing);
+    await flushPendingApiEmbeddingCache();
+    expect(getApiEmbeddingDiskCacheLoadCountForTests()).toBe(0);
+    expect(await readFile(file, 'utf8')).toBe(existing);
   });
 
   it('refuses to overwrite a larger on-disk cache with a smaller in-memory map', async () => {

@@ -1526,6 +1526,7 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
                 { intent: 'query', timeoutMs: EMBEDDING_TIMEOUT_MS, retry: false, signal },
               )
               : provider.embed(expandedEmbeddingQuery!, {
+                preferCachedQuery: true,
                 timeoutMs: EMBEDDING_TIMEOUT_MS,
                 retry: false,
                 signal,

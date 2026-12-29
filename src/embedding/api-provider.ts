@@ -7,7 +7,7 @@
 
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, constants as fsConstants } from 'node:fs';
-import { access, appendFile, readFile, writeFile, mkdir, rename, stat, unlink } from 'node:fs/promises';
+import { access, appendFile, open, readFile, writeFile, mkdir, rename, stat, unlink } from 'node:fs/promises';
 import { acquireLock, releaseLock } from '../store/file-lock.js';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -464,6 +464,36 @@ export async function migrateJsonArrayCacheToJsonl(filePath: string, jsonlPath: 
  */
 export function convertArrayCacheToJsonl(filePath: string, jsonlPath: string): Promise<number> {
   return migrateJsonArrayCacheToJsonl(filePath, jsonlPath);
+}
+
+// Recent queries are usually near the end of a snapshot. Avoid starting or
+// waiting for a full restore just to look up one vector in a fresh CLI.
+async function readRecentQuery(hash: string, dimensions: number, signal: AbortSignal): Promise<number[] | null> {
+  const file = await open(cacheJsonlFile(), 'r');
+  try {
+    const { size } = await file.stat();
+    if (!size || signal.aborted) return null;
+    const length = Math.min(size, 128 * 1024);
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await file.read(buffer, 0, length, size - length);
+    if (bytesRead !== length || signal.aborted) return null;
+    const lines = buffer.toString('utf8').split('\n');
+    // The first line may start mid-row. Later checkpoints supersede earlier ones.
+    for (let i = lines.length - 1; i >= (size > length ? 1 : 0); i--) {
+      if (!lines[i].includes(hash)) continue;
+      try {
+        const row = parseCacheRow(JSON.parse(lines[i]));
+        if (row?.hash === hash) {
+          return row.vector.length === dimensions && row.vector.every(Number.isFinite) ? row.vector : null;
+        }
+      } catch {
+        // Ignore malformed rows just like the streaming loader.
+      }
+    }
+    return null;
+  } finally {
+    await file.close();
+  }
 }
 
 async function loadCacheJsonl(filePath: string): Promise<number> {
@@ -1025,6 +1055,7 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
 
   private config: APIEmbeddingConfig;
   private readonly cacheKeyNamespace: string;
+  private restoreWhen?: 'idle' | 'miss';
   private totalTokensUsed = 0;
   private totalApiCalls = 0;
 
@@ -1080,13 +1111,19 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
     // the 300MB JSONL parse here — that keeps one-shot CLI processes alive
     // after search already printed. getCachedEmbeddings() still loads the
     // cache when a later hybrid/attach path actually needs vectors.
+    const provider = new APIEmbeddingProvider(config, probeDimensions);
     if (allowNetworkProbe) {
       // Let the request that initialized the provider reach its first await
       // before parsing a large cache on this process's event loop.
-      setImmediate(startDiskCacheLoad);
+      provider.restoreWhen = 'idle';
+      setImmediate(() => {
+        if (provider.restoreWhen !== 'idle') return;
+        provider.restoreWhen = undefined;
+        startDiskCacheLoad();
+      });
     }
 
-    return new APIEmbeddingProvider(config, probeDimensions);
+    return provider;
   }
 
   private static resolveConfig(): APIEmbeddingConfig {
@@ -1178,10 +1215,38 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
     }
     const hash = textHash(normalized, this.cacheKeyNamespace);
 
-    // Fast path: a vector generated earlier in this process is valid even
-    // while the disk cache is still restoring in the background.
-    const cached = cache.get(hash);
-    if (cached) return cached;
+    const lookup = () => {
+      const vector = cache.get(hash);
+      if (!options?.preferCachedQuery) return vector;
+      if (vector?.length === this.dimensions && vector.every(Number.isFinite)) return vector;
+    };
+    // Only race a restore that was already in progress when the request arrived.
+    const restoring = diskCacheLoadPromise;
+    const cached = lookup();
+    if (cached && (!options?.preferCachedQuery || !restoring || diskCacheLoaded)) return cached;
+
+    if (options?.preferCachedQuery && !diskCacheLoaded) {
+      options.signal?.throwIfAborted();
+      // A one-shot hit needs no full snapshot. Leave any shared load alone.
+      if (this.restoreWhen === 'idle') this.restoreWhen = 'miss';
+      const budget = AbortSignal.timeout(40);
+      const signal = options.signal ? AbortSignal.any([options.signal, budget]) : budget;
+      const recent = await raceWithAbort(readRecentQuery(hash, this.dimensions, signal), signal).catch(() => null);
+      options.signal?.throwIfAborted();
+      const restored = lookup();
+      // A partial restore may still contain a superseded checkpoint. Keep
+      // in-process hits when the tail has no newer row for this query.
+      if (restored && (diskCacheLoaded || !recent)) return restored;
+      if (recent) {
+        cacheInsert(hash, recent, false);
+        return recent;
+      }
+    }
+
+    if (this.restoreWhen === 'miss') {
+      this.restoreWhen = undefined;
+      startDiskCacheLoad();
+    }
 
     // Cold-start path: cache is still loading in background.
     // Race the cache completion (may have a hit) against the API call.
@@ -1210,10 +1275,10 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
 
     let embedding: number[];
 
-    if (!diskCacheLoaded && diskCacheLoadPromise) {
+    if (!diskCacheLoaded && restoring) {
       // Race: cache load + lookup vs API call
-      const cacheRace = diskCacheLoadPromise.then(() => {
-        const cached = cache.get(hash);
+      const cacheRace = restoring.then(() => {
+        const cached = lookup();
         if (cached) return cached;
         return null; // miss — let API win
       });

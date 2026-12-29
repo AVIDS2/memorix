@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Memorix · 机器人任务回放</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f7;color:#142f36;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1160px;margin:auto;padding:24px}header,.row,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #d5dfe0;padding-bottom:18px}header b{letter-spacing:-1px;font-size:22px}
+header i{background:#08765f;color:white;border-radius:10px;padding:3px 11px;font:bold 21px/1.4 system-ui}
+small,.muted{color:#587078;font-size:13px}header small{margin-left:auto}h1{font-size:28px;margin:24px 0 2px}p{margin:6px 0 14px}
+nav{display:flex;gap:9px;flex-wrap:wrap;margin:20px 0}button,select{font:inherit;border:1px solid #cddadc;background:white;color:inherit;border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:#097d66}button:disabled{opacity:.45;cursor:default}
+button.on,#play{background:#075e51;color:white;border-color:transparent}
+.bar{margin:15px 0}.bar select{flex:1;min-width:0;max-width:100%;font:14px/1.5 Consolas,monospace;padding:10px}
+article{display:grid;grid-template-columns:1.45fr 1fr;gap:18px}section{background:white;border:1px solid #dbe3e4;border-radius:15px;overflow:hidden;min-width:0}
+.pad{padding:18px 20px}.camera{display:grid;place-items:center;background:#0b2026;color:#a5c2c4;position:relative;min-height:290px}
+img{height:clamp(290px,35vh,400px);width:100%;object-fit:contain;image-rendering:pixelated}
+.overlay{position:absolute;bottom:10px;left:10px;background:#10272bde;color:white;padding:4px 10px;border-radius:5px;font:13px/1.5 Consolas,monospace}
+h2{font-size:21px;margin:4px 0 10px}h3{font-size:16px;margin:0 0 7px}#label{color:#075e51}#label.alert{color:#b23a24}
+#reason{border-left:3px solid #d5dfdf;padding-left:12px}dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:14px 0;margin:0}
+dt,dd{margin:0}dt{font-size:12px;color:#55737a}dd{font:bold 21px/1.5 Consolas,monospace}
+aside{padding:14px;border-radius:10px;background:#eef6f3;margin-top:16px;overflow-wrap:anywhere}
+svg{width:100%;height:70px;display:block}input{width:100%;accent-color:#07755f;margin:0}
+.row{justify-content:space-between;gap:6px}#step{font-family:Consolas,monospace;font-size:14px}
+table{font-variant-numeric:tabular-nums;width:100%;font-size:14px;text-align:right}th:first-child,td:first-child{text-align:left}
+footer{padding:18px 0;overflow-wrap:anywhere}#foot{font:12px/1.5 Consolas,monospace}
+@media(max-width:780px){main{padding:14px}article{grid-template-columns:1fr}.pad{padding:14px}header small{width:100%}h1{font-size:23px}nav{gap:6px}button{font-size:14px;padding:6px 9px}.bar select{font-size:12px}.camera{min-height:240px}img{height:260px}}
+</style>
+<main>
+<header><i>M</i><b>Memorix</b> / 机器人任务回放 <small>本地只读　·　无设备连接</small></header>
+<h1>彩色方块排列 <span class="muted">G1 Dex1</span></h1>
+<div id="stats" class="muted"></div>
+<nav id="filters" aria-label="按复核状态筛选"></nav>
+<div class="bar"><button id="prev" aria-label="上次任务">←</button><select id="picker" aria-label="选择任务"></select><button id="next" aria-label="下次任务">→</button></div>
+<article>
+<section>
+<div class="camera"><img alt="左侧相机所记录的画面" hidden id="photo"><span id="blank"></span><div class="overlay" id="frame"></div></div>
+<div class="pad">
+<div class="row"><strong id="step"></strong><small id="now"></small></div>
+<svg viewBox="0 0 600 70" preserveAspectRatio="none" aria-label="走势按步骤展开，深绿表示评分，橙色表示确认接触">
+<path id="contact" stroke="#e9a038" fill="none" stroke-width="3"/>
+<path id="curve" stroke="#09775e" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>
+<path id="cursor" stroke="#182c37" stroke-width="1.5"/></svg>
+<input type="range" min="0" id="slider" aria-label="回放步骤">
+<div class="row"><button id="play">播放</button><button id="back">上一步</button><button id="forward">下一步</button>
+<select id="speed" aria-label="回放速度"><option>1×</option><option selected>4×</option><option>10×</option></select></div>
+<small>横轴为步骤序号。绿线为评分，橙色为接触确认。画面只沿用最近一次已有帧。</small>
+</div>
+</section>
+<section class="pad">
+<small>整段复盘 · 以下含后续记录</small><h2 id="label"></h2>
+<p id="reason"></p><dl id="counts"></dl>
+<button id="jump"></button>
+<aside><h3 id="noteTitle">历史经验</h3><div id="note"></div><small id="why"></small><button id="source" hidden></button></aside>
+<h3 style="margin-top:16px">当前步骤 · 夹爪读数</h3>
+<table><thead><tr><th>通道</th><th>指令</th><th>实测</th></tr></thead><tbody id="grip"></tbody></table>
+<small id="phase"></small>
+</section>
+</article>
+<footer class="muted">数据来自 <a href="https://huggingface.co/datasets/palontologist/found34-unibot-live-flights">George Karani / found 34 · UniBot</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>，经过对齐和诊断。评分和接触信号均来自记录，不能独立证明实际抓取结果。<div id="foot"></div></footer>
+</main>
+<script id="data" type="application/json">/*REPLAY_DATA*/</script>
+<script>
+const $ = id => document.getElementById(id);
+const {episodes,stats,memory} = JSON.parse($('data').textContent);
+$('data').remove();
+const labels = {'score-without-contact':'满分冲突','short-probe':'短探测','unfinished':'未达满分','reported-complete':'记录达标','insufficient-evidence':'证据不足','inconsistent-stages':'阶段矛盾'};
+const stages = {red_rightmost:'红色放到右侧',green_middle:'绿色放到中间',yellow_leftmost:'黄色放到左侧'};
+const sign = {PRE_CONTACT:'接触前',CONTACT_VERIFIED:'已确认接触',PLACE_AND_RELEASE:'放置与松开'};
+let list, current, timer, buttons = [];
+const text = (id,value) => $(id).textContent=value;
+text('stats',stats.episodes+' 段记录　 /　'+stats.steps.toLocaleString()+' 个控制步骤　 /　'+stats.frames+' 帧引用　 /　'+stats.reviewedHints+' 段引用了历史笔记');
+function stop(){clearTimeout(timer); timer=null; text('play','播放')}
+function render(n){
+ const {timeline,images}=current, a=timeline[n], image=images?.[a.camera];
+ $('slider').value=n;
+ text('step','STEP '+n+' / '+(timeline.length-1)+'　'+(a.ms/1000).toFixed(2)+' s');
+ text('now','当前评分 '+a.score+'　·　'+sign[a.sign]);
+ text('phase','控制阶段 '+a.phase+'　·　模型 '+a.model.split('/').pop()+'　·　'+(a.intervention?'记录有人为干预':'未标记干预'));
+ $('photo').hidden=!image;
+ if(image) $('photo').src='data:image/png;base64,'+image;
+ else $('photo').removeAttribute('src');
+ text('blank',image?'':a.camera===null?'尚无相机记录':'仅保存了画面引用');
+ text('frame',a.camera===null?'CAM LEFT':'CAM LEFT　/　STEP '+a.camera+(a.camera===n?'':'　沿用'));
+ $('cursor').setAttribute('d','M'+x(n)+' 0v70');
+ $('grip').replaceChildren();
+ for(let j=0;j<2;j++){
+   const row=$('grip').insertRow();
+   for(const v of [j?'右':'左',...a.grip.slice(2*j,2*j+2).map(x=>x.toFixed(4))])row.insertCell().textContent=v;
+ }
+ $('back').disabled=!n; $('forward').disabled=n===timeline.length-1;
+}
+function x(n){return 2+596*n/Math.max(1,current.timeline.length-1)}
+function openEpisode(index){
+ stop();$('picker').selectedIndex=index;current=list[index];
+ const {summary:s,timeline:t,memory:m}=current;
+ $('prev').disabled=index===0;$('next').disabled=index===list.length-1;
+ $('slider').max=t.length-1;$('play').disabled=t.length===1;
+ text('label',labels[s.finding]);$('label').classList.toggle('alert',s.finding==='score-without-contact');
+ const reasons={'score-without-contact':'评分达到满分，全程却没有接触确认。请对照画面检查评分依据，暂缓复用成功经验。',
+ 'short-probe':'只有少量采样，不推断任务成败。','unfinished':'末步仍待确认的阶段包括'+s.pending.map(k=>stages[k]).join('、')+'。请核对末段画面和夹爪实测。',
+ 'reported-complete':'记录出现满分、接触和释放信号。仍需视频或人工复核才能确认任务结果。'};
+ text('reason',reasons[s.finding]||'阶段或传感器证据不足，需复核。');
+ $('counts').replaceChildren();
+ for(const [name,val] of [['最终评分',s.score],['接触确认步数',s.contactSteps],['释放步数',s.releaseSteps]]){
+   const box=document.createElement('div');for(const tag of ['dt','dd']){const a=document.createElement(tag);a.textContent=tag==='dt'?name:val;box.append(a)}$('counts').append(box);
+ }
+ text('jump','跳到首次出现最终分数的第 '+s.firstFinalScore+' 步');
+ text('noteTitle',m?.ownNote?'本段复核笔记':m?.review?'来自较早任务的检查建议':'历史经验');
+ text('note',m?.ownNote || m?.review?.note || (m?.previous?'有相似记录，尚无有效复核笔记。':memory?'没有可复用的历史笔记。':'本次回放未接入记忆库。'));
+ text('why',m?.review&&!m.ownNote?'同一设备、环境和配置下，诊断结果与待完成步骤相同。仅供复核。':'');
+ const source=m?.ownNote?null:m?.review||m?.previous;
+ const local=source && episodes.some(e=>e.summary.episode===source.episode);
+ $('source').hidden=!local;
+ if(local){text('source',(m.review?'复核来源 ':'相似记录 ')+source.episode.slice(9,15)+' ↗');$('source').onclick=()=>filter('',source.episode)}
+ else if(source) $('why').append(' 来源在早期批次 · '+source.episode);
+ text('foot',s.episode+' · '+s.rules+' · SHA-256 '+s.fingerprint+(memory?' · '+memory.scope+' / '+memory.profile+' #'+m.observationId:''));
+ $('curve').setAttribute('d',t.map((a,i)=>(i?'L':'M')+x(i)+' '+(54-a.score*.48)).join(' '));
+ $('contact').setAttribute('d',t.filter(a=>a.sign==='CONTACT_VERIFIED').map(a=>'M'+x(a.t)+' 59v9').join(' '));
+ render(s.firstFinalScore);
+}
+function filter(type, target){
+ list=episodes.filter(e=>type==='review' ? e.memory?.review : !type||e.summary.finding===type);
+ $('picker').replaceChildren(...list.map(e=>new Option(e.summary.episode+'　'+labels[e.summary.finding])));
+ buttons.forEach(b=>b.classList.toggle('on',b.value===type));
+ openEpisode(Math.max(0,list.findIndex(e=>e.summary.episode===target)));
+}
+for(const [k,v] of Object.entries({'':stats.episodes,...stats.findings,review:stats.reviewedHints})){
+ if(!v)continue;
+ const b=document.createElement('button');b.value=k;b.textContent=(k==='review'?'有历史笔记':labels[k]||'全部')+'　'+v;
+ b.onclick=()=>filter(k);buttons.push(b);$('filters').append(b);
+}
+$('picker').onchange=()=>openEpisode($('picker').selectedIndex);
+$('prev').onclick=()=>openEpisode($('picker').selectedIndex-1);
+$('next').onclick=()=>openEpisode($('picker').selectedIndex+1);
+$('slider').oninput=()=>{stop();render(+$('slider').value)};
+$('jump').onclick=()=>{stop();render(current.summary.firstFinalScore)};
+$('back').onclick=()=>{stop();render(+$('slider').value-1)};
+$('forward').onclick=()=>{stop();render(+$('slider').value+1)};
+$('play').onclick=()=>{
+ if(timer)return stop();
+ const t=current.timeline;let n=+$('slider').value;
+ if(n===t.length-1)n=0;
+ text('play','暂停');
+ function tick(){
+   render(n);
+   if(n===t.length-1)return stop();
+   timer=setTimeout(tick,(t[n+1].ms-t[n].ms)/parseInt($('speed').value,10));n++;
+ }
+ tick();
+};
+const firstReview = episodes.find(e=>e.summary.finding==='score-without-contact') ??
+                    episodes.find(e=>e.memory?.review);
+filter('',firstReview?.summary.episode);
+</script>
+</html>

@@ -12,3 +12,12 @@ export function getCopilotConfigPath(home = homedir()) {
   if (dir && !isAbsolute(dir)) throw new Error('COPILOT_HOME must be absolute.');
   return join(dir || join(home, '.copilot'), 'mcp-config.json');
 }
+
+export function getDevinConfigPath(home = homedir()) {
+  const override = process.env.DEVIN_CONFIG_HOME?.trim();
+  if (override && !isAbsolute(override)) throw new Error('DEVIN_CONFIG_HOME must be absolute.');
+  const root = process.platform === 'win32'
+    ? process.env.APPDATA || join(home, 'AppData', 'Roaming')
+    : join(home, '.config');
+  return join(override || join(root, 'devin'), 'mcp_config.json');
+}

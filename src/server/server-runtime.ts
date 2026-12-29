@@ -520,18 +520,8 @@ export async function createMemorixRuntime(
   const deferredInit = async () => {
     await ensureProjectRuntimeInitialized();
 
-    try {
-      const { getHookStatus } = await import('../hooks/installers/index.js');
-      const workDir = cwd ?? process.cwd();
-      const statuses = await getHookStatus(workDir);
-      const installedAgents = statuses.filter((s) => s.installed).map((s) => s.agent);
-
-      if (installedAgents.length === 0) {
-        console.error('[memorix] No hooks installed. Run "memorix hooks install" to set up auto-capture.');
-      } else {
-        console.error(`[memorix] Hooks active: ${installedAgents.join(', ')}`);
-      }
-    } catch { /* skip */ }
+    // An MCP server cannot infer host approval or plugin hooks from checkout
+    // files. Leave hook inspection to the host-specific agent doctor.
 
     // Git auto-hook: read from project-scoped RuntimeContext (not process cwd).
     try {

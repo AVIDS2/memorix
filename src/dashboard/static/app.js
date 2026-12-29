@@ -3325,6 +3325,26 @@ async function loadGitMemory() {
 // Config Provenance Page
 // ============================================================
 
+function memoryPrivacySummary(policy) {
+  if (!policy) return '';
+  const zh = currentLang === 'zh';
+  const modes = zh
+    ? { auto: '按需召回', silent: '不主动注入', full: '启动摘要', minimal: '启动提醒' }
+    : { auto: 'Relevant evidence only', silent: 'No injection', full: 'Startup brief', minimal: 'Startup hint' };
+  const fields = [
+    [zh ? '提示词策略' : 'Prompt policy', modes[policy.sessionInject]],
+    [zh ? '记忆形成' : 'Formation', policy.formationMode],
+    [zh ? '自动维护' : 'Maintenance', policy.autoCleanup ? (zh ? '开' : 'On') : (zh ? '关' : 'Off')],
+  ];
+  return `<section class="panel" style="margin-bottom:18px">
+    <div class="panel-header"><span class="panel-title">${zh ? '记忆与隐私' : 'Memory & privacy'}</span></div>
+    <div class="panel-body"><div style="display:flex;flex-wrap:wrap;gap:16px 48px">
+      ${fields.map(([k,v]) => `<div><small>${k}</small><div><strong>${escapeHtml(v || '—')}</strong></div></div>`).join('')}
+    </div><p class="config-hint">${zh ? '这里显示配置。实际送达需要宿主启用对应钩子。静默模式不会关闭采集。' : 'Delivery requires an active host hook. Silent mode does not stop capture.'}</p>
+    <p>${zh ? '在本机项目终端管理私人笔记、纠错和授权' : 'Review, correct or revoke private notes in the local project terminal'} · <code>memorix memory privacy</code></p>
+    </div></section>`;
+}
+
 async function loadConfig() {
   const container = document.getElementById('page-config');
   container.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
@@ -3343,6 +3363,7 @@ async function loadConfig() {
       <h1 class="page-title">${t('configTitle')}</h1>
       <p class="page-subtitle">${t('configSubtitle')}</p>
     </div>
+    ${memoryPrivacySummary(data.memoryPolicy)}
 
     <div class="overview-row">
       <div class="panel" style="flex:1;">

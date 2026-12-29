@@ -6,6 +6,7 @@ import { buildSetupPlan, getMcpAdapter, installMcpConfig } from '../../src/cli/c
 import { inspectAgentIntegrations } from '../../src/cli/commands/agent-integrations.js';
 import { getMCPConfigEntries } from '../../src/cli/commands/uninstall.js';
 import { getSetupIntegrationRows } from '../../src/integrations/registry.js';
+import { installOfficialSkillsForAgent, uninstallHooks } from '../../src/hooks/installers/index.js';
 
 const home = vi.hoisted(() => vi.fn(() => ''));
 vi.mock('node:os', async importOriginal => ({
@@ -19,6 +20,8 @@ beforeEach(() => {
   root = join(dir, 'project');
   vi.stubEnv('COPILOT_HOME', undefined);
   vi.stubEnv('CLINE_MCP_SETTINGS_PATH', undefined);
+  vi.stubEnv('DEVIN_CONFIG_HOME', undefined);
+  vi.stubEnv('APPDATA', join(dir, 'Roaming'));
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -31,7 +34,7 @@ it.each([
   ['qwen', false, '.qwen/settings.json', 'httpUrl', undefined],
   ['qwen', true, '.qwen/settings.json', 'httpUrl', undefined],
   ['devin', false, '.devin/mcp_config.json', 'serverUrl', undefined],
-  ['devin', true, '.config/devin/mcp_config.json', 'serverUrl', undefined],
+  ['devin', true, process.platform === 'win32' ? 'Roaming/devin/mcp_config.json' : '.config/devin/mcp_config.json', 'serverUrl', undefined],
   ['cline', true, '.cline/data/settings/cline_mcp_settings.json', 'url', 'streamableHttp'],
   ['copilot', true, '.copilot/mcp-config.json', 'url', 'http'],
   ['copilot', false, '.mcp.json', 'url', 'http'],
@@ -60,6 +63,27 @@ it.each([
   expect(row.command).toBeUndefined();
   expect(row.type).toBe(type);
   expect(getMcpAdapter(agent).parse(text).find(s => s.name === 'memorix')?.url).toBe(row[field]);
+});
+
+it.each(['cline', 'devin'] as const)('installs %s Skills only at the selected scope and preserves user changes', async agent => {
+  vi.stubEnv('DEVIN_CONFIG_HOME', join(dir, 'custom-devin'));
+  const base = join(dir, agent === 'devin' ? 'custom-devin' : '.cline', 'skills');
+  const opts = { agent, global: true };
+  expect(buildSetupPlan(opts)).toMatchObject({ actions: ['mcp-stdio', 'skills'], includeHooks: false, includeRules: false });
+  expect(buildSetupPlan({ ...opts, mcpOnly: true }).actions).not.toContain('skills');
+  expect(buildSetupPlan({ ...opts, rules: false }).actions).not.toContain('skills');
+  const paths = await installOfficialSkillsForAgent(agent, dir, true);
+  expect(paths).toHaveLength(7);
+  expect(paths).toContain(join(base, 'memorix-memory', 'SKILL.md'));
+  const custom = paths[0];
+  writeFileSync(custom, 'keep');
+  const unrelated = join(dir, '.memorix', 'hooks.json');
+  mkdirSync(dirname(unrelated), { recursive: true });
+  writeFileSync(unrelated, '{"other":true}');
+  await uninstallHooks(agent, dir, true);
+  expect(readFileSync(unrelated, 'utf8')).toBe('{"other":true}');
+  expect(readFileSync(custom, 'utf8')).toBe('keep');
+  expect(paths.slice(1).some(file => existsSync(file))).toBe(false);
 });
 
 it('never writes to Cline user settings for a project install', async () => {

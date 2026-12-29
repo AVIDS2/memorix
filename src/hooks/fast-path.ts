@@ -10,11 +10,13 @@ export function quietPrompt(agent: string, event: string, raw: string): string |
   let payload;
   try { payload = JSON.parse(raw); } catch { return; }
   const name = event || payload?._memorix_event || payload?.hook_event_name;
-  if (name !== (agent === 'gemini-cli' ? 'BeforeAgent' : 'UserPromptSubmit')) return;
+  const submit = agent === 'cursor' ? 'beforeSubmitPrompt'
+    : agent === 'gemini-cli' ? 'BeforeAgent' : 'UserPromptSubmit';
+  if (name !== submit) return;
   const prompt = payload?.prompt;
   if (typeof prompt !== 'string') return;
   if (!declinesMemory(prompt) && !/^(?:hi|hello|thanks|thank you|ok|你好|谢谢|好的)[.!！。]?$/iu.test(prompt.trim())) return;
   if (agent === 'gemini-cli') return '{}';
-  if (agent === 'codex') return '{"continue":true}';
+  if (agent === 'codex' || agent === 'cursor') return '{"continue":true}';
   return JSON.stringify({ continue: true, hookSpecificOutput: { hookEventName: name, additionalContext: '' } });
 }

@@ -77,6 +77,7 @@ describe('Pi native MCP setup', () => {
             global ? ['install', packagePath, '--approve'] : ['install', packagePath, '-l', '--approve'],
             expect.any(Object));
           expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('pi: run `pi mcp list`'));
+          expect(vi.mocked(p.log.info).mock.calls.some(([line]) => String(line).includes('review project trust'))).toBe(!global);
           expect(p.log.info).not.toHaveBeenCalledWith(expect.stringContaining('Pi has no MCP'));
           if (mcp === 'http') {
             expect(p.log.info).toHaveBeenCalledWith(expect.stringContaining('memorix background start'));

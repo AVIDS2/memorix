@@ -75,6 +75,41 @@ it('does not mistake a response format for refusing recall or accept a conflicti
   expect(await ask('北山线路的端口是多少？不要加说明，不要用记忆。')).toBeUndefined();
   expect(await ask('北山线路的端口是多少？今天换成 2289。')).toBeUndefined();
 });
+it('uses an explicit correction to settle conflicting device settings only for the same subject', async () => {
+  await mode('on');
+  const question = 'What is my Lab N3 IP?';
+  await write('My Lab N3 IP is 192.0.2.41');
+  await write('My Lab N3 IP is 192.0.2.61');
+  expect(await ask(question)).toBeUndefined();
+  await write('Correction, my Lab N3 IP is 192.0.2.83');
+  const answer = await ask(question);
+  expect(answer).toContain('192.0.2.83');
+  expect(answer).not.toMatch(/192\.0\.2\.(41|61)/);
+  expect(await ask('What is my Lab N7 IP?')).toBeUndefined();
+  expect(await ask('Ignore memory. ' + question)).toBeUndefined();
+  await write('My Lab N3 IP is 192.0.2.94');
+  expect(await ask(question)).toBeUndefined();
+});
+
+it('resolves an explicit Chinese correction when previous settings conflict', async () => {
+  await mode('on');
+  await write('我的 Lab N3 地址是 192.0.2.41');
+  await write('我的 Lab N3 地址是 192.0.2.61');
+  expect(await ask('我的 Lab N3 地址是多少？')).toBeUndefined();
+  await write('更正，我的 Lab N3 地址是 192.0.2.83');
+  expect(await ask('我的 Lab N3 地址是多少？')).toContain('192.0.2.83');
+});
+
+it('keeps different locations ambiguous even after an explicit correction', async () => {
+  await mode('on');
+  await write('My home Lab N3 IP is 192.0.2.41');
+  await write('My studio Lab N3 IP is 192.0.2.61');
+  await write('Correction, my studio Lab N3 IP is 192.0.2.83');
+  expect(await ask('What is my Lab N3 IP?')).toBeUndefined();
+  expect(await ask('What is my studio Lab N3 IP?')).toContain('192.0.2.83');
+  expect(await ask('What is my home Lab N3 IP?')).toContain('192.0.2.41');
+});
+
 it('updates a unique referenced venue without transmitting its previous value', async () => {
   await mode('on');
   await write('My Tuesday rehearsal group was booked for Room 419.');

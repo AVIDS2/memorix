@@ -50,12 +50,29 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Check offline robot replay and scoped review reuse
+        if: runner.os == 'Linux'
+        run: python3 -B scripts/robot-replay/test_replay.py
+      - name: Check edge capture, recovery and SDK import without a board
+        if: runner.os == 'Linux'
+        run: |
+          python3 -B scripts/edge-capture/test_capture.py
+          python3 -B scripts/edge-capture/test_alignment.py
+          python3 -B scripts/edge-capture/test_outbox.py
+          python3 -B scripts/edge-capture/test_station.py
+          python3 -B scripts/edge-capture/test_ordinal.py
+          python3 -B scripts/edge-capture/test_endurance.py
+          node scripts/edge-capture/test_visual.mjs
+          node clients/replay-demo.mjs
       - name: Exercise client setup and WorkBuddy to Qwen MCP handoff
         if: runner.os == 'Linux'
         run: npm run test:clients
       - name: Check all MCP transports in disposable profiles
         if: runner.os == 'Linux'
         run: npm run test:clients:all
+      - name: Verify split component packages
+        if: runner.os == 'Linux'
+        run: npm run test:components
       - name: Verify offline workspace resets and Git inputs
         if: runner.os == 'Linux'
         run: |

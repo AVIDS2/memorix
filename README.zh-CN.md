@@ -48,7 +48,7 @@
 
 周五同事修好了构建，周一换个助手，它又建议你试一遍已经失败两次的方案。让它先查项目记忆，就能看到之前试过什么、最后怎么改，以及对应的提交。Memorix 用 Git 识别项目，将记录保存在本机 SQLite 中。
 
-**[2.6.2 更新](CHANGELOG.md#262---2026-12-27)** · [日常笔记本](docs/ASSISTANT.zh-CN.md) · [WorkBuddy 与 Qwen Code](#快速开始) · [模型配置与思考等级](#配置) · [项目选择与记忆恢复](#记忆模型)
+**[2.7.0 更新](CHANGELOG.md#270---2026-12-29)** · [具身记忆预览](#visual-replay) · [日常笔记本](docs/ASSISTANT.zh-CN.md) · [WorkBuddy 与 Qwen Code](#快速开始) · [模型配置与思考等级](#配置) · [项目选择与记忆恢复](#记忆模型)
 
 <h2 id="支持你的-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="支持你的 Agent" height="32" /></picture></h2>
 
@@ -273,7 +273,24 @@ memorix search "测试缓存"
 
 命令行只展示匹配的原话。要让聊天应用自动使用这些信息，请在用户同意后，为每人建立独立工作区并启用 [Companion SDK](docs/COMPANION.md#integrate-everyday-memory) 的 `everyday: true`。自动笔记默认保留 30 天，以“记住”开头的内容可长期保留，直到主动撤回。
 
-[查看完整能力矩阵与命令速查](docs/API_REFERENCE.md#capability-guide) · [2.6.2 完整更新记录](CHANGELOG.md#262---2026-12-27)
+[查看完整能力矩阵与命令速查](docs/API_REFERENCE.md#capability-guide) · [2.7.0 完整更新记录](CHANGELOG.md#270---2026-12-29)
+
+<h3 id="visual-replay">具身记忆 · 实验预览</h3>
+
+同一个货架换了光照，助手能找到上次的记录吗？运行下面的演示，观察它何时给出历史记录、何时要求复核，以及切换环境后如何保持安静。仅用合成指纹和临时数据库，无需硬件、Python 或模型密钥。
+
+```sh
+npx --yes --package=memorix@2.7.0 memorix-replay-demo
+```
+
+下图来自另一项离线测试。95 组归档画面经过相同亮度曲线变换，正确找回从 **37 组提高到 94 组**。阴影、噪声和亮度变化叠加时，找回 61 组。近似匹配仅供复核。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/visual-replay-zh-dark.svg">
+  <img src="assets/visual-replay-zh.svg" alt="相同亮度变换下找回 37 和 94 组，复合干扰下找回 61 组" width="100%">
+</picture>
+
+[运行说明与实验边界](docs/REPLAY.zh-CN.md) · [客户端实测](docs/AGENT_CLIENT_ACCEPTANCE.md)
 
 <h3 id="实测性能">本地性能实测</h3>
 
@@ -344,7 +361,7 @@ memcode -p "summarize this repo"
 
 运行 `memorix init --defaults` 创建个人配置 `~/.memorix/config.toml`，已有文件会保留。需要交互式引导时用 `memorix init --global`。密钥只放在个人配置或环境变量里。助手可能会把召回的内容发送给模型。
 
-**什么时候主动提醒？** 默认是 `minimal`。在项目 `memorix.toml` 的 `[memory]` 下设置 `inject = "auto"` 后，[支持自动召回的 Hooks](docs/CONFIGURATION.md#automatic-prompt-recall) 每次最多提示一条相关记忆。匹配弱或有歧义时保持安静。只接入 MCP 工具时，助手按需查询。
+**什么时候主动提醒？** 在 `auto` 模式下，[支持自动召回的 Hooks](docs/CONFIGURATION.md#automatic-prompt-recall) 每次最多提示一条相关记忆，匹配弱或有歧义时保持安静。只接入 MCP 工具时，助手按需查询。[源码版](docs/SETUP.md#quiet-recall-in-a-new-installation) 首次为单个支持的工具安装全局 hooks 时自动启用按需召回。私人笔记需另外授权。
 
 **思考等级。** Memcode 和后台记忆整理可独立设置，默认均为 `off`。两者都可选择 `off`、`minimal`、`low`、`medium`、`high` 或 `xhigh`。编辑个人文件中已有的对应小节即可。
 

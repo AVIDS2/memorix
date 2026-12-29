@@ -18,7 +18,8 @@ export type IntegrationScope = 'project' | 'global';
 export type IntegrationLifecycleAction = 'install' | 'repair' | 'doctor' | 'uninstall';
 
 /** Only hosts with a documented response field for model-visible prompt context. */
-export const PROMPT_RECALL_EVENTS: Partial<Record<AgentName | 'any-mcp', 'BeforeAgent' | 'UserPromptSubmit'>> = {
+type PromptRecallEvent = 'BeforeAgent' | 'UserPromptSubmit';
+export const PROMPT_RECALL_EVENTS: Partial<Record<AgentName | 'any-mcp', PromptRecallEvent>> = {
   claude: 'UserPromptSubmit',
   codex: 'UserPromptSubmit',
   codebuddy: 'UserPromptSubmit',
@@ -45,7 +46,7 @@ export interface IntegrationCapabilityManifest {
   hooks: {
     supported: boolean;
     events: string[];
-    promptRecall?: 'BeforeAgent' | 'UserPromptSubmit';
+    promptRecall?: PromptRecallEvent;
   };
   scopes: IntegrationScope[];
   lifecycle: Record<IntegrationLifecycleAction, boolean>;
@@ -129,7 +130,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     entry: 'official-config',
     status: 'ready',
     install: 'memorix setup --agent grok --global',
-    surfaces: ['hooks', 'AGENTS.md'],
+    surfaces: ['hooks', 'AGENTS.md', 'skills'],
     note: 'Writes ~/.grok/hooks/memorix.json and leaves Grok MCP host-owned by default. Pass --mcp http to write [mcp_servers.memorix] in Grok config.toml.',
   },
   {
@@ -138,7 +139,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     entry: 'official-config',
     status: 'ready',
     install: 'memorix setup --agent qwen',
-    surfaces: ['MCP', 'hooks', 'QWEN.md guidance'],
+    surfaces: ['MCP', 'hooks', 'skills', 'QWEN.md guidance'],
     note: 'Merges MCP servers and hooks into .qwen/settings.json at the chosen scope.',
   },
   {
@@ -147,8 +148,8 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     entry: 'official-config',
     status: 'ready',
     install: 'memorix setup --agent cline --global',
-    surfaces: ['MCP'],
-    note: 'CLI user configuration only. The VS Code extension manages a separate file.',
+    surfaces: ['MCP', 'skills'],
+    note: 'CLI user configuration and ~/.cline/skills. The VS Code extension manages a separate file.',
   },
   {
     agent: 'devin',
@@ -156,8 +157,8 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     entry: 'official-config',
     status: 'ready',
     install: 'memorix setup --agent devin',
-    surfaces: ['MCP'],
-    note: 'Devin Local project or user MCP configuration. No changes to permissions or hooks.',
+    surfaces: ['MCP', 'skills'],
+    note: 'Devin Local project or user MCP and Skills. Verify with devin mcp get memorix and devin skills list. No changes to permissions or hooks.'
   },
   {
     agent: 'cursor',
@@ -170,11 +171,11 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
   {
     agent: 'gemini-cli',
     name: 'Gemini CLI',
-    entry: 'official-extension',
+    entry: 'official-config',
     status: 'ready',
     install: 'memorix setup --agent gemini-cli --global',
     surfaces: ['MCP', 'GEMINI.md context', 'hooks', 'skills'],
-    note: 'Antigravity CLI has an official Gemini CLI migration path, but Gemini CLI remains an active standalone Google CLI target.',
+    note: 'Project setup keeps Skills readable inside a trusted workspace, including headless sessions with restricted file access.',
   },
   {
     agent: 'opencode',
@@ -225,7 +226,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     entry: 'official-config',
     status: 'ready',
     install: 'memorix setup --agent kiro',
-    surfaces: ['MCP', 'steering', 'hooks'],
+    surfaces: ['MCP', 'steering', 'hooks', 'skills'],
   },
   {
     agent: 'antigravity',
@@ -242,7 +243,7 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     entry: 'official-config',
     status: 'ready',
     install: 'memorix setup --agent trae --global',
-    surfaces: ['MCP', 'rules'],
+    surfaces: ['MCP', 'rules', 'skills'],
   },
   {
     agent: 'dsh',
@@ -259,8 +260,8 @@ const integrationEntries: Array<Omit<MemorixIntegration, 'capabilities'>> = [
     entry: 'official-config',
     status: 'ready',
     install: 'memorix setup --agent workbuddy',
-    surfaces: ['MCP', 'AGENTS.md'],
-    note: 'WorkBuddy support writes a memorix MCP server row into ~/.workbuddy/mcp.json (or <project>/.workbuddy/mcp.json for project installs) and project-only guidance into AGENTS.md.',
+    surfaces: ['MCP', 'AGENTS.md', 'project skills'],
+    note: 'Project setup adds .workbuddy/skills and AGENTS.md alongside .workbuddy/mcp.json. Desktop strict mode can skip MCP files. Global setup is MCP-only.',
   },
   {
     agent: 'memcode',

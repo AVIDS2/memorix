@@ -477,11 +477,11 @@ function inferCopilotEvent(payload: Record<string, unknown>): string {
 
 /**
  * Infer Cursor event type from payload fields.
- * Cursor doesn't send an event name — each hook fires a separate command.
+ * Prefer hook_event_name when present. Older payloads require inference.
  */
 function inferCursorEvent(payload: Record<string, unknown>): string {
-  if ('composer_mode' in payload) return 'sessionStart';
   if ('prompt' in payload) return 'beforeSubmitPrompt';
+  if ('composer_mode' in payload) return 'sessionStart';
   if ('old_content' in payload || 'new_content' in payload) return 'afterFileEdit';
   if ('command' in payload && 'cwd' in payload) return 'beforeShellExecution';
   if ('trigger' in payload && 'context_usage_percent' in payload) return 'preCompact';
@@ -516,9 +516,12 @@ function normalizeCursor(payload: Record<string, unknown>, event: HookEvent): Pa
       result.filePath = (payload.file_path as string) ?? '';
       break;
     case 'post_tool':
-      result.toolName = (payload.mcp_server_name as string) ?? '';
-      result.toolInput = payload.mcp_tool_input as Record<string, unknown> | undefined;
-      result.toolResult = payload.mcp_tool_output as string | undefined;
+      result.toolName = firstString(payload.tool_name, payload.mcp_server_name) ?? '';
+      result.toolInput = asRecord(payload.tool_input) ?? asRecord(payload.mcp_tool_input);
+      if (typeof payload.tool_input === 'string') {
+        try { result.toolInput = asRecord(JSON.parse(payload.tool_input)); } catch { /* malformed input */ }
+      }
+      result.toolResult = stringifyValue(payload.result_json ?? payload.mcp_tool_output);
       break;
   }
 

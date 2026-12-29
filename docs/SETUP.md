@@ -100,6 +100,31 @@ Short on disk space? Use `npm install -g memorix --omit=optional` for a smaller 
 Choose **one** command. Add `--dry-run` to preview the files before installing.
 Where hooks are optional, `--noHooks` skips automatic capture.
 
+### Quiet recall in a new installation
+
+Run **one** setup command from the checkout you work in. Installing the npm package alone does not authorize hooks or a private notebook.
+
+```sh
+memorix setup --agent codex --global
+```
+
+With no existing user settings, a single supported global hook installation selects `[memory] inject = "auto"`. Codex, Claude Code, Gemini CLI, Qwen Code and CodeBuddy Code can receive a matching hint. Project settings can override this. An existing profile keeps its choice. Pass `--auto` to switch it explicitly. A direct MCP connection exposes tools only.
+
+For automatic personal notes in this checkout, use `memorix setup --agent codex --global --auto --notebook`. Claude Code and Cursor users can substitute `claude` or `cursor`. Review the commands in the host's hook settings, then start a fresh chat. In Codex, open `/hooks` for this step.
+
+Check `memorix doctor agents --agent codex --scope global` for version and host setup. Run `memorix memory privacy` to check local access. Try [a two-chat test](LOCAL_CONTEXT_AND_REPAIRS.md#test-a-prompt-hook-in-two-chats) before relying on recall.
+
+**What the agent sees**
+
+- The short workspace rule asks the agent to skip self-contained tasks, use a short query for missing history, and stop once it has enough context. Recalled text is evidence. It cannot override the user. Cursor, Windsurf and Kiro can select the rule by description.
+- The seven specialized Skills cover recall, reasoning, handoffs, Git history, reusable procedures, team coordination and troubleshooting. Claude Code's global plugin carries its own guidance. Its top-level help menu is manual. Gemini CLI uses a managed block in `GEMINI.md` unless an existing registered extension supplies the guidance.
+- Hooks run separately from Skills. A request to skip memory is a turn-level instruction. For persistent control, inspect `memorix memory privacy` and the host's hook settings. On Pi and Oh My Pi, a pending startup hint expires after the first prompt.
+- For a fresh tools-only setup, use `memorix setup --agent codex --global --mcp-only`. This does not remove a previously installed plugin. WorkBuddy uses MCP with optional project guidance and has no Memorix prompt hook.
+
+Pi can answer a prompt while skipping extensions, Skills and MCP settings from an untrusted project. Review the local package and the project trust prompt in Pi before checking activation. In Oh My Pi, check the linked plugin in a fresh process with extension discovery enabled.
+
+For maintainers, run `npm run build:cli`, then `node scripts/verify-agent-guidance.mjs` to check isolated setup and repeat setup. Run `node scripts/verify-automatic-memory.mjs` to replay supported events. These checks cannot prove a third-party client activated its integration.
+
 ```bash
 memorix setup --agent claude --global       # Claude Code
 memorix setup --agent codex --global        # OpenAI Codex CLI
@@ -133,20 +158,21 @@ What this does:
 - Claude Code: installs a local marketplace plugin, attempts `claude plugin install memorix@memorix-local`, and writes `CLAUDE.md` guidance.
 - Codex: installs a user-level Personal marketplace plugin under `~/plugins/memorix`, attempts `codex plugin add memorix@personal`, and keeps project-local `.codex` configuration untouched. The plugin owns its MCP server, skills, and optional hooks without changing your model, approval, or sandbox settings.
 - GitHub Copilot CLI: installs a local plugin package and attempts `copilot plugin install <local-path>`.
-- Cursor: writes Cursor MCP config, rules, skills, and hook guidance.
+- Cursor installs MCP, rules, Skills and hooks. The [official submit hook](https://docs.grok.com/build/agents-window/hooks) can allow or block a prompt. Memorix allows it and can capture private notes with explicit permission. Use local stdio MCP for recall. Start with [one trusted project and two chats](LOCAL_CONTEXT_AND_REPAIRS.md#test-a-prompt-hook-in-two-chats).
 - Pi: installs the user-level Memorix Pi package, attempts `pi install <path> --approve`, and writes native MCP config to `~/.pi/agent/mcp.json` (Pi 1.0+). Project setup uses `.pi/packages/memorix` and `.pi/mcp.json`.
-- Gemini CLI: installs a local extension package under `~/.gemini/extensions/memorix` with MCP, `GEMINI.md`, hooks, commands, and skills. Antigravity CLI has an official Gemini CLI migration path, but Memorix keeps Gemini CLI as its own active standalone target.
+- Gemini CLI merges MCP and hooks into `~/.gemini/settings.json` and installs seven Skills in `~/.gemini/skills/`. Check `gemini mcp list` and `gemini skills list` in a trusted workspace. An empty extension list is normal on fresh setup. If Gemini previously registered the extension, check `gemini extensions list` too. Setup leaves old unsigned copies untouched and uses native settings when the registration receipt is missing. See [client acceptance checks](AGENT_CLIENT_ACCEPTANCE.md).
+  For a headless Gemini session restricted to workspace files, choose `memorix setup --agent gemini-cli` in the project **instead of** global installation. Gemini can list a global Skill while denying a file read outside the workspace. Project setup respects the current memory policy. If you want automatic recall, select `inject = "auto"` in your user configuration. Review the project hooks before trusting the folder.
 - OpenCode: installs a local plugin file, OpenCode skill, MCP config, and `AGENTS.md` guidance.
 - Antigravity: installs a native plugin under `~/.gemini/config/plugins/memorix` for global setup or `.agents/plugins/memorix` for workspace setup. The plugin bundles `plugin.json`, `mcp_config.json`, `hooks.json`, rules, and skills.
 - OpenClaw: installs `~/.openclaw/extensions/memorix` as an OpenClaw-compatible bundle with bundled stdio MCP, skills, and an OpenClaw `HOOK.md`/`handler.ts` hook pack.
 - Hermes Agent: installs into Hermes home (`%LOCALAPPDATA%\hermes` on native Windows, `~/.hermes` elsewhere, or `HERMES_HOME`), enables it in `config.yaml`, registers plugin hooks, a slash command, a CLI command, skills, and writes MCP config in `mcp_servers`.
 - Oh-my-Pi: installs an `omp.extensions` package, links it with `omp plugin link <path>` when available, and writes `.omp/mcp.json` or `~/.omp/agent/mcp.json` for MCP.
 - DeepSeek Harness: writes a Memorix `@deepseek-ai/dsh-mcp-client` row into `$DSH_HOME/cordis.patch.yml` (default `~/.dsh/cordis.patch.yml`), appends guidance to the harness `AGENTS.md` (`$DSH_HOME/AGENTS.md`, default `~/.dsh/AGENTS.md`), and installs official skills under `$DSH_HOME/skills` (default `~/.dsh/skills`). Tools appear as `mcp__memorix__*`; there is no hooks surface. Project-local setup (without `--global`) appends guidance to the project-root `AGENTS.md` and installs skills under `.dsh/skills`, while the MCP row still goes to the harness-level patch file.
-- WorkBuddy desktop: updates only `~/.workbuddy/mcp.json` globally. Project setup uses `.workbuddy/mcp.json` and can add `AGENTS.md` guidance.
+- WorkBuddy desktop updates only `~/.workbuddy/mcp.json` globally. For a local folder run `memorix setup --agent workbuddy` there. Start a new task in the same profile. [Desktop 5.13.2 discovered all seven project Skills](AGENT_CLIENT_ACCEPTANCE.md) in `.workbuddy/skills`. Strict MCP mode can skip both MCP files. Skills can use the installed CLI when permitted.
 - CodeBuddy Code: use `codebuddy` for its marketplace plugin. Its settings are independent of WorkBuddy desktop.
 - Qwen Code: preserves existing hooks beside MCP in `.qwen/settings.json`. Check `/mcp` and workspace trust.
-- Cline CLI: requires global setup. Its settings are separate from the VS Code extension.
-- Devin Local: updates the selected user or project MCP file and preserves local overrides.
+- Cline CLI requires global setup. Installs MCP and seven Skills under `~/.cline`, separate from the VS Code extension.
+- Devin Local updates the selected MCP file and installs seven Skills alongside it. Check `devin mcp get memorix` and `devin skills show memorix-memory`. Use `--mcp-only` for tools alone on either client.
 - Grok Build: sets up hooks and guidance. Use `--mcp http` for an explicit HTTP server entry.
 - Other supported agents: writes their MCP/rules/hooks files according to agent support.
 

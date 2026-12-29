@@ -6,6 +6,7 @@ import { getResolvedConfig } from './resolved-config.js';
 import { parseTomlConfig } from './toml-loader.js';
 import { getMediaConfig } from './media-config.js';
 import { getDashboardMemoryKeyEnvs } from './provider-registry.js';
+import { getBehaviorConfig } from './behavior.js';
 
 interface Value { key: string; value: string; source: string; sensitive?: boolean }
 function readField(doc: unknown, key: string): unknown {
@@ -100,6 +101,8 @@ export function configReport(projectRoot: string | null, home = homedir()) {
     row('server.dashboard', config.server.dashboard ?? true);
     row('behavior.formationMode', config.memory.formation, ['MEMORIX_FORMATION_MODE'], 'default', 'memory.formation');
     row('behavior.sessionInject', config.memory.inject, [], 'default', 'memory.inject');
-    return { files, values, loadedEnvFiles: [...getLoadedEnvFiles()], overrides: config.sources.env };
+    const { sessionInject, autoCleanup, formationMode } = getBehaviorConfig({ projectRoot, homeDir: home });
+    return { files, values, loadedEnvFiles: [...getLoadedEnvFiles()], overrides: config.sources.env,
+      memoryPolicy: { sessionInject, autoCleanup, formationMode } };
   });
 }

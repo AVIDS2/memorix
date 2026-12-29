@@ -3,6 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { guidanceHash } from '../../src/audit/index.js';
 import { installHooks, getProjectConfigPath, getGlobalConfigPath, getAgentRulesPath } from '../../src/hooks/installers/index.js';
 import type { AgentName } from '../../src/hooks/types.js';
 import fs from 'node:fs/promises';
@@ -139,6 +140,9 @@ describe('hooks install keeps user settings', () => {
     const file = await writeConfig('cursor', '{"hooks":{"sessionStart":{"command":"memorix hook"}}}');
 
     await installHooks('cursor', projectRoot);
+    expect((await readJson(file)).hooks.beforeSubmitPrompt).toEqual([
+      { command: expect.stringContaining('hook --agent cursor --event beforeSubmitPrompt') },
+    ]);
 
     expect((await readJson(file)).hooks.sessionStart).toEqual([{ command: expect.stringMatching(/^memorix/) }]);
   });
@@ -200,19 +204,21 @@ describe('hooks install keeps user settings', () => {
     for (const file of nestedFiles) await expect(fs.access(file), file).resolves.toBeUndefined();
   });
 
-  it('still removes a skill that an earlier version installed', async () => {
+  it.each([true, false])('removes a retired skill only with verified ownership (fingerprint %s)', async verified => {
     const old = path.join(projectRoot, '.cursor', 'skills', 'memorix-old', 'SKILL.md');
     await installHooks('cursor', projectRoot);
     await fs.mkdir(path.dirname(old), { recursive: true });
     await fs.writeFile(old, 'old');
     const audit = await readJson(process.env.MEMORIX_AUDIT_FILE!);
     const [record] = Object.values(audit.projects) as Array<{ entries: unknown[] }>;
-    record.entries.push({ type: 'rule', agent: 'cursor', path: old, createdAt: '2026-01-01T00:00:00.000Z' });
+    record.entries.push({ type: 'rule', agent: 'cursor', path: old, createdAt: '2026-01-01T00:00:00.000Z',
+      generatedHash: verified ? guidanceHash('old') : undefined });
     await fs.writeFile(process.env.MEMORIX_AUDIT_FILE!, JSON.stringify(audit));
 
     await installHooks('cursor', projectRoot);
 
-    await expect(fs.access(old)).rejects.toThrow();
+    if (verified) await expect(fs.access(old)).rejects.toThrow();
+    else expect(await fs.readFile(old, 'utf8')).toBe('old');
   });
 
   describe('with its own home folder', () => {

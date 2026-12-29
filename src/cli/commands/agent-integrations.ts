@@ -1,12 +1,14 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { basename, delimiter, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import type { MCPServerEntry } from '../../types.js';
 import type { AgentName } from '../../hooks/types.js';
+import { OFFICIAL_MEMORIX_SKILLS } from '../../hooks/official-skills.js';
 import {
   getAgentRulesPath,
+  getAgentSkillsDir,
   guidanceRange,
   RULES_START,
   getGlobalConfigPath,
@@ -15,6 +17,7 @@ import {
 } from '../../hooks/installers/index.js';
 import {
   buildMemorixServer,
+  hasGeminiRegistration,
   getMcpAdapter,
   installPluginPackage,
   configuredMcpTransport,
@@ -134,6 +137,7 @@ export interface AgentIntegrationEntry {
 }
 
 export interface AgentIntegrationReport {
+  runtime?: { cli: string; onPath?: string };
   projectRoot: string;
   injectionMode: ReturnType<typeof getBehaviorConfig>['sessionInject'];
   scope: AgentIntegrationScope;
@@ -606,6 +610,7 @@ async function inspectCodexMarketplace(): Promise<AgentPluginCheck> {
 function inspectCodexPluginRuntime(): AgentPluginCheck {
   const command = 'codex plugin list --marketplace personal --available --json';
   const result = spawnSync('codex', ['plugin', 'list', '--marketplace', CODEX_PLUGIN_MARKETPLACE, '--available', '--json'], {
+    timeout: 15000,
     encoding: 'utf-8',
     stdio: 'pipe',
     shell: process.platform === 'win32',
@@ -675,9 +680,11 @@ async function inspectCodexHookTrust(): Promise<AgentPluginCheck> {
     };
   }
 
-  const trusted = CODEX_HOOK_STATE_NAMES.filter((event) =>
-    config.includes(`[hooks.state."${CODEX_PLUGIN_ID}:hooks/hooks.json:${event}:`)
-  );
+  const blocks = config.split(/(?=^[ \t]*\[)/m);
+  const trusted = CODEX_HOOK_STATE_NAMES.filter(event => blocks.some(block =>
+    block.trimStart().startsWith(`[hooks.state."${CODEX_PLUGIN_ID}:hooks/hooks.json:${event}:`) &&
+    /^\s*trusted_hash\s*=\s*["']sha256:[^"'\s]+["']/m.test(block) &&
+    !/^\s*enabled\s*=\s*false\b/m.test(block)));
   const issues = trusted.length === CODEX_HOOK_STATE_NAMES.length ? [] : ['codex-hook-trust-pending'];
   return {
     scope: 'global',
@@ -930,7 +937,7 @@ function bundledManifest(agent: McpConfigAgent, root: string, scope: ConcreteAge
     case 'copilot': return resolve(getMcpAdapter(agent).getConfigPath(), '..', 'plugins/local/memorix/.mcp.json');
     case 'claude': return resolve(home, '.claude/plugins/marketplaces/memorix-local/plugins/memorix/.mcp.json');
     case 'codebuddy': return resolve(home, '.codebuddy/memorix-local/plugins/memorix/.mcp.json');
-    case 'gemini-cli': return resolve(home, '.gemini/extensions/memorix/gemini-extension.json');
+    case 'gemini-cli': return hasGeminiRegistration(home) ? resolve(home, '.gemini/extensions/memorix/gemini-extension.json') : undefined;
     case 'openclaw': return resolve(home, '.openclaw/extensions/memorix/.mcp.json');
     case 'antigravity': return resolve(home, '.gemini/config/plugins/memorix/mcp_config.json');
   }
@@ -1149,13 +1156,15 @@ function isCurrentGuidance(content: string): boolean {
     content.includes('read-only work');
 }
 
-async function inspectGuidance(agent: AgentName, projectRoot: string, scope: AgentIntegrationScope): Promise<AgentIntegrationEntry['guidance']> {
+async function inspectGuidance(agent: AgentName, projectRoot: string, scope: AgentIntegrationScope, bundledGlobal = false): Promise<AgentIntegrationEntry['guidance']> {
   if (!GUIDANCE_AGENTS.has(agent)) {
     return { status: 'skipped', issues: ['guidance-managed-by-package'], checks: [] };
   }
 
   const checks: AgentGuidanceCheck[] = [];
   for (const targetScope of requestedGuidanceScopes(scope)) {
+    // Never add a duplicate global rule when the host loads its plugin guidance.
+    if (targetScope === 'global' && (bundledGlobal || agent === 'workbuddy')) continue;
     const root = targetScope === 'project' ? projectRoot : homedir();
     const rulesPath = getAgentRulesPath(agent, root, targetScope === 'global');
 
@@ -1177,6 +1186,12 @@ async function inspectGuidance(agent: AgentName, projectRoot: string, scope: Age
     // An unrelated AGENTS.md belongs to the user and needs no repair.
     if (agent === 'codex' && !content.includes('<!-- memorix:') && !guidanceRange(content)) continue;
     const issues = isCurrentGuidance(content) ? [] : ['guidance-outdated'];
+    if (agent === 'workbuddy' && targetScope === 'project') {
+      const dir = getAgentSkillsDir(agent, root, false);
+      if (!dir || OFFICIAL_MEMORIX_SKILLS.some(skill => !existsSync(resolve(dir, skill.name, 'SKILL.md')))) {
+        issues.push('workbuddy-project-skills-missing');
+      }
+    }
     checks.push({
       scope: targetScope,
       path: rulesPath,
@@ -1209,9 +1224,11 @@ export async function inspectAgentIntegrations(options: {
       continue;
     }
     const mcp = await inspectMcp(agent, projectRoot, scope);
+    const bundledGlobal = (agent === 'claude' || agent === 'gemini-cli') &&
+      mcp.checks.some(check => check.scope === 'global' && check.managedByPlugin);
     const guidance = isDirectSetup(mcp) || (agent === 'copilot' || agent === 'antigravity') && mcp.checks.some(c => c.managedByPlugin)
       ? { status: 'skipped' as const, issues: [], checks: [] }
-      : await inspectGuidance(agent, projectRoot, scope);
+      : await inspectGuidance(agent, projectRoot, scope, bundledGlobal);
     const plugin = isDirectSetup(mcp)
       ? { status: 'skipped' as const, issues: [], checks: [] }
       : await inspectPlugin(agent, scope);
@@ -1226,6 +1243,7 @@ export async function inspectAgentIntegrations(options: {
 
   const entryStatuses = entries.map((entry) => worstStatus([entry.mcp.status, entry.guidance.status, entry.plugin.status]));
   return {
+    runtime: { cli: getCliVersion(), onPath: await installedCliVersion() },
     projectRoot,
     injectionMode: getBehaviorConfig({ projectRoot }).sessionInject,
     scope,
@@ -1240,12 +1258,31 @@ export async function inspectAgentIntegrations(options: {
   };
 }
 
+// Read package metadata beside the first launcher. Never execute an arbitrary
+// binary found on PATH just to diagnose a stale global installation.
+export async function installedCliVersion(searchPath = process.env.PATH ?? '') {
+  for (const dir of searchPath.split(delimiter).filter(Boolean)) {
+    const launcher = resolve(dir, process.platform === 'win32' ? 'memorix.cmd' : 'memorix');
+    if (!existsSync(launcher)) continue;
+    try {
+      const manifest = process.platform === 'win32' ? resolve(dir, 'node_modules/memorix/package.json')
+        : resolve(dirname(realpathSync(launcher)), '../../package.json');
+      const pkg = JSON.parse(await readFile(manifest, 'utf8'));
+      if (pkg.name === 'memorix' && typeof pkg.version === 'string' && /^\d+\.\d+\.\d+[-.\w+]*$/.test(pkg.version)) return pkg.version;
+    } catch { /* Non-npm wrapper. */ }
+    break;
+  }
+}
+
 export function formatAgentIntegrationReport(report: AgentIntegrationReport): string {
   const lines = [
     'Memorix Agent Doctor',
     `Project: ${report.projectRoot}`,
     `Scope: ${report.scope}`,
     `Memory injection: ${report.injectionMode}`,
+    ...(report.runtime ? [`CLI: ${report.runtime.cli} | PATH: ${report.runtime.onPath ?? 'unverified'}`] : []),
+    ...(report.runtime?.onPath && report.runtime.cli !== report.runtime.onPath
+      ? ['Version mismatch. Update the global CLI before reinstalling host hooks.'] : []),
     '',
   ];
 
@@ -1266,13 +1303,20 @@ export function formatAgentIntegrationReport(report: AgentIntegrationReport): st
     if (entry.capability.issues.length > 0) lines.push(`  Capability parity: ${entry.capability.issues.join(', ')}`);
     if (entry.mcp.issues.length > 0) lines.push(`  MCP: ${entry.mcp.issues.join(', ')}`);
     if (entry.guidance.issues.length > 0) lines.push(`  Guidance: ${entry.guidance.issues.join(', ')}`);
+    if (entry.agent === 'workbuddy' && entry.mcp.checks.some(check => check.server)) {
+      lines.push('  Desktop: check Connectors in your existing profile. Strict MCP mode can skip saved files.');
+    }
     const hookTrustPending = entry.plugin.issues.includes('codex-hook-trust-pending');
     const event = PROMPT_RECALL_EVENTS[entry.agent];
     if (entry.agent === 'codex' && report.scope === 'project') {
       lines.push('  Prompt recall: project MCP alone provides tools. Check the user plugin with memorix doctor agents --agent codex --scope global.');
+    } else if (report.injectionMode !== 'auto' && event) {
+      lines.push('  Prompt recall: off. Automatic prompt matching requires memory.inject = "auto".');
     } else if (report.injectionMode === 'auto') {
       if (!event) lines.push('  Prompt recall: unsupported for this integration.');
-      else if (hookTrustPending) lines.push('  Prompt recall: pending hook approval.');
+      else if (entry.agent === 'codex' && entry.plugin.issues.some(issue => ['codex-plugin-not-installed','codex-plugin-disabled','codex-plugin-bundle-missing'].includes(issue))) {
+        lines.push('  Prompt recall: inactive. Enable the Codex plugin and review /hooks.');
+      } else if (hookTrustPending) lines.push('  Prompt recall: pending hook approval.');
       else if (entry.agent === 'codex' && !entry.plugin.checks.some(c => c.hooks?.declared.includes(event))) {
         lines.push(`  Prompt recall: no ${event} declaration found in the inspected plugin.`);
       } else lines.push(`  Prompt recall: verify ${event} in the host. A configuration check cannot confirm delivery.`);

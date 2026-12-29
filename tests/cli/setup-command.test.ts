@@ -12,7 +12,7 @@ import setupCommand, {
   getMcpAdapter,
   installAntigravityPluginPackage,
   installMcpConfig,
-  installGeminiExtensionPackage,
+  prepareGeminiExtensionPackage,
   installHermesPluginPackage,
   installAgentSetup,
   installCodeBuddyPluginPackage,
@@ -53,6 +53,7 @@ it('distinguishes MCP-only setup from opt-in automatic prompt recall', () => {
   expect(promptRecallHint(buildSetupPlan({ agent: 'codex', mcpOnly: true }))).toContain('MCP tools alone');
   expect(promptRecallHint(buildSetupPlan({ agent: 'codex', global: true }))).toContain('inject = "auto"');
   expect(promptRecallHint(buildSetupPlan({ agent: 'workbuddy' }))).toContain('No automatic');
+  expect(promptRecallHint(buildSetupPlan({ agent: 'cursor' }))).toContain('No automatic prompt injection');
 });
 
 it('offers reversible tools-only setup with no instructions or hooks', async () => {
@@ -146,6 +147,10 @@ async function expectOfficialSkills(skillsRoot: string): Promise<void> {
 }
 
 describe('setup command planning', () => {
+  it.each(['claude'] as const)('avoids duplicate global guidance for %s packages', agent => {
+    expect(buildSetupPlan({ agent, global: true, plugin: true }).actions).not.toContain('project-guidance');
+    expect(buildSetupPlan({ agent, global: false, plugin: false }).actions).toContain('project-guidance');
+  });
   it('does not modify the project during setup dry-run', async () => {
     const tmpDir = makeTmpDir();
     const originalCwd = process.cwd();
@@ -319,7 +324,7 @@ describe('setup command planning', () => {
   it('uses official package or extension lanes where supported', () => {
     expect(buildSetupPlan({ agent: 'copilot', mcp: 'stdio', global: true }).actions).toContain('plugin-package');
     expect(buildSetupPlan({ agent: 'cursor', mcp: 'stdio' }).actions).not.toContain('plugin-package');
-    expect(buildSetupPlan({ agent: 'gemini-cli', mcp: 'stdio' }).actions).toContain('extension-package');
+    expect(buildSetupPlan({ agent: 'gemini-cli', mcp: 'stdio' }).actions).toEqual(['mcp-stdio', 'project-guidance', 'hooks']);
     expect(buildSetupPlan({ agent: 'opencode', mcp: 'stdio' }).actions).toContain('opencode-local-plugin');
     expect(buildSetupPlan({ agent: 'pi', mcp: 'none' }).actions).toContain('pi-package');
     expect(buildSetupPlan({ agent: 'windsurf', mcp: 'stdio' }).actions).not.toContain('plugin-package');
@@ -374,7 +379,7 @@ describe('setup command planning', () => {
       status: 'ready',
     });
     expect(rows.find((row) => row.agent === 'gemini-cli')).toMatchObject({
-      entry: 'official-extension',
+      entry: 'official-config',
       status: 'ready',
     });
     expect(rows.find((row) => row.agent === 'antigravity')).toMatchObject({
@@ -467,6 +472,9 @@ describe('plugin package installer', () => {
       const pluginManifest = JSON.parse(await fs.readFile(manifest, 'utf-8'));
       expect(pluginManifest.name).toBe('memorix');
       expect(pluginManifest.skills).toContain('./skills/memorix-troubleshooting');
+      const help = await fs.readFile(path.join(result.pluginPath, 'SKILL.md'), 'utf8');
+      expect(help).toContain('disable-model-invocation: true');
+      expect(help).not.toContain('Default Loop');
       expect(JSON.parse(await fs.readFile(mcpConfig, 'utf-8')).mcpServers.memorix).toMatchObject({
         command: 'memorix',
         args: ['serve', '--mode', 'lite'],
@@ -823,7 +831,8 @@ describe('plugin package installer', () => {
         url: 'http://localhost:3211/mcp',
       });
 
-      const geminiExt = await installGeminiExtensionPackage({ homeDir: tmpDir });
+      const geminiExt = await prepareGeminiExtensionPackage({ homeDir: tmpDir });
+      expect(await fs.readdir(path.join(geminiExt.extensionPath, 'skills'))).toHaveLength(7);
       await rewriteBundledMemorixMcpToHttp(geminiExt.extensionPath, { agent: 'gemini-cli' });
       const geminiMcp = JSON.parse(await fs.readFile(path.join(geminiExt.extensionPath, 'gemini-extension.json'), 'utf-8'));
       expect(geminiMcp.mcpServers.memorix).toEqual({
@@ -1028,14 +1037,15 @@ describe('extension package installer', () => {
     }
   });
 
-  it('installs the Gemini CLI extension package into the official extension folder', async () => {
+  it('stages the optional Gemini extension outside the host integrity directory', async () => {
     const tmpDir = makeTmpDir();
     try {
-      const result = await installGeminiExtensionPackage({
+      const result = await prepareGeminiExtensionPackage({
         homeDir: tmpDir,
       });
 
-      const extensionPath = path.join(tmpDir, '.gemini', 'extensions', 'memorix');
+      const extensionPath = path.join(tmpDir, '.memorix', 'packages', 'gemini', 'memorix');
+      expect(fsSync.existsSync(path.join(tmpDir, '.gemini', 'extensions'))).toBe(false);
       const manifest = path.join(extensionPath, 'gemini-extension.json');
       const contextFile = path.join(extensionPath, 'GEMINI.md');
 
@@ -1134,7 +1144,7 @@ describe('extension package installer', () => {
       expect(pluginCode).toContain('ctx.register_hook("pre_llm_call"');
       expect(pluginCode).toContain('ctx.register_command("memorix"');
       expect(pluginCode).toContain('ctx.register_cli_command("memorix"');
-      expect(pluginCode).toContain('ctx.register_skill(child.name, str(skill_path))');
+      expect(pluginCode).toContain('ctx.register_skill(child.name, skill_path)');
       expect(pluginCode).not.toContain('skill_path.read_text');
       expect(manifest).toContain('  - memorix-troubleshooting');
       expect(config).toContain('enabled:');

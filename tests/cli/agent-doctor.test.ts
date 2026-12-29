@@ -99,6 +99,24 @@ describe('agent doctor and repair', () => {
     expect(result.entries.map(e => e.agent)).not.toContain('windsurf');
   });
 
+  it('repairs missing WorkBuddy desktop Skills without editing a CodeBuddy copy', async () => {
+    const legacy = '.codebuddy/skills/memorix-memory';
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(legacy + '/SKILL.md', 'personal edits');
+    mkdirSync('.workbuddy');
+    writeFileSync('.workbuddy/mcp.json', JSON.stringify({
+      mcpServers: { memorix: { command: 'memorix', args: ['serve'] } },
+    }));
+    writeFileSync('AGENTS.md', '<!-- memorix:begin v2 -->\nmemorix_project_context read-only work\n<!-- memorix:end -->\n');
+    const options = { agent: 'workbuddy', scope: 'project' };
+    const report = await inspectAgentIntegrations(options);
+    expect(report.entries[0].guidance.issues).toContain('workbuddy-project-skills-missing');
+    await runCommand(repairCommand, options);
+    expect(existsSync('.workbuddy/skills/memorix-memory/SKILL.md')).toBe(true);
+    expect(readFileSync(legacy + '/SKILL.md', 'utf8')).toBe('personal edits');
+    expect((await inspectAgentIntegrations(options)).entries[0].guidance.status).toBe('ok');
+  });
+
   it('does not demand guidance or a plugin for an explicit micro setup', async () => {
     mkdirSync('.workbuddy');
     writeFileSync('.workbuddy/mcp.json', JSON.stringify({
@@ -122,6 +140,10 @@ describe('agent doctor and repair', () => {
     mkdirSync(path.dirname(config), { recursive: true });
     const check = async () => (await inspectAgentIntegrations({ agent, scope: 'global' })).entries[0].mcp;
     writeFileSync(config, JSON.stringify({ mcpServers: { memorix: { command: 'memorix', args: ['serve'] } } }));
+    if (agent === 'gemini-cli') {
+      expect((await check()).status).not.toBe('ok');
+      writeFileSync(path.join(path.dirname(config), '.gemini-extension-install.json'), JSON.stringify({ source: 'example', type: 'local' }));
+    }
     expect(await check()).toMatchObject({ status: 'ok', checks: [{ managedByPlugin: true }] });
     writeFileSync(config, '{invalid');
     expect(await check()).toMatchObject({ status: 'repairable', checks: [{ managedByPlugin: true }] });
@@ -292,6 +314,7 @@ describe('agent doctor and repair', () => {
     const result = await runCommand(repairCommand, { _: ['agents'], agent, scope: 'global', json: true });
     const report = JSON.parse(result.stdout);
     expect(report.repair.changed).not.toContain(agent + ':mcp:global');
+    expect(report.repair.changed).not.toContain(agent + ':guidance:global');
     expect(JSON.parse(readFileSync(file, 'utf8')).mcpServers.memorix.url).toBe(url);
     expect(report.repair.after.entries[0].mcp.checks[0].server.transport).toBe('http');
   });

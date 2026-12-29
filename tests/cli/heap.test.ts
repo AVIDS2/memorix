@@ -91,6 +91,27 @@ setTimeout(() => process.exit(2), 3000);
     }
   });
 
+  it('starts a sufficiently provisioned MCP server directly and honors explicit heap overrides', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'memorix-cli-serve-'));
+    try {
+      const entry = path.join(dir, 'index.mjs');
+      await writeFile(entry, buildCliHeapBannerPrelude() + '\nconsole.log(process.pid);');
+      for (const custom of ['', '512']) {
+        const env = { ...process.env, MEMORIX_HEAP_MB: custom };
+        delete (env as NodeJS.ProcessEnv).__MEMORIX_HEAP;
+        await new Promise<void>((resolve, reject) => {
+          const server = execFile(process.execPath, ['--max-old-space-size=4096', entry, 'serve'], { env }, (error, stdout) => {
+            if (error) return reject(error);
+            if ((Number(stdout.trim()) === server.pid) !== !custom) return reject(new Error('unexpected server respawn'));
+            resolve();
+          });
+        });
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('bakes hook-aware heap selection into the CLI respawn banner', () => {
     const banner = buildCliHeapBannerPrelude();
     expect(banner).toContain('--max-old-space-size=');

@@ -124,12 +124,26 @@ describe('WorkBuddy integration', () => {
   });
 
   describe('installHooks', () => {
-    it('installs AGENTS.md guidance but no skills (no documented skills path)', async () => {
-      const root = path.join(tmpdir(), 'wb-hooks-project');
+    it('installs native desktop skills, keeps CLI use conditional and preserves edits through uninstall', async () => {
+      const root = path.join(tempHome, 'wb-hooks-project');
+      mkdirSync(root);
+      const guide = path.join(root, 'AGENTS.md');
+      writeFileSync(guide, '# Local preferences\n');
       const result = await installHooks('workbuddy', root, false);
 
       expect(result.configPath).toBe(path.join(root, 'AGENTS.md'));
-      expect(existsSync(path.join(root, '.workbuddy', 'skills'))).toBe(false);
+      const skill = (name: string) => path.join(root, '.workbuddy', 'skills', 'memorix-' + name, 'SKILL.md');
+      expect(readFileSync(guide, 'utf8')).toContain('only if CLI access is allowed');
+      expect(existsSync(path.join(root, '.codebuddy'))).toBe(false);
+      expect(readFileSync(skill('memory'), 'utf8')).toContain('name: memorix-memory');
+      writeFileSync(skill('memory'), 'edited');
+      await installHooks('workbuddy', root, false);
+      expect(readFileSync(guide, 'utf8').match(/memorix:begin/g)).toHaveLength(1);
+      expect(await uninstallHooks('workbuddy', root)).toBe(true);
+      expect(readFileSync(skill('memory'), 'utf8')).toBe('edited');
+      expect(existsSync(skill('sessions'))).toBe(false);
+      expect(readFileSync(guide, 'utf8').trim()).toBe('# Local preferences');
+      expect(existsSync(path.join(root, '.codebuddy'))).toBe(false);
       expect(existsSync(path.join(tempHome, '.workbuddy', 'skills'))).toBe(false);
     });
 

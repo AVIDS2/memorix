@@ -86,7 +86,7 @@ export default defineCommand({
     const asJson = !!args.json;
 
     try {
-      const readOnlyActions = new Set(['', 'local', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
+      const readOnlyActions = new Set(['', 'privacy', 'local', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
       const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
       const context = readOnlyActions.has(action) || longTermReadOnly
@@ -95,10 +95,15 @@ export default defineCommand({
       const { project, dataDir, reader, identity } = context;
 
       switch (action) {
+        case 'privacy': {
+          const { privacyPanel } = await import('./memory-privacy.js');
+          await privacyPanel(dataDir, project.rootPath, asJson);
+          return;
+        }
         case 'local': {
           const { manageLocalContext } = await import('../../memory/local-context.js');
           const op = positional[0] || 'list';
-          const note = op === 'set' ? await readPipedText() : '';
+          const note = op === 'set' || op === 'edit' ? await readPipedText() : '';
           const result = await manageLocalContext(dataDir, project.rootPath, op, positional[1], note);
           emitResult({ result }, JSON.stringify(result, null, 2), asJson);
           return;

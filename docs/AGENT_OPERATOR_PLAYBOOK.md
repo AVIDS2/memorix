@@ -43,7 +43,7 @@ For the 1.11 release line, the visible product shape is:
 - `memorix knowledge` is an explicit review path for source-backed Markdown knowledge and canonical workflows. Do not initialize a versioned workspace or apply a proposal unless the user asks for that managed artifact
 - See [client-specific settings](CLIENT_COMPATIBILITY.md) for scope, prompts and MCP checks. WorkBuddy global setup only updates the user MCP file. Qwen Code keeps hooks alongside its MCP entries. Cline CLI requires global setup.
 - Use `memorix config models` to check sources. Preview the [model import](CONFIGURATION.md#moving-model-settings-into-one-file) before applying changes to the user file.
-- integration surfaces are agent-specific: Claude Code, Codex, GitHub Copilot CLI, Antigravity, and Hermes receive plugin packages; OpenClaw receives a compatible bundle; Pi and Oh-my-Pi receive package entries; Gemini CLI receives an extension package; OpenCode receives a plugin file and skill; Grok Build receives native hooks and `AGENTS.md` guidance while keeping MCP host-owned by default (`--mcp http` writes Grok `config.toml`); DeepSeek Harness receives an MCP patch row, AGENTS.md guidance, and skills; Cursor and other agents receive MCP/rules/hooks where supported
+- Integration surfaces vary by client and scope. See [the integration table](INTEGRATIONS.md) for native settings, plugin packages, skills, guidance and MCP ownership, and [the client acceptance checks](AGENT_CLIENT_ACCEPTANCE.md) for observed behavior.
 - privacy-safe diagnostics and receipts avoid raw chat, memory text, query text, tool payloads, and local file paths
 
 ---
@@ -276,14 +276,14 @@ memorix setup --agent devin --global
 
 What this installs depends on the target agent:
 
-- WorkBuddy updates `~/.workbuddy/mcp.json` only. For project setup, omit `--global` and check `.workbuddy/mcp.json` and the optional `AGENTS.md` guidance. Check the chosen scope with `memorix doctor agents --agent workbuddy --scope global` or `--scope project`.
+- WorkBuddy global setup updates `~/.workbuddy/mcp.json` only. For local-folder tasks, omit `--global` and check `.workbuddy/mcp.json`, the optional `AGENTS.md` guidance and `.workbuddy/skills/`. Check the chosen scope with `memorix doctor agents --agent workbuddy --scope global` or `--scope project`. Verify live discovery separately in the existing profile. Strict MCP mode may leave only the Skill and CLI available.
 - Qwen Code stores MCP and hooks together in `.qwen/settings.json`. Cline CLI uses a global settings file. Devin Local supports project and user MCP files. See [the client matrix](CLIENT_COMPATIBILITY.md) for paths.
 - Claude Code: local `memorix-local` marketplace plugin, best-effort `claude plugin install memorix@memorix-local`, plugin-bundled stdio MCP, hooks, skills, plus `CLAUDE.md` guidance.
 - Codex: local Personal marketplace plugin under `~/plugins/memorix`, marketplace entry at `~/.agents/plugins/marketplace.json`, best-effort `codex plugin add memorix@personal`, plugin-bundled stdio MCP, skills, and `SessionStart` / `UserPromptSubmit` / `PostToolUse` / `PreCompact` / `Stop` hooks. It does not create project `.codex` files or overwrite model, approval, or sandbox settings. Codex asks the user to review plugin hooks once in `/hooks` before non-managed hooks run.
 - GitHub Copilot CLI: local plugin package under `~/.copilot/plugins/local/memorix`, best-effort `copilot plugin install <local-path>`, plugin-bundled stdio MCP, hooks, and skills.
 - Cursor: Cursor MCP config, `.cursor/rules/memorix.mdc`, skills, and hook guidance through Cursor's project config surfaces.
 - Pi: user Pi package with extension-based hook capture and a Memorix skill, registered through `pi install <path> --approve`; project-local setup uses `-l`.
-- Gemini CLI: local extension package under `~/.gemini/extensions/memorix`, extension-bundled stdio MCP, `GEMINI.md` context, hooks, commands, and skills. Antigravity CLI has an official Gemini CLI migration path, but Gemini CLI remains a separate target.
+- Gemini CLI uses native `~/.gemini/settings.json` for MCP and hooks, `~/.gemini/GEMINI.md` for guidance and `~/.gemini/skills/` for Skills. Check `gemini mcp list` and `gemini skills list`. A copied extension manifest alone does not establish registration. Leave registration and trust decisions to Gemini.
 - OpenCode: local plugin file, `opencode.json` MCP config, OpenCode skill, plus `AGENTS.md` guidance.
 - Grok Build: native hooks in `~/.grok/hooks/memorix.json` and guidance in `~/.grok/AGENTS.md`. Global hooks are trusted; project hooks require Grok `/hooks-trust` or `--trust`. MCP stays host-owned unless you pass `--mcp http`, which writes `[mcp_servers.memorix]` in Grok `config.toml`.
 - Antigravity: native plugin under `~/.gemini/config/plugins/memorix` or `.agents/plugins/memorix`, with `plugin.json`, `mcp_config.json`, `hooks.json`, rules, and skills.

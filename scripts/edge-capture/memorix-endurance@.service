@@ -1,0 +1,28 @@
+[Unit]
+Description=Memorix bounded serial endurance trial %i
+After=local-fs.target
+ConditionPathExists=/home/recorder/memorix/data/%i/job.json
+ConditionPathExists=!/home/recorder/memorix/data/%i/done.json
+StartLimitIntervalSec=240
+StartLimitBurst=4
+
+[Service]
+Type=simple
+NotifyAccess=main
+WatchdogSec=60s
+LimitCORE=0
+User=recorder
+WorkingDirectory=/home/recorder/memorix
+ExecStart=/bin/sh /home/recorder/memorix/current/scripts/edge-capture/station.sh endurance run %i
+Restart=on-failure
+RestartSec=20
+Nice=10
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/home/recorder/memorix/data/%i /tmp
+# The shared lock must be visible to sensor.
+PrivateTmp=no
+
+[Install]
+WantedBy=multi-user.target

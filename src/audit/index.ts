@@ -8,6 +8,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { homedir } from 'node:os';
+import { createHash } from 'node:crypto';
 
 function getAuditFilePath(): string {
   return process.env.MEMORIX_AUDIT_FILE || path.join(homedir(), '.memorix', 'audit.json');
@@ -18,6 +19,11 @@ export interface AuditEntry {
   agent?: string;
   path: string;
   createdAt: string;
+  generatedHash?: string;
+}
+
+export function guidanceHash(content: string): string {
+  return createHash('sha256').update(content.replace(/\r\n/g, '\n')).digest('hex');
 }
 
 export interface ProjectAudit {
@@ -78,6 +84,7 @@ export async function recordFile(
   type: AuditEntry['type'],
   filePath: string,
   agent?: string,
+  generatedContent?: string,
 ): Promise<void> {
   const data = await loadAudit();
   const projectId = getProjectId(projectRoot);
@@ -104,6 +111,10 @@ export async function recordFile(
     });
   }
 
+  if (generatedContent !== undefined) {
+    const entry = data.projects[projectId].entries.find(e => e.path === filePath && e.agent === agent);
+    if (entry) entry.generatedHash = guidanceHash(generatedContent);
+  }
   await saveAudit(data);
 }
 

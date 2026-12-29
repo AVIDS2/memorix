@@ -58,6 +58,7 @@ export function buildCliHeapBannerPrelude(): string {
     '#!/usr/bin/env node',
     'import {spawnSync as __ms} from "node:child_process";',
     'import {fileURLToPath as __fu} from "node:url";',
+    'import {getHeapStatistics as __mxHeapStats} from "node:v8";',
     'if(!process.env.__MEMORIX_HEAP){',
     'const __entryPath=__fu(import.meta.url).replace(/\\\\/g,"/");',
     'const __hookEntry=__entryPath.endsWith("/cli/hook.js")||__entryPath.endsWith("/cli/hook-runtime.js");',
@@ -75,7 +76,10 @@ export function buildCliHeapBannerPrelude(): string {
     'for(let __i=__cmdIndex+1;__i<__args.length&&__words.length<2;__i++){',
     'const __a=__args[__i];if(__a==="--")break;if(__withValue.has(__a)){__i++;continue;}if(!__a.startsWith("-"))__words.push(__a);}',
     '__watch=__words[0]==="store"&&__words[1]==="watch";}',
-    'if(!__watch){process.env.__MEMORIX_HEAP="1";',
+    // When Node already provides the normal server budget, do not load the
+    // entire CLI a second time before the host can list tools.
+    `const __ready=__cmd==="serve"&&!process.env.MEMORIX_HEAP_MB&&__mxHeapStats().heap_size_limit>=${DEFAULT_CLI_HEAP_MB}*1048576;`,
+    'if(!__watch&&!__ready){process.env.__MEMORIX_HEAP="1";',
     `const __fallback=__hookEntry||__cmd==="hook"?${DEFAULT_HOOK_HEAP_MB}:${DEFAULT_CLI_HEAP_MB};`,
     'const __raw=__hookEntry||__cmd==="hook"?process.env.MEMORIX_HOOK_HEAP_MB:process.env.MEMORIX_HEAP_MB;',
     'const __n=Number(__raw);',

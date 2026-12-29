@@ -105,8 +105,8 @@ async function runAsk(question: string): Promise<void> {
 // ============================================================
 
 async function runMemoryShortcut(action: string, args: Record<string, unknown>): Promise<void> {
-  const { detectProject } = await import('../project/detector.js');
-  if (!detectProject(process.cwd())) {
+  const { getGitRoot } = await import('../project/detector.js');
+  if (!getGitRoot()) {
     console.log(NO_GIT_MSG);
     process.exitCode = 1;
     return;

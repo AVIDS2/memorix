@@ -473,7 +473,7 @@ export function configuredMcpTransport(): 'stdio' | 'http' {
 /** OpenClaw spawns without a shell. Windows cannot exec npm's .cmd shim. */
 export function openClawNodeEntry(): string | undefined {
   if (process.platform !== 'win32') return;
-  const entry = fileURLToPath(import.meta.url);
+  const entry = fileURLToPath(import.meta.url).replace(/index-runtime\.js$/i, 'index.js');
   return /[\\/]dist[\\/]cli[\\/]index\.js$/i.test(entry) ? entry : undefined;
 }
 

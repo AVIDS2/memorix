@@ -112,6 +112,7 @@ describe('Windows background launcher', () => {
     const bundledCli = '/opt/memorix/dist/cli/index.js';
     const libraryStdio = '/opt/memorix/dist/index.js';
     expect(_testing.resolveBackgroundCliEntryFrom(bundledCli, libraryStdio)).toBe(bundledCli);
+    expect(_testing.resolveBackgroundCliEntryFrom('/opt/memorix/dist/cli/index-runtime.js', libraryStdio)).toBe(bundledCli);
   });
 
   it('refuses to launch the control plane from $HOME without an inherited git root', () => {

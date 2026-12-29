@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFile, spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -53,6 +53,39 @@ setTimeout(() => process.exit(2), 3000);
       child.kill('SIGTERM');
       expect(Number(data.toString().trim())).toBe(child.pid);
       expect(await exited).toEqual([0, null]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('loads the runtime once after heap selection and preserves the public entry and exit code', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'memorix cli #'));
+    const entry = path.join(dir, 'index.mjs');
+    try {
+      const launcher = await readFile(new URL('../../src/cli/launcher.ts', import.meta.url), 'utf8');
+      await writeFile(entry, `${buildCliHeapBannerPrelude()}\n${launcher}`);
+      await writeFile(path.join(dir, 'index-runtime.js'), `
+        console.log(JSON.stringify({ argv: process.argv.slice(1), flags: process.execArgv, pid: process.pid }));
+        process.exitCode = 23;
+      `);
+      for (const [args, inherited, heap] of [
+        [['search', '--query', 'two words'], false, 2048],
+        [['--cwd', dir, 'hook'], false, 256],
+        [['serve'], true, null],
+        [['sync', '--json', 'store', '--scope', 'user', 'watch'], false, null],
+      ] as const) {
+        const env: NodeJS.ProcessEnv = { ...process.env, MEMORIX_HEAP_MB: '2048', MEMORIX_HOOK_HEAP_MB: '256' };
+        if (inherited) env.__MEMORIX_HEAP = '1';
+        else delete env.__MEMORIX_HEAP;
+        const run = spawnSync(process.execPath, [entry, ...args], {
+          env, encoding: 'utf8', timeout: 5000, windowsHide: true,
+        });
+        expect(run.status, run.stderr).toBe(23);
+        const result = JSON.parse(run.stdout);
+        expect(result.argv).toEqual([entry, ...args]);
+        expect(result.pid === run.pid).toBe(heap === null);
+        if (heap) expect(result.flags).toContain(`--max-old-space-size=${heap}`);
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

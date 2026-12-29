@@ -361,7 +361,7 @@ memcode -p "summarize this repo"
 
 运行 `memorix init --defaults` 创建个人配置 `~/.memorix/config.toml`，已有文件会保留。需要交互式引导时用 `memorix init --global`。密钥只放在个人配置或环境变量里。助手可能会把召回的内容发送给模型。
 
-**什么时候主动提醒？** 在 `auto` 模式下，[支持自动召回的 Hooks](docs/CONFIGURATION.md#automatic-prompt-recall) 每次最多提示一条相关记忆，匹配弱或有歧义时保持安静。只接入 MCP 工具时，助手按需查询。[源码版](docs/SETUP.md#quiet-recall-in-a-new-installation) 首次为单个支持的工具安装全局 hooks 时自动启用按需召回。私人笔记需另外授权。
+**什么时候主动提醒？** 在 `auto` 模式下，[支持自动召回的 Hooks](docs/CONFIGURATION.md#automatic-prompt-recall) 每次最多提示一条相关记忆，匹配弱或有歧义时保持安静。只接入 MCP 工具时，助手按需查询。[2.7.0](docs/SETUP.md#quiet-recall-in-a-new-installation) 首次为单个支持的工具安装全局 hooks 时自动启用按需召回。私人笔记需另外授权。
 
 **思考等级。** Memcode 和后台记忆整理可独立设置，默认均为 `off`。两者都可选择 `off`、`minimal`、`low`、`medium`、`high` 或 `xhigh`。编辑个人文件中已有的对应小节即可。
 

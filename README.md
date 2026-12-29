@@ -361,7 +361,7 @@ See [docs/MEMCODE.md](docs/MEMCODE.md) for the full memcode guide.
 
 Run `memorix init --defaults` to create `~/.memorix/config.toml` without changing an existing file. For an interactive setup, use `memorix init --global`. Keep keys in your private configuration or shell. Recalled text can reach the assistant’s model.
 
-**When should memory appear?** [Supported prompt hooks](docs/CONFIGURATION.md#automatic-prompt-recall) in `auto` mode offer one relevant hint and stay quiet on weak or ambiguous matches. MCP-only setup leaves lookup to the assistant. The [source build](docs/SETUP.md#quiet-recall-in-a-new-installation) enables this for a fresh supported global setup. Personal notes require separate permission.
+**When should memory appear?** [Supported prompt hooks](docs/CONFIGURATION.md#automatic-prompt-recall) in `auto` mode offer one relevant hint and stay quiet on weak or ambiguous matches. MCP-only setup leaves lookup to the assistant. [Version 2.7.0](docs/SETUP.md#quiet-recall-in-a-new-installation) enables this for a fresh supported global setup. Personal notes require separate permission.
 
 **Thinking levels.** Memcode and background memory processing each default to `off`. Choose `off`, `minimal`, `low`, `medium`, `high` or `xhigh` separately. Edit the existing sections in your user file.
 

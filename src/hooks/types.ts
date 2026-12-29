@@ -136,6 +136,9 @@ export interface HookOutput {
   /** Message to inject into agent context */
   systemMessage?: string;
 
+  /** Pi/OMP use this to discard pending startup context on private turns. */
+  memoryAllowed?: boolean;
+
   /** Reason for stopping (if continue=false) */
   stopReason?: string;
 

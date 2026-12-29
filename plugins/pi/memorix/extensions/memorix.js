@@ -202,27 +202,32 @@ function createTelemetryQueue() {
 }
 
 export default function memorixPiExtension(pi) {
-  let sessionContextMessage = '';
+  let session = {};
   const telemetry = createTelemetryQueue();
 
   pi.on('session_start', async (event, ctx) => {
+    const current = session = { cwd: ctx.cwd };
     const output = await runHookAsync({
       hook_event_name: 'pi.session_start',
       cwd: ctx.cwd,
       reason: event.reason,
     });
-    if (output?.systemMessage) {
-      sessionContextMessage = output.systemMessage;
-    }
+    current.pending = output?.systemMessage;
   });
 
   pi.on('before_agent_start', async (event, ctx) => {
+    const current = session;
+    const pending = current.cwd === ctx.cwd ? current.pending : undefined;
+    current.pending = undefined;
     const output = await runHookAsync({
       hook_event_name: 'pi.before_agent_start',
       cwd: ctx.cwd,
       prompt: event.prompt,
     });
-    const content = [sessionContextMessage, output?.systemMessage].filter(Boolean).join('\n');
+    if (current !== session) return;
+    current.privateTurn = output?.memoryAllowed === false;
+    if (current.privateTurn) return;
+    const content = output?.systemMessage || (output?.memoryAllowed === true && pending);
     if (!content) return undefined;
     return {
       message: {
@@ -237,6 +242,7 @@ export default function memorixPiExtension(pi) {
   // Subscribing to both `tool_result` and `tool_execution_end` duplicated every `post_tool`
   // hook call and doubled per-tool overhead (Issue #431).
   pi.on('tool_result', (event, ctx) => {
+    if (session.privateTurn) return;
     telemetry.enqueue({
       hook_event_name: 'pi.tool_result',
       cwd: ctx.cwd,
@@ -251,6 +257,7 @@ export default function memorixPiExtension(pi) {
   });
 
   pi.on('agent_end', (event, ctx) => {
+    if (session.privateTurn) return;
     const text = latestAssistantText(event.messages);
     if (!text) return;
     telemetry.enqueue({
@@ -261,6 +268,7 @@ export default function memorixPiExtension(pi) {
   });
 
   pi.on('session_before_compact', (_event, ctx) => {
+    if (session.privateTurn) return;
     telemetry.enqueue({
       hook_event_name: 'pi.session_before_compact',
       cwd: ctx.cwd,
@@ -269,6 +277,7 @@ export default function memorixPiExtension(pi) {
   });
 
   pi.on('session_compact', (event, ctx) => {
+    if (session.privateTurn) return;
     telemetry.enqueue({
       hook_event_name: 'pi.session_compact',
       cwd: ctx.cwd,

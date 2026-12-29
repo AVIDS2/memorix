@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-29
+
+### Embodied memory preview
+
+- Run `memorix-replay-demo` to exercise exact replay, visual review hints, environment boundaries and conflicting observations in a disposable local database. No device or model required.
+- Optional clients inspect robot episodes and capture bounded event journals. The runtime does not start a recorder. See [replay and limitations](docs/REPLAY.md) and [component builds](docs/COMPONENTS.md).
+
+### Agent setup and privacy
+
+- First-time global setup for a single supported prompt hook enables quiet project recall. Existing user preferences are preserved. Use `--auto --notebook` with Codex, Claude Code or Cursor to opt into private notes in one checkout.
+- `memorix memory privacy` manages notes and access locally. Agent diagnostics compare CLI versions and distinguish pending Codex review from configured delivery.
+- Improved device and field matching for English and Chinese corrections. Reduced repeated memory reminders in bundled guidance.
+
+- Updated agent setup, Skills and hook diagnostics. See [tested clients](docs/AGENT_CLIENT_ACCEPTANCE.md) for differences between installation and verified delivery.
+
+### Community contributions
+
+Thanks to @ruan-cat for reusing in-flight embedding requests, flushing pending saves after CLI search, checking recent query vectors before remote calls, reducing Git lookups, delaying CLI bundle loading and calibrating answer evaluation against trusted facts (#523–#528).
+
 ## [2.6.2] - 2026-12-27
 
 ### Everyday assistant memory

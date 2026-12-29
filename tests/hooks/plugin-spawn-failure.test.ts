@@ -51,7 +51,7 @@ const extensions = [
   { name: 'omp', path: '../../plugins/omp/memorix/extensions/memorix.js' },
 ];
 
-describe.each(extensions)('$name extension when spawn() throws synchronously', ({ name, path }) => {
+describe.each(extensions)('$name extension', ({ name, path }) => {
   const ctx = { cwd: '/tmp/project' };
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown) => unhandled.push(reason);
@@ -66,6 +66,34 @@ describe.each(extensions)('$name extension when spawn() throws synchronously', (
   afterEach(() => {
     process.off('unhandledRejection', onUnhandled);
     vi.restoreAllMocks();
+  });
+
+  it('uses startup context once and never carries it into a different directory', async () => {
+    spawnMock.mockImplementation(() => childThatPrints(JSON.stringify({ memoryAllowed: true })));
+    const handlers = await loadExtension(path);
+    const start = () => {
+      spawnMock.mockImplementationOnce(() => childThatPrints(JSON.stringify({ systemMessage: 'context' })));
+      return handlers.get('session_start')!({}, ctx);
+    };
+    const turn = (dir = ctx) => handlers.get('before_agent_start')!({ prompt: 'continue' }, dir);
+    await start();
+    expect(await turn()).toMatchObject({ message: { content: 'context' } });
+    expect(await turn()).toBeUndefined();
+    await start();
+    expect(await turn({ cwd: '/tmp/other' })).toBeUndefined();
+  });
+
+  it('discards startup context and skips capture for a private turn', async () => {
+    spawnMock.mockImplementationOnce(() => childThatPrints(JSON.stringify({ systemMessage: 'context' })))
+      .mockImplementationOnce(() => childThatPrints(JSON.stringify({ memoryAllowed: false })))
+      .mockImplementation(() => childThatPrints(JSON.stringify({ memoryAllowed: true })));
+    const handlers = await loadExtension(path);
+    await handlers.get('session_start')!({}, ctx);
+    expect(await handlers.get('before_agent_start')!({ prompt: '这次别用记忆' }, ctx)).toBeUndefined();
+    handlers.get('tool_result')!({ toolName: 'read' }, ctx);
+    handlers.get('agent_end')!({ messages: [{ role: 'assistant', content: 'private' }] }, ctx);
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+    expect(await handlers.get('before_agent_start')!({ prompt: 'continue' }, ctx)).toBeUndefined();
   });
 
   it.each(['ENOEXEC', 'EACCES'])(

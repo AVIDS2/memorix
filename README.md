@@ -48,7 +48,7 @@
 
 A teammate fixed the build last Friday. Today a different agent suggests the same fix that failed twice. Memorix lets it look up the failed attempts, the decision you kept, and the commit that explains it. Git identifies the project. SQLite keeps the records on your machine.
 
-**[New in 2.6.2](CHANGELOG.md#262---2026-12-27)** · [Everyday notebooks](docs/COMPANION.md#try-a-local-notebook) · [WorkBuddy and Qwen Code](#quick-start) · [Model settings and thinking levels](#configuration) · [Project selection and topic restoration](#memory-model)
+**[New in 2.7.0](CHANGELOG.md#270---2026-12-29)** · [Embodied memory preview](#visual-replay) · [Everyday notebooks](docs/COMPANION.md#try-a-local-notebook) · [WorkBuddy and Qwen Code](#quick-start) · [Model settings and thinking levels](#configuration) · [Project selection and topic restoration](#memory-model)
 
 <h2 id="works-with-your-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="Works with every agent" height="32" /></picture></h2>
 
@@ -273,7 +273,24 @@ Open the same profile again and ask `What time and room for the design review?` 
 
 The CLI returns matching notes. To use them in a chat app, enable `everyday: true` in the [Companion SDK](docs/COMPANION.md#integrate-everyday-memory) for each consenting user in a separate workspace. Automatic notes expire after 30 days by default. Start with `Remember` to keep a note until you withdraw it.
 
-[Browse the full capability and command reference](docs/API_REFERENCE.md#capability-guide) · [All 2.6.2 changes](CHANGELOG.md#262---2026-12-27)
+[Browse the full capability and command reference](docs/API_REFERENCE.md#capability-guide) · [All 2.7.0 changes](CHANGELOG.md#270---2026-12-29)
+
+<h3 id="visual-replay">Embodied memory · experimental preview</h3>
+
+Could an assistant recognize the same shelf after the lighting changes? Replay four cases with synthetic fingerprints and a temporary database. See when it retrieves an observation, asks for a fresh check or stays silent. No hardware, Python or model key required.
+
+```sh
+npx --yes --package=memorix@2.7.0 memorix-replay-demo
+```
+
+A separate offline test used 95 archived windows. Under the same thumbnail tone change, correct matches rose **from 37 to 94**. With shadow, noise and a tone change together, 61 matched. Approximate matches only suggest what to review.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/visual-replay-dark.svg">
+  <img src="assets/visual-replay.svg" alt="Correct matches out of 95 windows under changes in lighting and noise" width="100%">
+</picture>
+
+[Replay guide and limitations](docs/REPLAY.md) · [Agent client checks](docs/AGENT_CLIENT_ACCEPTANCE.md)
 
 <h3 id="benchmarks">Local benchmarks</h3>
 
@@ -344,7 +361,7 @@ See [docs/MEMCODE.md](docs/MEMCODE.md) for the full memcode guide.
 
 Run `memorix init --defaults` to create `~/.memorix/config.toml` without changing an existing file. For an interactive setup, use `memorix init --global`. Keep keys in your private configuration or shell. Recalled text can reach the assistant’s model.
 
-**When should memory appear?** The default is `minimal`. Set `inject = "auto"` under `[memory]` in `memorix.toml` to let [supported prompt hooks](docs/CONFIGURATION.md#automatic-prompt-recall) offer one relevant note and stay quiet on weak or ambiguous matches. MCP-only setup leaves lookup to the assistant.
+**When should memory appear?** [Supported prompt hooks](docs/CONFIGURATION.md#automatic-prompt-recall) in `auto` mode offer one relevant hint and stay quiet on weak or ambiguous matches. MCP-only setup leaves lookup to the assistant. [Version 2.7.0](docs/SETUP.md#quiet-recall-in-a-new-installation) enables this for a fresh supported global setup. Personal notes require separate permission.
 
 **Thinking levels.** Memcode and background memory processing each default to `off`. Choose `off`, `minimal`, `low`, `medium`, `high` or `xhigh` separately. Edit the existing sections in your user file.
 

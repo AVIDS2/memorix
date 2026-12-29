@@ -56,8 +56,15 @@ export async function learnLocalPrompt(dir: string, root: string, input: string)
     const prev = kind === 'update' ? correctionTarget(text, book.recent()) : undefined;
     if (prev) {
       const revised = updatedFact(note, prev);
-      db.prepare('UPDATE OR IGNORE notebook_entries SET note=?, updated=? WHERE owner=? AND root=? AND id=?')
-        .run(validNote(revised) ? revised : note, stamp, owner, key, prev.id);
+      const value = validNote(revised) ? revised : note;
+      const duplicate = db.prepare('SELECT id FROM notebook_entries WHERE owner=? AND root=? AND note=? AND id<>?')
+        .get(owner, key, value, prev.id);
+      if (duplicate) {
+        db.prepare('DELETE FROM notebook_entries WHERE owner=? AND root=? AND id=?').run(owner, key, prev.id);
+      } else {
+        db.prepare('UPDATE notebook_entries SET note=?, updated=? WHERE owner=? AND root=? AND id=?')
+          .run(value, stamp, owner, key, prev.id);
+      }
     } else if (kind === 'save' || /^(?:更正|纠正|改一下|(?:quick )?correction\b)/iu.test(text)) {
       db.prepare('INSERT OR IGNORE INTO notebook_entries(owner, root, note, updated) VALUES(?,?,?,?)')
         .run(owner, key, note, stamp);
@@ -85,7 +92,15 @@ export async function manageLocalContext(dataDir: string, root: string, action: 
     const row = db.prepare('SELECT note,updated FROM notebook_entries WHERE owner=? AND root=? AND id=?').get(owner, key, id);
     if (!row) throw new Error('Unknown local note.');
     if (action === 'show') return { alias, ...row };
-    if (action !== 'forget') throw new Error('Automatic notes are checkout-only. Use show or forget.');
+    if (action === 'edit') {
+      const value = input.trim();
+      if (!validNote(value) || !validNote(value.normalize('NFKC'))) throw new Error('Use a short non-secret note.');
+      const result = db.prepare('UPDATE OR IGNORE notebook_entries SET note=?, updated=? WHERE owner=? AND root=? AND id=?')
+        .run(value, new Date().toISOString(), owner, key, id);
+      if (!result.changes) throw new Error('Duplicate or missing note. Original preserved.');
+      return { action, alias };
+    }
+    if (action !== 'forget') throw new Error('Automatic notes are checkout-only. Use show, edit or forget.');
     db.prepare('DELETE FROM notebook_entries WHERE owner=? AND root=? AND id=?').run(owner, key, id);
     return { action, alias };
   }

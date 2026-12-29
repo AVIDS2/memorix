@@ -1,9 +1,11 @@
 import json
+import shutil
 import subprocess
 import sys
+from uuid import uuid4
 from pathlib import Path
 
-SESSION_ID = "hermes-plugin"
+SESSION_ID = "hermes-" + uuid4().hex
 
 
 def _json_safe(value):
@@ -16,12 +18,23 @@ def _json_safe(value):
 
 def _run_memorix(args, input_data=None):
     command = ["memorix", *args]
+    if sys.platform == "win32":
+        # CreateProcess does not search PATHEXT for npm's .cmd launchers.
+        launcher = shutil.which("memorix")
+        if launcher:
+            entry = Path(launcher).parent / "node_modules" / "memorix" / "dist" / "cli" / "index.js"
+            if entry.is_file():
+                command = ["node", str(entry), *args]
+            elif args == ["hook", "--agent", "hermes"]:
+                # Only constant arguments go through a batch file. Payloads use stdin.
+                command[0] = launcher
     try:
         result = subprocess.run(
             command,
             input=input_data,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=30,
             check=False,
         )
@@ -111,4 +124,4 @@ def register(ctx):
         skill_path = child / "SKILL.md"
         if not skill_path.exists():
             continue
-        ctx.register_skill(child.name, str(skill_path))
+        ctx.register_skill(child.name, skill_path)

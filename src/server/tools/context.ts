@@ -78,7 +78,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
           'Code Memory refresh policy. auto refreshes only when missing or stale.',
         ),
         format: z.enum(['prompt', 'summary', 'json', 'receipt']).optional().default('prompt').describe(
-          'Output format. "prompt" is agent-ready; "summary" is human-readable; "receipt" is bounded JSON; "json" is detailed diagnostics.',
+          'Use "prompt" with a short task for agent recall. Only "prompt" over local stdio can include permitted private notes or device settings. "summary" is a project overview, "receipt" is bounded JSON and "json" gives diagnostics.',
         ),
         agent: z.enum([
           'windsurf', 'cursor', 'claude-code', 'codex', 'copilot', 'antigravity', 'gemini-cli',

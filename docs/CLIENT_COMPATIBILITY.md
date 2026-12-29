@@ -54,6 +54,7 @@ MCP-only configuration provides tools without installing a prompt hook.
 | --- | --- | --- |
 | Claude Code, Codex, CodeBuddy CLI, Qwen Code | `UserPromptSubmit` | Relevant evidence appears in `hookSpecificOutput.additionalContext` once. |
 | Gemini CLI | `BeforeAgent` | Same field. This event only reads memory. |
+| Cursor | `beforeSubmitPrompt` | The [Agents Window contract](https://docs.grok.com/build/agents-window/hooks) defines a prompt gate. Memorix returns `{"continue":true}`. Optional notebook capture requires an explicit grant. Read settings via local stdio `memorix_project_context` with the alias in `task` and `format: "prompt"`. Use one workspace root if the host omits the active directory. |
 | WorkBuddy and remaining integrations | No automatic prompt recall in this build | Use existing MCP tools or host-specific functionality. |
 
 To check a trusted test project, use `memorix_store` to save a non-sensitive
@@ -75,7 +76,16 @@ memorix setup --agent workbuddy --global
 memorix doctor agents --agent workbuddy --scope global
 ```
 
-Restart WorkBuddy or reload its MCP list. In the MCP panel check that **memorix** is enabled and can start. A desktop app must be able to find the installed `memorix` executable on its own PATH. User setup writes only `~/.workbuddy/mcp.json`. For project-only use, omit `--global` from setup. That writes `.workbuddy/mcp.json` and optionally adds repository guidance to `AGENTS.md`. Pick one scope. No CodeBuddy plugin or WorkBuddy lifecycle hook is installed.
+For a local folder, run `memorix setup --agent workbuddy` at its root. Start a new task in that same folder using the existing profile. Check whether the assistant lists `memorix-memory` and can retrieve a known project decision. Desktop 5.13.2 loaded all seven Skills from `.workbuddy/skills/`. The [coding-mode documentation](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Project) also describes `.codebuddy/skills/`. That directory did not work in the local-folder test. Leave existing CodeBuddy files intact.
+
+Project setup also adds a short `AGENTS.md` block and `.workbuddy/mcp.json`. With `--mcp-only`, setup skips guidance and Skills. Global setup writes only `~/.workbuddy/mcp.json`. Pick one scope. Check for a connected **memorix** entry in Connectors. If the log says `blocked by strict MCP config`, the client can ignore both files. In this case a project Skill can use the installed CLI if terminal access is permitted and `memorix` is on PATH. Respect any denial. No automatic prompt hook is installed. See [client acceptance checks](AGENT_CLIENT_ACCEPTANCE.md).
+
+If an older project setup put Skills under `.codebuddy`, run these commands in the project. Repair installs missing desktop Skills and preserves existing Skill files. An intentional MCP-only install stays tools-only.
+
+```sh
+memorix doctor agents --agent workbuddy --scope project
+memorix repair --agent workbuddy --scope project
+```
 
 For a manual stdio setup, merge this entry with the existing servers in the [WorkBuddy MCP editor](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide).
 
@@ -96,7 +106,7 @@ A functional check is to ask WorkBuddy to save a disposable project decision wit
 | workbuddy | User or project MCP. Global doctor skips the absent guidance file. | [Tencent](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide) |
 | qwen | User or project `.qwen/settings.json`. Preserve hooks beside MCP. HTTP uses `httpUrl`. Check approval in `/mcp`. | [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/) |
 | cline | Use `--global` for Cline CLI. Default `~/.cline/data/settings/cline_mcp_settings.json`. An explicit absolute `CLINE_MCP_SETTINGS_PATH` is respected. HTTP uses `streamableHttp`. The VS Code extension has its own editor. | [Cline](https://docs.cline.bot/mcp/mcp-overview) |
-| devin | Devin Local user `~/.config/devin/mcp_config.json` or project `.devin/mcp_config.json`. Leaves local overrides and tool approvals alone. | [Devin](https://docs.devin.ai/desktop/devin-local/customizations) |
+| devin | User `%APPDATA%\devin\mcp_config.json` on Windows, `~/.config/devin/mcp_config.json` elsewhere. Project `.devin/mcp_config.json`. Leaves local overrides and tool approvals alone. | [Devin configuration](https://docs.devin.ai/cli/reference/configuration/global-vs-local) |
 | copilot | Existing global plugin remains the default. Direct config uses `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`) or project `.mcp.json` with `mcpServers`. Older VS Code files are scan inputs. The VS Code guided setup option for a workspace-root file is experimental. Existing root files remain available. | [Microsoft](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) |
 | claude | Project MCP in `.mcp.json`, separate from `.claude/settings.json` hooks. Claude may require project approval. Shared with Copilot, so check before removing it. | [Claude Code](https://code.claude.com/docs/en/mcp) |
 | cursor | Explicit stdio type in `.cursor/mcp.json`. This format is also documented for the Grok Build Agents Window. The separate `grok` terminal target keeps MCP host-owned by default. | [Grok Build](https://docs.grok.com/build/agents-window/mcp) |

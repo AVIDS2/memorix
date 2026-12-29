@@ -590,7 +590,10 @@ async function checkAllHostTransports() {
   let previous;
   for (const agent of hosts) {
     const profile = join(root, agent);
-    mkdirSync(profile);
+    // No host executables are on PATH in this transport check. Use an existing
+    // policy so first-run setup doesn't require live plugin registration.
+    mkdirSync(join(profile, '.memorix'), { recursive: true });
+    writeFileSync(join(profile, '.memorix/config.toml'), '[memory]\ninject = "minimal"\n');
     const isolated = { ...env, HOME: profile, USERPROFILE: profile, XDG_CONFIG_HOME: join(profile, '.config'),
       APPDATA: profile, LOCALAPPDATA: profile, HERMES_HOME: join(profile, '.hermes'),
       PATH: process.platform === 'win32' ? join(env.SYSTEMROOT, 'System32') : '/usr/bin:/bin' };

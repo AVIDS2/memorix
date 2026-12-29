@@ -2,6 +2,12 @@
 
 Use Memorix 2.6.1 or later. Restart Memcode and any resident service after upgrading. Check the installed CLI with `memorix --version`.
 
+## Test a prompt hook in two chats
+
+With [quiet recall and private notes enabled](SETUP.md#quiet-recall-in-a-new-installation), open a new Codex, Cursor or Claude Code session in the approved checkout. Say “My Lab N3 IP is 192.0.2.41”. In a separate chat ask “What is my Lab N3 IP?” Correct it with “Correction, my Lab N3 IP is 192.0.2.52”. A later chat should see only the new address. Asking for the X5 address or the N3 port should not bring up the N3 address. These example addresses are for documentation only.
+
+`memorix memory privacy` opens a local menu to inspect, edit or erase an automatic note, pause learning and recall, or manage access to a named alias. Disabling access keeps the data. Deleting a named alias affects every checkout using it. Use `memorix memory privacy --json` for settings and counts without aliases or text. The dashboard reports general memory policy only. Private notes remain local until a relevant prompt sends one to the host and its model.
+
 ## Keep a personal notebook in Memcode
 
 ### Remember recurring details without naming each note
@@ -13,7 +19,7 @@ Run `/memory local auto on` once from a trusted checkout. The CLI equivalent is 
 3. Say “My Atlas exports now go to /media/west.” Ask again in another session.
 4. Use `memorix memory local list` to find the generated ID, then `memorix memory local show "~1"` to inspect the first entry or `memorix memory local forget "~1"` to remove it. Substitute the ID shown by the list. Automatic entries cannot be shared with another checkout. Save a named note below for explicit sharing.
 
-Memcode accepts user statements in auto or capture mode and looks them up in auto or recall mode with the memory tools enabled. Codex and Claude prompt hooks require automatic injection. Local stdio MCP can read a matching note through a prompt-format project context request. A tool call cannot enable this setting. No previous chats are imported.
+Memcode accepts user statements in auto or capture mode and looks them up in auto or recall mode with the memory tools enabled. Codex, Cursor and Claude prompt hooks require automatic mode and a local grant to capture private notes. In Cursor, check for a local stdio `memorix_project_context` call with `task` set to the short device question and `format` set to `prompt` in the second chat. The submit hook only returns permission to proceed. A tool call cannot grant capture permission. No previous chats are imported.
 
 The local matcher considers short, single-line English and Chinese statements about recurring facts, preferences and corrections. It uses word segmentation and shared subject and field terms across up to 128 recent entries per checkout. No separate model call is needed. It can miss a paraphrase, assign a correction to the wrong subject or keep conflicting statements. Use full subjects for corrections and inspect important settings before taking action. If a matching named note exists, it takes priority. Automatic notes and their lookup setting are separate from named grants.
 

@@ -37,8 +37,8 @@ if (ipcResult.handled) {
 
 // On cold starts bypass the runtime for unambiguous no-ops only. Replay the
 // exact payload if the full handler is needed, including after IPC timeout.
-if (agent && ['codex', 'claude', 'gemini-cli', 'codebuddy', 'qwen'].includes(agent) &&
-    (!event || event === 'UserPromptSubmit' || event === 'BeforeAgent') && !process.env.MEMORIX_HOOK_HEAP_MB) {
+if (agent && ['codex', 'claude', 'gemini-cli', 'codebuddy', 'qwen', 'cursor'].includes(agent) &&
+    (!event || event === 'UserPromptSubmit' || event === 'BeforeAgent' || event === 'beforeSubmitPrompt') && !process.env.MEMORIX_HOOK_HEAP_MB) {
   const raw = consumePreReadHookStdin() ?? await readHookStdin(process.stdin, resolveHookStdinTimeoutMs());
   const quiet = quietPrompt(agent, event, raw);
   if (quiet) {

@@ -1,0 +1,82 @@
+{
+  "legacy": {
+    "queries": 95,
+    "matched": 91,
+    "wrong": 0,
+    "unseen": 188,
+    "unseenHints": 0,
+    "holdout": 535,
+    "holdoutHints": 0,
+    "gammaMatched": 37,
+    "gammaWrong": 0
+  },
+  "ordinal": {
+    "queries": 95,
+    "matched": 95,
+    "wrong": 0,
+    "unseen": 188,
+    "unseenHints": 0,
+    "holdout": 535,
+    "holdoutHints": 0,
+    "gammaMatched": 94,
+    "gammaWrong": 0,
+    "stress": {
+      "preGamma": {
+        "matched": 92,
+        "wrong": 0,
+        "silent": 3
+      },
+      "shadow": {
+        "matched": 84,
+        "wrong": 0,
+        "silent": 11
+      },
+      "noise": {
+        "matched": 94,
+        "wrong": 0,
+        "silent": 1
+      },
+      "occluded": {
+        "matched": 95,
+        "wrong": 0,
+        "silent": 0
+      },
+      "blur": {
+        "matched": 94,
+        "wrong": 0,
+        "silent": 1
+      },
+      "shift": {
+        "matched": 94,
+        "wrong": 0,
+        "silent": 1
+      },
+      "combined": {
+        "matched": 61,
+        "wrong": 0,
+        "silent": 34
+      },
+      "mixed": {
+        "matched": 0,
+        "wrong": 0,
+        "silent": 95
+      }
+    }
+  },
+  "crosscheck": {
+    "pairs": 267,
+    "againstArchiveHints": 0,
+    "matched": 203,
+    "wrong": 0,
+    "silent": 64,
+    "ramp": {
+      "matched": 160,
+      "wrong": 0,
+      "silent": 107
+    },
+    "swappedHints": 0
+  },
+  "identicalRuns": 2,
+  "exact": 190,
+  "distinctWindows": 95
+}

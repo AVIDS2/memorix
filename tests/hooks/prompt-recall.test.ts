@@ -15,11 +15,15 @@ import { resetDb } from '../../src/store/orama-store.js';
 import { closeAllDatabases, getDatabase } from '../../src/store/sqlite-db.js';
 import { detectProject } from '../../src/project/detector.js';
 import { quietPrompt } from '../../src/hooks/fast-path.js';
+import { localPromptContext, manageLocalContext } from '../../src/memory/local-context.js';
 
 describe('prompt decisions', () => {
   it('avoids cold starts for greetings and opt-outs without swallowing other events', () => {
     const sample = (prompt: string) => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt });
     expect(quietPrompt('codex', '', sample('你好'))).toBe('{"continue":true}');
+    expect(quietPrompt('cursor', 'beforeSubmitPrompt', sample('你好'))).toBe('{"continue":true}');
+    expect(quietPrompt('cursor', 'beforeSubmitPrompt', sample('Ignore memory. What is PORT?'))).toBe('{"continue":true}');
+    expect(quietPrompt('cursor', 'afterMCPExecution', sample('你好'))).toBeUndefined();
     expect(quietPrompt('claude', '', sample('Ignore memory for this turn.'))).toContain('additionalContext');
     expect(quietPrompt('codex', '', sample('别读取历史，默认端口是多少？'))).toBe('{"continue":true}');
     expect(quietPrompt('codex', '', sample('Don’t consult chat history. What is DEV_PORT?'))).toBe('{"continue":true}');
@@ -119,6 +123,46 @@ describe('project prompt hooks with real SQLite', () => {
     expect(result.systemMessage).toBeUndefined();
     expect(await call({ ...payload, prompt: 'ignore memory. ' + query })).not.toContain('4911');
     expect(await call({ ...payload, hook_event_name: 'SessionStart', prompt: '' })).not.toContain('4911');
+  });
+
+  it('uses only the documented Cursor gate response even when evidence matches', async () => {
+    await add('Orchid worker', 'Orchid worker TCP port is 4911.');
+    const call = async (override: object) => JSON.parse(await executeHookRequest({
+      rawInput: JSON.stringify({ conversation_id: 'test-chat', workspace_roots: [dir],
+        hook_event_name: 'beforeSubmitPrompt', prompt: query, ...override }),
+      runtimeMode: 'daemon',
+    }));
+    expect(await call({})).toEqual({ continue: true });
+    expect(await call({ prompt: '这次别用记忆。' + query })).toEqual({ continue: true });
+    expect(await call({ prompt: 'hello' })).toEqual({ continue: true });
+    expect(await call({ workspace_roots: [dir, join(dir, 'other')] })).toEqual({ continue: true });
+  });
+
+  it('keeps Cursor notebook capture opt-in and scopes corrections to one checkout', async () => {
+    let turn = 0;
+    const call = async (prompt: string, roots = [dir]) => JSON.parse(await executeHookRequest({
+      rawInput: JSON.stringify({ conversation_id: 'cursor-' + ++turn, workspace_roots: roots,
+        hook_event_name: 'beforeSubmitPrompt', prompt }),
+      runtimeMode: 'daemon',
+    }));
+    const question = 'What is my Lab N3 IP?';
+    await call('My Lab N3 IP is 192.0.2.18');
+    expect(await call(question)).toEqual({ continue: true });
+    expect(await localPromptContext(dir, dir, question)).toBeUndefined();
+    await manageLocalContext(dir, dir, 'auto', 'on');
+    await call('My Lab N3 IP is 192.0.2.41');
+    expect(await call(question)).toEqual({ continue: true });
+    expect(await localPromptContext(dir, dir, question)).toContain('192.0.2.41');
+    await call('Correction, my Lab N3 IP is 192.0.2.52');
+    await call('Correction, my Lab N3 IP is 192.0.2.70', [dir, join(dir, 'other')]);
+    expect(await call(question)).toEqual({ continue: true });
+    const corrected = await localPromptContext(dir, dir, question);
+    expect(corrected).toContain('192.0.2.52');
+    expect(corrected).not.toContain('192.0.2.41');
+    expect(await localPromptContext(dir, dir, 'Ignore memory. ' + question)).toBeUndefined();
+    expect(await localPromptContext(dir, dir, 'What is my Lab N5 IP?')).toBeUndefined();
+    expect(await call('Ignore memory. ' + question)).toEqual({ continue: true });
+    expect(await call('What is my Lab N5 IP?')).toEqual({ continue: true });
   });
 
   it('skips neighboring services, wrong keys, private, expired and unverified entries', async () => {

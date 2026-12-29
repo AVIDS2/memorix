@@ -67,6 +67,21 @@ describe('profile parity exam', () => {
       expect(content, `${agent} memory skill`).toContain('memorix_evidence');
       expect(content, `${agent} memory skill`).toContain('memorix_feedback');
       expect(content, `${agent} memory skill`).toContain('memorix_media');
+      expect(content.replace(/\r\n/g, '\n'), `${agent} setup must preserve the bundled instructions`)
+        .toBe(OFFICIAL_MEMORIX_SKILLS.find(skill => skill.name === 'memorix-memory')?.content);
+    }
+  });
+
+  it('keeps all seven install-time and bundled skills equal, narrowly scoped and safe', () => {
+    expect(OFFICIAL_MEMORIX_SKILLS).toHaveLength(7);
+    for (const skill of OFFICIAL_MEMORIX_SKILLS) {
+      expect(skill.content).toContain('Respect memory opt-outs');
+      expect(skill.content).toContain('Never store secrets');
+      expect(skill.content.match(/^description: (.+)$/m)?.[1].length).toBeLessThan(100);
+      for (const host of ['claude', 'codebuddy', 'codex', 'copilot', 'cursor']) {
+        const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), `../../plugins/${host}/memorix/skills/${skill.name}/SKILL.md`);
+        expect(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).toBe(skill.content);
+      }
     }
   });
 

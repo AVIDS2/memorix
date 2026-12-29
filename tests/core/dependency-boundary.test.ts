@@ -29,7 +29,7 @@ describe('memory kernel dependency boundary', () => {
   it('keeps optional clients, experiment code and agent implementation outside memory services', async () => {
     expect(await violations('src', (target, importer) => {
       if (importer === 'src/cli/memcode-bootstrap.ts' && target === '@memorix/memcode') return false;
-      return /^(?:clients|packages|@memorix\/memcode)(?:\/|$)/.test(target)
+      return /^(?:clients|packages|@memorix\/(?:edge|robot-replay|memcode))(?:\/|$)/.test(target)
         || /(?:^|\/)memorix-lab(?:\/|$)/.test(target);
     })).toEqual([]);
   });

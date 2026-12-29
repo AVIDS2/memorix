@@ -354,7 +354,14 @@ export function verifyToken(token: string) {
     expect(output.systemMessage).toBeUndefined();
   });
 
-  it('routes Claude handoff prompts to one Autopilot brief without injecting broad context', async () => {
+  function injectMode(mode: 'minimal' | 'auto') {
+    vi.doMock('../../src/config/behavior.js', () => ({
+      getBehaviorConfig: () => ({ sessionInject: mode, syncAdvisory: true, autoCleanup: true, formationMode: 'active' }),
+    }));
+  }
+
+  it('routes Claude handoff prompts to one Autopilot brief in minimal mode', async () => {
+    injectMode('minimal');
     const input = normalizeHookInput({
       hook_event_name: 'UserPromptSubmit',
       session_id: 'sess-claude-handoff',
@@ -395,7 +402,17 @@ export function verifyToken(token: string) {
   });
 
   // ─── SessionStart ───
-  it('should inject context on SessionStart (no observation stored)', async () => {
+  it('keeps a new automatic session silent until the prompt supplies relevant evidence', async () => {
+    injectMode('auto');
+    const { output, observation } = await handleHookEvent(normalizeHookInput({
+      hook_event_name: 'SessionStart', source: 'startup', session_id: 'sess-auto-start', cwd: '/home/user/project',
+    }));
+    expect(observation).toBeNull();
+    expect(output.systemMessage).toBeUndefined();
+  });
+
+  it('should inject context on SessionStart in minimal mode (no observation stored)', async () => {
+    injectMode('minimal');
     const payload = {
       hook_event_name: 'SessionStart',
       session_id: 'sess-claude-7',

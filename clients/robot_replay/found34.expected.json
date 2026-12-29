@@ -1,0 +1,12 @@
+{
+  "20261222T030114Z-ep0001": {"finding":"score-without-contact","steps":211,"contactSteps":0,"firstFinalScore":115},
+  "20261222T031109Z-ep0001": {"finding":"short-probe"},
+  "20261222T031119Z-ep0002": {"finding":"unfinished","pending":["yellow_leftmost"]},
+  "20261222T031900Z-ep0003": {"finding":"unfinished","pending":["yellow_leftmost"]},
+  "20261222T032508Z-ep0003": {"finding":"reported-complete","contactSteps":22},
+  "20261222T033216Z-ep0004": {"finding":"unfinished","pending":["green_middle","yellow_leftmost"]},
+  "20261222T033555Z-ep0005": {"finding":"unfinished","pending":["yellow_leftmost"]},
+  "20261222T034015Z-ep0006": {"finding":"reported-complete","contactSteps":14},
+  "20261222T034800Z-ep0007": {"finding":"unfinished","pending":["yellow_leftmost"]},
+  "20261222T035515Z-ep0008": {"finding":"unfinished","pending":["yellow_leftmost"]}
+}

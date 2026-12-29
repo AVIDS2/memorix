@@ -1,7 +1,7 @@
 {
   "name": "memorix",
   "mcpName": "io.github.AVIDS2/memorix",
-  "version": "2.6.2",
+  "version": "2.7.0",
   "description": "Local-first shared memory layer for AI coding agents across MCP clients, Git history, reasoning context, and project sessions.",
   "type": "module",
   "sideEffects": false,
@@ -14,10 +14,12 @@
   "bin": {
     "memorix": "dist/cli/index.js",
     "memorix-hook": "dist/cli/hook.js",
-    "memcode": "dist/cli/memcode.js"
+    "memcode": "dist/cli/memcode.js",
+    "memorix-replay-demo": "clients/replay-demo.mjs"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "imports": { "#memory-sdk": "./dist/sdk.js" },
   "exports": {
     ".": {
       "import": "./dist/index.js",
@@ -60,6 +62,9 @@
     "!docs/superpowers",
     "plugins",
     "clients/python",
+    "clients/replay-demo.mjs",
+    "clients/edge_capture",
+    "clients/robot_replay",
     "ARCHITECTURE_CHARTER.md",
     "!dist/native-memory.*",
     "!clients/**/__pycache__",
@@ -74,10 +79,12 @@
     "llms-full.txt"
   ],
   "scripts": {
+    "pack:components": "node scripts/pack-components.mjs",
+    "test:components": "node scripts/component-smoke.mjs",
+    "test:clients": "node scripts/continuity-handoff-smoke.mjs --clients",
     "test:clients:all": "node scripts/continuity-handoff-smoke.mjs --all-hosts",
     "test:product": "node scripts/product-smoke.mjs",
     "test:continuity": "node scripts/continuity-handoff-smoke.mjs --local && node scripts/continuity-handoff-smoke.mjs --work && node scripts/continuity-handoff-smoke.mjs --topic && node scripts/memcode-memory-smoke.mjs --local-repair",
-    "test:clients": "node scripts/continuity-handoff-smoke.mjs --clients",
     "build:workspaces": "npm --workspaces --if-present run build",
     "build:runtime": "tsup --config tsup.runtime.config.ts",
     "build:cli": "tsup --config tsup.cli.config.ts",

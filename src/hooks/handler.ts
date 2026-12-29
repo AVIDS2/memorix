@@ -481,8 +481,7 @@ async function buildPromptContext(input: NormalizedHookInput, resolvedMode?: Hoo
   if (mode !== 'auto' && (continuationRequested || resolveTaskLens(input.userPrompt).id === 'onboarding')) {
     return [
       'Memorix is available for this handoff or continuation.',
-      'Before broad file or Git exploration, call memorix_project_context with the user\'s actual task.',
-      'If it is not visible yet, use Claude Code tool search for memorix_project_context; use CLI only when MCP discovery is unavailable.',
+      'Before broad file or Git exploration, use memorix_project_context only if prior work is missing. Skip it if the supplied context is sufficient.',
     ].join(' ');
   }
 
@@ -573,16 +572,29 @@ async function handleHookEventCore(input: NormalizedHookInput): Promise<{
   output: HookOutput;
 }> {
   const defaultOutput: HookOutput = { continue: true };
+  const piPrompt = input.event === 'user_prompt' && (input.agent === 'pi' || input.agent === 'omp');
+  if (piPrompt) defaultOutput.memoryAllowed = false;
   if (input.event === 'user_prompt' && (typeof input.userPrompt !== 'string' ||
       declinesMemory(input.userPrompt) || containsCredential(input.userPrompt))) {
     return { observation: null, output: defaultOutput };
   }
-  const promptMode = input.event === 'user_prompt' && (input.agent === 'claude' || input.agent === 'codex')
+  if (piPrompt) defaultOutput.memoryAllowed = true;
+  // Do not read or save a prompt against an arbitrary first folder in a multi-root window.
+  if (input.agent === 'cursor' && input.event === 'user_prompt' && !input.raw?.cwd &&
+      Array.isArray(input.raw?.workspace_roots) && input.raw.workspace_roots.length > 1) {
+    return { observation: null, output: defaultOutput };
+  }
+  const promptMode = input.event === 'user_prompt' && (input.agent === 'claude' || input.agent === 'codex' || input.agent === 'cursor')
     ? await getHookInjectionMode(input) : undefined;
   if (promptMode === 'auto') {
     try {
       if (await capturePersonalPrompt(input)) return { observation: null, output: defaultOutput };
     } catch { return { observation: null, output: defaultOutput }; }
+  }
+  // Cursor's submit gate supports private capture above, but cannot deliver
+  // context. Never turn an unanswered notebook query into a shared observation.
+  if (input.agent === 'cursor' && input.event === 'user_prompt') {
+    return { observation: null, output: defaultOutput };
   }
   const continuationMessage = await buildPromptContext(input, promptMode);
   const output = continuationMessage
@@ -778,6 +790,9 @@ export function formatHookOutput(
   rawEventName: string,
   output: HookOutput,
 ): Record<string, unknown> {
+  if (agent === 'cursor' && rawEventName === 'beforeSubmitPrompt') {
+    return { continue: output.continue };
+  }
   if (agent === 'codex') {
     const codexOutput: Record<string, unknown> = { continue: output.continue };
     if (output.stopReason) codexOutput.stopReason = output.stopReason;

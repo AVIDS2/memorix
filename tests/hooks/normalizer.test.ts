@@ -145,6 +145,14 @@ describe('Hook Normalizer', () => {
       expect(input.command).toBe('npm test');
     });
 
+    it('reads the current Cursor MCP envelope and identifies self-retrieval', () => {
+      const input = normalizeHookInput({ hook_event_name: 'afterMCPExecution',
+        conversation_id: 'c1', tool_name: 'memorix_search',
+        tool_input: '{"query":"Orchid"}', result_json: '{"status":"ok"}' });
+      expect(input).toMatchObject({ event: 'post_tool', agent: 'cursor',
+        toolName: 'memorix_search', toolInput: { query: 'Orchid' }, toolResult: '{"status":"ok"}' });
+    });
+
     it('should normalize Cursor beforeSubmitPrompt → user_prompt', () => {
       const input = normalizeHookInput({
         hook_event_name: 'beforeSubmitPrompt',

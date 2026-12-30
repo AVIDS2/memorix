@@ -48,6 +48,7 @@ type SemanticIndexState = {
 };
 
 const statePromises = new Map<string, Promise<SemanticIndexState | null>>();
+const readers = new Map<string, number>();
 const writeQueues = new Map<string, Promise<void>>();
 const indexBuilds = new Map<string, Promise<boolean>>();
 const mutationCounts = new Map<string, number>();
@@ -93,9 +94,10 @@ async function loadLanceDb(): Promise<any | null> {
     try {
       load = requireFromHere;
       load.resolve('@lancedb/lancedb');
-    } catch {
-      // Vite/Vitest virtual modules have no normal file URL. Resolve from the
-      // package cwd as a test/runtime fallback.
+    } catch (error) {
+      // Only Vitest uses a virtual module URL. Never load native code from
+      // the current workspace when the global CLI lacks this extension.
+      if (!process.env.VITEST) throw error;
       load = createRequire(path.join(process.cwd(), 'package.json'));
       load.resolve('@lancedb/lancedb');
     }
@@ -138,8 +140,13 @@ async function openState(dataDir: string, profile: SemanticIndexProfile): Promis
 
   // A detached backfill worker commits through its own connection.
   const connection = await lance.connect(indexRoot(dataDir), { readConsistencyInterval: 0 });
-  const table = await openExistingTable(connection, profile);
-  return { key: stateKey(dataDir, profile), dataDir, profile, connection, table };
+  try {
+    const table = await openExistingTable(connection, profile);
+    return { key: stateKey(dataDir, profile), dataDir, profile, connection, table };
+  } catch (error) {
+    connection.close?.();
+    throw error;
+  }
 }
 
 /** Identity of one vector row; keep project scope through every derived operation. */
@@ -166,7 +173,10 @@ async function getState(
   let statePromise = statePromises.get(key);
   const cached = Boolean(statePromise);
   if (!statePromise) {
-    statePromise = openState(dataDir, profile);
+    statePromise = openState(dataDir, profile).catch(error => {
+      if (statePromises.get(key) === statePromise) statePromises.delete(key);
+      throw error;
+    });
     statePromises.set(key, statePromise);
   }
   const state = await statePromise;
@@ -209,8 +219,48 @@ function projectPredicate(projectIds?: string | string[]): string | null {
 function queueOperation(key: string, operation: () => Promise<void>): Promise<void> {
   const previous = writeQueues.get(key) ?? Promise.resolve();
   const run = previous.catch(() => undefined).then(operation);
-  writeQueues.set(key, run.catch(() => undefined));
+  const tail = run.catch(() => undefined).finally(() => {
+    if (writeQueues.get(key) === tail) writeQueues.delete(key);
+  });
+  writeQueues.set(key, tail);
   return run;
+}
+
+async function readIndex<T>(
+  dataDir: string, profile: SemanticIndexProfile, work: (state: SemanticIndexState | null) => Promise<T>,
+): Promise<T> {
+  const key = stateKey(dataDir, profile);
+  readers.set(key, (readers.get(key) ?? 0) + 1);
+  try {
+    return await work(await getState(dataDir, profile));
+  } finally {
+    const left = (readers.get(key) ?? 1) - 1;
+    if (left) readers.set(key, left);
+    else readers.delete(key);
+  }
+}
+
+function releaseHandles(state: SemanticIndexState | null | undefined) {
+  try { state?.table?.close?.(); } catch { /* already closed */ }
+  try { state?.connection?.close?.(); } catch { /* already closed */ }
+}
+
+/** Keep recent optimization counters, never an unbounded list of cold project paths. */
+export async function releaseIdleSemanticIndexes(): Promise<number> {
+  let released = 0;
+  for (const [key, pending] of [...statePromises]) {
+    const state = await pending.catch(() => null);
+    if (statePromises.get(key) !== pending || readers.has(key) || pendingVectorBatches.has(key)
+        || writeQueues.has(key) || indexBuilds.has(key)) continue;
+    statePromises.delete(key);
+    releaseHandles(state);
+    if (state) released++;
+  }
+  for (const key of mutationCounts.keys()) {
+    if (mutationCounts.size <= 128) break;
+    if (!statePromises.has(key) && !writeQueues.has(key)) mutationCounts.delete(key);
+  }
+  return released;
 }
 
 function positiveEnvInt(name: string, fallback: number): number {
@@ -265,8 +315,8 @@ async function mergeVectors(dataDir: string, profile: SemanticIndexProfile, reco
   }
   const key = stateKey(dataDir, profile);
   const mutationCount = (mutationCounts.get(key) ?? 0) + 1;
+  mutationCounts.delete(key); // Move the last writer to the end of the eviction order.
   if (mutationCount >= semanticOptimizeEvery()) {
-    mutationCounts.set(key, 0);
     await optimizeState(state).catch(() => undefined);
   } else {
     mutationCounts.set(key, mutationCount);
@@ -324,17 +374,21 @@ export async function listSemanticVectorKeys(
   dataDir: string,
   profile: SemanticIndexProfile,
 ): Promise<Set<string> | null> {
-  const state = await getState(dataDir, profile);
-  if (!state?.table) return null;
-  const rows = await state.table.query().select(['observation_id', 'project_id']).toArray();
-  const keys = new Set<string>();
-  for (const row of rows) {
-    const observationId = Number(row.observation_id);
-    const projectId = String(row.project_id ?? '');
-    if (!Number.isSafeInteger(observationId) || !projectId) continue;
-    keys.add(semanticVectorKey(projectId, observationId));
-  }
-  return keys;
+  return readIndex(dataDir, profile, async state => {
+    if (!state?.table) return null;
+    const keys = new Set<string>();
+    // Consume Arrow batches directly. Do not retain a second, JS object per row.
+    for await (const batch of state.table.query().select(['observation_id', 'project_id'])) {
+      const ids = batch.getChild('observation_id');
+      const projects = batch.getChild('project_id');
+      for (let i = 0; i < batch.numRows; i++) {
+        const id = Number(ids.get(i));
+        const project = String(projects.get(i) ?? '');
+        if (Number.isSafeInteger(id) && project) keys.add(semanticVectorKey(project, id));
+      }
+    }
+    return keys;
+  });
 }
 
 /** Check a small candidate page without reading every key in the semantic table. */
@@ -350,26 +404,27 @@ export async function findSemanticVectorKeys(
   }
   if (unique.size === 0) return new Set();
 
-  const state = await getState(dataDir, profile);
-  if (!state) return null;
-  if (!state.table) return new Set();
+  return readIndex(dataDir, profile, async state => {
+    if (!state) return null;
+    if (!state.table) return new Set();
 
-  const predicate = [...unique.values()].map((candidate) =>
-    `(project_id = '${escapeSqlString(candidate.projectId)}' AND observation_id = ${Math.trunc(candidate.observationId)})`,
-  ).join(' OR ');
-  const rows = await state.table.query()
-    .where(predicate)
-    .select(['observation_id', 'project_id'])
-    .toArray();
-  const found = new Set<string>();
-  for (const row of rows) {
-    const observationId = Number(row.observation_id);
-    const projectId = String(row.project_id ?? '');
-    if (!Number.isSafeInteger(observationId) || !projectId) continue;
-    const key = semanticVectorKey(projectId, observationId);
-    if (unique.has(key)) found.add(key);
-  }
-  return found;
+    const predicate = [...unique.values()].map((candidate) =>
+      `(project_id = '${escapeSqlString(candidate.projectId)}' AND observation_id = ${Math.trunc(candidate.observationId)})`,
+    ).join(' OR ');
+    const rows = await state.table.query()
+      .where(predicate)
+      .select(['observation_id', 'project_id'])
+      .toArray();
+    const found = new Set<string>();
+    for (const row of rows) {
+      const observationId = Number(row.observation_id);
+      const projectId = String(row.project_id ?? '');
+      if (!Number.isSafeInteger(observationId) || !projectId) continue;
+      const key = semanticVectorKey(projectId, observationId);
+      if (unique.has(key)) found.add(key);
+    }
+    return found;
+  });
 }
 
 /** Return persisted vector IDs without loading vector payloads. */
@@ -392,12 +447,13 @@ export async function getSemanticIndexStats(
   dataDir: string,
   profile: SemanticIndexProfile,
 ): Promise<{ rowCount: number; version: number } | null> {
-  const state = await getState(dataDir, profile);
-  if (!state?.table) return null;
-  return {
-    rowCount: await state.table.countRows(),
-    version: typeof state.table.version === 'function' ? await state.table.version() : 0,
-  };
+  return readIndex(dataDir, profile, async state => {
+    if (!state?.table) return null;
+    return {
+      rowCount: await state.table.countRows(),
+      version: typeof state.table.version === 'function' ? await state.table.version() : 0,
+    };
+  });
 }
 
 /** Compact Lance fragments and prune old manifests for a semantic profile. */
@@ -514,32 +570,33 @@ export async function searchSemanticVectors(options: {
   status?: string | 'all';
   limit?: number;
 }): Promise<SemanticVectorHit[] | null> {
-  const state = await getState(options.dataDir, options.profile);
-  if (!state?.table) return null;
+  return readIndex(options.dataDir, options.profile, async state => {
+    if (!state?.table) return null;
 
-  const requestedLimit = Math.max(1, Math.floor(options.limit ?? 20));
-  const limit = Math.min(10_000, requestedLimit);
-  let query = state.table.vectorSearch(options.vector);
-  const projectWhere = projectPredicate(options.projectId);
-  if (projectWhere) query = query.where(projectWhere);
-  // Status and visibility are intentionally checked against SQLite after the
-  // bounded candidate fetch. The shadow row can lag a lifecycle update by a
-  // few milliseconds; filtering here would make a newly-reactivated memory
-  // invisible until the next vector write.
-  const rows = await query
-    .limit(limit)
-    .select(['observation_id', 'project_id', 'status', 'visibility', '_distance'])
-    .toArray();
+    const requestedLimit = Math.max(1, Math.floor(options.limit ?? 20));
+    const limit = Math.min(10_000, requestedLimit);
+    let query = state.table.vectorSearch(options.vector);
+    const projectWhere = projectPredicate(options.projectId);
+    if (projectWhere) query = query.where(projectWhere);
+    // Status and visibility are intentionally checked against SQLite after the
+    // bounded candidate fetch. The shadow row can lag a lifecycle update by a
+    // few milliseconds; filtering here would make a newly-reactivated memory
+    // invisible until the next vector write.
+    const rows = await query
+      .limit(limit)
+      .select(['observation_id', 'project_id', 'status', 'visibility', '_distance'])
+      .toArray();
 
-  return rows
-    .map((row: any) => ({
-      observationId: Number(row.observation_id),
-      projectId: String(row.project_id),
-      ...(row.status ? { status: String(row.status) } : {}),
-      ...(row.visibility ? { visibility: String(row.visibility) } : {}),
-      distance: Number(row._distance ?? Number.POSITIVE_INFINITY),
-    }))
-    .filter((row: SemanticVectorHit) => Number.isFinite(row.distance));
+    return rows
+      .map((row: any) => ({
+        observationId: Number(row.observation_id),
+        projectId: String(row.project_id),
+        ...(row.status ? { status: String(row.status) } : {}),
+        ...(row.visibility ? { visibility: String(row.visibility) } : {}),
+        distance: Number(row._distance ?? Number.POSITIVE_INFINITY),
+      }))
+      .filter((row: SemanticVectorHit) => Number.isFinite(row.distance));
+  });
 }
 
 /** Close native connections and release this process's derived-index cache. */
@@ -548,7 +605,7 @@ export async function closeSemanticIndexes(): Promise<void> {
   await Promise.all([...writeQueues.values()]);
   for (const statePromise of statePromises.values()) {
     const state = await statePromise.catch(() => null);
-    try { state?.connection?.close?.(); } catch { /* best effort */ }
+    releaseHandles(state);
   }
   statePromises.clear();
   writeQueues.clear();
@@ -559,12 +616,13 @@ export async function closeSemanticIndexes(): Promise<void> {
 /** Close only the semantic tables rooted in one Memorix data directory. */
 export async function closeSemanticIndex(dataDir: string): Promise<void> {
   const prefix = `${path.resolve(dataDir)}::`;
+  for (const key of mutationCounts.keys()) if (key.startsWith(prefix)) mutationCounts.delete(key);
   await Promise.all([...pendingVectorBatches.keys()].filter((key) => key.startsWith(prefix)).map(flushPendingVectorBatch));
   await Promise.all([...writeQueues.entries()].filter(([key]) => key.startsWith(prefix)).map(([, queue]) => queue));
   for (const [key, statePromise] of statePromises.entries()) {
     if (!key.startsWith(prefix)) continue;
     const state = await statePromise.catch(() => null);
-    try { state?.connection?.close?.(); } catch { /* best effort */ }
+    releaseHandles(state);
     statePromises.delete(key);
     writeQueues.delete(key);
     indexBuilds.delete(key);
@@ -578,7 +636,7 @@ export async function closeSemanticIndexProfile(dataDir: string, profile: Semant
   await flushPendingVectorBatch(key);
   await writeQueues.get(key);
   const state = await statePromises.get(key)?.catch(() => null);
-  try { state?.connection?.close?.(); } catch { /* best effort */ }
+  releaseHandles(state);
   statePromises.delete(key);
   writeQueues.delete(key);
   indexBuilds.delete(key);
@@ -590,6 +648,7 @@ export function resetSemanticIndexRuntime(): void {
   for (const pending of pendingVectorBatches.values()) {
     if (pending.timer) clearTimeout(pending.timer);
   }
+  readers.clear();
   pendingVectorBatches.clear();
   statePromises.clear();
   writeQueues.clear();

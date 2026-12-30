@@ -78,8 +78,8 @@ export function buildCliHeapBannerPrelude(): string {
     '__watch=__words[0]==="store"&&__words[1]==="watch";}',
     // When Node already provides the normal server budget, do not load the
     // entire CLI a second time before the host can list tools.
-    `const __ready=__cmd==="serve"&&!process.env.MEMORIX_HEAP_MB&&__mxHeapStats().heap_size_limit>=${DEFAULT_CLI_HEAP_MB}*1048576;`,
-    'if(!__watch&&!__ready){process.env.__MEMORIX_HEAP="1";',
+    `const __ready=(__cmd==="serve"||(!__args.length&&(!process.stdin.isTTY||!process.stdout.isTTY)))&&!__hookEntry&&!process.env.MEMORIX_HEAP_MB&&__mxHeapStats().heap_size_limit>=${DEFAULT_CLI_HEAP_MB}*1048576;`,
+    'if(!__watch&&!__ready&&(__args[0]!=="resources"||process.env.MEMORIX_HEAP_MB)){process.env.__MEMORIX_HEAP="1";',
     `const __fallback=__hookEntry||__cmd==="hook"?${DEFAULT_HOOK_HEAP_MB}:${DEFAULT_CLI_HEAP_MB};`,
     'const __raw=__hookEntry||__cmd==="hook"?process.env.MEMORIX_HOOK_HEAP_MB:process.env.MEMORIX_HEAP_MB;',
     'const __n=Number(__raw);',

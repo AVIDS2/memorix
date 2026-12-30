@@ -54,6 +54,36 @@ describe('single-owner companion v1', () => {
     vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   });
+  it('keeps old and new notes searchable across pages and rechecks withdrawal before the next batch', async () => {
+    const m = client.companion();
+    for (let i = 0; i < 515; i++) {
+      const note = await m.observe({ role: 'user', text: 'Remember locker key number tag' + i, topic: 'locker.' + i });
+      expect(note).toBeDefined();
+    }
+    await client.close();
+    client = await open('personal-a');
+    const notes = client.companion();
+    expect(await notes.list()).toHaveLength(515);
+    expect((await notes.export()).records).toHaveLength(515);
+    expect((await notes.recall('tag0'))[0]?.text).toContain('tag0');
+    const last = (await notes.recall('tag514'))[0];
+    expect(last.text).toContain('tag514');
+    const batches: number[] = [];
+    const semantic = client.companion({ embed: async texts => {
+      batches.push(texts.length - 1);
+      return texts.map((text, i) => !i || text.endsWith('tag514') ? [1, 0] : [0, 1]);
+    } });
+    expect((await semantic.recall('lookup'))[0]?.id).toBe(last.id);
+    expect(batches).toEqual([512, 3]);
+    const callback = vi.fn(async (texts: string[]) => {
+      await notes.forget(last.id);
+      return texts.map(() => [1, 0]);
+    });
+    expect(await client.companion({ embed: callback }).recall('lookup')).toEqual([]);
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(await notes.recall('tag514')).toEqual([]);
+  }, 60_000);
+
   it('separates recurring time from venue, and a routine from an intention', async () => {
     const m = client.companion({ everyday: true });
     const say = (text: string) => m.onTurn({ role: 'user', text });
@@ -199,6 +229,51 @@ describe('single-owner companion v1', () => {
     const spy = vi.fn(async () => 'unreachable');
     expect(await m.adaptiveAnswer('Do not remember my build target', spy)).toBeUndefined();
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('uses confirmed event time after reopening and resists out-of-order corrections', async () => {
+    const t = Date.now();
+    const m = client.companion({ everyday: true });
+    const confirm = (observedAt: number) => m.observe({ role: 'user', text: 'Remember my timezone is UTC.', observedAt });
+    const first = await confirm(t - 3000);
+    const latest = await confirm(t - 1000);
+    expect(latest?.id).toBe(first?.id);
+    expect(await confirm(t - 1000)).toBeUndefined();
+    await client.close();
+    client = await open('personal-a');
+    const resumed = client.companion({ everyday: true });
+    expect(await resumed.observe({ role: 'user', text: 'Remember my timezone is CET.', observedAt: t - 2000 })).toBeUndefined();
+    expect(await resumed.recall('我的时区是什么？')).toMatchObject([{ text: 'my timezone is UTC.' }]);
+    expect(await resumed.recall("What is Alex's time zone?")).toEqual([]);
+    expect(await resumed.recall('同事的时区是什么？')).toEqual([]);
+  });
+
+  it('uses live personal fields across languages without embedding unrelated notes', async () => {
+    const embed = vi.fn(async () => { throw new Error('unexpected embedding'); });
+    const m = client.companion({ everyday: true, embed });
+    await m.observe({ role: 'user', text: 'I use imperial units.' });
+    await m.observe({ role: 'user', text: '我的首选语言是中文。' });
+    expect(await m.recall('我用公制还是英制？')).toMatchObject([{ text: 'I use imperial units.' }]);
+    expect(await m.recall('What language do I prefer?')).toMatchObject([{ text: '我的首选语言是中文。' }]);
+    await m.onTurn({ role: 'user', text: 'Forget my unit preference.' });
+    expect(await m.recall('我用什么单位制？')).toEqual([]);
+    expect(embed).not.toHaveBeenCalled();
+  });
+
+  it('still finds owner-defined fields without a built-in key', async () => {
+    const m = client.companion({ everyday: true });
+    await m.observe({ role: 'user', topic: 'custom.zone', text: 'Remember my time zone is UTC.' });
+    expect(await m.recall('What is my time zone?')).toMatchObject([{ text: 'my time zone is UTC.' }]);
+  });
+
+  it('does not fill empty everyday answers with weak positive semantic matches', async () => {
+    const m = client.companion({ everyday: true, embed: async ([, ...notes]) =>
+      [[1, 0], ...notes.map(n => n.includes('bicycle') ? [0.8, 0.6] : [0.2, 0.98])] });
+    await m.observe({ role: 'user', text: 'Remember the library closes at dusk.' });
+    expect(await m.recall('Where do I park?')).toEqual([]);
+    expect(await m.recall('When does the library close?')).toHaveLength(1);
+    await m.observe({ role: 'user', text: 'Remember I love riding my bicycle.' });
+    expect(await m.recall('Do I enjoy cycling?')).toMatchObject([{ text: 'I love riding my bicycle.' }]);
   });
 
   it('keeps an explicit odd fact across restarts and expires only the inferred preference', async () => {
@@ -353,11 +428,14 @@ describe('single-owner companion v1', () => {
     const m = client.companion();
     const old = await m.observe({ role: 'user', text: 'I like tea' });
     const store = (await import('../../src/store/obs-store.js')).getObservationStore();
-    const original = store.loadByProject.bind(store);
-    vi.spyOn(store, 'loadByProject').mockImplementationOnce(async (...args) => {
+    // A live key no longer requires a workspace scan. Race precisely between
+    // the initial snapshot and the transaction's compare-and-swap check.
+    const original = store.findByTopicKey.bind(store);
+    vi.spyOn(store, 'findByTopicKey').mockImplementationOnce(async (...args) => {
+      const snapshot = await original(...args);
       await client.store({ entityName: 'companion', title: 'new', narrative: 'Explicit update',
         type: 'discovery', topicKey: old!.topicKey, sourceDetail: 'explicit', valueCategory: 'core' });
-      return original(...args);
+      return snapshot;
     });
     await expect(m.observe({ role: 'user', text: 'I dislike tea' })).rejects.toThrow(/changed during capture/);
     expect((await client.get(old!.id))?.narrative).toBe('Explicit update');

@@ -1,7 +1,7 @@
 {
   "name": "memorix",
   "mcpName": "io.github.AVIDS2/memorix",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "description": "Local-first shared memory layer for AI coding agents across MCP clients, Git history, reasoning context, and project sessions.",
   "type": "module",
   "sideEffects": false,
@@ -65,6 +65,10 @@
     "clients/replay-demo.mjs",
     "clients/edge_capture",
     "clients/robot_replay",
+    "clients/stdio-relay/*.go",
+    "clients/stdio-relay/go.mod",
+    "!dist/cli/memorix-stdio",
+    "!dist/cli/memorix-stdio.exe",
     "ARCHITECTURE_CHARTER.md",
     "!dist/native-memory.*",
     "!clients/**/__pycache__",
@@ -88,6 +92,8 @@
     "build:workspaces": "npm --workspaces --if-present run build",
     "build:runtime": "tsup --config tsup.runtime.config.ts",
     "build:cli": "tsup --config tsup.cli.config.ts",
+    "build:relay:windows": "go -C clients/stdio-relay build -trimpath -buildvcs=false -ldflags \"-s -w\" -o ../../dist/cli/memorix-stdio.exe .",
+    "build:relay:unix": "go -C clients/stdio-relay build -trimpath -buildvcs=false -ldflags \"-s -w\" -o ../../dist/cli/memorix-stdio .",
     "build:memcode": "tsup --config tsup.memcode.config.ts",
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build:runtime && npm run build:workspaces && npm run build:cli && npm run build:memcode",
     "dev": "tsup --watch",
@@ -199,10 +205,9 @@
     "typescript": "^5.7.0",
     "unpdf": "^1.8.0",
     "yaml": "2.9.0",
-    "zod": "^3.24.0"
+    "zod": "^4.5.2"
   },
   "optionalDependencies": {
-    "@lancedb/lancedb": "^0.40.0",
     "better-sqlite3": "^12.11.1"
   },
   "overrides": {
@@ -230,6 +235,7 @@
     "sharp": "^0.35.5"
   },
   "devDependencies": {
+    "@lancedb/lancedb": "^0.40.0",
     "@earendil-works/pi-ai": "1.10.0",
     "@types/better-sqlite3": "^7.6.0",
     "@types/node": "^22.0.0",

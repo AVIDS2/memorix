@@ -288,7 +288,9 @@ describe('Cross-Language Local Memory IPC (Node & Python/ROS2 Bridge)', () => {
     const { stdout, stderr } = await execFileAsync(pyCmd, ['-c', script], {
       encoding: 'utf8',
       windowsHide: true,
-      timeout: 10_000,
+      // Windows CI can spend over 10s starting Python and doing the eight
+      // sequential pipe calls. Keep the client deadlines and all assertions.
+      timeout: process.platform === 'win32' ? 25_000 : 10_000,
     });
     expect(stderr).toBe('');
     const out = JSON.parse(stdout.trim()) as { ping: string; cur: number[]; past: number[]; s1: number; s2: number };

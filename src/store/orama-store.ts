@@ -980,7 +980,7 @@ export async function countIndexedDocuments(database?: AnyOrama): Promise<number
 /**
  * Reset the database instance (useful for testing).
  */
-export async function resetDb(): Promise<void> {
+export async function resetDb(options: { preserveStats?: boolean } = {}): Promise<void> {
   dbGeneration++;
   db = null;
   dbInitPromise = null;
@@ -988,6 +988,7 @@ export async function resetDb(): Promise<void> {
   embeddingDimensions = null;
   indexEmbeddingProvider = null;
   deferredCachedVectorHydration = null;
+  if (options.preserveStats) return;
   observationAccessStats.clear();
   lastSearchModeByProject.clear();
   lastSearchDiagnosticsByProject.clear();

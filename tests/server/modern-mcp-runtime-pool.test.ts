@@ -34,6 +34,17 @@ describe('modern MCP runtime pool', () => {
     expect(counter.closed).toBe(1);
   });
 
+  it('does not pin an entry after a bridge constructor throws', async () => {
+    const counter = { created: 0, closed: 0 };
+    const pool = new ModernMcpRuntimePool(0);
+    const runtime = await runtimeFactory(counter)();
+    runtime.createBridge = () => { throw new Error('schema failed'); };
+    await expect(pool.createBridge('bad', async () => runtime)).rejects.toThrow('schema failed');
+    expect(pool.stats().activeRefs).toBe(0);
+    expect(await pool.evictIdle()).toBe(1);
+    expect(counter.closed).toBe(1);
+  });
+
   it('keeps runtimes separate when projects share the flat data directory', async () => {
     const counter = { created: 0, closed: 0 };
     const pool = new ModernMcpRuntimePool(32);

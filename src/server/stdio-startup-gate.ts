@@ -102,6 +102,7 @@ export class StdioStartupGate {
   };
 
   private readonly onStdinEnd = (): void => {
+    if (this.stdinEnded || this.stopped) return;
     this.stdinEnded = true;
     if (this.ready) this.finishInput();
   };
@@ -118,9 +119,13 @@ export class StdioStartupGate {
   start(): void {
     if (this.started || this.stopped) return;
     this.started = true;
+    // IPC and stdin chunks can split a multibyte code point.
+    this.stdin.setEncoding('utf8');
     this.stdin.on('data', this.onData);
     this.stdin.on('error', this.onStdinError);
     this.stdin.on('end', this.onStdinEnd);
+    // Destroyed pipes can emit close without an orderly EOF.
+    this.stdin.on('close', this.onStdinEnd);
   }
 
   /** Release queued messages only after StdioServerTransport has installed its listener. */
@@ -143,6 +148,7 @@ export class StdioStartupGate {
     this.stdin.off('data', this.onData);
     this.stdin.off('error', this.onStdinError);
     this.stdin.off('end', this.onStdinEnd);
+    this.stdin.off('close', this.onStdinEnd);
     this.queuedMessages.length = 0;
     this.pendingInput = '';
     this.queuedBytes = 0;
@@ -275,8 +281,8 @@ export class StdioStartupGate {
 
   private finishInput(): void {
     if (!this.ready || this.input.destroyed || this.input.writableEnded) return;
-    this.input.end();
     this.input.once('end', () => this.notifyEnd());
+    this.input.end();
   }
 
   private notifyEnd(): void {
@@ -291,6 +297,7 @@ export class StdioStartupGate {
     this.stdin.off('data', this.onData);
     this.stdin.off('error', this.onStdinError);
     this.stdin.off('end', this.onStdinEnd);
+    this.stdin.off('close', this.onStdinEnd);
     this.queuedMessages.length = 0;
     this.pendingInput = '';
     this.queuedBytes = 0;

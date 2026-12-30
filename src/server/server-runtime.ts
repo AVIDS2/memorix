@@ -45,6 +45,14 @@ import type {
 
 const AUTOPILOT_RETRIEVAL_BOUNDARY_TTL_MS = 2 * 60 * 1000;
 
+type MaintenanceWorker = { readonly busy?: boolean; stop(options?: { pauseGraph?: boolean }): void };
+// Shared stdio acquires/releases only inside the business queue. Workers use
+// immutable project arguments and can outlive their first transport.
+const sharedWorkers = new Map<string, { worker: MaintenanceWorker; refs: number }>();
+export function hasActiveMaintenance(): boolean {
+  return [...sharedWorkers.values()].some(({ worker }) => worker.busy);
+}
+
 export interface MemorixRuntime {
   readonly context: ServerContext;
   readonly projectId: string;
@@ -335,16 +343,32 @@ export async function createMemorixRuntime(
     initLLM({ projectRoot: project.rootPath });
   };
 
-  let maintenanceWorker: { stop(options?: { pauseGraph?: boolean }): void } | null = null;
+  // Flat storage can contain several distinct project IDs and roots.
+  const workerKey = () => JSON.stringify([projectDir, project.id, project.rootPath]);
+  let maintenanceWorker: MaintenanceWorker | null = null;
   let maintenanceGeneration = 0;
   let transportClosed = false;
   const stopMaintenance = () => {
     maintenanceGeneration++;
-    maintenanceWorker?.stop({ pauseGraph: true });
+    if (!maintenanceWorker) return;
+    const shared = options.sharedStdio && sharedWorkers.get(workerKey());
+    if (!shared || --shared.refs === 0) {
+      if (shared) sharedWorkers.delete(workerKey());
+      maintenanceWorker.stop({ pauseGraph: true });
+    }
     maintenanceWorker = null;
   };
   const startProjectMaintenanceWorker = async (autoCleanup = false): Promise<void> => {
     if (transportClosed) return;
+    if (options.sharedStdio) {
+      if (maintenanceWorker) return;
+      const existing = sharedWorkers.get(workerKey());
+      if (existing) {
+        existing.refs++;
+        maintenanceWorker = existing.worker;
+        return;
+      }
+    }
     stopMaintenance();
     const generation = maintenanceGeneration;
     const [{ MaintenanceJobStore, MaintenanceJobWorker }, maintenance, observations, lifecycle] = await Promise.all([
@@ -427,6 +451,7 @@ export async function createMemorixRuntime(
         { projectId: project.id, pollIntervalMs: 2_000 },
       );
     worker.start();
+    if (options.sharedStdio) sharedWorkers.set(workerKey(), { worker, refs: 1 });
     maintenanceWorker = worker;
   };
 
@@ -614,7 +639,7 @@ export async function createMemorixRuntime(
     stopMaintenance();
     void derivedViews.closeAll({
       // Never reset the process-global Orama facade while other HTTP sessions may share it.
-      skipNames: dashboardMode === 'control-plane' ? new Set(['orama']) : undefined,
+      skipNames: dashboardMode === 'control-plane' || options.sharedStdio ? new Set(['orama']) : undefined,
     });
 
     console.error(`[memorix] Switching project: ${project.id} → ${newCanonicalId}`);
@@ -662,9 +687,10 @@ export async function createMemorixRuntime(
     writeLastProjectRoot(project.rootPath);
     runtimeHydratedForDir = null;
     projectRuntimeInitPromise = null;
-    void ensureProjectRuntimeInitialized().catch((err) => {
+    const hydration = ensureProjectRuntimeInitialized().catch((err) => {
       console.error(`[memorix] Background project runtime init failed: ${err instanceof Error ? err.message : err}`);
     });
+    if (options.sharedStdio) await hydration;
     try {
       await startProjectMaintenanceWorker();
     } catch {
@@ -677,7 +703,7 @@ export async function createMemorixRuntime(
     transportClosed = true;
     stopMaintenance();
     void derivedViews.closeAll({
-      skipNames: dashboardMode === 'control-plane' ? new Set(['orama']) : undefined,
+      skipNames: dashboardMode === 'control-plane' || options.sharedStdio ? new Set(['orama']) : undefined,
     });
     const agentId = currentAgentId;
     currentAgentId = undefined;

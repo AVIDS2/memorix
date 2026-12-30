@@ -210,6 +210,11 @@ function contentTerms(text: string) {
   return terms(text).filter(word => !framing.has(word));
 }
 
+export function contentMatch(query: string) {
+  const content = new Set(contentTerms(query));
+  return (text: string) => contentTerms(text).some(word => content.has(word));
+}
+
 /** A shared word such as "weekly" cannot select another team's meeting. */
 export function everydaySelection<T extends { narrative: string; topicKey?: string }>(query: string, rows: T[], semantic = false) {
   const q = query.normalize('NFKC').toLowerCase().replace(/([\p{Script=Han}])的(?=\p{Script=Han})/gu, '$1').replace(/提交/g, '交');
@@ -251,7 +256,7 @@ export function everydaySelection<T extends { narrative: string; topicKey?: stri
     return overlap.length >= 2 || (words.size === 1 && overlap.length === 1 && overlap[0].length >= 5);
   });
   if (likely.length === 1) return [likely[0].row];
-  const content = new Set(contentTerms(q));
+  const matchesContent = contentMatch(q);
   return rows.filter(r => !r.topicKey?.includes('/routine/') &&
-    (semantic || contentTerms(r.narrative).some(word => content.has(word))));
+    (semantic || matchesContent(r.narrative)));
 }

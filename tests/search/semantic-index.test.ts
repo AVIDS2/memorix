@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   closeSemanticIndexes,
   closeSemanticIndex,
+  releaseIdleSemanticIndexes,
   createSemanticIndexProfile,
   deleteSemanticVector,
   ensureSemanticIndex,
@@ -29,6 +30,24 @@ describe.skipIf(process.platform === 'darwin' && process.arch === 'x64')('persis
     resetSemanticIndexRuntime();
     if (dataDir) await rm(dataDir, { recursive: true, force: true });
     dataDir = '';
+  });
+
+  it('skips active reads and queued writes and reopens the same vectors after standby', async () => {
+    dataDir = await mkdtemp(path.join(tmpdir(), 'memorix-semantic-idle-'));
+    const profile = createSemanticIndexProfile({ name: 'idle', dimensions: 3 });
+    const record = { observationId: 1, projectId: 'alpha', status: 'active', vector: [1, 0, 0] };
+    await upsertSemanticVectors(dataDir, profile, [record]);
+    await ensureSemanticIndex(dataDir, profile);
+    const read = searchSemanticVectors({ dataDir, profile, vector: record.vector });
+    expect(await releaseIdleSemanticIndexes()).toBe(0);
+    expect((await read)?.[0].observationId).toBe(1);
+    const pending = upsertSemanticVector(dataDir, profile, { ...record, observationId: 2 });
+    expect(await releaseIdleSemanticIndexes()).toBe(0);
+    await pending;
+    await ensureSemanticIndex(dataDir, profile);
+    expect(await releaseIdleSemanticIndexes()).toBe(1);
+    expect(await releaseIdleSemanticIndexes()).toBe(0);
+    expect(await listSemanticVectorKeys(dataDir, profile)).toEqual(new Set(['alpha:1', 'alpha:2']));
   });
 
   it('stores and searches vectors without exposing full documents', async () => {

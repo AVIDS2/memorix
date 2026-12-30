@@ -29,6 +29,11 @@ export default defineConfig([
     // The runtime is loaded after heap selection. Like the dedicated hooks,
     // it needs the ESM require shim but must never start another launcher.
     entry: {
+      'cli/stdio-host': 'src/cli/stdio-host.ts',
+      'cli/stdio-entry': 'src/cli/stdio-entry.ts',
+      'cli/resources-entry': 'src/cli/resources-entry.ts',
+      'cli/stdio-bootstrap': 'src/cli/stdio-bootstrap.ts',
+      'cli/stdio-runtime': 'src/server/modern-mcp-bridge.ts',
       'cli/index-runtime': 'src/cli/index.ts',
       'cli/hook': 'src/cli/hook-entry.ts',
       'cli/hook-runtime': 'src/cli/hook-runtime-entry.ts',
@@ -42,6 +47,7 @@ export default defineConfig([
     shims: true,
     define,
     banner: { js: hookBanner },
+    onSuccess: 'node scripts/build-stdio-catalog.mjs',
     noExternal: cliNoExternal,
     external: cliExternal,
     esbuildOptions(options) {

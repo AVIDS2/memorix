@@ -15,7 +15,7 @@ export async function registerKgCompatTools(registrar: ToolRegistrar, ctx: Serve
   } = ctx;
 
   let enableKG = isToolInProfile('create_entities', toolProfile);
-  try {
+  if (!enableKG) try {
     const { homedir } = await import('node:os');
     const { join } = await import('node:path');
     const { readFile } = await import('node:fs/promises');

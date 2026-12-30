@@ -181,6 +181,29 @@ describe('API multimodal mapping', () => {
     });
   });
 
+  it('bounds native Gemini fan-out and keeps each vector aligned with its input', async () => {
+    await withEmbeddingEnv({
+      MEMORIX_EMBEDDING_API_KEY: 'test-key',
+      MEMORIX_EMBEDDING_BASE_URL: 'https://generativelanguage.googleapis.com/v1beta',
+      MEMORIX_EMBEDDING_MODEL: 'gemini-embedding-2-preview',
+      MEMORIX_EMBEDDING_DIMENSIONS: '3',
+    }, async () => {
+      let active = 0, peak = 0;
+      vi.stubGlobal('fetch', async (_url: string, options: RequestInit) => {
+        const body = JSON.parse(String(options.body));
+        peak = Math.max(peak, ++active);
+        await new Promise(resolve => setTimeout(resolve, 4));
+        active--;
+        return Response.json({ embedding: { values: [Number(body.content.parts[0].text), 1, 2] } });
+      });
+      const provider = await APIEmbeddingProvider.create();
+      const texts = Array.from({ length: 13 }, (_, i) => String(i+1));
+      const vectors = await provider!.embedBatch(texts);
+      expect(peak).toBeLessThanOrEqual(4);
+      expect(vectors.map(v => v[0])).toEqual(texts.map(Number));
+    });
+  });
+
   it('uses the native Gemini embedContent contract and omits task type for Gemini 2', async () => {
     await withEmbeddingEnv({
       MEMORIX_EMBEDDING_API_KEY: 'test-key',

@@ -6,6 +6,10 @@ export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhig
 export type ThinkingLevel = typeof THINKING_LEVELS[number];
 
 export interface MemorixTomlConfig {
+  resources?: {
+    profile?: 'low' | 'auto' | 'performance'; auto_clean?: boolean;
+    standby_seconds?: number; log_mib?: number; vector_disk_mib?: number;
+  };
   agent?: {
     thinking?: ThinkingLevel;
     provider?: string;
@@ -171,6 +175,21 @@ export function parseTomlConfig(content: string, filePath: string): MemorixTomlC
   }
 
   const config = root as MemorixTomlConfig;
+  const mode = config.resources?.profile;
+  for (const [key, min, max] of [
+    ['standby_seconds', 0, 86400], ['log_mib', 1, 256], ['vector_disk_mib', 1, 16384],
+  ] as const) {
+    const value = config.resources?.[key];
+    if (value !== undefined && (!Number.isInteger(value) || value < min || value > max)) {
+      throw new Error(`Invalid resources.${key}. Expected an integer from ${min} to ${max}.`);
+    }
+  }
+  if (config.resources?.auto_clean !== undefined && typeof config.resources.auto_clean !== 'boolean') {
+    throw new Error('Invalid resources.auto_clean. Expected true or false.');
+  }
+  if (mode !== undefined && !['low', 'auto', 'performance'].includes(mode)) {
+    throw new Error('Invalid resources.profile. Choose low, auto or performance.');
+  }
   for (const [name, lane] of [['agent', config.agent], ['memory.llm', config.memory?.llm]] as const) {
     if (lane?.thinking !== undefined && !THINKING_LEVELS.includes(lane.thinking)) {
       throw new Error(`Invalid ${name}.thinking in ${filePath}. Choose ${THINKING_LEVELS.join(', ')}.`);

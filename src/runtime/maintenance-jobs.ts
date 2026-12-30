@@ -637,6 +637,7 @@ export class MaintenanceJobWorker {
   private readonly kinds?: readonly MaintenanceJobKind[];
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  get busy(): boolean { return this.running; }
   private activeGraphId?: string;
 
   constructor(

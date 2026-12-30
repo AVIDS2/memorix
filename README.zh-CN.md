@@ -48,7 +48,9 @@
 
 周五同事修好了构建，周一换个助手，它又建议你试一遍已经失败两次的方案。让它先查项目记忆，就能看到之前试过什么、最后怎么改，以及对应的提交。Memorix 用 Git 识别项目，将记录保存在本机 SQLite 中。
 
-**[2.7.0 更新](CHANGELOG.md#270---2026-12-29)** · [具身记忆预览](#visual-replay) · [日常笔记本](docs/ASSISTANT.zh-CN.md) · [WorkBuddy 与 Qwen Code](#快速开始) · [模型配置与思考等级](#配置) · [项目选择与记忆恢复](#记忆模型)
+**[2.7.1 更新](CHANGELOG.md#271---2026-12-30)** · [多客户端共享](docs/STDIO_MEMORY.md#optional-local-sharing) · [具身记忆预览](#visual-replay) · [日常笔记本](docs/ASSISTANT.zh-CN.md) · [WorkBuddy 与 Qwen Code](#快速开始) · [模型配置与思考等级](#配置) · [项目选择与记忆恢复](#记忆模型)
+
+**笔记多了，旧事也能找回。** 个人助手可以跨越 512 条活跃笔记检索，按整本笔记计算相关性。多开编辑器时，可选用共享服务，空闲时释放本地模型。运行 `memorix resources` 查看占用。[语义搜索升级说明](docs/SETUP.md#smaller-install)
 
 <h2 id="支持你的-agent"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-agents.svg"><img src="assets/tags/section-agents.svg" alt="支持你的 Agent" height="32" /></picture></h2>
 
@@ -204,7 +206,7 @@ memorix doctor verify
 
 **从 2.6.1 之前的版本升级？** 如果项目 `.env` 里配置了 `MEMORIX_SYNC_*` 或 `MEMORIX_RERANK_CANDIDATE_LIMIT`，请先把这些设置移到自己的终端环境或 `~/.memorix/.env`。[升级与恢复](docs/SETUP.md#upgrade-and-recovery)
 
-[精简安装](docs/SETUP.md#smaller-install) · [按助手选择安装命令](docs/SETUP.md#agent-setup-commands) · [手动配置 MCP](docs/SETUP.md#4-manual-mcp-client-setup)
+[精简安装](docs/SETUP.md#smaller-install) · [内存与磁盘管理](docs/STDIO_MEMORY.md#resource-controls) · [按助手选择安装命令](docs/SETUP.md#agent-setup-commands) · [手动配置 MCP](docs/SETUP.md#4-manual-mcp-client-setup)
 
 <h2 id="快速开始"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/section-quick-start.svg"><img src="assets/tags/section-quick-start.svg" alt="快速开始" height="32" /></picture></h2>
 
@@ -273,14 +275,14 @@ memorix search "测试缓存"
 
 命令行只展示匹配的原话。要让聊天应用自动使用这些信息，请在用户同意后，为每人建立独立工作区并启用 [Companion SDK](docs/COMPANION.md#integrate-everyday-memory) 的 `everyday: true`。自动笔记默认保留 30 天，以“记住”开头的内容可长期保留，直到主动撤回。
 
-[查看完整能力矩阵与命令速查](docs/API_REFERENCE.md#capability-guide) · [2.7.0 完整更新记录](CHANGELOG.md#270---2026-12-29)
+[查看完整能力矩阵与命令速查](docs/API_REFERENCE.md#capability-guide) · [2.7.1 完整更新记录](CHANGELOG.md#271---2026-12-30)
 
 <h3 id="visual-replay">具身记忆 · 实验预览</h3>
 
 同一个货架换了光照，助手能找到上次的记录吗？运行下面的演示，观察它何时给出历史记录、何时要求复核，以及切换环境后如何保持安静。仅用合成指纹和临时数据库，无需硬件、Python 或模型密钥。
 
 ```sh
-npx --yes --package=memorix@2.7.0 memorix-replay-demo
+npx --yes --package=memorix@2.7.1 memorix-replay-demo
 ```
 
 下图来自另一项离线测试。95 组归档画面经过相同亮度曲线变换，正确找回从 **37 组提高到 94 组**。阴影、噪声和亮度变化叠加时，找回 61 组。近似匹配仅供复核。

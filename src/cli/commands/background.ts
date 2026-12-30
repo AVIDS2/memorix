@@ -211,7 +211,7 @@ interface WindowsBackgroundLaunchOptions {
 }
 
 function buildWindowsBackgroundStartScript(options: WindowsBackgroundLaunchOptions): string {
-  const commandLine = [options.cliEntry, 'serve-http', '--port', String(options.port)]
+  const commandLine = [options.cliEntry, 'serve-http', '--port', String(options.port), '--managed-logs']
     .map(quoteWindowsCommandArgument)
     .join(' ');
   return [
@@ -474,6 +474,10 @@ async function doStartUnlocked(port: number): Promise<void> {
   const dir = getMemorixDir();
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
+  for (const target of [logFile, logFile + '.prev', logFile + '.native', logFile + '.stdout']) {
+    const entry = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (entry && (!entry.isFile() || entry.nlink !== 1)) throw new Error('Unsafe managed log path');
+  }
   // Rotate log: keep last run's log as .log.prev
   if (fs.existsSync(logFile)) {
     try { fs.renameSync(logFile, logFile + '.prev'); } catch { /* ok */ }
@@ -499,11 +503,11 @@ async function doStartUnlocked(port: number): Promise<void> {
         port,
         cwd: startCwd,
         stdoutLogFile: `${logFile}.stdout`,
-        stderrLogFile: logFile,
+        stderrLogFile: logFile + '.native',
       });
     } else {
-      const logFd = fs.openSync(logFile, 'a');
-      const child = spawn(process.execPath, [cliEntry, 'serve-http', '--port', String(port)], {
+      const logFd = fs.openSync(logFile + '.native', 'w');
+      const child = spawn(process.execPath, [cliEntry, 'serve-http', '--port', String(port), '--managed-logs'], {
         detached: true,
         stdio: ['ignore', logFd, logFd],
         env: { ...process.env },
@@ -881,9 +885,11 @@ function doLogs(follow: boolean, lines: number): void {
     console.log('--- Following log (Ctrl+C to stop) ---');
 
     let position = fs.statSync(logFile).size;
-    const watcher = fs.watch(logFile, () => {
+    const watcher = fs.watch(path.dirname(logFile), (_event, name) => {
+      if (name && name.toString() !== path.basename(logFile)) return;
       try {
         const stat = fs.statSync(logFile);
+        if (stat.size < position) position = 0;
         if (stat.size > position) {
           const fd = fs.openSync(logFile, 'r');
           const buf = Buffer.alloc(stat.size - position);

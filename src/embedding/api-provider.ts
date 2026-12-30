@@ -1,3 +1,4 @@
+import { resourcePolicy } from '../config/resources.js';
 /**
  * API Embedding Provider
  *
@@ -45,10 +46,10 @@ function cacheStatFile(): string {
 }
 
 const cache = new Map<string, number[]>();
+// Keep small byte ranges, not a second copy of vectors evicted from RAM.
+const ranges = new Map<string, { offset: number; length: number }>();
 /** Hard entry ceiling. The real load cap is dimension-aware payload bytes. */
 const MAX_CACHE_ENTRIES = 200000;
-/** 256 MiB of Float64 payload. 4096d × 8 bytes → 8,192 entries, not 200k. */
-const MAX_CACHE_PAYLOAD_BYTES = 256 * 1024 * 1024;
 const BYTES_PER_DIM = 8;
 const DEFAULT_ASSUMED_DIMENSIONS = 4096;
 const MAX_MIGRATION_VALUE_BYTES = 16 * 1024 * 1024;
@@ -75,12 +76,44 @@ function payloadBytes(vector: number[]): number {
 }
 
 function maxCachePayloadBytes(): number {
-  const raw = process.env.MEMORIX_EMBEDDING_CACHE_MAX_BYTES;
-  if (raw) {
-    const parsed = Number.parseInt(raw, 10);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  return resourcePolicy().cacheBytes;
+}
+
+let idleTimer: NodeJS.Timeout | undefined;
+let cacheWriters = 0;
+let cooled = false;
+function stopIdleTimer() {
+  clearTimeout(idleTimer);
+  idleTimer = undefined;
+}
+
+function touchCache(): void {
+  if (diskSaveTimer) return;
+  if (idleTimer) { idleTimer.refresh(); return; }
+  idleTimer = setTimeout(() => {
+    idleTimer = undefined;
+    // Never discard a partially restored map or an outstanding checkpoint.
+    if (cacheWriters || diskCacheDirty || diskSaveTimer || !diskCacheLoaded) {
+      if (cache.size) touchCache();
+      return;
+    }
+    cache.clear();
+    ranges.clear();
+    cooled = true;
+    cachePayloadBytes = 0;
+    diskCacheLoaded = false;
+    diskCacheLoadPromise = null;
+  }, resourcePolicy().idleMs).unref();
+}
+
+function getHotVector(hash: string): number[] | undefined {
+  if (cache.size) touchCache();
+  const hit = cache.get(hash);
+  if (hit && !cacheWriters) {
+    cache.delete(hash);
+    cache.set(hash, hit);
   }
-  return MAX_CACHE_PAYLOAD_BYTES;
+  return hit;
 }
 
 function maxEntriesForDimensions(dimensions: number): number {
@@ -116,7 +149,7 @@ function evictToFit(incomingBytes: number, incomingDims: number): boolean {
 }
 
 function isNumberArray(value: unknown): value is number[] {
-  return Array.isArray(value) && value.every((entry): entry is number => typeof entry === 'number');
+  return Array.isArray(value) && value.every((entry): entry is number => typeof entry === 'number' && Number.isFinite(entry));
 }
 
 function parseCacheRow(raw: unknown): { hash: string; vector: number[] } | null {
@@ -146,6 +179,7 @@ function cacheInsert(hash: string, value: number[], dirty: boolean): void {
     cache.delete(hash);
   }
   if (!evictToFit(incoming, value.length || cacheDimensions || DEFAULT_ASSUMED_DIMENSIONS)) return;
+  touchCache();
   cache.set(hash, value);
   cachePayloadBytes += incoming;
   if (dirty) diskCacheDirty = true;
@@ -496,20 +530,58 @@ async function readRecentQuery(hash: string, dimensions: number, signal: AbortSi
   }
 }
 
+async function* cacheRows(file: string) {
+  let rest = '';
+  for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
+    const rows = (rest + chunk).split('\n');
+    rest = rows.pop()!;
+    for (const line of rows) yield line;
+    if (rest.length > MAX_MIGRATION_VALUE_BYTES) throw new Error('Oversized cache row');
+  }
+  if (rest) yield rest;
+}
+
+async function lookupVectors(hashes: string[], dimensions: number): Promise<(number[] | null)[]> {
+  const results = hashes.map(hash => {
+    const vector = getHotVector(hash);
+    return vector?.length === dimensions && vector.every(Number.isFinite) ? vector : null;
+  });
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    for (let i = 0; i < hashes.length; i++) {
+      if (results[i]) continue;
+      const range = ranges.get(hashes[i]);
+      if (!range || range.length > MAX_MIGRATION_VALUE_BYTES) continue;
+      handle ??= await open(cacheJsonlFile(), 'r');
+      const bytes = Buffer.allocUnsafe(range.length);
+      const read = await handle.read(bytes, 0, range.length, range.offset);
+      if (read.bytesRead !== range.length) continue;
+      try {
+        const row = parseCacheRow(JSON.parse(bytes.toString('utf8')));
+        // A different writer may have replaced the snapshot meanwhile.
+        if (row?.hash === hashes[i] && row.vector.length === dimensions) results[i] = row.vector;
+      } catch { /* old offset or corrupt row is a miss */ }
+    }
+  } catch { /* deleted cache or unavailable disk */ }
+  finally { await handle?.close().catch(() => {}); }
+  return results;
+}
+
 async function loadCacheJsonl(filePath: string): Promise<number> {
   snapshotSize = (await stat(filePath)).size;
-  const rl = createInterface({
-    input: createReadStream(filePath, { encoding: 'utf8' }),
-    crlfDelay: Infinity,
-  });
+  ranges.clear();
+  let offset = 0;
   let loaded = 0;
   let onDiskCount = 0;
-  for await (const line of rl) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+  for await (const line of cacheRows(filePath)) {
+    const length = Buffer.byteLength(line);
+    const start = offset;
+    offset += length + 1;
+    if (!line.trim()) continue;
     try {
-      const row = parseCacheRow(JSON.parse(trimmed));
+      const row = parseCacheRow(JSON.parse(line));
       if (!row) continue;
+      if (ranges.size < MAX_CACHE_ENTRIES || ranges.has(row.hash)) ranges.set(row.hash, { offset: start, length });
       onDiskCount += 1;
       cacheInsert(row.hash, row.vector, false);
       loaded = cache.size;
@@ -599,6 +671,7 @@ async function loadDiskCache(): Promise<number> {
     // over a larger on-disk cache — saveDiskCacheNow refuses that shrink.
   }
   diskCacheLoaded = true;
+  cooled = false;
   return loaded;
 }
 
@@ -625,6 +698,9 @@ export function getApiEmbeddingDiskCacheLoadCountForTests(): number {
 
 /** @internal Reset in-process API embedding cache between tests. */
 export function resetApiEmbeddingCacheForTests(): void {
+  stopIdleTimer();
+  cooled = false;
+  ranges.clear();
   cache.clear();
   cachePayloadBytes = 0;
   cacheDimensions = null;
@@ -843,30 +919,70 @@ async function withCacheWriter(write: () => Promise<void>, signal?: AbortSignal)
   await mkdir(cacheDir(), { recursive: true });
   const lock = cacheJsonlFile() + '.lock';
   await acquireLock(lock, signal);
+  cacheWriters++;
   try {
     signal?.throwIfAborted();
     await write();
   } finally {
+    cacheWriters--;
     await releaseLock(lock);
   }
+}
+
+// The RAM budget must not silently reduce the number of reusable checkpoints.
+// Called under the writer lock. Retain the original disk payload ceiling.
+async function appendCheckpoint(rows: Array<{ h: string; v: number[] }>, required = true): Promise<void> {
+  if (!rows.length) return;
+  // A provider can return the same input multiple times in a batch. Match
+  // the loader's last-write-wins semantics without growing the file twice.
+  rows = [...new Map(rows.map(row => [row.h, row])).values()];
+  const file = cacheJsonlFile();
+  const size = await stat(file).then(s => s.size, e => {
+    if (e.code !== 'ENOENT') throw e;
+    return 0;
+  });
+  if (!size) {
+    ranges.clear();
+    diskCacheEntryCount = 0;
+  } else if (size !== snapshotSize) await loadCacheJsonl(file);
+  const dimensions = cacheDimensions || DEFAULT_ASSUMED_DIMENSIONS;
+  const limit = Math.min(MAX_CACHE_ENTRIES, Math.floor(256 * 1024 * 1024 / (dimensions * BYTES_PER_DIM)));
+  if (diskCacheEntryCount + rows.length > limit) {
+    if (required) throw new Error('Embedding checkpoint limit reached');
+    // A full derived cache must not keep the idle RAM cache alive forever.
+    return;
+  }
+  // An imported JSONL file may have no final newline.
+  let prefix = '';
+  if (size) {
+    const handle = await open(file, 'r');
+    try {
+      const last = Buffer.alloc(1);
+      await handle.read(last, 0, 1, size - 1);
+      if (last[0] !== 10) prefix = '\n';
+    } finally { await handle.close(); }
+  }
+  const lines = rows.map(row => JSON.stringify(row));
+  const payload = prefix + lines.join('\n') + '\n';
+  if (size + Buffer.byteLength(payload) > resourcePolicy().vectorDiskBytes) {
+    if (required) throw new Error('Embedding disk budget reached');
+    return;
+  }
+  await appendFile(file, payload, { mode: 0o600 });
+  snapshotSize = size + prefix.length;
+  for (const [i, line] of lines.entries()) {
+    const length = Buffer.byteLength(line);
+    ranges.set(rows[i].h, { offset: snapshotSize, length });
+    snapshotSize += length + 1;
+  }
+  diskCacheEntryCount += rows.length;
+  await writeCacheStat({ version: 1, entryCount: diskCacheEntryCount, dimensions: cacheDimensions });
 }
 
 async function checkpointBatch(rows: Array<{ h: string; v: number[] }>, options: EmbeddingRequestOptions): Promise<void> {
   if (!rows.length) return;
   try {
-    await withCacheWriter(async () => {
-      // Compact as usual when appending would exceed the existing entry budget.
-      if (diskCacheEntryCount + rows.length > maxEntriesForDimensions(cacheDimensions ?? DEFAULT_ASSUMED_DIMENSIONS)) {
-        diskCacheDirty = true;
-        await writeSnapshot();
-        return;
-      }
-      const payload = rows.map(row => JSON.stringify(row) + '\n').join('');
-      await appendFile(cacheJsonlFile(), payload, { mode: 0o600 });
-      snapshotSize += Buffer.byteLength(payload);
-      diskCacheEntryCount += rows.length;
-      await writeCacheStat({ version: 1, entryCount: diskCacheEntryCount, dimensions: cacheDimensions });
-    }, options.signal);
+    await withCacheWriter(() => appendCheckpoint(rows), options.signal);
   } catch {
     // Keep the caller's result, but do not let an unpersisted cache hit
     // prevent a future request from completing this checkpoint.
@@ -893,7 +1009,8 @@ export async function saveDiskCacheNow(): Promise<void> {
 async function writeSnapshot(): Promise<void> {
   const jsonlPath = cacheJsonlFile();
   const existing = await resolveOnDiskCount(jsonlPath);
-  if (existing > 0 && cache.size < Math.ceil(existing * 0.5)) {
+  if (!ranges.size && existing > 0 && (cache.size < Math.ceil(existing * 0.5)
+      || (existing > cache.size && existing > maxEntriesForDimensions(cacheDimensions ?? DEFAULT_ASSUMED_DIMENSIONS)))) {
     console.error(
       `[memorix] Refusing to overwrite embedding cache (${existing} on disk vs ${cache.size} in memory)`,
     );
@@ -902,10 +1019,32 @@ async function writeSnapshot(): Promise<void> {
   }
   // Check for concurrent appends only after the existing shrink guard.
   const disk = diskCacheLoaded ? await stat(jsonlPath).catch(() => null) : null;
-  if (disk && disk.size !== snapshotSize) await loadCacheJsonl(jsonlPath);
+  if (disk && disk.size !== snapshotSize) {
+    const pending = Array.from(cache).filter(([hash]) => !ranges.has(hash));
+    await loadCacheJsonl(jsonlPath);
+    for (const [hash, vector] of pending) cacheInsert(hash, vector, false);
+  }
+  // A burst can evict a disk row even when the original file fit in RAM.
+  // Never replace a complete snapshot with just the current hot subset.
+  for (const key of ranges.keys()) {
+    if (cache.has(key)) continue;
+    const additions = [];
+    for (const [h, v] of cache) if (!ranges.has(h)) additions.push({ h, v });
+    for (let i = 0; i < additions.length; i += 64) {
+      await appendCheckpoint(additions.slice(i, i + 64), false);
+    }
+    diskCacheDirty = false;
+    return;
+  }
   const tmpPath = `${jsonlPath}.tmp`;
-  await new Promise<void>((resolve, reject) => {
-    const out = createWriteStream(tmpPath, { mode: 0o600 });
+  const offsets = new Map<string, { offset: number; length: number }>();
+  const budget = resourcePolicy().vectorDiskBytes;
+  let owned = false;
+  let full = false;
+  let offset = 0;
+  const write = () => new Promise<void>((resolve, reject) => {
+    const out = createWriteStream(tmpPath, { mode: 0o600, flags: 'wx' });
+    out.once('open', () => { owned = true; });
     const entries = cache.entries();
     const writeBatch = (): void => {
       for (let i = 0; i < 50; i++) {
@@ -915,18 +1054,39 @@ async function writeSnapshot(): Promise<void> {
           return;
         }
         const [hash, vector] = next.value;
-        if (!out.write(`${JSON.stringify({ h: hash, v: vector })}\n`)) {
+        const line = JSON.stringify({ h: hash, v: vector });
+        const length = Buffer.byteLength(line);
+        if (offset + length + 1 > budget) {
+          full = true;
+          out.end();
+          return;
+        }
+        offsets.set(hash, { offset, length });
+        offset += length + 1;
+        if (!out.write(line + '\n')) {
           out.once('drain', writeBatch);
           return;
         }
       }
       setImmediate(writeBatch);
     };
-    out.on('finish', resolve);
+    out.on('close', resolve);
     out.on('error', reject);
     writeBatch();
   });
-  await rename(tmpPath, jsonlPath);
+  try {
+    await write();
+    if (full) {
+      diskCacheDirty = false;
+      return;
+    }
+    await rename(tmpPath, jsonlPath);
+    owned = false;
+  } finally {
+    if (owned) await unlink(tmpPath).catch(() => {});
+  }
+  ranges.clear();
+  for (const [hash, range] of offsets) ranges.set(hash, range);
   snapshotSize = (await stat(jsonlPath)).size;
   diskCacheEntryCount = cache.size;
   await writeCacheStat({
@@ -939,19 +1099,23 @@ async function writeSnapshot(): Promise<void> {
 
 /** Finish an outstanding debounced save when a one-shot command is done. */
 export async function flushPendingApiEmbeddingCache(): Promise<void> {
+  stopIdleTimer();
   if (!diskSaveTimer) return;
   clearTimeout(diskSaveTimer);
   diskSaveTimer = null;
   // A fast API response can arrive before the existing snapshot has loaded.
   await ensureDiskCacheLoaded();
   await saveDiskCacheNow();
+  stopIdleTimer();
 }
 
 function scheduleDiskSave(): void {
+  stopIdleTimer();
   if (diskSaveTimer) clearTimeout(diskSaveTimer);
   diskSaveTimer = setTimeout(() => {
     saveDiskCacheNow().catch(() => {});
     diskSaveTimer = null;
+    touchCache();
   }, DISK_SAVE_DEBOUNCE_MS);
 }
 
@@ -1213,10 +1377,11 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
     if (isNativeGeminiEndpoint(this.config.baseUrl)) {
       return this.embedInput({ modality: 'text', text: normalized }, { intent: 'document', ...options });
     }
+    if (cooled) await ensureDiskCacheLoaded();
     const hash = textHash(normalized, this.cacheKeyNamespace);
 
     const lookup = () => {
-      const vector = cache.get(hash);
+      const vector = getHotVector(hash);
       if (!options?.preferCachedQuery) return vector;
       if (vector?.length === this.dimensions && vector.every(Number.isFinite)) return vector;
     };
@@ -1225,6 +1390,10 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
     const cached = lookup();
     if (cached && (!options?.preferCachedQuery || !restoring || diskCacheLoaded)) return cached;
 
+    if (!cached && diskCacheLoaded && ranges.has(hash)) {
+      const [cold] = await lookupVectors([hash], this.dimensions);
+      if (cold) return cold;
+    }
     if (options?.preferCachedQuery && !diskCacheLoaded) {
       options.signal?.throwIfAborted();
       // A one-shot hit needs no full snapshot. Leave any shared load alone.
@@ -1311,7 +1480,14 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
 
   async embedBatch(texts: string[], options?: EmbeddingRequestOptions): Promise<number[][]> {
     if (isNativeGeminiEndpoint(this.config.baseUrl)) {
-      return Promise.all(texts.map((text) => this.embedInput({ modality: 'text', text }, { intent: 'document', ...options })));
+      const out: number[][] = [];
+      for (let i = 0; i < texts.length; i += MAX_CONCURRENCY) {
+        options?.signal?.throwIfAborted();
+        const batch = texts.slice(i, i + MAX_CONCURRENCY);
+        out.push(...await Promise.all(batch.map(text =>
+          this.embedInput({ modality: 'text', text }, { intent: 'document', ...options }))));
+      }
+      return out;
     }
     await ensureDiskCacheLoaded();
     const normalizedTexts = texts.map(normalizeText);
@@ -1319,9 +1495,9 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
     const uncachedIndices: number[] = [];
     const uncachedTexts: string[] = [];
 
+    const vectors = await lookupVectors(normalizedTexts.map(text => textHash(text, this.cacheKeyNamespace)), this.dimensions);
     for (let i = 0; i < normalizedTexts.length; i++) {
-      const hash = textHash(normalizedTexts[i], this.cacheKeyNamespace);
-      const cached = cache.get(hash);
+      const cached = vectors[i];
       if (cached?.length === this.dimensions) {
         results[i] = cached;
       } else {
@@ -1410,13 +1586,13 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
 
   async getCachedEmbeddings(texts: string[]): Promise<(number[] | null)[]> {
     await ensureDiskCacheLoaded();
-    return texts.map((text) => {
+    const hashes = texts.map((text) => {
       const identity = isNativeGeminiEndpoint(this.config.baseUrl)
         ? inputIdentity({ modality: 'text', text }, { intent: 'document' })
         : normalizeText(text);
-      const vector = cache.get(textHash(identity, this.cacheKeyNamespace));
-      return vector?.length === this.dimensions ? vector : null;
+      return textHash(identity, this.cacheKeyNamespace);
     });
+    return lookupVectors(hashes, this.dimensions);
   }
 
   private supportsModality(modality: EmbeddingInput['modality']): boolean {
@@ -1435,7 +1611,7 @@ export class APIEmbeddingProvider implements EmbeddingProvider {
     await ensureDiskCacheLoaded();
     const identity = inputIdentity(input, options);
     const hash = textHash(identity, this.cacheKeyNamespace);
-    const cached = cache.get(hash);
+    const [cached] = await lookupVectors([hash], this.dimensions);
     if (cached) return cached;
 
     const nativeGemini = isNativeGeminiEndpoint(this.config.baseUrl);

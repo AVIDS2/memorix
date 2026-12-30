@@ -9,7 +9,7 @@
  * into TeamStore tasks with system-injected pipelineId.
  */
 
-import { z } from 'zod';
+import { z } from 'zod/v3';
 
 // ── Zod Schema ─────────────────────────────────────────────────────
 

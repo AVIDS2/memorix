@@ -1510,6 +1510,14 @@ export function getDatabaseStats(): DatabaseStats {
   return { cached: _dbCache.size, leased, leasedDataDirs: _dbLeases.size };
 }
 
+/** Release unpinned SQLite page-cache memory without closing a live handle. */
+export function shrinkIdlePages(): void {
+  for (const db of _dbCache.values()) {
+    try { if (!db.inTransaction) db.exec('PRAGMA shrink_memory'); }
+    catch { /* Optional hint. A busy handle can wait until the next idle period. */ }
+  }
+}
+
 /**
  * Evict least-recently-used unleased handles until the cache is within its
  * target. Stores that need a handle across awaits must hold a lease first.

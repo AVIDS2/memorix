@@ -1,6 +1,6 @@
+import { createTestDir } from '../utils/temp-dir.js';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   getGlobalConfigTomlPath,
@@ -15,7 +15,7 @@ describe('config paths', () => {
   });
 });
 
-const TMP = mkdtempSync(join(tmpdir(), 'mx-toml-loader-'));
+const TMP = createTestDir();
 const HOME = join(TMP, 'home');
 const PROJECT = join(TMP, 'project');
 

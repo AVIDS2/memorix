@@ -1,6 +1,4 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { createTestDir } from '../utils/temp-dir.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   EmbeddingInputError,
@@ -12,7 +10,7 @@ import { APIEmbeddingProvider } from '../../src/embedding/api-provider.ts';
 import { clearOllamaOriginCache } from '../../src/embedding/ollama-embed.js';
 
 function withEmbeddingEnv(env: Record<string, string>, fn: () => Promise<void>): Promise<void> {
-  vi.stubEnv('MEMORIX_DATA_DIR', mkdtempSync(join(tmpdir(), 'mx-embedding-')));
+  vi.stubEnv('MEMORIX_DATA_DIR', createTestDir());
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   return fn();
 }

@@ -2,16 +2,16 @@
  * HTTP rerank lane: configured /rerank endpoint. Failures keep original order.
  */
 
+import { createTestDir } from '../utils/temp-dir.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resetTomlConfigCache } from '../../src/config/toml-loader.js';
 import { resetYamlConfigCache } from '../../src/config/yaml-loader.js';
 import { resetResolvedConfigCache } from '../../src/config/resolved-config.js';
 import { resetDotenv } from '../../src/config/dotenv-loader.js';
 
-const TMP = mkdtempSync(join(tmpdir(), 'mx-neural-rerank-'));
+const TMP = createTestDir();
 const HOME = join(TMP, 'home');
 
 const ENV_KEYS = [

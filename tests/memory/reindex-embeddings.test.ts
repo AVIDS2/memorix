@@ -1,6 +1,4 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { createTestDir } from '../utils/temp-dir.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockResetDb = vi.fn();
@@ -83,7 +81,7 @@ vi.mock('../../src/memory/entity-extractor.js', () => ({
 describe('reindexObservations', () => {
   let dataDir: string;
   beforeEach(() => {
-    dataDir = mkdtempSync(join(tmpdir(), 'mx-index-'));
+    dataDir = createTestDir();
     vi.resetModules();
     mockResetDb.mockReset();
     mockBatchGenerateEmbeddings.mockReset();

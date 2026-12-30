@@ -5,12 +5,11 @@
  * and backfillVectorEmbeddings retry mechanism.
  */
 
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createTestDir } from '../utils/temp-dir.js';
 import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const vectorRoot = mkdtempSync(join(tmpdir(), 'mx-vectors-'));
+const vectorRoot = createTestDir();
 
 const { enqueueVectorBackfill, resolvePendingVectorBackfill, launchDetachedVectorBackfill } = vi.hoisted(() => ({
   enqueueVectorBackfill: vi.fn(),

@@ -8,6 +8,7 @@
  * - Tab switching via keyboard (Ctrl+Left/Right, slash commands)
  */
 
+import { createTestDir } from '../utils/temp-dir.js';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from 'ink-testing-library';
@@ -166,7 +167,7 @@ describe('WorkbenchApp — tab navigation', () => {
     mockBindSession.mockResolvedValue({ status: 'bound', sessionId: 'sess-test-1', startedAt: new Date().toISOString() });
     mockUnbindSession.mockResolvedValue({ status: 'unbound' });
     mockDetectMode.mockReturnValue({ mode: 'CLI', detail: 'Quick mode' });
-    mockGetProjectDataDir.mockResolvedValue('/tmp/memorix');
+    mockGetProjectDataDir.mockResolvedValue(createTestDir());
     mockChatStore.init.mockResolvedValue(undefined);
     mockChatStore.append.mockImplementation(() => {});
     mockChatStore.load.mockReturnValue([]);

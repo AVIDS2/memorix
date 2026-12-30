@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockResetDb = vi.fn();
@@ -71,7 +74,9 @@ vi.mock('../../src/embedding/provider.js', () => ({
 }));
 
 describe('prepareSearchIndex', () => {
+  let dataDir: string;
   beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'mx-index-'));
     vi.resetModules();
     mockResetDb.mockReset();
     mockBatchGenerateEmbeddings.mockReset();
@@ -129,7 +134,7 @@ describe('prepareSearchIndex', () => {
 
     const { initObservations, prepareSearchIndex, getVectorMissingIds } = await import('../../src/memory/observations.ts');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     const count = await prepareSearchIndex();
 
     expect(count).toBe(2);
@@ -171,7 +176,7 @@ describe('prepareSearchIndex', () => {
 
     const { initObservations, prepareSearchIndex, getVectorMissingIds } = await import('../../src/memory/observations.ts');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     await prepareSearchIndex();
 
     expect(mockBatchGenerateEmbeddings).not.toHaveBeenCalled();
@@ -188,10 +193,10 @@ describe('prepareSearchIndex', () => {
     mockGetPersistentSemanticVectorIds.mockResolvedValue(new Set(['AVIDS2/memorix:21']));
 
     const { initObservations, prepareSearchIndex, getVectorMissingIds } = await import('../../src/memory/observations.ts');
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     await prepareSearchIndex();
 
-    expect(mockGetPersistentSemanticVectorIds).toHaveBeenCalledWith('E:/tmp/project');
+    expect(mockGetPersistentSemanticVectorIds).toHaveBeenCalledWith(dataDir);
     expect(getVectorMissingIds()).toEqual([22]);
   });
 
@@ -219,7 +224,7 @@ describe('prepareSearchIndex', () => {
 
     const { initObservations, prepareSearchIndex, getVectorMissingIds } = await import('../../src/memory/observations.ts');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     const first = await prepareSearchIndex();
     const second = await prepareSearchIndex();
 
@@ -254,9 +259,9 @@ describe('prepareSearchIndex', () => {
 
     const { initObservations, prepareSearchIndex } = await import('../../src/memory/observations.ts');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     await prepareSearchIndex();
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     await prepareSearchIndex();
 
     expect(mockResetDb).not.toHaveBeenCalled();
@@ -287,7 +292,7 @@ describe('prepareSearchIndex', () => {
 
     const { initObservations, prepareSearchIndex, getVectorMissingIds } = await import('../../src/memory/observations.ts');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     const count = await prepareSearchIndex();
 
     expect(count).toBe(0);
@@ -323,7 +328,7 @@ describe('prepareSearchIndex', () => {
       getVectorMissingIds,
     } = await import('../../src/memory/observations.ts');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     const count = await prepareSearchIndex();
 
     expect(count).toBe(2);
@@ -379,7 +384,7 @@ describe('prepareSearchIndex', () => {
       getVectorMissingIds,
     } = await import('../../src/memory/observations.ts');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     let settled = false;
     const preparePromise = prepareSearchIndex({ awaitMissingVectors: true }).then((count) => {
       settled = true;
@@ -426,7 +431,7 @@ describe('prepareSearchIndex', () => {
       getVectorMissingIds,
     } = await import('../../src/memory/observations.ts');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     const preparePromise = prepareSearchIndex({ awaitMissingVectors: true });
     rejectHydration(new Error('corrupt disk cache'));
 
@@ -454,7 +459,7 @@ describe('prepareSearchIndex', () => {
       getVectorMissingIds,
     } = await import('../../src/memory/observations.ts');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     expect(await prepareSearchIndex()).toBe(1);
     expect(getVectorMissingIds()).toEqual([]);
 
@@ -494,7 +499,7 @@ describe('prepareSearchIndex', () => {
       getVectorMissingIds,
     } = await import('../../src/memory/observations.ts');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     await prepareSearchIndex();
     const pending = getDeferredMissingVectorDetection();
     expect(pending).not.toBeNull();

@@ -5,6 +5,9 @@ import { expect, it, vi } from 'vitest';
 import { initObservations, prepareSearchIndex, resetObservationRuntime, getObservationCount, usesLazyObservationIndex } from '../../src/memory/observations.js';
 import { initObservationStore, resetObservationStore } from '../../src/store/obs-store.js';
 import { closeAllDatabases, getDatabase } from '../../src/store/sqlite-db.js';
+import { promoteToMiniSkill } from '../../src/skills/mini-skills.js';
+import { initMiniSkillStore, resetMiniSkillStore } from '../../src/store/mini-skill-store.js';
+import { reindexMiniSkills, resetMiniSkillFreshness } from '../../src/memory/freshness.js';
 import { resetDb, searchObservations } from '../../src/store/orama-store.js';
 
 it('searches a small project without hydrating a large shared SQLite store', async () => {
@@ -38,6 +41,15 @@ it('searches a small project without hydrating a large shared SQLite store', asy
     expect(project).not.toHaveBeenCalled();
     expect(usesLazyObservationIndex(store)).toBe(true);
 
+    await initMiniSkillStore(dir);
+    await promoteToMiniSkill(dir, 'team/small', [(await store.getById(1))!], {
+      instruction: 'Follow the mapleworkflow checklist',
+    });
+    expect(await reindexMiniSkills()).toBe(1);
+    const bySkill = (projectId: string) => searchObservations({ projectId, query: 'mapleworkflow', quality: 'fast' });
+    expect(await bySkill('team/large')).toEqual([]);
+    expect(await bySkill('team/small')).toMatchObject([{ title: 'note 1' }]);
+
     // Rebinding a lightweight session must not inherit another store's mode.
     const otherDir = join(dir, 'next');
     await initObservations(otherDir, { skipCorpusLoad: true });
@@ -45,6 +57,8 @@ it('searches a small project without hydrating a large shared SQLite store', asy
     expect(usesLazyObservationIndex(await initObservationStore(otherDir))).toBe(false);
   } finally {
     vi.restoreAllMocks();
+    resetMiniSkillFreshness();
+    resetMiniSkillStore();
     resetObservationRuntime();
     resetObservationStore();
     closeAllDatabases();

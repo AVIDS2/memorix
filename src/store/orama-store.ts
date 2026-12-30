@@ -1628,6 +1628,19 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
 
   if (persistent) {
     results = persistent;
+    // In lazy mode SQLite holds observations, but promoted instructions
+    // still live in Orama. Keep project filtering on both sources.
+    if (hasQuery && projectIds && !options.type && count(database) > 0 &&
+        (!options.source || options.source === 'agent') && durableStore &&
+        (await import('../memory/observations.js')).usesLazyObservationIndex(durableStore)) {
+      const skills = await search(database, {
+        ...stripVectorSearchParams(searchParams),
+        includeVectors: false,
+        where: { ...filters, documentType: 'mini-skill' },
+      });
+      const hits = [...results.hits, ...skills.hits];
+      results = { ...results, count: hits.length, hits } as typeof results;
+    }
     if (persistentBrowseUsed) {
       setMode('sqliteBrowse');
       mark('sqliteBrowse');

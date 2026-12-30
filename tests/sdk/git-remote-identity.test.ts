@@ -24,6 +24,12 @@ describe('Git memory identity without a server checkout', () => {
     await mkdir(server);
     vi.stubEnv('HOME', root);
     vi.stubEnv('USERPROFILE', root);
+    // A Git hook can export the parent checkout. Never let fixture commands
+    // (especially remote add/set-url) operate on that repository.
+    for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY']) {
+      vi.stubEnv(key, undefined);
+    }
+    vi.stubEnv('GIT_CEILING_DIRECTORIES', root);
     vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
     vi.stubEnv('GIT_CONFIG_GLOBAL', join(root, 'empty.gitconfig'));
     vi.stubEnv('MEMORIX_DATA_DIR', dataDir);

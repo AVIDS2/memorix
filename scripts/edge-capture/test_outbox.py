@@ -4,6 +4,7 @@ import socket
 import socketserver
 import subprocess
 import sys
+import time
 from threading import Thread
 from types import SimpleNamespace
 from pathlib import Path
@@ -146,10 +147,12 @@ class Outbox(unittest.TestCase):
                     raise subprocess.CalledProcessError(255,"transport")
                 return json.loads(reply)
             try:
-                with patch("pull.remote",side_effect=exchange),patch("pull.time.sleep") as wait:
+                # Patch only pull's time: POSIX subprocess timeout polling also calls global sleep.
+                clock=Mock(wraps=time,sleep=Mock())
+                with patch("pull.remote",side_effect=exchange),patch("pull.time",clock):
                     result=recover(lambda *cmd:retry_remote(server.server_address,*cmd),
                                    "station-3","lab",self.memory,2)
-                    self.assertEqual(wait.call_count,3)
+                    self.assertEqual(clock.sleep.call_count,3)
             finally:
                 server.shutdown()
                 thread.join()

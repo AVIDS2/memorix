@@ -1693,6 +1693,19 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     results = { ...results, count: results.count + added.length, hits: [...hits, ...added] } as SearchResultLike;
   }
 
+  // SQLite covers observations only. Keep the promoted instructions already
+  // indexed by the freshness gate, without loading the observation corpus.
+  if (persistent && options.unboundRead && !options.type && count(database) > 0 &&
+      (!options.source || options.source === 'agent')) {
+    const skills = await search(database, {
+      ...stripVectorSearchParams(searchParams),
+      includeVectors: false,
+      where: { ...filters, documentType: 'mini-skill' },
+    });
+    const hits = [...results.hits, ...skills.hits];
+    results = { ...results, count: hits.length, hits } as typeof results;
+  }
+
   // Status filter: default to 'active' only
   const statusFilter = options.status ?? 'active';
 

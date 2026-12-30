@@ -8,6 +8,8 @@ import { getObservationStore, resetObservationStore } from '../../src/store/obs-
 import { countIndexedDocuments, resetDb } from '../../src/store/orama-store.js';
 import { resetMiniSkillStore } from '../../src/store/mini-skill-store.js';
 import { resetSessionStore } from '../../src/store/session-store.js';
+import { promoteToMiniSkill } from '../../src/skills/mini-skills.js';
+import { resetMiniSkillFreshness } from '../../src/memory/freshness.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
 
 it.each(['1', '10000'])('keeps unbound reads on SQLite at hydration threshold %s', async (threshold) => {
@@ -40,10 +42,19 @@ it.each(['1', '10000'])('keeps unbound reads on SQLite at hydration threshold %s
     expect(await countIndexedDocuments()).toBe(0);
     expect(getSearchIndexStatus().prepared).toBe(false);
     expect(runtime.isExplicitlyBound()).toBe(false);
+
+    // A promoted instruction is indexed separately and may not occur in SQLite observations.
+    const source = await store.getById(1);
+    await promoteToMiniSkill(join(root, 'data'), 'workspace/birch57', [source!], {
+      instruction: 'Follow the mapleworkflow checklist',
+    });
+    const skill = await search({ query: 'mapleworkflow', scope: 'global', quality: 'fast' });
+    expect(skill.structuredContent.results).toMatchObject([{ title: '青岚书屋' }]);
   } finally {
     vi.restoreAllMocks();
     resetObservationRuntime();
     resetObservationStore();
+    resetMiniSkillFreshness();
     resetMiniSkillStore();
     resetSessionStore();
     closeAllDatabases();

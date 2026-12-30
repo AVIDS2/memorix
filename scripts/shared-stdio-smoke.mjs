@@ -102,16 +102,19 @@ async function sample(label) {
   }
   const pids = [...clients.filter(c=>c.child.exitCode===null&&!c.child.killed).map(c=>c.child.pid),...hosts].join(',');
   const win = process.platform === 'win32';
+  // Get-Process sets a failing exit status for a single vanished PID even with
+  // SilentlyContinue. Collect the surviving rows and validate each PID below.
   const raw = win ? execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
-    'Get-Process -ErrorAction SilentlyContinue -Id '+pids+' | ForEach-Object { "$($_.Id) $($_.PrivateMemorySize64) $($_.WorkingSet64)" }'],{windowsHide:true})
+    '$found = Get-Process -ErrorAction SilentlyContinue -Id '+pids+'; $found | ForEach-Object { "$($_.Id) $($_.PrivateMemorySize64) $($_.WorkingSet64)" }'],{windowsHide:true})
     : execFileSync('ps',['-o','pid=,rss=','-p',pids]);
   const rows=raw.toString().trim().split(/\r?\n/).map(s=>s.trim().split(/\s+/).map(Number));
   // A retired secondary host may disappear between the PID check and sample.
+  const [primary] = owners;
   for (const pid of pids.split(',').map(Number)) {
-    assert.ok(rows.some(r=>r[0]===pid) || (owners.has(pid) && !alive(pid)), 'missing live process '+pid);
+    assert.ok(rows.some(r=>r[0]===pid) || (pid!==primary && owners.has(pid) && !alive(pid)), 'missing live process '+pid);
   }
   const sum=(a,col,div=1048576)=>Math.round(a.reduce((n,row)=>n+row.at(col),0)/div);
-  console.log(JSON.stringify({label, ...stats, processes:rows.length,hosts:hosts.length,
+  console.log(JSON.stringify({label, ...stats, processes:rows.length,hosts:rows.filter(r=>owners.has(r[0])).length,
     rss:sum(rows,-1,win?1048576:1024), private:win?sum(rows,1):undefined,
     hostPrivate:win?sum(rows.filter(r=>owners.has(r[0])),1):undefined}));
 }

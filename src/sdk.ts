@@ -49,6 +49,7 @@ import { retrievalFacade } from './search/retrieval-facade.js';
 // ── Re-exports for convenience ──────────────────────────────────────
 
 export type { DeviceState, DeviceStateQuery } from './memory/device-state.js';
+export { registerRemoteProject, lookupRemoteProject } from './project/remote-registry.js';
 export { selectIssueHistory, type IssueHistoryEntry } from './search/issue-history.js';
 export { createMemorixServer } from './server.js';
 export type { CreateMemorixServerOptions } from './server.js';

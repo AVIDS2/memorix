@@ -288,6 +288,9 @@ async function shouldUsePersistentSearch(
 ): Promise<boolean> {
   const store = getOptionalObservationStore();
   if (!store?.hasLexicalIndex?.()) return false;
+  // A small project shares the same empty Orama index as its larger neighbours.
+  const { usesLazyObservationIndex } = await import('../memory/observations.js');
+  if (usesLazyObservationIndex(store)) return true;
   const rawThreshold = Number.parseInt(process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD ?? '', 10);
   const threshold = Number.isSafeInteger(rawThreshold) && rawThreshold > 0 ? rawThreshold : 10_000;
   const ids = projectIds ?? (projectId ? [projectId] : null);

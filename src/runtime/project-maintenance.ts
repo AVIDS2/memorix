@@ -19,6 +19,7 @@ const DEFAULT_RETENTION_BATCH_SIZE = 100;
 const DEFAULT_CONSOLIDATION_BATCH_SIZE = 200;
 const DEFAULT_CODEGRAPH_MAX_FILES = 5_000;
 const DEFAULT_CLAIM_DERIVATION_BATCH_SIZE = 100;
+const CLAIM_TRANSACTION_BATCH_SIZE = 10;
 const DEFAULT_OBSERVATION_QUALIFICATION_BATCH_SIZE = 100;
 const VECTOR_RETRY_DELAY_MS = 5_000;
 const VECTOR_FAILURE_BASE_RETRY_DELAY_MS = 60_000;
@@ -492,7 +493,7 @@ export function createProjectMaintenanceHandler(
       const [
         { CodeGraphStore },
         { ClaimStore },
-        { bindObservationToCode },
+        { bindObservationToCodeSync },
         { deriveLowRiskClaimsFromObservation, requalifyClaimsForCodeState },
         { getObservationStore },
       ] = await Promise.all([
@@ -512,9 +513,16 @@ export function createProjectMaintenanceHandler(
         limit,
       });
       let derivedCount = 0;
-      for (const observation of observations) {
-        await bindObservationToCode(codeStore, observation);
-        derivedCount += deriveLowRiskClaimsFromObservation(claimStore, observation, codeStore).length;
+      // Bound the write lock independently of the page size. Both stores
+      // use the same project database and nested writes use savepoints.
+      for (let start = 0; start < observations.length; start += CLAIM_TRANSACTION_BATCH_SIZE) {
+        const chunk = observations.slice(start, start + CLAIM_TRANSACTION_BATCH_SIZE);
+        claimStore.transaction(() => {
+          for (const observation of chunk) {
+            bindObservationToCodeSync(codeStore, observation);
+            derivedCount += deriveLowRiskClaimsFromObservation(claimStore, observation, codeStore).length;
+          }
+        });
       }
       requalifyClaimsForCodeState(claimStore, codeStore, projectId);
       if (observations.length === limit) {

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { MaintenanceJob, MaintenanceJobKind, MaintenanceJobRunResult } from './maintenance-jobs.js';
+import { MaintenanceTimeoutError, type MaintenanceJob, type MaintenanceJobKind, type MaintenanceJobRunResult } from './maintenance-jobs.js';
 import { sanitizeCredentials } from '../memory/secret-filter.js';
 
 export const MAINTENANCE_RESULT_PREFIX = '__MEMORIX_MAINTENANCE_RESULT__';
@@ -184,7 +184,7 @@ export async function runMaintenanceInChildProcess(
     const stderr = collectOutput(child.stderr, MAX_CHILD_OUTPUT_BYTES, terminateForOutput);
     const timeout = setTimeout(() => {
       child.kill();
-      settle(() => reject(new Error(`Maintenance runner timed out after ${timeoutMs}ms`)));
+      settle(() => reject(new MaintenanceTimeoutError(`Maintenance runner timed out after ${timeoutMs}ms`)));
     }, timeoutMs);
 
     child.once('error', (error) => settle(() => reject(error)));

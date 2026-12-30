@@ -147,6 +147,16 @@ export function getMaintenanceRetryDelayMs(attempts: number): number {
   return Math.min(60_000, 1_000 * (2 ** Math.max(0, attempts - 1)));
 }
 
+/**
+ * A refresh that ran out its whole time limit will most likely do so again, and
+ * each attempt competes for the shared database. Space the attempts out instead.
+ */
+export function getMaintenanceTimeoutRetryDelayMs(attempts: number): number {
+  return Math.min(60 * 60_000, 5 * 60_000 * (2 ** Math.max(0, attempts - 1)));
+}
+
+export class MaintenanceTimeoutError extends Error {}
+
 export class GraphRefreshPaused extends Error {
   constructor() { super('Graph refresh paused before publication.'); }
 }
@@ -196,7 +206,10 @@ export class MaintenanceJobStore {
           this.commit();
           return rowToJob(updated);
         }
-        const nextRunAfter = Math.min(Number(existing.run_after), runAfter);
+        // Every file edit queues a refresh. It must not cut a failed one's retry delay short.
+        const nextRunAfter = input.kind === 'codegraph-refresh' && existing.status === 'retry'
+          ? Number(existing.run_after)
+          : Math.min(Number(existing.run_after), runAfter);
         this.db.prepare(`
           UPDATE maintenance_jobs
           SET payload_json = ?, run_after = ?, updated_at = ?
@@ -594,7 +607,9 @@ export class MaintenanceJobStore {
       const rerunRequested = Number(current.rerun_requested) === 1;
       const exhausted = attempts >= Number(current.max_attempts) && !rerunRequested;
       const status: MaintenanceJobStatus = exhausted ? 'failed' : 'retry';
-      const runAfter = exhausted ? Number(current.run_after) : now + getMaintenanceRetryDelayMs(attempts);
+      const timedOut = current.kind === 'codegraph-refresh' && error instanceof MaintenanceTimeoutError;
+      const retryDelay = timedOut ? getMaintenanceTimeoutRetryDelayMs(attempts) : getMaintenanceRetryDelayMs(attempts);
+      const runAfter = exhausted ? Number(current.run_after) : now + retryDelay;
       const nextAttempts = rerunRequested && attempts >= Number(current.max_attempts) ? 0 : attempts;
       this.db.prepare(`
         UPDATE maintenance_jobs
@@ -672,6 +687,7 @@ export class MaintenanceJobWorker {
       if (!job) return { state: 'idle' };
 
       if (job.kind === 'codegraph-refresh') this.activeGraphId = job.id;
+      const startedAt = Date.now();
       const heartbeatMs = Math.max(10, Math.floor(this.leaseMs / 3));
       let leaseLost = false;
       const heartbeat = setInterval(() => {
@@ -708,7 +724,8 @@ export class MaintenanceJobWorker {
         const updated = this.store.complete(job.id, this.workerId, now, result?.progress);
         return { state: updated?.status === 'pending' ? 'rescheduled' : 'completed', job: updated };
       } catch (error) {
-        const updated = this.store.fail(job.id, this.workerId, error, now);
+        // Count the retry delay from the failure, not from when the job was claimed.
+        const updated = this.store.fail(job.id, this.workerId, error, now + (Date.now() - startedAt));
         return { state: 'failed', job: updated };
       } finally {
         clearInterval(heartbeat);

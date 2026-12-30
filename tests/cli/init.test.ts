@@ -83,6 +83,20 @@ describe('init TOML templates', () => {
     expect(content).not.toContain('api_key');
   });
 
+  it('keeps newly generated model choices aligned with every runtime preset', async () => {
+    const { PROVIDER_REGISTRY } = await import('../../src/config/provider-registry.js');
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    for (const preset of Object.values(PROVIDER_REGISTRY)) {
+      if (preset.id === 'custom' || preset.id === 'litellm') continue;
+      const content = buildInitTomlConfig({
+        scope: 'project', llmProvider: preset.id, embeddingProvider: 'off',
+        gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-30',
+      });
+      expect(content).toContain('model = "' + preset.defaultModel + '"');
+      expect(content).not.toContain('api_key');
+    }
+  });
+
   it('offers a Requesty memory preset without credentials in project config', async () => {
     const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
     const content = buildInitTomlConfig({
@@ -90,7 +104,7 @@ describe('init TOML templates', () => {
       gitAutoHook: false, sessionInject: 'minimal', date: '2026-09-24',
     });
     expect(content).toContain('provider = "requesty"');
-    expect(content).toContain('# model = "openai/gpt-4o-mini"');
+    expect(content).toContain('# model = "openai/gpt-4.1-nano"');
     expect(content).not.toContain('api_key');
   });
 
@@ -167,6 +181,28 @@ describe('init TOML templates', () => {
       gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-17',
     });
     expect(content).toContain('provider = "trustedrouter"');
+    expect(content).toContain('model = "deepseek/deepseek-v4-flash"');
+    expect(content).not.toContain('api_key');
+  });
+
+  it('generates Anubis Router project setup with a catalog model and no credentials', async () => {
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    const content = buildInitTomlConfig({
+      scope: 'project', llmProvider: 'anubisrouter', embeddingProvider: 'off',
+      gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-26',
+    });
+    expect(content).toContain('provider = "anubisrouter"');
+    expect(content).toContain('model = "deepseek/deepseek-v4.1-flash"');
+    expect(content).not.toContain('api_key');
+  });
+
+  it('generates MartLLM project setup with a catalog model and no credentials', async () => {
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    const content = buildInitTomlConfig({
+      scope: 'project', llmProvider: 'martllm', embeddingProvider: 'off',
+      gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-29',
+    });
+    expect(content).toContain('provider = "martllm"');
     expect(content).toContain('model = "deepseek/deepseek-v4-flash"');
     expect(content).not.toContain('api_key');
   });

@@ -4,11 +4,17 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-27
+**Last updated:** 2026-12-30
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
 **Release cadence** — Bundle compatible changes into patch releases. Reserve larger increments for substantial milestones.
+
+## Maintenance after 2.7.0
+
+- Verified the [2.7.0 release](https://github.com/AVIDS2/memorix/releases/tag/v2.7.0), npm integrity, MCP Registry, offline replay, and CLI-to-MCP handoff. All nine [main checks](https://github.com/AVIDS2/memorix/actions/runs/52530767986) passed.
+- Integrate #530 and #531 in the shared provider catalog. Test generated defaults, credential isolation, and HTTP error handling without live provider keys.
+- Keep test data inside disposable directories. Use the supplied CodeBuddy executable for both registration and native verification.
 
 ## v2.6.2 release scope
 

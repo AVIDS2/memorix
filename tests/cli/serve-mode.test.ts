@@ -1,7 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import os from 'node:os';
 import { fromJsonSchema, McpServer as ModernMcpServer } from '@modelcontextprotocol/server';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const dataDir = mkdtempSync(join(os.tmpdir(), 'memorix-serve-mode-'));
+afterAll(() => rmSync(dataDir, { recursive: true, force: true, maxRetries: 4 }));
 
 const project = {
   id: 'AVIDS2/repo',
@@ -154,7 +159,7 @@ vi.mock('../../src/server/mcp-binding-store.js', () => ({
     async init() {}
     touch() { return undefined; }
     findByProjectRoot() { return undefined; }
-    create() { return { handleId: 'test-handle', projectId: project.id, projectRoot: project.rootPath, dataDir: 'E:/memorix-data' }; }
+    create() { return { handleId: 'test-handle', projectId: project.id, projectRoot: project.rootPath, dataDir }; }
   },
 }));
 
@@ -334,8 +339,8 @@ describe('serve command mode support', () => {
     findGitInSubdirsMock.mockReturnValue(null);
     isSystemDirectoryMock.mockReturnValue(false);
     initTeamStoreMock.mockResolvedValue({});
-    getProjectDataDirMock.mockResolvedValue('E:/memorix-data');
-    getBaseDataDirMock.mockReturnValue(os.tmpdir());
+    getProjectDataDirMock.mockResolvedValue(dataDir);
+    getBaseDataDirMock.mockReturnValue(dataDir);
     createMemorixServerMock.mockResolvedValue(makeServerResult());
     createModernMcpBridgeMock.mockImplementation(async () => {
       const modern = new ModernMcpServer({ name: 'test-modern', version: '1.0.0' });
@@ -351,7 +356,7 @@ describe('serve command mode support', () => {
     createModernMcpRuntimeMock.mockImplementation(async (options: any) => {
       return {
         projectId: project.id,
-        getProjectDataDir: () => 'E:/memorix-data',
+        getProjectDataDir: () => dataDir,
         createBridge: () => createModernMcpBridgeMock(options),
         close: async () => {},
       };
@@ -449,8 +454,8 @@ describe('serve-http command mode support', () => {
     }));
     findGitInSubdirsMock.mockReturnValue(null);
     initTeamStoreMock.mockResolvedValue({});
-    getProjectDataDirMock.mockResolvedValue('E:/memorix-data');
-    getBaseDataDirMock.mockReturnValue(os.tmpdir());
+    getProjectDataDirMock.mockResolvedValue(dataDir);
+    getBaseDataDirMock.mockReturnValue(dataDir);
     createControlPlaneMaintenanceWorkerMock.mockReturnValue({ start: maintenanceWorkerStartMock });
     createMemorixServerMock.mockResolvedValue(makeServerResult());
     createModernMcpBridgeMock.mockImplementation(async () => {
@@ -466,7 +471,7 @@ describe('serve-http command mode support', () => {
     });
     createModernMcpRuntimeMock.mockImplementation(async (options: any) => ({
       projectId: project.id,
-      getProjectDataDir: () => 'E:/memorix-data',
+      getProjectDataDir: () => dataDir,
       createBridge: () => createModernMcpBridgeMock(options),
       close: async () => {},
     }));
@@ -535,7 +540,7 @@ describe('serve-http command mode support', () => {
       toolProfile: 'full',
       bindingTransport: 'legacy-http',
     });
-    expect(createControlPlaneMaintenanceWorkerMock).toHaveBeenCalledWith('E:/memorix-data', { pollIntervalMs: 2_000 });
+    expect(createControlPlaneMaintenanceWorkerMock).toHaveBeenCalledWith(dataDir, { pollIntervalMs: 2_000 });
     expect(maintenanceWorkerStartMock).toHaveBeenCalledTimes(1);
   });
 

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Added optional Anubis Router and MartLLM memory presets with dedicated credentials.
+- Aligned the setup wizard and terminal model suggestions with runtime defaults.
+
 ## [2.7.0] - 2026-12-29
 
 ### Embodied memory preview

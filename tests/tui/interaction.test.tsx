@@ -931,7 +931,9 @@ describe('ConfigureView', () => {
     expect(frame).toContain('Atlas Cloud');
     expect(frame).toContain('Atlara');
     expect(frame).toContain('Hopscotch');
+    expect(frame).toContain('Anubis Router');
     expect(frame).toContain('TrustedRouter');
+    expect(frame).toContain('MartLLM');
     expect(frame).toContain('Disable LLM');
     unmount();
   });

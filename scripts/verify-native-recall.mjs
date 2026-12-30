@@ -105,6 +105,20 @@ try {
     writeFileSync(join(bin, name), '#!/bin/sh\nexec ' + shellPath(node) + ' ' + shellPath(entry) + ' "$@"\n', { mode: 0o700 });
     if (win) writeFileSync(join(bin, name + '.cmd'), '@echo off\r\n"' + node + '" "' + entry + '" %*\r\n');
   }
+  // Register the same CodeBuddy binary used for the subsequent turns. Local
+  // installations are often outside PATH, and a global CLI may be a different version.
+  if (agent === 'codebuddy') {
+    const js = /\.[cm]?js$/i.test(host) || /[\\/]bin[\\/]codebuddy$/.test(host);
+    env.MX_TEST_HOST = host;
+    env.MX_TEST_NODE = node;
+    if (win) {
+      const prefix = js ? '"%MX_TEST_NODE%" ' : '';
+      writeFileSync(join(bin, 'codebuddy.cmd'), '@echo off\r\n' + prefix + '"%MX_TEST_HOST%" %*\r\n');
+    } else {
+      const prefix = js ? '"$MX_TEST_NODE" ' : '';
+      writeFileSync(join(bin, 'codebuddy'), '#!/bin/sh\nexec ' + prefix + '"$MX_TEST_HOST" "$@"\n', { mode: 0o700 });
+    }
+  }
   const globalSetup = agent === 'qwen' || agent === 'codebuddy' || globalGemini;
   if (!globalSetup) writeFileSync(join(home, '.memorix/config.toml'), '[memory]\ninject = "auto"\n');
   run('index', ['setup', '--agent', contract ? 'workbuddy' : agent, ...(globalSetup ? ['--global'] : [])]);

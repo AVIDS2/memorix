@@ -16,7 +16,7 @@ import { loadTomlConfig, type MemorixTomlConfig } from './toml-loader.js';
 import { loadYamlConfig, type MemorixYamlConfig } from './yaml-loader.js';
 import { loadDotenv } from './dotenv-loader.js';
 import { firstRetrievalStrategy, type RetrievalStrategy } from './retrieval-strategy.js';
-import { getProviderSpec, normalizeProviderId } from './provider-registry.js';
+import { getProviderSpec, normalizeProviderId, PROVIDER_REGISTRY } from './provider-registry.js';
 import { isLiteLLMProvider } from '../llm/litellm.js';
 import { parseFormationTimeoutMs } from '../server/formation-timeout.js';
 
@@ -361,7 +361,6 @@ function getEnvSourceNames(): string[] {
     'MEMORIX_EMBEDDING_BASE_URL',
     'MEMORIX_EMBEDDING_MODEL',
     'MEMORIX_EMBEDDING_DIMENSIONS',
-    'LITELLM_API_KEY',
     'MEMORIX_RETRIEVAL_CJK',
     'MEMORIX_RETRIEVAL_ASCII',
     'MEMORIX_RERANK_PROVIDER',
@@ -381,17 +380,8 @@ function getEnvSourceNames(): string[] {
     'MEMORIX_TRANSCRIPTION_PROVIDER', 'MEMORIX_TRANSCRIPTION_MODEL',
     'MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_REGION',
     'MINIMAX_IMAGE_MODEL', 'MINIMAX_IMAGE_BASE_URL', 'MINIMAX_VIDEO_MODEL', 'MINIMAX_VIDEO_BASE_URL',
-    'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GROQ_API_KEY',
-    'OPENROUTER_API_KEY',
-    'REQUESTY_API_KEY',
-    'API_ROUTE_API_KEY',
-    'CHEAPER_INFERENCE_API_KEY',
-    'RUNCRATE_API_KEY',
-    'MORSE_API_KEY',
-    'ATLASCLOUD_API_KEY',
-    'ATLARA_API_KEY',
-    'HOPSCOTCH_API_KEY',
-    'TRUSTEDROUTER_API_KEY',
+    'GROQ_API_KEY',
+    ...Object.values(PROVIDER_REGISTRY).flatMap(spec => spec.apiKeyEnv ? [spec.apiKeyEnv] : []),
   ].filter((name) => process.env[name]);
 }
 

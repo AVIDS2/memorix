@@ -148,19 +148,32 @@ export class ClaimStore {
     `).all(projectId, conflictKey).map(rowToClaim);
   }
 
-  listConflicts(projectId: string): ClaimConflict[] {
+  listApprovedConflictClaims(projectId: string, conflictKey: string): KnowledgeClaim[] {
+    return this.db.prepare(`
+      SELECT * FROM knowledge_claims
+      WHERE projectId = ? AND conflictKey = ?
+        AND status IN ('active', 'disputed') AND reviewState = 'approved'
+      ORDER BY createdAt ASC, id
+    `).all(projectId, conflictKey).map(rowToClaim);
+  }
+
+  listConflicts(projectId: string, conflictKey?: string): ClaimConflict[] {
     const rows = this.db.prepare(`
       SELECT conflictKey
       FROM knowledge_claims
       WHERE projectId = ? AND status IN ('active', 'disputed') AND reviewState = 'approved'
+        ${conflictKey === undefined ? '' : 'AND conflictKey = ?'}
       GROUP BY conflictKey
       HAVING COUNT(DISTINCT claimKey) > 1
       ORDER BY conflictKey
-    `).all(projectId) as Array<{ conflictKey: string }>;
+    `).all(...(conflictKey === undefined ? [projectId] : [projectId, conflictKey])) as Array<{ conflictKey: string }>;
     return rows.map(({ conflictKey }) => ({
       conflictKey,
-      claims: this.listClaimsByConflictKey(projectId, conflictKey)
-        .filter(claim => claim.status === 'active' || claim.status === 'disputed'),
+      claims: this.db.prepare(`
+        SELECT * FROM knowledge_claims
+        WHERE projectId = ? AND conflictKey = ? AND status IN ('active', 'disputed')
+        ORDER BY createdAt ASC, id
+      `).all(projectId, conflictKey).map(rowToClaim),
     }));
   }
 

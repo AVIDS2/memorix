@@ -155,8 +155,7 @@ function normalizeClaimInput(input: KnowledgeClaimInput): {
 }
 
 function activeConflictClaims(store: ClaimStore, projectId: string, conflictKey: string): KnowledgeClaim[] {
-  return store.listClaimsByConflictKey(projectId, conflictKey).filter(claim =>
-    (claim.status === 'active' || claim.status === 'disputed') && claim.reviewState === 'approved');
+  return store.listApprovedConflictClaims(projectId, conflictKey);
 }
 
 function reconcileConflicts(
@@ -183,7 +182,7 @@ function reconcileConflicts(
       createdAt: now,
     });
   }
-  return store.listConflicts(projectId).filter(conflict => conflict.conflictKey === conflictKey);
+  return store.listConflicts(projectId, conflictKey);
 }
 
 function persistEvidence(
@@ -220,8 +219,7 @@ export function writeClaim(store: ClaimStore, input: KnowledgeClaimInput): Claim
       return {
         claim: store.getClaim(existing.id) ?? existing,
         created: false,
-        conflicts: store.listConflicts(existing.projectId)
-          .filter(conflict => conflict.conflictKey === existing.conflictKey),
+        conflicts: store.listConflicts(existing.projectId, existing.conflictKey),
       };
     }
 

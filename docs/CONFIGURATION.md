@@ -500,6 +500,32 @@ Embeddings and memcode's model registry are unchanged. The default model is
 text-only, so image analysis needs an explicitly selected vision model (for
 example `google/gemini-4-neon`).
 
+### Xindu memory preset
+
+[Get an API key from Xindu](https://xindu.xyz) and set `XINDU_API_KEY` in
+your environment. Select **Xindu** in `memorix init` or the configuration TUI,
+or add the following to your TOML configuration.
+
+```toml
+[memory.llm]
+provider = "xindu"
+```
+
+The preset uses `gpt-6.3-astra` and sends memory requests to
+`https://xindu.xyz/v1/chat/completions`. To choose another model, set
+`model` to an ID available to your account. Requests may incur charges.
+Setting the key alone does not select Xindu. Keep API keys out of project files.
+
+The preset reads `XINDU_API_KEY` only for the Xindu API root. If you override
+`base_url` to use a proxy, set `MEMORIX_LLM_API_KEY` to a key for that proxy.
+Explicit memory credentials take precedence over the preset variable.
+
+An agent that only changes the model inherits the memory endpoint and key.
+If you change the agent provider or endpoint, supply its own key with
+`MEMORIX_AGENT_API_KEY` or `[agent].api_key`. A different provider uses its
+own default model and address unless you set them explicitly. Selecting
+Xindu only for the agent does not read `XINDU_API_KEY` from the memory preset.
+
 ### OrcaRouter custom endpoint
 
 OrcaRouter works through the generic OpenAI-compatible gateway path. Keep the

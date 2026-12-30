@@ -936,6 +936,7 @@ describe('ConfigureView', () => {
     expect(frame).toContain('Anubis Router');
     expect(frame).toContain('TrustedRouter');
     expect(frame).toContain('MartLLM');
+    expect(frame).toContain('Xindu');
     expect(frame).toContain('Disable LLM');
     unmount();
   });

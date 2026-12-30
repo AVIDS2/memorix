@@ -51,6 +51,7 @@ const LLM_ENV_KEYS = [
   'ANUBIS_ROUTER_API_KEY',
   'TRUSTEDROUTER_API_KEY',
   'MARTLLM_API_KEY',
+  'XINDU_API_KEY',
   'LITELLM_API_KEY',
 ];
 
@@ -347,6 +348,103 @@ describe('initLLM config scopes', () => {
     process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
     process.env.OPENROUTER_API_KEY = 'router-test-key';
     expect(initLLM({ scope: 'memory', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toBeNull();
+  });
+
+  it('only sends Xindu memory requests after the preset and a key are configured', async () => {
+    const options = { projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({ choices: [{ message: { content: 'ok' } }] }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      process.env.XINDU_API_KEY = 'xindu-test-key';
+      expect(initLLM(options)).toBeNull();
+      process.env.XINDU_API_KEY = '   ';
+      process.env.MEMORIX_LLM_PROVIDER = ' Xindu ';
+      process.env.OPENAI_API_KEY = 'other-key';
+      process.env.ANTHROPIC_API_KEY = 'other-key';
+      process.env.OPENROUTER_API_KEY = 'other-key';
+      expect(initLLM(options)).toBeNull();
+      delete process.env.XINDU_API_KEY;
+      expect(initLLM(options)).toBeNull();
+      await expect(callLLM('system', 'user')).rejects.toThrow('LLM not configured');
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      process.env.XINDU_API_KEY = 'xindu-test-key';
+      expect(initLLM(options)).toEqual({
+        provider: 'xindu', apiKey: 'xindu-test-key',
+        model: 'gpt-6.3-astra', baseUrl: 'https://xindu.xyz/v1',
+      });
+      await expect(callLLM('system', 'user')).resolves.toMatchObject({ content: 'ok' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, request] = fetchMock.mock.calls[0];
+      expect(url).toBe('https://xindu.xyz/v1/chat/completions');
+      expect(request.headers.Authorization).toBe('Bearer xindu-test-key');
+      expect(JSON.parse(request.body).model).toBe('gpt-6.3-astra');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ['openai', 'xindu', 'https://xindu.xyz/v1', 'gpt-6.3-astra'],
+    ['xindu', 'openai', 'https://api.openai.com/v1', 'gpt-5.6-luna'],
+  ])('does not send an independent %s memory endpoint the %s agent key', (memory, agent, baseUrl, model) => {
+    const options = { projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+    process.env.MEMORIX_LLM_PROVIDER = memory;
+    process.env.MEMORIX_LLM_BASE_URL = 'https://memory.example/v1';
+    process.env.MEMORIX_LLM_MODEL = 'memory-only-model';
+    process.env.MEMORIX_LLM_API_KEY = 'memory-only-key';
+    process.env.MEMORIX_AGENT_PROVIDER = agent;
+    process.env.MEMORIX_AGENT_API_KEY = '   ';
+    expect(initLLM({ ...options, scope: 'agent' })).toBeNull();
+
+    process.env.MEMORIX_AGENT_API_KEY = ' agent-only-key ';
+    expect(initLLM({ ...options, scope: 'agent' })).toEqual({
+      provider: agent, apiKey: 'agent-only-key', model, baseUrl,
+    });
+    expect(initLLM(options)).toEqual({
+      provider: memory, apiKey: 'memory-only-key',
+      model: 'memory-only-model', baseUrl: 'https://memory.example/v1',
+    });
+  });
+
+  it('ignores a blank OpenAI key when inferring the provider shared by both lanes', () => {
+    process.env.OPENAI_API_KEY = '   ';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-key';
+    process.env.MEMORIX_AGENT_PROVIDER = 'anthropic';
+    for (const scope of ['memory', 'agent'] as const) {
+      expect(initLLM({ scope, projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toMatchObject({
+        provider: 'anthropic', apiKey: 'anthropic-key', baseUrl: 'https://api.anthropic.com/v1',
+      });
+    }
+  });
+
+  it('keeps the dedicated Xindu key on its own endpoint and accepts an explicit proxy key', () => {
+    const options = { projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+    process.env.MEMORIX_LLM_PROVIDER = 'xindu';
+    process.env.XINDU_API_KEY = 'xindu-only-key';
+    process.env.MEMORIX_LLM_BASE_URL = 'https://xindu.xyz/v1/';
+    expect(initLLM(options)?.apiKey).toBe('xindu-only-key');
+
+    process.env.MEMORIX_LLM_BASE_URL = 'https://proxy.example/v1';
+    process.env.MEMORIX_LLM_API_KEY = '  ';
+    expect(initLLM(options)).toBeNull();
+    expect(initLLM({ ...options, scope: 'agent' })).toBeNull();
+    process.env.MEMORIX_LLM_API_KEY = 'proxy-key';
+    expect(initLLM(options)).toEqual({
+      provider: 'xindu', apiKey: 'proxy-key', model: 'gpt-6.3-astra', baseUrl: 'https://proxy.example/v1',
+    });
+  });
+
+  it('inherits the same gateway and credentials when only the agent model changes', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'xindu';
+    process.env.MEMORIX_LLM_BASE_URL = 'https://memory.example/v1';
+    process.env.MEMORIX_LLM_API_KEY = 'memory-key';
+    process.env.MEMORIX_AGENT_MODEL = 'gemini-4-argon';
+    expect(initLLM({ scope: 'agent', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toEqual({
+      provider: 'xindu', apiKey: 'memory-key', model: 'gemini-4-argon', baseUrl: 'https://memory.example/v1',
+    });
   });
 
   it('initializes LiteLLM memory without a key for a proxy that has none', () => {

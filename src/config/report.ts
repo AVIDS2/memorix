@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import * as paths from './config-paths.js';
 import { getLoadedEnvFiles, getLoadedEnvValue, withDotenvScope } from './dotenv-loader.js';
-import { getResolvedConfig } from './resolved-config.js';
+import { canInheritMemoryKey, getResolvedConfig } from './resolved-config.js';
 import { parseTomlConfig } from './toml-loader.js';
 import { getMediaConfig } from './media-config.js';
 import { getDashboardMemoryKeyEnvs } from './provider-registry.js';
@@ -39,7 +39,7 @@ export function configReport(projectRoot: string | null, home = homedir()) {
     function row(key: string, value: unknown, env: string[] = [], fallback = 'default', field = key) {
       const secret = /Key$/.test(key);
       const dotted = field.replace(/^llm\./, 'memory.llm.').replace(/[A-Z]/g, c => '_' + c.toLowerCase());
-      const name = env.find(e => process.env[e] && (process.env[e] === String(value)
+      const name = env.find(e => process.env[e] && ((secret ? process.env[e]?.trim() : process.env[e]) === String(value)
         || (typeof value === 'boolean' && (process.env[e] === '1') === value)));
       const globalOnly = dotted.startsWith('media.') || dotted.startsWith('server.mcp_media_');
       const source = name ? getLoadedEnvValue(name) === process.env[name] ? '.env' : 'env:' + name
@@ -70,7 +70,7 @@ export function configReport(projectRoot: string | null, home = homedir()) {
       row(name + '.model', lane.model, env('MODEL'));
       row(name + '.baseUrl', lane.baseUrl, env('BASE_URL'));
       if (name === 'embedding') row('embedding.dimensions', config.embedding.dimensions, ['MEMORIX_EMBEDDING_DIMENSIONS']);
-      if (name === 'agent' && !lane.apiKey && llm.apiKey) {
+      if (name === 'agent' && !lane.apiKey && llm.apiKey && canInheritMemoryKey(config)) {
         values.push({ key: 'agent.apiKey', value: 'fallback to llm.apiKey', source: keySource });
       } else {
         const source = row(name + '.apiKey', lane.apiKey, name === 'llm' ? memoryKeys

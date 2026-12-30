@@ -15,6 +15,7 @@ import {
   getResolvedConfig,
   getResolvedEmbeddingLane,
   getResolvedMemoryLane,
+  resolveMemoryProvider,
   type ResolvedLaneOptions,
 } from './config/resolved-config.js';
 import { normalizeProviderId } from './config/provider-registry.js';
@@ -31,12 +32,7 @@ export function getLLMApiKey(options: ResolvedLaneOptions = {}): string | undefi
 
 /** LLM provider: env > memorix.yml > config.json > auto-detect */
 export function getLLMProvider(options: ResolvedLaneOptions = {}): string {
-  const provider = normalizeProviderId(getResolvedMemoryLane(options).llm.provider);
-  if (provider) return provider;
-  // Auto-detect from env var names
-  if (process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY) return 'anthropic';
-  if (process.env.OPENROUTER_API_KEY && !process.env.OPENAI_API_KEY) return 'openrouter';
-  return 'openai';
+  return resolveMemoryProvider(getResolvedMemoryLane(options).llm.provider);
 }
 
 /** LLM model: env > memorix.yml > config.json > provider default */
@@ -62,12 +58,12 @@ export function getAgentLLMProvider(options: ResolvedLaneOptions = {}): string {
 
 /** TUI/chat agent model: agent env > agent config > memory LLM fallback */
 export function getAgentLLMModel(providerDefault: string, options: ResolvedLaneOptions = {}): string {
-  return getResolvedAgentLane(options).model || getLLMModel(providerDefault, options);
+  return getResolvedAgentLane(options).model || providerDefault;
 }
 
 /** TUI/chat agent base URL: agent env > agent config > memory LLM fallback */
 export function getAgentLLMBaseUrl(providerDefault: string, options: ResolvedLaneOptions = {}): string {
-  return getResolvedAgentLane(options).baseUrl || getLLMBaseUrl(providerDefault, options);
+  return getResolvedAgentLane(options).baseUrl || providerDefault;
 }
 
 /** Embedding mode: env > memorix.yml > config.json > 'off' */

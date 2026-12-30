@@ -403,6 +403,7 @@ async function searchPersistentLexically(
     let window = want;
     for (;;) {
       const rows = await store.searchLexical({
+        ...(options.unboundRead ? { prefix: true } : {}),
         query: options.query ?? '',
         projectId: projectIds ?? options.projectId,
         status: options.status === 'all' ? 'all' : (options.status ?? 'active'),
@@ -1591,7 +1592,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       }
     }
   }
-  const persistentCorpusEligible = await shouldUsePersistentSearch(projectIds, options.projectId);
+  // Before binding, even a small SQLite store can be the only populated index.
+  const persistentCorpusEligible = (options.unboundRead && getOptionalObservationStore()?.hasLexicalIndex?.())
+    || await shouldUsePersistentSearch(projectIds, options.projectId);
   // `embeddingEnabled` alone misses the common case: embedding is configured
   // (enabled) but the current provider is unavailable, has incompatible
   // dimensions, or failed at runtime. Without this per-query state, those

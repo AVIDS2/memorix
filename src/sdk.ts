@@ -53,6 +53,7 @@ export { selectIssueHistory, type IssueHistoryEntry } from './search/issue-histo
 export { createMemorixServer } from './server.js';
 export type { CreateMemorixServerOptions } from './server.js';
 export { detectProject, detectProjectWithDiagnostics } from './project/detector.js';
+export { resolveGitRemoteIdentity } from './project/remote-identity.js';
 export {
   createDeviceMemoryAnchor,
   createGitMemoryAnchor,

@@ -25,6 +25,7 @@ import { createProjectMaintenanceHandler } from './project-maintenance.js';
 
 const VECTOR_BACKFILL_LOCK_FILE = '.memorix-vector-backfill.lock';
 const STALE_LOCK_RECOVERY_MS = 24 * 60 * 60 * 1_000;
+const MAX_JOBS_PER_WAKE = 4;
 
 export interface VectorBackfillRequest {
   projectId: string;
@@ -284,11 +285,10 @@ export async function executeVectorBackfill(request: VectorBackfillRequest) {
     handler,
     { kinds: ['vector-backfill'] },
   );
-  // Drain currently due vector jobs while this one process owns the lock. A
-  // hook storm therefore creates at most one heavy process, and pending jobs
-  // for other projects are picked up without requiring another hook event.
+  // Limit detached work per wake. Jobs not claimed within this budget remain
+  // durable and can be picked up by a later session or wake.
   let result: Awaited<ReturnType<typeof worker.runOnce>> = { state: 'idle' };
-  while (true) {
+  for (let attempt = 0; attempt < MAX_JOBS_PER_WAKE; attempt++) {
     result = await worker.runOnce();
     if (result.state === 'idle') break;
   }

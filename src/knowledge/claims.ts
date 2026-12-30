@@ -517,8 +517,10 @@ export function requalifyClaimsForCodeState(
   const refs = new Map(codeStore.listProjectObservationRefs(projectId).map(ref => [ref.id, ref]));
   let requalified = 0;
   store.transaction(() => {
-    for (const claim of store.listClaims(projectId)) {
-      const next = requalification(claim, refs, store.listEvidence(claim.id), snapshot);
+    const claims = store.listClaims(projectId);
+    const evidenceByClaim = store.listCodeEvidenceForClaims(claims.map(claim => claim.id));
+    for (const claim of claims) {
+      const next = requalification(claim, refs, evidenceByClaim.get(claim.id) ?? [], snapshot);
       if (!next) continue;
       if (
         next.status === claim.status

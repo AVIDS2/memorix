@@ -245,6 +245,22 @@ export class ClaimStore {
     `).all(claimId).map(rowToEvidence);
   }
 
+  listCodeEvidenceForClaims(claimIds: string[]): Map<string, ClaimEvidenceRef[]> {
+    const result = new Map<string, ClaimEvidenceRef[]>();
+    const rows = this.db.prepare(`
+      SELECT * FROM knowledge_claim_evidence
+      WHERE evidenceKind = 'code' AND claimId IN (SELECT value FROM json_each(?))
+      ORDER BY rowid
+    `).all(JSON.stringify(claimIds));
+    for (const row of rows) {
+      const evidence = rowToEvidence(row);
+      const group = result.get(evidence.claimId) ?? [];
+      group.push(evidence);
+      result.set(evidence.claimId, group);
+    }
+    return result;
+  }
+
   recordEvent(input: Omit<ClaimEvent, 'id' | 'createdAt'> & { createdAt?: string }): ClaimEvent {
     const event: ClaimEvent = {
       id: randomUUID(),

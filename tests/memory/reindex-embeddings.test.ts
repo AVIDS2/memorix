@@ -1,3 +1,4 @@
+import { createTestDir } from '../utils/temp-dir.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockResetDb = vi.fn();
@@ -78,7 +79,9 @@ vi.mock('../../src/memory/entity-extractor.js', () => ({
 }));
 
 describe('reindexObservations', () => {
+  let dataDir: string;
   beforeEach(() => {
+    dataDir = createTestDir();
     vi.resetModules();
     mockResetDb.mockReset();
     mockBatchGenerateEmbeddings.mockReset();
@@ -139,7 +142,7 @@ describe('reindexObservations', () => {
 
     const { initObservations, reindexObservations } = await import('../../src/memory/observations.js');
 
-    await initObservations('E:/tmp/project');
+    await initObservations(dataDir);
     const count = await reindexObservations();
 
     expect(count).toBe(2);

@@ -17,10 +17,21 @@ describe('canonical provider registry', () => {
     expect(isPresetKeyOnlyProvider('MORSE')).toBe(true);
     expect(isPresetKeyOnlyProvider('Atlara')).toBe(true);
     expect(isPresetKeyOnlyProvider('Hopscotch')).toBe(true);
+    expect(isPresetKeyOnlyProvider('AnubisRouter')).toBe(true);
     expect(isPresetKeyOnlyProvider('TrustedRouter')).toBe(true);
+    expect(isPresetKeyOnlyProvider('MartLLM')).toBe(true);
     expect(isPresetKeyOnlyProvider('LiteLLM')).toBe(true);
     expect(isPresetKeyOnlyProvider('openai')).toBe(false);
     expect(getProviderSpec('__proto__')).toBeUndefined();
+  });
+
+  it('reports only keys that can actually supply a gateway preset', () => {
+    for (const spec of Object.values(PROVIDER_REGISTRY)) {
+      if (!spec.usesPresetKeyOnly) continue;
+      expect(getDashboardMemoryKeyEnvs(spec.id)).toEqual([
+        'MEMORIX_LLM_API_KEY', 'MEMORIX_API_KEY', spec.apiKeyEnv,
+      ]);
+    }
   });
 
   it('exposes consistent OpenAI-compatible capabilities and dashboard env mappings for every registered provider', () => {

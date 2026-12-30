@@ -2,6 +2,7 @@
  * HTTP rerank lane: configured /rerank endpoint. Failures keep original order.
  */
 
+import { createTestDir } from '../utils/temp-dir.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ import { resetYamlConfigCache } from '../../src/config/yaml-loader.js';
 import { resetResolvedConfigCache } from '../../src/config/resolved-config.js';
 import { resetDotenv } from '../../src/config/dotenv-loader.js';
 
-const TMP = join(process.cwd(), '.tmp-neural-rerank-test');
+const TMP = createTestDir();
 const HOME = join(TMP, 'home');
 
 const ENV_KEYS = [

@@ -10,6 +10,7 @@
  * - Navigation via /graph command and Alt+5
  */
 
+import { createTestDir } from '../utils/temp-dir.js';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from 'ink-testing-library';
@@ -229,7 +230,7 @@ describe('WorkbenchApp — Graph tab', () => {
     mockBindSession.mockResolvedValue({ status: 'bound', sessionId: 'sess-test-1', startedAt: new Date().toISOString() });
     mockUnbindSession.mockResolvedValue({ status: 'unbound' });
     mockDetectMode.mockReturnValue({ mode: 'CLI', detail: 'Quick mode' });
-    mockGetProjectDataDir.mockResolvedValue('/tmp/memorix');
+    mockGetProjectDataDir.mockResolvedValue(createTestDir());
     mockGetKnowledgeGraph.mockResolvedValue(null);
     mockChatStore.init.mockResolvedValue(undefined);
     mockChatStore.append.mockImplementation(() => {});

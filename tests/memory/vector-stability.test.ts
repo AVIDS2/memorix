@@ -5,7 +5,11 @@
  * and backfillVectorEmbeddings retry mechanism.
  */
 
+import { createTestDir } from '../utils/temp-dir.js';
+import { join } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const vectorRoot = createTestDir();
 
 const { enqueueVectorBackfill, resolvePendingVectorBackfill, launchDetachedVectorBackfill } = vi.hoisted(() => ({
   enqueueVectorBackfill: vi.fn(),
@@ -191,7 +195,7 @@ describe('Vector Stability', () => {
 
     mockStore.loadAll.mockResolvedValue([]);
     mockStore.loadIdCounter.mockResolvedValue(1);
-    await initObservations('/tmp/memorix-vector-cli-write', {
+    await initObservations(join(vectorRoot, 'vector-cli-write'), {
       embeddingWriteMode: 'deferred',
       projectRoot: 'E:/repo',
     });
@@ -215,11 +219,11 @@ describe('Vector Stability', () => {
     expect(launchDetachedVectorBackfill).toHaveBeenCalledWith({
       projectId: 'test/vector-cli-write',
       projectRoot: 'E:/repo',
-      dataDir: '/tmp/memorix-vector-cli-write',
+      dataDir: join(vectorRoot, 'vector-cli-write'),
     });
     expect(getVectorMissingIds('test/vector-cli-write')).toContain(observation.id);
 
-    await initObservations('/tmp/memorix-vector-default-write', { embeddingWriteMode: 'background' });
+    await initObservations(join(vectorRoot, 'vector-default-write'), { embeddingWriteMode: 'background' });
   });
 
   it('keeps obs in vectorMissingIds when provider is temporarily unavailable (not disabled)', async () => {
@@ -387,7 +391,7 @@ describe('Vector Stability', () => {
     const { initObservations, storeObservation, backfillVectorEmbeddings, getVectorMissingIds } =
       await import('../../src/memory/observations.js');
     mockStore.loadAll.mockResolvedValue([]);
-    await initObservations('/tmp/memorix-persistent-failure');
+    await initObservations(join(vectorRoot, 'persistent-failure'));
     const { observation } = await storeObservation({
       entityName: 'fake-persist', type: 'gotcha', title: 'Synthetic vector',
       narrative: 'Persistence is initially unavailable.', projectId: 'test/persist-failure',
@@ -419,7 +423,7 @@ describe('Vector Stability', () => {
     const { initObservations, storeObservation, backfillVectorEmbeddings, getVectorMissingIds } =
       await import('../../src/memory/observations.js');
     mockStore.loadAll.mockResolvedValue([]);
-    await initObservations('/tmp/memorix-persistent-delay');
+    await initObservations(join(vectorRoot, 'persistent-delay'));
     const { observation } = await storeObservation({
       entityName: 'fake-delay', type: 'gotcha', title: 'Synthetic pending write',
       narrative: 'The persistent write has not completed.', projectId: 'test/persist-delay',
@@ -434,7 +438,7 @@ describe('Vector Stability', () => {
     expect(settled).toBe(false);
     expect(getVectorMissingIds('test/persist-delay')).toContain(observation.id);
     expect(oramaStore.queueSemanticVector).toHaveBeenCalledWith(
-      '/tmp/memorix-persistent-delay', expect.objectContaining({ observationId: observation.id }),
+      join(vectorRoot, 'persistent-delay'), expect.objectContaining({ observationId: observation.id }),
       { requirePersistence: true },
     );
     completeWrite();
@@ -455,7 +459,7 @@ describe('Vector Stability', () => {
     const { initObservations, storeObservation, backfillVectorEmbeddings, getVectorMissingIds } =
       await import('../../src/memory/observations.js');
     mockStore.loadAll.mockResolvedValue([]);
-    await initObservations('/tmp/memorix-persistent-batch');
+    await initObservations(join(vectorRoot, 'persistent-batch'));
     const projectId = 'test/persist-batch';
     for (const name of ['first', 'second']) {
       await storeObservation({
@@ -490,7 +494,7 @@ describe('Vector Stability', () => {
     vi.mocked(oramaStore.hydrateIndexForStartup).mockResolvedValue(1);
     vi.mocked(oramaStore.hasObservationVector).mockReturnValue(true);
     vi.mocked(oramaStore.getPersistentSemanticVectorIds).mockResolvedValue(new Set());
-    await initObservations('/tmp/memorix-persistent-restart');
+    await initObservations(join(vectorRoot, 'persistent-restart'));
     const { observation } = await storeObservation({
       entityName: 'cached-only', type: 'gotcha', title: 'Synthetic cache-only vector',
       narrative: 'The persistent vector is missing.', projectId: 'test/persist-restart',
@@ -606,7 +610,7 @@ describe('Vector Stability', () => {
     const { initObservations, reindexObservations, getVectorMissingIds } =
       await import('../../src/memory/observations.js');
 
-    await initObservations('/tmp/memorix-vector-stability');
+    await initObservations(join(vectorRoot, 'vector-stability'));
     const count = await reindexObservations();
 
     expect(count).toBe(1);
@@ -659,7 +663,7 @@ describe('Vector Stability', () => {
 
     const { initObservations, reindexObservations, getVectorMissingIds } =
       await import('../../src/memory/observations.js');
-    await initObservations('/tmp/memorix-vector-stale-cache');
+    await initObservations(join(vectorRoot, 'vector-stale-cache'));
 
     const count = await reindexObservations();
 
@@ -713,7 +717,7 @@ describe('Vector Stability', () => {
 
     const { initObservations, prepareSearchIndex, getVectorMissingIds } =
       await import('../../src/memory/observations.js');
-    await initObservations('/tmp/memorix-vector-hydration');
+    await initObservations(join(vectorRoot, 'vector-hydration'));
 
     await prepareSearchIndex();
 

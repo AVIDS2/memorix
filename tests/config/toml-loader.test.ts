@@ -1,3 +1,4 @@
+import { createTestDir } from '../utils/temp-dir.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ describe('config paths', () => {
   });
 });
 
-const TMP = join(process.cwd(), '.tmp-toml-loader-test');
+const TMP = createTestDir();
 const HOME = join(TMP, 'home');
 const PROJECT = join(TMP, 'project');
 

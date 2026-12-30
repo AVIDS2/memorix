@@ -1,5 +1,7 @@
 # Memorix 全局治理与长期迭代计划 (`plan/`)
 
+**2.7.0 maintenance** · [Offline replay](../docs/REPLAY.md) shipped as a preview. Verify provider changes against the shared catalog, CLI, TUI, and credential isolation tests. Track host-specific evidence in [client acceptance](../docs/AGENT_CLIENT_ACCEPTANCE.md).
+
 **v2.6.2**　[日常笔记本](../docs/ASSISTANT.zh-CN.md)和 [Companion SDK](../docs/COMPANION.md) 支持工作和个人场景。验收覆盖重启后找回原话、单独更正时间或地点、临时变更、撤回和过期清理。现有接入默认行为保持不变。
 
 **v2.6.1**　[安装和升级](../docs/SETUP.md#try-one-agent)覆盖跨进程自检、单项目试用、卸载与旧版记忆读取。[个人笔记与修复经验](../docs/LOCAL_CONTEXT_AND_REPAIRS.md)分别按项目授权与测试证据管理。多设备同步和检索修复见[更新记录](../CHANGELOG.md#261---2026-12-27)。

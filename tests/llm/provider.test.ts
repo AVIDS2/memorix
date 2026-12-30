@@ -48,7 +48,9 @@ const LLM_ENV_KEYS = [
   'ATLASCLOUD_API_KEY',
   'ATLARA_API_KEY',
   'HOPSCOTCH_API_KEY',
+  'ANUBIS_ROUTER_API_KEY',
   'TRUSTEDROUTER_API_KEY',
+  'MARTLLM_API_KEY',
   'LITELLM_API_KEY',
 ];
 
@@ -295,6 +297,52 @@ describe('initLLM config scopes', () => {
 
   it('leaves TrustedRouter memory disabled when only unrelated keys are available', () => {
     process.env.MEMORIX_LLM_PROVIDER = 'trustedrouter';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    expect(initLLM({ scope: 'memory', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toBeNull();
+  });
+
+  it('initializes Anubis Router memory with its dedicated key and preserves explicit overrides', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'anubisrouter';
+    process.env.ANUBIS_ROUTER_API_KEY = 'anubis-test-key';
+    const options = { scope: 'memory' as const, projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+    expect(initLLM(options)).toEqual({
+      provider: 'anubisrouter', apiKey: 'anubis-test-key',
+      model: 'deepseek/deepseek-v4.1-flash', baseUrl: 'https://api.anubisrouter.com/v1',
+    });
+    process.env.MEMORIX_LLM_MODEL = 'custom-model';
+    process.env.MEMORIX_LLM_BASE_URL = 'https://gateway.example/v1';
+    expect(initLLM(options)).toMatchObject({
+      model: 'custom-model', baseUrl: 'https://gateway.example/v1',
+    });
+  });
+
+  it('leaves Anubis Router memory disabled when only unrelated keys are available', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'anubisrouter';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    expect(initLLM({ scope: 'memory', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toBeNull();
+  });
+
+  it('initializes MartLLM memory with its dedicated key and preserves explicit overrides', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'martllm';
+    process.env.MARTLLM_API_KEY = 'martllm-test-key';
+    const options = { scope: 'memory' as const, projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+    expect(initLLM(options)).toEqual({
+      provider: 'martllm', apiKey: 'martllm-test-key',
+      model: 'deepseek/deepseek-v4-flash', baseUrl: 'https://api.martllm.com/v1',
+    });
+    process.env.MEMORIX_LLM_MODEL = 'custom-model';
+    process.env.MEMORIX_LLM_BASE_URL = 'https://gateway.example/v1';
+    expect(initLLM(options)).toMatchObject({
+      model: 'custom-model', baseUrl: 'https://gateway.example/v1',
+    });
+  });
+
+  it('leaves MartLLM memory disabled when only unrelated keys are available', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'martllm';
     process.env.OPENAI_API_KEY = 'openai-test-key';
     process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
     process.env.OPENROUTER_API_KEY = 'router-test-key';
@@ -735,6 +783,43 @@ describe('callLLMWithTools', () => {
     expect(url).toBe('https://api.trustedrouter.com/v1/chat/completions');
     expect(options.headers.Authorization).toBe('Bearer trustedrouter-test-key');
     expect(options.headers['X-Title']).toBe('Memorix');
+    expect(JSON.parse(options.body).model).toBe('deepseek/deepseek-v4-flash');
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(new Response('unavailable', { status: 503 }));
+    await expect(callLLM('Summarize.', 'A project fact.')).rejects.toThrow('503');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes Anubis Router memory calls with the selected model and surfaces endpoint failures', async () => {
+    setLLMConfig({ provider: 'anubisrouter', apiKey: 'anubis-test-key',
+      model: 'deepseek/deepseek-v4.1-flash', baseUrl: 'https://api.anubisrouter.com/v1' });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { content: 'memory summary' } }],
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    globalThis.fetch = fetchMock;
+    expect((await callLLM('Summarize.', 'A project fact.')).content).toBe('memory summary');
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.anubisrouter.com/v1/chat/completions');
+    expect(options.headers.Authorization).toBe('Bearer anubis-test-key');
+    expect(JSON.parse(options.body).model).toBe('deepseek/deepseek-v4.1-flash');
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(new Response('unavailable', { status: 503 }));
+    await expect(callLLM('Summarize.', 'A project fact.')).rejects.toThrow('503');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes MartLLM memory calls with the selected model and surfaces endpoint failures', async () => {
+    setLLMConfig({ provider: 'martllm', apiKey: 'martllm-test-key',
+      model: 'deepseek/deepseek-v4-flash', baseUrl: 'https://api.martllm.com/v1' });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { content: 'memory summary' } }],
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    globalThis.fetch = fetchMock;
+    expect((await callLLM('Summarize.', 'A project fact.')).content).toBe('memory summary');
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.martllm.com/v1/chat/completions');
+    expect(options.headers.Authorization).toBe('Bearer martllm-test-key');
+    expect(options.headers['X-Title']).toBeUndefined();
     expect(JSON.parse(options.body).model).toBe('deepseek/deepseek-v4-flash');
     fetchMock.mockClear();
     fetchMock.mockResolvedValue(new Response('unavailable', { status: 503 }));

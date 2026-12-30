@@ -1,3 +1,4 @@
+import { createTestDir } from '../utils/temp-dir.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ import { resetYamlConfigCache } from '../../src/config/yaml-loader.js';
 import { resetDotenv } from '../../src/config/dotenv-loader.js';
 import { getGitConfig, resetConfigCache } from '../../src/config.js';
 
-const TMP = join(process.cwd(), '.tmp-resolved-config-test');
+const TMP = createTestDir();
 const HOME = join(TMP, 'home');
 const PROJECT = join(TMP, 'project');
 
@@ -52,7 +53,9 @@ const ENV_KEYS = [
   'ATLASCLOUD_API_KEY',
   'ATLARA_API_KEY',
   'HOPSCOTCH_API_KEY',
+  'ANUBIS_ROUTER_API_KEY',
   'TRUSTEDROUTER_API_KEY',
+  'MARTLLM_API_KEY',
   'LITELLM_API_KEY',
 ];
 
@@ -355,6 +358,58 @@ describe('resolved config', () => {
     expect(memory.provider).toBe('trustedrouter');
     expect(memory.model).toBe('deepseek/deepseek-v4-flash');
     expect(memory.apiKey).toBe('trustedrouter-test-key');
+  });
+
+  it('uses the Anubis Router key only for the selected memory preset and preserves explicit keys', () => {
+    process.env.ANUBIS_ROUTER_API_KEY = 'anubis-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    process.env.MEMORIX_LLM_PROVIDER = 'anubisrouter';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('anubis-test-key');
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).agent.apiKey).toBeUndefined();
+    // Keep the existing agent-to-memory fallback when no agent lane is configured.
+    expect(getResolvedAgentLane({ projectRoot: null, homeDir: HOME }).apiKey).toBe('anubis-test-key');
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).sources.env).toContain('ANUBIS_ROUTER_API_KEY');
+    process.env.MEMORIX_LLM_API_KEY = 'explicit-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('explicit-test-key');
+  });
+
+  it('does not borrow other provider keys for Anubis Router memory', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'anubisrouter';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    process.env.REQUESTY_API_KEY = 'requesty-test-key';
+    process.env.ATLARA_API_KEY = 'atlara-test-key';
+    process.env.HOPSCOTCH_API_KEY = 'hopscotch-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
+  });
+
+  it('uses the MartLLM key only for the selected memory preset and preserves explicit keys', () => {
+    process.env.MARTLLM_API_KEY = 'martllm-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    process.env.MEMORIX_LLM_PROVIDER = 'martllm';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('martllm-test-key');
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).agent.apiKey).toBeUndefined();
+    // Keep the existing agent-to-memory fallback when no agent lane is configured.
+    expect(getResolvedAgentLane({ projectRoot: null, homeDir: HOME }).apiKey).toBe('martllm-test-key');
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).sources.env).toContain('MARTLLM_API_KEY');
+    process.env.MEMORIX_LLM_API_KEY = 'explicit-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('explicit-test-key');
+  });
+
+  it('does not borrow other provider keys for MartLLM memory', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'martllm';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    process.env.REQUESTY_API_KEY = 'requesty-test-key';
+    process.env.TRUSTEDROUTER_API_KEY = 'trustedrouter-test-key';
+    process.env.HOPSCOTCH_API_KEY = 'hopscotch-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
   });
 
   it('uses the LiteLLM key only for the lanes that select LiteLLM', () => {

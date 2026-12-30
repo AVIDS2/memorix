@@ -12,6 +12,7 @@
  * All stdin-dependent assertions require an `await tick()` to flush.
  */
 
+import { createTestDir } from '../utils/temp-dir.js';
 import React, { useState, useCallback } from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render } from 'ink-testing-library';
@@ -443,7 +444,7 @@ describe('WorkbenchApp', () => {
     mockStoreQuickMemory.mockResolvedValue(null);
     mockGetDoctorSummary.mockResolvedValue(null);
     mockDetectMode.mockReturnValue({ mode: 'CLI', detail: 'Quick mode' });
-    mockGetProjectDataDir.mockResolvedValue('/tmp/memorix');
+    mockGetProjectDataDir.mockResolvedValue(createTestDir());
     mockChatStore.init.mockResolvedValue(undefined);
     mockChatStore.append.mockImplementation(() => {});
     mockChatStore.load.mockReturnValue([]);
@@ -800,7 +801,8 @@ describe('WorkbenchApp', () => {
 
 // Use vi.mock for node:fs so ConfigureView doesn't touch real filesystem.
 // ConfigureView imports * as fs from 'node:fs'.
-vi.mock('node:fs', () => ({
+vi.mock('node:fs', async () => ({
+  mkdtempSync: (await vi.importActual<typeof import('node:fs')>('node:fs')).mkdtempSync,
   existsSync: () => false,
   readFileSync: () => '{}',
   writeFileSync: () => {},
@@ -931,7 +933,9 @@ describe('ConfigureView', () => {
     expect(frame).toContain('Atlas Cloud');
     expect(frame).toContain('Atlara');
     expect(frame).toContain('Hopscotch');
+    expect(frame).toContain('Anubis Router');
     expect(frame).toContain('TrustedRouter');
+    expect(frame).toContain('MartLLM');
     expect(frame).toContain('Disable LLM');
     unmount();
   });

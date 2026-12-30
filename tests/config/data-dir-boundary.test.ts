@@ -1,3 +1,4 @@
+import { createTestDir } from '../utils/temp-dir.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +18,7 @@ import { resetConfigCache } from '../../src/config.js';
  */
 describe('data directory boundary', () => {
   const originalDataDir = process.env.MEMORIX_DATA_DIR;
-  const TMP = join(process.cwd(), '.tmp-data-dir-boundary-test');
+  const TMP = createTestDir();
   const HOME = join(TMP, 'home');
   const PROJECT = join(TMP, 'project');
   const ENV_DIR = join(TMP, 'env-data');

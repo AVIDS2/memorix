@@ -431,6 +431,29 @@ model registry is unchanged. The default model is text-only, so image analysis
 needs an explicitly selected vision model (for example
 `google-aistudio/gemini-4-neon`).
 
+### Anubis Router and MartLLM memory presets
+
+Choose one gateway in `memorix init` or the configuration TUI. Both use the
+OpenAI-compatible chat transport. The account you choose pays for requests.
+
+| Provider | Endpoint | Default model | Dedicated key |
+| --- | --- | --- | --- |
+| [Anubis Router](https://anubisrouter.com/docs) (`anubisrouter`) | `https://api.anubisrouter.com/v1` | `deepseek/deepseek-v4.1-flash` | `ANUBIS_ROUTER_API_KEY` |
+| [MartLLM](https://martllm.com/) (`martllm`) | `https://api.martllm.com/v1` | `deepseek/deepseek-v4-flash` | `MARTLLM_API_KEY` |
+
+```toml
+[memory.llm]
+provider = "anubisrouter" # or "martllm"
+```
+
+Set the matching dedicated key or use `api_key` in your private global
+configuration. Keep secrets out of project files. Explicit memory keys,
+models and base URLs take precedence. Each preset ignores keys belonging
+to other gateways. Memcode can inherit individual memory settings when
+agent settings are absent. Configure the agent separately to use another
+account. Select a vision-capable model for images. Embeddings have their
+own configuration.
+
 ### Direct OpenAI model
 
 If no model is specified, the direct OpenAI preset uses `gpt-5.6-luna`, the

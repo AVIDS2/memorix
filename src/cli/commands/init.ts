@@ -5,7 +5,7 @@
  * Supports both machine-level defaults and project-level overrides.
  */
 
-import { getProviderDefaults } from '../../config/provider-registry.js';
+import { getProviderDefaults, memoryProviderChoices, type LLMProviderId } from '../../config/provider-registry.js';
 import { defineCommand } from 'citty';
 import * as p from '@clack/prompts';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -21,7 +21,7 @@ import {
 } from './init-shared.js';
 import { discoverLiteLLMModels, LITELLM_DEFAULT_BASE_URL, type LiteLLMModels } from '../../llm/litellm.js';
 
-type InitLlmProvider = 'none' | 'openai' | 'anthropic' | 'openrouter' | 'requesty' | 'apiroute' | 'cheaperinference' | 'runcrate' | 'morse' | 'atlascloud' | 'atlara' | 'hopscotch' | 'trustedrouter' | 'litellm' | 'custom';
+type InitLlmProvider = 'none' | LLMProviderId;
 type InitEmbeddingProvider = 'off' | 'api' | 'fastembed' | 'litellm';
 type InitInjectMode = 'minimal' | 'full' | 'silent' | 'auto';
 
@@ -144,18 +144,7 @@ export default defineCommand({
       message: 'LLM provider (for smart dedup and fact extraction):',
       options: [
         { value: 'none', label: 'None', hint: 'free heuristic mode' },
-        { value: 'openai', label: 'OpenAI', hint: getProviderDefaults('openai').model },
-        { value: 'anthropic', label: 'Anthropic', hint: 'claude-3-haiku' },
-        { value: 'openrouter', label: 'OpenRouter', hint: 'multi-provider' },
-        { value: 'requesty', label: 'Requesty', hint: 'multi-provider' },
-        { value: 'apiroute', label: 'API Route', hint: 'multi-provider' },
-        { value: 'cheaperinference', label: 'Cheaper Inference', hint: 'multi-provider' },
-        { value: 'runcrate', label: 'Runcrate', hint: 'open-weight models' },
-        { value: 'morse', label: 'Morse', hint: 'open-weight inference' },
-        { value: 'atlascloud', label: 'Atlas Cloud', hint: 'DeepSeek V3.2' },
-        { value: 'atlara', label: 'Atlara', hint: 'local-first API' },
-        { value: 'hopscotch', label: 'Hopscotch', hint: 'LLM router' },
-        { value: 'trustedrouter', label: 'TrustedRouter', hint: 'multi-provider' },
+        ...memoryProviderChoices,
         { value: 'litellm', label: 'LiteLLM', hint: 'your self-hosted proxy' },
         { value: 'custom', label: 'Custom', hint: 'OpenAI-compatible endpoint' },
       ],
@@ -296,41 +285,20 @@ export function buildInitTomlConfig(options: {
     lines.push('# thinking = "off" # off, minimal, low, medium, high, xhigh');
     lines.push('# enabled = false # disable memory model calls even when an API key is present');
     lines.push(`provider = "${options.llmProvider === 'custom' ? 'openai' : options.llmProvider}"`);
-    if (options.llmProvider === 'openai') {
-      lines.push(`model = "${getProviderDefaults('openai').model}"`);
-    } else if (options.llmProvider === 'anthropic') {
-      lines.push('model = "claude-3-haiku-20240307"');
-    } else if (options.llmProvider === 'openrouter') {
-      lines.push('# model = "openai/gpt-4o-mini"');
-    } else if (options.llmProvider === 'requesty') {
-      lines.push('# model = "openai/gpt-4o-mini"');
-    } else if (options.llmProvider === 'apiroute') {
-      lines.push('model = "deepseek-v4.1-flash"');
-    } else if (options.llmProvider === 'cheaperinference') {
-      lines.push('model = "gpt-5.4-mini"');
-    } else if (options.llmProvider === 'runcrate') {
-      lines.push('model = "deepseek-ai/DeepSeek-V4.1-Flash"');
-    } else if (options.llmProvider === 'morse') {
-      lines.push('model = "z-ai/glm-5.3-flash"');
-    } else if (options.llmProvider === 'atlascloud') {
-      lines.push('model = "deepseek-ai/deepseek-v3.2"');
-    } else if (options.llmProvider === 'atlara') {
-      lines.push('model = "DeepSeek-V4.1-Flash"');
-    } else if (options.llmProvider === 'hopscotch') {
-      lines.push('model = "z-ai/glm-5.3"');
-    } else if (options.llmProvider === 'trustedrouter') {
-      lines.push('model = "deepseek/deepseek-v4-flash"');
-    } else if (options.llmProvider === 'litellm') {
+    if (options.llmProvider === 'litellm') {
       lines.push('# A model alias from your proxy\'s config. The key comes from LITELLM_API_KEY and is optional.');
       lines.push(options.liteLLM?.chatModel
         ? `model = "${options.liteLLM.chatModel}"`
         : '# model = "your-proxy-alias"');
       lines.push(`base_url = "${options.liteLLM?.baseUrl || LITELLM_DEFAULT_BASE_URL}"`);
-    }
-    if (options.llmProvider === 'custom') {
+    } else if (options.llmProvider === 'custom') {
       lines.push('# OpenAI-compatible endpoint, for example DashScope, DeepSeek, Ollama, or an internal gateway.');
       lines.push('# model = "your-model-name"');
       lines.push('# base_url = "https://your-provider.example/v1"');
+    } else {
+      const { model } = getProviderDefaults(options.llmProvider);
+      const exampleOnly = options.llmProvider === 'openrouter' || options.llmProvider === 'requesty';
+      lines.push(`${exampleOnly ? '# ' : ''}model = "${model}"`);
     }
     if (isGlobal) {
       lines.push('# api_key = "..."');

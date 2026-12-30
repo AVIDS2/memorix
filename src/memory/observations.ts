@@ -53,7 +53,7 @@ import { EvidenceCardStore } from '../store/evidence-store.js';
 let observations: Observation[] = [];
 let nextId = 1;
 let projectDir: string | null = null;
-let searchIndexPrepared = false;
+let searchIndexPrepared: boolean | 'interactive' = false;
 let deferredMissingVectorDetection: Promise<void> | null = null;
 let missingVectorDetectionGeneration = 0;
 export type ObservationEmbeddingWriteMode = 'background' | 'deferred';
@@ -1678,9 +1678,10 @@ export async function waitForMissingVectorDetection(): Promise<void> {
 }
 
 export async function prepareSearchIndex(
-  options: { skipCachedVectors?: boolean; awaitMissingVectors?: boolean; requirePersistentVectors?: boolean } = {},
+  options: { skipCachedVectors?: boolean; awaitMissingVectors?: boolean; requirePersistentVectors?: boolean; skipVectorMaintenance?: boolean } = {},
 ): Promise<number> {
-  if (searchIndexPrepared) {
+  const interactive = options.skipVectorMaintenance && !options.awaitMissingVectors && !options.requirePersistentVectors;
+  if (searchIndexPrepared === true || (interactive && searchIndexPrepared === 'interactive')) {
     if (options.awaitMissingVectors) await waitForMissingVectorDetection();
     return 0;
   }
@@ -1688,6 +1689,11 @@ export async function prepareSearchIndex(
   if (largeCorpusLazyMode && getObservationStore().hasLexicalIndex?.()) {
     // Search is served by SQLite FTS5 plus the optional persistent semantic
     // shadow index. Do not pay the old full-corpus Orama hydration cost.
+    if (interactive) {
+      await getDb({ allowNetworkProbe: false });
+      searchIndexPrepared = 'interactive';
+      return 0;
+    }
     searchIndexPrepared = true;
     if (!isEmbeddingExplicitlyDisabled()) {
       const store = getObservationStore();
@@ -1724,9 +1730,16 @@ export async function prepareSearchIndex(
     return 0;
   }
 
-  const count = await hydrateIndexForStartup(observations as unknown as any[], {
-    skipCachedVectors: options.skipCachedVectors,
-  });
+  // Interactive commands need lexical search, not a recovery scan. A later
+  // maintenance pass can still inspect the same corpus without inserting it twice.
+  const count = searchIndexPrepared === 'interactive' ? observations.length :
+    await hydrateIndexForStartup(observations as unknown as any[], {
+      skipCachedVectors: options.skipCachedVectors,
+    });
+  if (interactive) {
+    searchIndexPrepared = 'interactive';
+    return count;
+  }
   if (count === 0) {
     searchIndexPrepared = true;
     return 0;
@@ -1849,7 +1862,7 @@ export function getSearchIndexStatus(projectId?: string): {
     embeddingEnabled: isEmbeddingEnabled(),
     vectorDimensions: getVectorDimensions(),
     lastSearchMode: getLastSearchMode(projectId),
-    prepared: searchIndexPrepared,
+    prepared: Boolean(searchIndexPrepared),
   };
 }
 

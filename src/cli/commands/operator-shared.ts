@@ -97,7 +97,7 @@ export async function getCliReadContext(options?: CliContextOptions): Promise<Cl
   });
 
   if (options?.searchIndex) {
-    await prepareSearchIndex({ skipCachedVectors: true });
+    await prepareSearchIndex({ skipCachedVectors: true, skipVectorMaintenance: true });
   }
 
   const storedIdentity = await loadCliIdentity(dataDir, project.id);
@@ -147,7 +147,7 @@ export async function getCliProjectContext(options?: CliContextOptions): Promise
   const teamStore = await initTeamStore(dataDir);
 
   if (options?.searchIndex) {
-    await prepareSearchIndex({ skipCachedVectors: true });
+    await prepareSearchIndex({ skipCachedVectors: true, skipVectorMaintenance: true });
   }
 
   const identity = await resolveCliIdentity({

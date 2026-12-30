@@ -252,8 +252,10 @@ export async function executeVectorBackfill(request: VectorBackfillRequest) {
   initProjectRoot(request.projectRoot);
   loadDotenv(request.projectRoot);
   await initObservationStore(request.dataDir);
-  await initObservations(request.dataDir, { forceCorpusLoad: true });
   const requirePersistentVectors = semanticIndexEnabled() && await isSemanticIndexAvailable();
+  // A persistent index can supply coverage IDs without hydrating the corpus.
+  // Cache-only providers still need the original eager path.
+  await initObservations(request.dataDir, { forceCorpusLoad: !requirePersistentVectors });
   await prepareSearchIndex({ awaitMissingVectors: true, requirePersistentVectors });
 
   const queue = new MaintenanceJobStore(request.dataDir);

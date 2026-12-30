@@ -33,6 +33,7 @@ export default defineCommand({
   },
   args: {
     query: { type: 'string', description: 'Search query' },
+    'include-details': { type: 'boolean', description: 'Include readable observation documents in search JSON' },
     maxTokens: { type: 'string', description: 'Maximum transfer text tokens (1-600)' },
     includePortable: { type: 'boolean', description: 'Include approved owner procedures in transfer results' },
     text: { type: 'string', description: 'Narrative text for memory store' },
@@ -156,6 +157,11 @@ export default defineCommand({
           return;
         }
         case 'search': {
+          const includeDetails = args['include-details'] === true;
+          if (includeDetails && !asJson) {
+            emitError('--include-details requires --json');
+            return;
+          }
           const query = getStringArg(args.query as string | undefined, positional);
           if (!query) {
             emitError('query is required for "memorix memory search"', asJson);
@@ -172,7 +178,21 @@ export default defineCommand({
             reader,
             ...(status ? { status } : {}),
           }, 'cli');
-          emitResult({ project, entries: result.entries, retrieval: result.receipt }, result.formatted, asJson);
+          const output = { project, entries: result.entries, retrieval: result.receipt };
+          if (!includeDetails) {
+            emitResult(output, result.formatted, asJson);
+            return;
+          }
+
+          // A mini-skill can share its numeric ID with an unrelated observation.
+          const refs = result.entries
+            .filter(entry => entry.documentType !== 'mini-skill')
+            .map(entry => ({ id: entry.id, projectId: entry.projectId ?? project.id }));
+          const details = refs.length ? (await compactDetail(refs, { reader })).documents : [];
+          // An index fallback may resolve a numeric ID in a different project.
+          const byRef = new Map(details.map(doc => [`${doc.projectId}:${doc.observationId}`, doc]));
+          const documents = refs.flatMap(ref => byRef.get(`${ref.projectId}:${ref.id}`) ?? []);
+          emitResult({ ...output, documents }, result.formatted, asJson);
           return;
         }
 
@@ -899,7 +919,7 @@ function printMemoryUsage(): void {
   console.log('  memorix memory learn (reads paired test receipts as JSON on stdin)');
   console.log('');
   console.log('Usage:');
-  console.log('  memorix memory search --query "timeout bug" [--limit 10] [--quality fast|balanced|thorough]');
+  console.log('  memorix memory search --query "timeout bug" [--limit 10] [--quality fast|balanced|thorough] [--json [--include-details]]');
   console.log('  memorix memory recent [--limit 10]');
   console.log('  memorix memory detail --topic-key <key> [--json]');
   console.log('  memorix memory store --text "..." [--title "..."] [--type discovery] [--entity <name>] [--topic-key <key>] [--facts a,b] [--files a,b] [--concepts a,b] [--visibility project|personal|team]');

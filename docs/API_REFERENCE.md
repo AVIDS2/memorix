@@ -998,6 +998,10 @@ token count, and measured search/format elapsed time. `memorix memory search
 --json` exposes the same receipt under `retrieval`; the human-readable table
 remains unchanged. The receipt contains no query text or raw memory content.
 
+To read the returned observations without starting a second CLI process, use `memorix memory search --query "release blocker" --json --include-details`. The `memorix search` shortcut accepts the same option. Without `--include-details`, search keeps its compact output.
+
+With the option, the JSON object also includes `documents` in search order, using the same reader as `memory detail`. Match each document's `projectId` and `observationId` to the entry's `projectId` and `id`. Mini-skills and unavailable observations are omitted, so do not join the arrays by position. An empty search returns `documents: []`. Use `--limit` to bound the hit count. The search receipt does not include the extra time or tokens for details.
+
 ### `memorix_detail`
 
 Fetch full observation, mini-skill, or curated long-term memory detail.

@@ -22,7 +22,7 @@ const GUIDES: Record<string, CliCommandGuide> = {
     summary: 'Store, search, inspect, resolve, consolidate, and promote project memory.',
     usage: [
       'memorix memory transfer --query "Redis timeout" [--max-tokens 300] [--includePortable]',
-      'memorix memory search --query "timeout regression" [--limit 10]',
+      'memorix memory search --query "timeout regression" [--limit 10] [--json [--include-details]]',
       'memorix memory store --text "..." [--title "..."] [--type discovery] [--entity <name>] [--topic-key <key>] [--facts a,b] [--files a,b] [--concepts a,b] [--visibility project|personal|team]',
       'memorix memory detail --id 42',
       'memorix memory recent [--limit 10]',

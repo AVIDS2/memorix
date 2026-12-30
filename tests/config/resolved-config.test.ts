@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   getResolvedAgentLane,
@@ -15,7 +16,7 @@ import { resetYamlConfigCache } from '../../src/config/yaml-loader.js';
 import { resetDotenv } from '../../src/config/dotenv-loader.js';
 import { getGitConfig, resetConfigCache } from '../../src/config.js';
 
-const TMP = join(process.cwd(), '.tmp-resolved-config-test');
+const TMP = mkdtempSync(join(tmpdir(), 'mx-resolved-config-'));
 const HOME = join(TMP, 'home');
 const PROJECT = join(TMP, 'project');
 

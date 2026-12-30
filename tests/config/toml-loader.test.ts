@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   getGlobalConfigTomlPath,
@@ -14,7 +15,7 @@ describe('config paths', () => {
   });
 });
 
-const TMP = join(process.cwd(), '.tmp-toml-loader-test');
+const TMP = mkdtempSync(join(tmpdir(), 'mx-toml-loader-'));
 const HOME = join(TMP, 'home');
 const PROJECT = join(TMP, 'project');
 

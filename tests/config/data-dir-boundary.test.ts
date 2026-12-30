@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getProjectDataDir } from '../../src/store/persistence.js';
 import { getResolvedConfig, resetResolvedConfigCache } from '../../src/config/resolved-config.js';
@@ -17,7 +18,7 @@ import { resetConfigCache } from '../../src/config.js';
  */
 describe('data directory boundary', () => {
   const originalDataDir = process.env.MEMORIX_DATA_DIR;
-  const TMP = join(process.cwd(), '.tmp-data-dir-boundary-test');
+  const TMP = mkdtempSync(join(tmpdir(), 'mx-data-dir-boundary-'));
   const HOME = join(TMP, 'home');
   const PROJECT = join(TMP, 'project');
   const ENV_DIR = join(TMP, 'env-data');

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { getBehaviorConfig, resetBehaviorConfigCache } from '../../src/config/behavior.js';
@@ -7,7 +8,7 @@ import { resetResolvedConfigCache } from '../../src/config/resolved-config.js';
 import { resetTomlConfigCache } from '../../src/config/toml-loader.js';
 import { resetYamlConfigCache } from '../../src/config/yaml-loader.js';
 
-const TEMP_ROOT = join(process.cwd(), '.tmp-behavior-config-test');
+const TEMP_ROOT = mkdtempSync(join(tmpdir(), 'mx-behavior-config-'));
 const HOME = join(TEMP_ROOT, 'home');
 const PROJECT = join(TEMP_ROOT, 'project');
 

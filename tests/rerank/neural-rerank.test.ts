@@ -3,14 +3,15 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resetTomlConfigCache } from '../../src/config/toml-loader.js';
 import { resetYamlConfigCache } from '../../src/config/yaml-loader.js';
 import { resetResolvedConfigCache } from '../../src/config/resolved-config.js';
 import { resetDotenv } from '../../src/config/dotenv-loader.js';
 
-const TMP = join(process.cwd(), '.tmp-neural-rerank-test');
+const TMP = mkdtempSync(join(tmpdir(), 'mx-neural-rerank-'));
 const HOME = join(TMP, 'home');
 
 const ENV_KEYS = [

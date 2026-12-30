@@ -1503,7 +1503,12 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   let embeddingUnavailable = false;
   let fallbackUsed = false;
   let fallbackReason: string | undefined;
-  if (quality !== 'fast' && embeddingEnabled && hasQuery && tier !== 'fast') {
+  // With an empty Orama index and the durable vector index explicitly off,
+  // no search path can consume a query vector. Use the available FTS index.
+  const lexicalOnlyEmptyOrama = count(database) === 0 &&
+    (process.env.MEMORIX_SEMANTIC_INDEX === 'off' || process.env.MEMORIX_SEMANTIC_INDEX === 'orama') &&
+    Boolean(getOptionalObservationStore()?.hasLexicalIndex?.());
+  if (quality !== 'fast' && embeddingEnabled && hasQuery && tier !== 'fast' && !lexicalOnlyEmptyOrama) {
     try {
       const provider = await getEmbeddingProvider();
       if (provider) {
@@ -1598,8 +1603,8 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   // failures leave queryVector null AND canUsePersistentLexical false, so
   // neither the semantic nor lexical persistent path runs — a silent,
   // deterministic empty result despite the FTS5 index having real matches.
-  const canUsePersistentLexical = persistentCorpusEligible && Boolean(hasQuery) && !queryVector &&
-    (quality === 'fast' || tier === 'fast' || !embeddingEnabled || embeddingUnavailable);
+  const canUsePersistentLexical = (persistentCorpusEligible || lexicalOnlyEmptyOrama) && Boolean(hasQuery) && !queryVector &&
+    (quality === 'fast' || tier === 'fast' || !embeddingEnabled || embeddingUnavailable || lexicalOnlyEmptyOrama);
   // 10000 only decides whether the whole corpus is hydrated into Orama.
   // A small project still fuses Lance with FTS once a query vector exists.
   const lexicalReady = Boolean(getOptionalObservationStore()?.hasLexicalIndex?.());

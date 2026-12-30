@@ -106,8 +106,37 @@ async function releaseCorpusToLazyMode(): Promise<void> {
   await resetDb();
 }
 
+// Only discard a snapshot that can be reconstructed locally and exactly.
+// In particular, a remote embedding provider might not be available on wake.
+let parked: { dir: string; rows: number } | undefined;
+export function parkedRowCount(): number | undefined { return parked?.rows; }
+
+export async function parkObservationIndex(): Promise<boolean> {
+  if (parked || !projectDir || !loadedObservationStore?.hasLexicalIndex?.() ||
+      vectorBackfillRunning || vectorSchemaUpgradePromise || deferredMissingVectorDetection) return false;
+  if (!corpusLoaded || !isEmbeddingExplicitlyDisabled() || isEmbeddingEnabled()) return false;
+  parked = { dir: projectDir, rows: observations.length };
+  observations = [];
+  corpusLoaded = false;
+  searchIndexPrepared = false;
+  await resetDb({ preserveStats: true });
+  return true;
+}
+
+export async function wakeObservationIndex(): Promise<void> {
+  if (!parked) return;
+  if (parked.dir === projectDir) {
+    await initObservations(parked.dir, { embeddingWriteMode, projectRoot: embeddingWorkerProjectRoot });
+    await prepareSearchIndex();
+    const { isMiniSkillStoreInitialized } = await import('../store/mini-skill-store.js');
+    if (isMiniSkillStoreInitialized()) await (await import('./freshness.js')).reindexMiniSkills();
+  }
+  parked = undefined;
+}
+
 /** @internal Reset in-process observation state between tests. */
 export function resetObservationRuntime(): void {
+  parked = undefined;
   observations = [];
   nextId = 1;
   projectDir = null;
@@ -1671,15 +1700,23 @@ export async function prepareSearchIndex(
         : null;
       let canPersist: boolean | undefined;
       for (const projectId of projects) {
-        const projectObservations = await store.loadByProject(projectId);
         const edited = store.pendingVectorEdits?.(projectId);
         if (edited?.size) canPersist ??= semanticIndexEnabled() && await isSemanticIndexAvailable();
         let pending = false;
-        for (const observation of projectObservations) {
-          if (edited?.has(observation.id) ? canPersist : !persistedIds?.has(semanticVectorKey(observation.projectId, observation.id))) {
-            markVectorMissing(observation.id, observation.projectId);
-            pending = true;
+        let cursor = -1;
+        for (;;) {
+          const ids = store.projectIdPage
+            ? store.projectIdPage(projectId, cursor, 1024)
+            : (await store.loadByProject(projectId)).map(o => o.id);
+          for (const id of ids) {
+            if (edited?.has(id) ? canPersist : !persistedIds?.has(semanticVectorKey(projectId, id))) {
+              markVectorMissing(id, projectId);
+              pending = true;
+            }
           }
+          if (!store.projectIdPage || ids.length < 1024) break;
+          cursor = ids[ids.length - 1];
+          await new Promise<void>(resolve => setImmediate(resolve));
         }
         if (pending) queueVectorBackfill(projectId);
       }
@@ -1853,18 +1890,14 @@ export async function backfillVectorEmbeddings(options: {
   }
   vectorBackfillRunning = true;
 
-  const sourceObservations = corpusLoaded
-    ? observations
-    : options.projectId
-      ? await getObservationStore().loadByProject(options.projectId)
-      : await getObservationStore().loadAll();
-  const observationById = new Map(sourceObservations.map((observation) => [observation.id, observation]));
-  const limit = Number.isFinite(options.limit)
-    ? Math.max(1, Math.floor(options.limit!))
-    : Number.POSITIVE_INFINITY;
-  const ids = [...vectorMissingIds]
-    .filter((id) => !options.projectId || observationById.get(id)?.projectId === options.projectId)
-    .slice(0, limit);
+  const ids: number[] = [];
+  const limit = Number.isFinite(options.limit) ? Math.max(1, Math.floor(options.limit!)) : Infinity;
+  for (const id of vectorMissingIds) {
+    if (options.projectId && vectorMissingProjectIds.get(id) !== options.projectId) continue;
+    ids.push(id);
+    if (ids.length >= limit) break;
+  }
+  const observationById = corpusLoaded ? new Map(observations.map(o => [o.id, o])) : undefined;
   let succeeded = 0;
   let failed = 0;
   let lastFailure: string | undefined;
@@ -1876,25 +1909,24 @@ export async function backfillVectorEmbeddings(options: {
   };
 
   const store = loadedObservationStore;
-  const candidates: Array<{ id: number; observation: Observation; text: string; revision?: VectorRevision }> = [];
-  for (const id of ids) {
-    const observation = observationById.get(id);
-    if (!observation) {
-      clearVectorMissing(id);
-      continue;
+  async function processPage(ids: number[]) {
+    const candidates: Array<{ id: number; observation: Observation; text: string; revision?: VectorRevision }> = [];
+    for (const id of ids) {
+      const observation = observationById ? observationById.get(id) : await store?.getById(id);
+      if (observation && options.projectId && observation.projectId !== options.projectId) continue;
+      if (!observation) {
+        clearVectorMissing(id);
+        continue;
+      }
+      candidates.push({
+        id,
+        observation,
+        revision: store?.vectorRevision?.(observation),
+        text: [observation.title, observation.narrative, ...observation.facts].join(' '),
+      });
     }
-    candidates.push({
-      id,
-      observation,
-      revision: store?.vectorRevision?.(observation),
-      text: [observation.title, observation.narrative, ...observation.facts].join(' '),
-    });
-  }
 
-  try {
-    if (candidates.length === 0) {
-      return { attempted: ids.length, succeeded, failed };
-    }
+    if (!candidates.length) return;
 
     let embeddings: number[][] | null = null;
     try {
@@ -2007,6 +2039,12 @@ export async function backfillVectorEmbeddings(options: {
         }
       }
       await Promise.all(writes);
+    }
+  }
+  try {
+    for (let start = 0; start < ids.length; start += 128) {
+      if (store !== loadedObservationStore) break;
+      await processPage(ids.slice(start, start + 128));
     }
   } finally {
     vectorBackfillRunning = false;

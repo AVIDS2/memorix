@@ -1,15 +1,15 @@
 import type { MemoryClient, StoreInput, StoreResult } from '../sdk.js';
 import type { Observation } from '../types.js';
 import { isValidAtTimestamp } from '../core/retrieval-policy.js';
-import { blockedText, captureCandidate, companionPrefix as prefix, withdrawalKey, type CompanionTurn } from './companion-capture.js';
+import { blockedText, captureCandidate, companionPrefix as prefix, personalAttributeQuery, withdrawalKey, type CompanionTurn } from './companion-capture.js';
 import { prepareMemoryReader, readMemory, type MemoryResponder } from '../search/memory-reader.js';
 export type { CompanionTurn } from './companion-capture.js';
-import { rankConversation, conversationExcerpt, type ConversationEmbedder } from '../search/conversation.js';
+import { rankNotebook, conversationExcerpt, type ConversationEmbedder } from '../search/conversation.js';
 import { reviewMemory, type ReviewOptions } from '../search/evidence-review.js';
 import { readAdaptiveMemory, type AdaptiveReaderOptions } from '../search/adaptive-reader.js';
 import { choiceCandidate, signalPrefix, styleHints } from './preference-signals.js';
 import { countTextTokens } from '../compact/token-budget.js';
-import { everydaySelection, pairedRoutine, skipEveryday } from './companion-routines.js';
+import { contentMatch, everydaySelection, pairedRoutine, skipEveryday } from './companion-routines.js';
 
 export interface CompanionOptions {
   /** Opt into everyday routines and subject-scoped recall for a consenting owner. */
@@ -101,12 +101,9 @@ export function createCompanion(
   async function records(includeSignals = false) {
     const rows: Observation[] = [];
     const now = Date.now();
-    let chars = 0;
     for await (const page of port.pages()) {
       for (const row of page) {
         if (!live(row, now) || (!includeSignals && row.topicKey?.startsWith(signalPrefix))) continue;
-        chars += row.narrative.length;
-        if (rows.length >= (includeSignals ? 576 : 512) || chars > 7_900_000) throw new RangeError('Use a smaller companion workspace');
         rows.push(row);
       }
     }
@@ -164,13 +161,19 @@ export function createCompanion(
       if (old.status === 'active' && !(old.validUntil && Date.parse(old.validUntil) <= now)) return undefined;
     }
     if (old && !old.validUntil && !durable) return undefined;
-    if (old && old.status === 'active' && !old.validUntil && old.narrative === text) return old;
-    const rows = await records(true);
-    if (!isCurrent(ticket)) return undefined;
-    if (!rows.some(r => r.topicKey === topicKey)) {
-      const count = rows.filter(r => !!r.topicKey?.startsWith(signalPrefix) === !!choice).length;
-      if (choice && count >= 64) return undefined;
-      if (!choice && count >= 512) throw new RangeError('Use a smaller companion workspace');
+    // A later confirmation advances the event-time watermark. Otherwise a
+    // delayed correction from before that confirmation can overwrite it.
+    if (old && old.status === 'active' && !old.validUntil && old.narrative === text
+        && at === Date.parse(old.validFrom ?? old.createdAt)) return old;
+    // Only inferred style signals have a separate, bounded retention policy.
+    if (choice && (!old || !live(old, now))) {
+      let signals = 0;
+      for await (const page of port.pages()) {
+        if (!isCurrent(ticket)) return undefined;
+        for (const row of page) {
+          if (row.topicKey?.startsWith(signalPrefix) && live(row, now) && ++signals >= 64) return undefined;
+        }
+      }
     }
     return save({
       entityName: 'companion', type: 'discovery', topicKey, title: text.slice(0, 80), narrative: text,
@@ -182,13 +185,51 @@ export function createCompanion(
   }
 
   async function ranked(query: string, ticket: number) {
-    const all = await records();
-    if (!isCurrent(ticket)) return [];
-    const rows = everyday ? everydaySelection(query, all, !!embed) : all;
+    if (everyday) {
+      if (skipEveryday(query)) return [];
+      const key = personalAttributeQuery(query);
+      if (key) {
+        const row = await port.lookup(key);
+        if (!isCurrent(ticket)) return [];
+        // Keep tombstones authoritative. With no built-in key at all, the host
+        // may still have saved a relevant fact under its own custom topic.
+        if (row) return live(row, Date.now()) ? [row] : [];
+      }
+    }
+    const all: Pick<Observation, 'id' | 'topicKey' | 'revisionCount' | 'narrative'>[] = [];
+    const now = Date.now();
+    for await (const page of port.pages()) {
+      if (!isCurrent(ticket)) return [];
+      for (const row of page) {
+        if (!live(row, now) || row.topicKey?.startsWith(signalPrefix)) continue;
+        const { id, topicKey, revisionCount, narrative } = row;
+        all.push({ id, topicKey, revisionCount, narrative });
+      }
+    }
+    // A personal default is not evidence for someone else's settings.
+    const otherOwner = everyday && /(?:\b(?:their|his|her|your|[\p{L}]+['’]s)\s+(?:(?:default|preferred)\s+)?(?:time ?zone|language|units?)\b|[^我\s]的(?:时区|首选语言|默认语言|单位偏好))/iu.test(query);
+    const eligible = otherOwner ? all.filter(row => !row.topicKey?.startsWith(prefix + 'attribute/')) : all;
+    const rows = everyday ? everydaySelection(query, eligible, !!embed) : all;
     if (!rows.length) return [];
     // An exact subject and aspect already identify the relevant records.
     if (everyday && rows[0].topicKey?.startsWith(prefix + 'routine/')) return rows;
-    const hits = await rankConversation(query, rows.map(r => r.narrative), embed);
+    const hits = await rankNotebook(query, rows.map(r => r.narrative), embed, async (start, end) => {
+      for (let i = start; i < end; i++) {
+        if (!isCurrent(ticket)) return false;
+        const current = await client.get(rows[i].id);
+        if (!current || !live(current, Date.now()) || current.topicKey !== rows[i].topicKey ||
+            current.narrative !== rows[i].narrative || current.revisionCount !== rows[i].revisionCount) return false;
+      }
+      return isCurrent(ticket);
+    });
+    if (everyday && embed) {
+      // A positive cosine is common even for unrelated notes. Require strong
+      // evidence for a paraphrase without shared content. Keep lexical matches
+      // even when the model handles the owner's language poorly.
+      const sharesContent = contentMatch(query);
+      return hits.filter(hit => hit.score >= 0.5 || sharesContent(rows[hit.index].narrative))
+        .map(hit => rows[hit.index]);
+    }
     return hits.map(hit => rows[hit.index]);
   }
 

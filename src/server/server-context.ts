@@ -44,6 +44,8 @@ export interface CreateMemorixServerOptions {
   projectBinding?: ProjectBindingController;
   /** Transport label used only in the privacy-safe binding receipt. */
   bindingTransport?: ProjectBindingTransport;
+  /** Shared process, separate SDK connections and project bindings. */
+  sharedStdio?: boolean;
   /** Active stateless project handle metadata used only for diagnostics. */
   bindingHandle?: ProjectBindingHandle;
 }

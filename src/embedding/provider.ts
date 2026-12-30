@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { createRequire } from 'node:module';
 
 /**
  * Embedding Provider — Abstraction Layer
@@ -8,7 +9,7 @@ import { isIP } from 'node:net';
  * Environment variable MEMORIX_EMBEDDING controls which provider to use:
  *   - MEMORIX_EMBEDDING=off (default) → no embedding, BM25 fulltext search only (~50MB RAM)
  *   - MEMORIX_EMBEDDING=fastembed     → local ONNX inference (384-dim bge-small, ~300MB RAM)
- *   - MEMORIX_EMBEDDING=transformers  → pure JS WASM inference (384-dim MiniLM, ~500MB RAM)
+ *   - MEMORIX_EMBEDDING=transformers  → local Transformers.js inference (384-dim MiniLM)
  *   - MEMORIX_EMBEDDING=api           → remote API via OpenAI-compatible /v1/embeddings (zero local RAM)
  *   - MEMORIX_EMBEDDING=auto          → try configured API → fastembed → transformers → off
  *
@@ -148,6 +149,8 @@ export function validateEmbeddingInput(input: EmbeddingInput): EmbeddingInput {
 }
 
 export interface EmbeddingProvider {
+  /** Optional local resource hook. Does not change the active model or its dimensions. */
+  releaseIdle?: () => Promise<boolean>;
   /** True only for on-device or loopback providers. */
   readonly local?: boolean;
   /** Provider name for logging/cache keys */
@@ -188,6 +191,32 @@ let provider: EmbeddingProvider | null = null;
 let initPromise: Promise<EmbeddingProvider | null> | null = null;
 
 type EmbeddingMode = 'off' | 'fastembed' | 'transformers' | 'api' | 'auto';
+
+export const localProfiles = {
+  transformers: { name: 'transformers-minilm', dimensions: 384 },
+  fastembed: { name: 'fastembed-bge-small', dimensions: 384 },
+} as const;
+
+// A cold index needs the exact model identity to match persisted vectors.
+// Resolving a package does not initialize ONNX, read weights or contact a hub.
+function deferredLocalProvider(mode: keyof typeof localProfiles): EmbeddingProvider | null {
+  try {
+    createRequire(import.meta.url).resolve(mode === 'transformers' ? '@huggingface/transformers' : 'fastembed');
+  } catch { return null; }
+  const profile = localProfiles[mode];
+  async function ready() {
+    const loaded = await getEmbeddingProvider();
+    if (!loaded || loaded.name !== profile.name || loaded.dimensions !== profile.dimensions) {
+      throw new Error('Configured local embedding model unavailable');
+    }
+    return loaded;
+  }
+  return {
+    ...profile, local: true,
+    embed: async (text, options) => (await ready()).embed(text, options),
+    embedBatch: async (texts, options) => (await ready()).embedBatch(texts, options),
+  };
+}
 let cachedEmbeddingMode: EmbeddingMode | null = null;
 let cachedEmbeddingModeToken: string | null = null;
 type ProviderKind = 'api' | 'fastembed' | 'transformers' | 'unknown';
@@ -404,6 +433,7 @@ function wrapProvider(candidate: EmbeddingProvider): EmbeddingProvider {
   return {
     name: candidate.name,
     local: candidate.local ?? (kind === 'fastembed' || kind === 'transformers'),
+    ...(candidate.releaseIdle ? { releaseIdle: () => candidate.releaseIdle!() } : {}),
     dimensions: candidate.dimensions,
     async embed(text: string, options?: EmbeddingRequestOptions): Promise<number[]> {
       try {
@@ -484,6 +514,7 @@ export async function getEmbeddingProvider(
   // probe. A normal retrieval/write path will initialize the provider later.
   if (options.allowNetworkProbe === false) {
     const mode = getEmbeddingMode();
+    if (mode === 'transformers' || mode === 'fastembed') return deferredLocalProvider(mode);
     if (mode !== 'api' && !(mode === 'auto' && hasAPIEmbeddingConfig())) {
       return null;
     }
@@ -642,6 +673,10 @@ export function getEmbeddingRuntimeHealth(): EmbeddingRuntimeHealth {
  */
 export function isEmbeddingExplicitlyDisabled(): boolean {
   return getEmbeddingMode() === 'off';
+}
+
+export async function releaseIdleEmbeddingModel(): Promise<boolean> {
+  return provider?.releaseIdle?.() ?? false;
 }
 
 /**

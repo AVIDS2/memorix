@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { access, mkdir, mkdtemp, writeFile, readFile, rm, stat } from 'node:fs/promises';
 import { acquireLock, releaseLock } from '../../src/store/file-lock.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as policyModule from '../../src/config/resources.js';
 import {
   APIEmbeddingProvider,
   ensureDiskCacheLoaded,
@@ -251,6 +253,110 @@ describe('embedding cache jsonl + shrink guard', () => {
     );
     await expect(access(`${jsonlPath}.tmp`)).rejects.toThrow();
     await expect(access(jsonlPath)).rejects.toThrow();
+  });
+
+  it('recovers cold vectors offline without truncating the old snapshot or crossing namespaces', async () => {
+    const budget = process.env.MEMORIX_EMBEDDING_CACHE_MAX_BYTES;
+    const originalFetch = globalThis.fetch;
+    const file = join(dir, '.embedding-api-cache.jsonl');
+    const inputs = ['车间配置', 'personal', 'project'];
+    const expected = [[1,0],[0,1],[0.2,0.8]];
+    const lines = inputs.map((text,i) => JSON.stringify({
+      h: createHash('sha256').update('v2|https://example.invalid/v1|fixture|2\u0000' + text).digest('hex').slice(0,16),
+      v: expected[i],
+    }));
+    const body = lines.join('\r\n');
+    try {
+      process.env.MEMORIX_EMBEDDING_CACHE_MAX_BYTES = '16';
+      globalThis.fetch = vi.fn(async () => { throw new Error('unexpected network'); });
+      const provider = new (APIEmbeddingProvider as any)({
+        baseUrl:'https://example.invalid/v1', model:'fixture', requestedDimensions:2,
+      }, 2) as APIEmbeddingProvider;
+      await writeFile(file, body);
+      expect(await provider.getCachedEmbeddings(inputs)).toEqual(expected);
+      expect(await provider.embedBatch(inputs)).toEqual(expected);
+      expect(await provider.embed(inputs[0])).toEqual(expected[0]);
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(getApiEmbeddingCachePayloadBytesForTests()).toBeLessThanOrEqual(16);
+      expect(await readFile(file,'utf8')).toBe(body);
+      // Offsets cannot turn a replaced file into another document's vector.
+      await writeFile(file, [...lines].reverse().join('\r\n'));
+      expect(await provider.getCachedEmbeddings([inputs[0]])).toEqual([null]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (budget === undefined) delete process.env.MEMORIX_EMBEDDING_CACHE_MAX_BYTES;
+      else process.env.MEMORIX_EMBEDDING_CACHE_MAX_BYTES = budget;
+    }
+  });
+
+  it.each([16, 48])('keeps checkpoints readable after eviction and restart (budget %i)', async budgetBytes => {
+    const fetch = globalThis.fetch;
+    const budget = process.env.MEMORIX_EMBEDDING_CACHE_MAX_BYTES;
+    try {
+      process.env.MEMORIX_EMBEDDING_CACHE_MAX_BYTES = String(budgetBytes);
+      globalThis.fetch = async url => String(url).endsWith('/api/version')
+        ? new Response(null, { status: 404 })
+        : Response.json({ data: [{ index: 0, embedding: [1, 0] }] });
+      const provider = new (APIEmbeddingProvider as any)({
+        baseUrl: 'https://example.invalid/v1', model: 'fixture', requestedDimensions: 2,
+      }, 2) as APIEmbeddingProvider;
+      await provider.embedBatch(['first'], { checkpoint: true });
+      await provider.embedBatch(['second'], { checkpoint: true });
+      await provider.embed('third');
+      if (budgetBytes === 48) await provider.embed('fourth');
+      await flushPendingApiEmbeddingCache();
+      resetApiEmbeddingCacheForTests();
+      globalThis.fetch = vi.fn(async () => { throw new Error('unexpected network'); });
+      expect(await provider.embedBatch(['first', 'second', 'third'])).toEqual([[1, 0], [1, 0], [1, 0]]);
+      if (budgetBytes === 48) expect(await provider.embed('fourth')).toEqual([1, 0]);
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = fetch;
+      if (budget === undefined) delete process.env.MEMORIX_EMBEDDING_CACHE_MAX_BYTES;
+      else process.env.MEMORIX_EMBEDDING_CACHE_MAX_BYTES = budget;
+    }
+  });
+
+  it('rejects oversize additions without losing the previous snapshot or returning a partial embedding', async () => {
+    const file = join(dir, '.embedding-api-cache.jsonl');
+    const old = JSON.stringify({h:'previous',v:[0,1]})+'\n';
+    await writeFile(file,old);
+    const original = policyModule.resourcePolicy();
+    const policy = vi.spyOn(policyModule,'resourcePolicy').mockReturnValue({...original,vectorDiskBytes:old.length});
+    const fetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async url => String(url).endsWith('/api/version')
+        ? new Response(null,{status:404})
+        : Response.json({data:[{index:0,embedding:[1,0]}]});
+      const provider = new (APIEmbeddingProvider as any)({
+        baseUrl:'https://example.invalid/v1',model:'fixture',requestedDimensions:2,
+      },2) as APIEmbeddingProvider;
+      const rejected = vi.fn();
+      expect(await provider.embedBatch(['new'],{checkpoint:true,onCheckpointFailure:rejected})).toEqual([[1,0]]);
+      expect(rejected).toHaveBeenCalledOnce();
+      await provider.embed('another');
+      await flushPendingApiEmbeddingCache();
+      expect(await readFile(file,'utf8')).toBe(old);
+      await expect(access(file+'.tmp')).rejects.toThrow();
+    } finally {
+      policy.mockRestore();
+      globalThis.fetch=fetch;
+    }
+  });
+
+  it('deduplicates repeated hashes in one checkpoint without changing the batch result', async () => {
+    const fetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async url => String(url).endsWith('/api/version')
+        ? new Response(null,{status:404})
+        : Response.json({data:[{index:0,embedding:[1,0]},{index:1,embedding:[1,0]}]});
+      const provider = new (APIEmbeddingProvider as any)({
+        baseUrl:'https://example.invalid/v1',model:'fixture',requestedDimensions:2,
+      },2) as APIEmbeddingProvider;
+      expect(await provider.embedBatch(['same','same'],{checkpoint:true})).toEqual([[1,0],[1,0]]);
+      const body = await readFile(join(dir,'.embedding-api-cache.jsonl'),'utf8');
+      expect(body.trim().split('\n')).toHaveLength(1);
+    } finally { globalThis.fetch=fetch; }
   });
 
   it('caps retained vectors by payload bytes, not a 200k entry ceiling', async () => {

@@ -5,6 +5,11 @@ export interface CliCommandGuide {
 }
 
 const GUIDES: Record<string, CliCommandGuide> = {
+  resources: {
+    summary: 'Inspect the matching shared host, storage, extensions and cleanup eligibility.',
+    usage: ['memorix resources [--json] [--installation]', 'memorix resources --clean [--dry-run]'],
+    notes: ['Use the same --cwd and launcher environment as the MCP client. The database is never opened or purged.'],
+  },
   assistant: {
     summary: 'Local notebook for everyday routines. No Git repository or API key required.',
     usage: ['memorix assistant', 'memorix assistant --profile work', 'memorix assistant --profile personal --json'],

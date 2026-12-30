@@ -206,6 +206,7 @@ const main = defineCommand({
         console.log(renderCliGuide(args.command as string | undefined));
       },
     })),
+    resources: () => import('./commands/resources.js').then(m => m.default),
     // Infrastructure commands
     init: () => import('./commands/init.js').then(m => m.default),
     setup: () => import('./commands/setup.js').then(m => m.default),
@@ -298,7 +299,7 @@ const main = defineCommand({
     // Guard: if citty already resolved a subcommand, its run() was called before this.
     // Detect by checking if the first CLI arg matches a registered subcommand name.
     const firstArg = process.argv[2];
-    const knownSubs = ['ask', 'search', 'remember', 'recent', 'help', 'workbench', 'memcode', 'config',
+    const knownSubs = ['resources', 'ask', 'search', 'remember', 'recent', 'help', 'workbench', 'memcode', 'config',
       'init', 'setup', 'integrate', 'memory', 'context', 'resume', 'explain', 'codegraph', 'checkpoint', 'knowledge', 'reasoning', 'retention', 'formation', 'audit', 'transfer', 'skills', 'identity',
       'session', 'team', 'task', 'message', 'lock', 'handoff', 'poll', 'evidence', 'feedback', 'continuity',
       'receipt', 'assistant',
@@ -381,6 +382,7 @@ const main = defineCommand({
       console.error('  config     Show TOML config paths and resolved values');
       console.error('  integrate  Install one IDE integration into the current repo');
       console.error('  status     Show project info + stats');
+      console.error('  resources  Inspect memory use, caches and safe cleanup');
       console.error('  dashboard  Open standalone dashboard (read-mostly)');
       console.error('  hooks      Install, inspect, or remove agent hooks');
       console.error('  cleanup    Remove old memories');

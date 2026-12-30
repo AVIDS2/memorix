@@ -28,6 +28,40 @@ function readLines(stream: PassThrough): Promise<JsonRpcMessage[]> {
 }
 
 describe('stdio startup gate', () => {
+  it('preserves a multibyte query split across IPC chunks', async () => {
+    const stdin = new PassThrough();
+    const gate = new StdioStartupGate({ stdin, stdout: new PassThrough(), serverInfo: getMcpServerInfo() });
+    gate.start();
+    gate.markReady();
+    const input = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { query: '语言🌿' } };
+    const bytes = Buffer.from(JSON.stringify(input) + '\n');
+    const split = bytes.indexOf('语') + 1;
+    const lines = readLines(gate.input);
+    stdin.write(bytes.subarray(0, split));
+    stdin.write(bytes.subarray(split));
+    expect(await lines).toEqual([input]);
+    gate.stop();
+  });
+
+  it('closes once on abrupt pipe loss even without an end event', async () => {
+    const stdin = new PassThrough();
+    let closed = 0;
+    const gate = new StdioStartupGate({
+      stdin, stdout: new PassThrough(), serverInfo: getMcpServerInfo(),
+      onEnd: () => { closed++; },
+    });
+    gate.start();
+    gate.input.resume();
+    gate.markReady();
+    const end = new Promise<void>(resolve => gate.input.once('end', resolve));
+    stdin.destroy();
+    await end;
+    stdin.emit('end');
+    gate.stop();
+    expect(closed).toBe(1);
+    expect(stdin.listenerCount('close')).toBe(0);
+  });
+
   it('answers early discovery with complete static capabilities and queues other requests', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();

@@ -40,6 +40,16 @@ export async function rankConversation(
   if (texts.length > 512 || texts.reduce((n, t) => n + t.length, query.length) > 8_000_000) {
     throw new RangeError('Use a smaller conversation partition');
   }
+  return rankNotebook(query, texts, embed);
+}
+
+// Corpus-wide term statistics and a single stable sort keep relevance
+// independent of page boundaries. Only one vector batch is held at a time.
+export async function rankNotebook(
+  query: string, texts: readonly string[], embed?: ConversationEmbedder,
+  stillReadable?: (from: number, to: number) => Promise<boolean>,
+): Promise<Array<{ index: number; score: number }>> {
+  if (!query.trim() || !texts.length) return [];
   const words = new Set(terms(query));
   const frequency = new Map<string, number>();
   const docs = texts.map(text => {
@@ -62,19 +72,30 @@ export async function rankConversation(
   });
   const hits = lexical.map((score, index) => ({ index, score }));
   if (embed) {
-    const batch = await embed([query, ...texts]);
-    if (batch.length !== texts.length + 1) throw new Error('Misaligned embedding batch');
-    const target = batch[0];
-    const q = norm(target, target?.length);
-    // Preserve cosine distances. Short snippets supply less reliable lexical evidence.
-    const max = Math.max(...lexical);
+    const max = lexical.reduce((best, v) => Math.max(best, v), 0);
     const boost = Math.min(0.18, 0.06 + avg / 4000);
-    for (const hit of hits) {
-      const row = batch[hit.index + 1];
-      const length = norm(row, target.length);
-      let dot = 0;
-      for (let i = 0; i < row.length; i++) dot += target[i] * row[i];
-      hit.score = dot / (q * length) + (max ? boost * hit.score / max : 0);
+    let dimension: number | undefined;
+    for (let start = 0; start < texts.length;) {
+      let end = start, size = query.length;
+      while (end < texts.length && end - start < 512 && size + texts[end].length <= 8_000_000) {
+        size += texts[end++].length;
+      }
+      if (start === end) throw new RangeError('Conversation item too large');
+      // The previous callback may have suspended capture or revoked a note.
+      if (start && stillReadable && !await stillReadable(start, end)) return [];
+      const batch = await embed([query, ...texts.slice(start, end)]);
+      if (batch.length !== end - start + 1) throw new Error('Misaligned embedding batch');
+      const target = batch[0];
+      dimension ??= target?.length;
+      const q = norm(target, dimension);
+      for (let i = start; i < end; i++) {
+        const row = batch[i - start + 1];
+        const length = norm(row, dimension);
+        let dot = 0;
+        for (let j = 0; j < row.length; j++) dot += target[j] * row[j];
+        hits[i].score = dot / (q * length) + (max ? boost * lexical[i] / max : 0);
+      }
+      start = end;
     }
   }
   return hits.filter(hit => hit.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);

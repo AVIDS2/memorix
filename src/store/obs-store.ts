@@ -133,6 +133,8 @@ export interface ObservationStore {
 
   /** Count all durable observations without materializing their bodies. */
   countAll?(): Promise<number>;
+  /** Ordered keys for vector coverage checks. Never decode the document body. */
+  projectIdPage?(projectId: string, afterId: number, limit: number): number[];
 
   /** List project scopes without materializing observation bodies. */
   listProjectIds?(): Promise<string[]>;

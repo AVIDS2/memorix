@@ -560,6 +560,11 @@ export class SqliteBackend implements ObservationStore {
     return found;
   }
 
+  projectIdPage(projectId: string, afterId: number, limit: number): number[] {
+    return this.db.prepare('SELECT id FROM observations WHERE projectId = ? AND id > ? ORDER BY id LIMIT ?')
+      .all(projectId, afterId, limit).map((row: {id:number}) => row.id);
+  }
+
   async countAll(): Promise<number> {
     return Number(this.stmtCountAll.get()?.count ?? 0);
   }

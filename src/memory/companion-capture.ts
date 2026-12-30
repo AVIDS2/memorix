@@ -32,13 +32,28 @@ export function blockedText(text: string) {
   return !text.trim() || sensitive.test(text) || optOut.test(text) || containsCredential(text);
 }
 
+// A direct first-person question can use the same owner-scoped key in either
+// language, without sending the rest of the notebook to an embedding provider.
+export function personalAttributeQuery(query: string) {
+  const text = query.normalize('NFKC').trim().replace(/[?!.。]+$/u, '').trim();
+  const field =
+    /^(?:我的?时区(?:是什么|是哪个|呢)?|我(?:用|在)(?:的?是)?(?:哪个|什么)时区|what(?: is|'s) my time ?zone|which time ?zone am i in)$/iu.test(text) ? 'timezone'
+    : /^(?:我的(?:默认|首选)语言(?:是什么|呢)?|what(?: is|'s) my (?:preferred|default) language|what language do i prefer)$/iu.test(text) ? 'language'
+    : /^(?:我的单位偏好(?:是什么|呢)?|我(?:习惯)?用(?:的?是)?(?:什么|哪种)单位制?|我用公制还是英制|what(?: is|'s) my unit preference|(?:what|which) units do i (?:use|prefer)|do i use metric or imperial)$/iu.test(text) ? 'units'
+    : undefined;
+  return field && companionPrefix + 'attribute/' + field;
+}
+
 /** Deliberately no fuzzy target search, bulk command, host topic or replay. */
 export function withdrawalKey(turn: CompanionTurn, everyday = false): string | undefined {
   if (turn.private || turn.role !== 'user' || turn.observedAt !== undefined || turn.topic !== undefined) return;
-  const key = everyday && routineWithdrawal(turn.text);
-  if (key) return companionPrefix + key;
   const target = turn.text.trim().match(/^(?:(?:please )?forget my (time ?zone|preferred language|default language|unit preference)|请?忘(?:记|掉)我的(时区|首选语言|默认语言|单位偏好))[.。!！]?$/iu);
-  if (!target) return;
+  // "Forget my unit preference" also parses as a routine for a subject
+  // named "unit". The exact built-in attribute must take precedence.
+  if (!target) {
+    const key = everyday && routineWithdrawal(turn.text);
+    return key ? companionPrefix + key : undefined;
+  }
   const name = target[1] ?? target[2];
   const field = /zone|时区/iu.test(name) ? 'timezone' : /language|语言/iu.test(name) ? 'language' : 'units';
   return companionPrefix + 'attribute/' + field;

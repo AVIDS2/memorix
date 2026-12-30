@@ -270,16 +270,10 @@ export default defineCommand({
           }
         }
 
-        // Check cached embeddings count
-        try {
-          const cachePath = join(memorixDir, 'embedding-cache.json');
-          if (existsSync(cachePath)) {
-            const cache = JSON.parse(readFileSync(cachePath, 'utf-8'));
-            const cacheCount = Object.keys(cache).length;
-            lines.push(info(`Cached embeddings: ${cacheCount}`));
-            (report.embedding as any).cachedEmbeddings = cacheCount;
-          }
-        } catch { /* no cache */ }
+        const { diskUsage } = await import('../../runtime/resource-files.js');
+        const { embeddingBytes } = diskUsage(homedir(), dataDir || process.env.MEMORIX_DATA_DIR || join(memorixDir, 'data'));
+        lines.push(info(`Embedding cache on disk: ${(embeddingBytes / 1048576).toFixed(2)} MiB`));
+        Object.assign(report.embedding as object, { cacheBytes: embeddingBytes });
       }
     } catch (e) {
       lines.push(warn(`Embedding config error: ${e instanceof Error ? e.message : e}`));

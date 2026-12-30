@@ -8,6 +8,11 @@ import { resolveAliases } from '../../project/aliases.js';
 import type { ServerContext, ToolRegistrar } from '../server-context.js';
 import { coerceNumber, READ_ONLY_TASK_PATTERN } from './coercion.js';
 
+// A shared parser must never capture the first session's context.
+function parseContextLimit(value: unknown) {
+  return typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+}
+
 export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContext): void {
   const {
     requireResolvedProject,
@@ -226,7 +231,7 @@ export function registerContextTools(registrar: ToolRegistrar, ctx: ServerContex
       inputSchema: {
         task: z.string().describe('Current coding task or question'),
         limit: z.preprocess(
-          value => (typeof value === 'string' && value.trim() !== '' ? Number(value) : value),
+          parseContextLimit,
           z.number().int().positive().max(100),
         ).optional().describe('Max active memories to inspect before code-ref filtering (default: 20)'),
         purpose: z.string().optional().describe(

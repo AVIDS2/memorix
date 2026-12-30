@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.7.1] - 2026-12-30
+
+### Long-running assistants
+
+- Personal notebooks can exceed 512 live notes. Ranking uses global term statistics and bounded embedding batches. Newer confirmations protect against delayed edits. Everyday recall recognizes bilingual profile questions and filters weak matches.
+- Shared stdio is opt-in. Tool discovery defers loading the store. Idle sessions release model and vector index handles. Repeated MiniLM reloads use a disposable process to return native allocations to the OS.
+- Inspect resource use with `memorix resources`. See [resource controls](docs/STDIO_MEMORY.md) for cleanup, cache budgets, import peaks and the optional relay.
+- **Upgrade note:** LanceDB is a separate installation. Users of persistent vector indexes should [install their existing extensions alongside Memorix](docs/SETUP.md#smaller-install) before upgrading. SQLite remains the source of truth.
+- Increased the Windows end-to-end IPC test's overall process deadline while retaining per-request checks.
+
 ### Added
 - Added optional Anubis Router and MartLLM memory presets with dedicated credentials.
 - Aligned the setup wizard and terminal model suggestions with runtime defaults.

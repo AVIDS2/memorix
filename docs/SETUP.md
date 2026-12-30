@@ -93,7 +93,17 @@ Cline, DSH, Grok, Hermes, OpenClaw, Trae and Windsurf use user-level settings. U
 
 ### Smaller install
 
-Short on disk space? Use `npm install -g memorix --omit=optional` for a smaller install. It skips LanceDB vector search and the `better-sqlite3` addon. Named project settings still work in the CLI, MCP and Memcode using Node's built-in SQLite. On Intel Macs, LanceDB 0.40 has no native package. Local search remains available through SQLite and Orama.
+The source build includes SQLite, Orama and API embeddings. LanceDB and local inference engines are separate installs. Use `memorix resources --installation` to see which packages are available and how much space the Memorix directory uses. For a smaller installation, `--omit=optional` also skips the `better-sqlite3` addon. Named project settings can use Node's built-in SQLite.
+
+**Upgrading with semantic search enabled?** If you rely on LanceDB or on a local model previously available through a transitive dependency, install that extension explicitly in the same npm prefix before upgrading. Choose only the lines you need. For a project-local install omit `-g` and install next to Memorix.
+
+```sh
+npm install -g "@lancedb/lancedb@^0.40.0"
+npm install -g "@huggingface/transformers@3.0.2"
+npm install -g fastembed
+```
+
+Restart your clients and check `memorix resources` and `memorix status`. Without LanceDB the search path falls back to Orama. A missing local inference engine can disable embedding search. No model weights are included. See [resource controls](STDIO_MEMORY.md#resource-controls) for sharing, cache limits and safe cleanup.
 
 ### Agent setup commands
 

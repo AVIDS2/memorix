@@ -1,3 +1,4 @@
+import { ownTestRun, staleRuns } from './src/runtime/resource-files.js';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, parse, resolve } from 'node:path';
@@ -13,7 +14,9 @@ const useWorkspaceDrive = process.platform === 'win32'
   && drive(systemTemp) !== drive(repo);
 const tempParent = realpathSync(process.env.MEMORIX_TEST_TMPDIR
   || (useWorkspaceDrive ? dirname(repo) : systemTemp));
+if (process.env.MEMORIX_TEST_TMPDIR) staleRuns(tempParent, true);
 const runTemp = mkdtempSync(join(tempParent, 'mx-test-'));
+ownTestRun(runTemp);
 Object.assign(process.env, { TMPDIR: runTemp, TEMP: runTemp, TMP: runTemp });
 process.once('exit', () => {
   try {

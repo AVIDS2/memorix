@@ -17,9 +17,15 @@ import {
   shouldAwaitProjectRuntime,
   type CreateMemorixServerOptions,
   type ToolRegistrar,
+  type ServerContext,
   type ZodRawShapeV4,
 } from './server-context.js';
-import { createMemorixRuntime } from './server-runtime.js';
+import { createMemorixRuntime, hasActiveMaintenance } from './server-runtime.js';
+import { parkObservationIndex, parkedRowCount, wakeObservationIndex } from '../memory/observations.js';
+import { shrinkIdlePages } from '../store/sqlite-db.js';
+import { releaseIdleSemanticIndexes } from '../search/semantic-index.js';
+import { releaseIdleEmbeddingModel } from '../embedding/provider.js';
+import { resourcePolicy } from '../config/resources.js';
 import { registerAllMemorixTools } from './tools/index.js';
 import type { ProjectBindingSource } from './request-context.js';
 
@@ -46,11 +52,43 @@ export type ModernMcpBridge = ModernMcpServer & {
 };
 
 let businessRuntimeQueue: Promise<unknown> = Promise.resolve();
+let standbyTimer: ReturnType<typeof setTimeout> | undefined;
+let activity = 0;
+export { parkedRowCount };
+
+// Sleep in the same serialized queue as tool calls. Never close a session,
+// discard a binding or interrupt an in-flight tool to free memory.
+function scheduleStandby(ticket: number) {
+  if (ticket !== activity) return;
+  const delay = resourcePolicy().standbyMs;
+  if (!delay) return;
+  standbyTimer = setTimeout(() => {
+    const sleep = businessRuntimeQueue.then(async () => {
+      if (ticket !== activity) return;
+      if (hasActiveMaintenance()) return scheduleStandby(ticket);
+      await parkObservationIndex();
+      await releaseIdleSemanticIndexes();
+      await releaseIdleEmbeddingModel();
+      shrinkIdlePages();
+    });
+    businessRuntimeQueue = sleep.catch(() => {});
+  }, Math.max(6000, delay)).unref();
+}
+
+function sharedWork<T>(work: () => Promise<T>) {
+  const ticket = ++activity;
+  clearTimeout(standbyTimer);
+  return withBusinessRuntimeQueue(async () => {
+    if (parkedRowCount() !== undefined) await wakeObservationIndex();
+    return work();
+  }).finally(() => scheduleStandby(ticket));
+}
 
 /** Serialize access to the process-global store facade across concurrent HTTP requests. */
 export function withBusinessRuntimeQueue<T>(work: () => Promise<T>): Promise<T> {
   const result = businessRuntimeQueue.then(work);
-  businessRuntimeQueue = result.catch(() => undefined);
+  // The queue must not retain the last (potentially large) tool response while idle.
+  businessRuntimeQueue = result.then(() => undefined, () => undefined);
   return result;
 }
 
@@ -68,6 +106,7 @@ interface RuntimePoolEntry {
 }
 
 interface CompiledModernTool {
+  jsonSchema: Record<string, unknown>;
   name: string;
   v2Config: {
     title?: string;
@@ -112,9 +151,9 @@ export class ModernMcpRuntimePool {
       }
     }
 
+    const bridge = entry.runtime.createBridge();
     entry.refs++;
     entry.lastUsedAt = Date.now();
-    const bridge = entry.runtime.createBridge();
     const close = bridge.close.bind(bridge);
     let released = false;
     bridge.close = async () => {
@@ -165,12 +204,21 @@ export class ModernMcpRuntimePool {
  * accepted by `@modelcontextprotocol/server`'s `fromJsonSchema`, avoiding
  * cross-instance Zod v3/v4 mismatches and per-request schema compilation.
  */
+type ToolSchema = Omit<CompiledModernTool, 'handler'>;
+// Only immutable domain schema definitions are shared. Never cache a handler,
+// project context, SDK session, or user-provided tool name.
+const stdioSchemas = new Map<string, ToolSchema>();
+
 function compileModernTool(
   name: string,
   config: { title?: string; description?: string; inputSchema?: ZodRawShapeV4 },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   handler: (args: any, signal?: AbortSignal) => Promise<any>,
 ): CompiledModernTool {
+  return { ...compileSchema(name, config), handler };
+}
+
+function compileSchema(name: string, config: Parameters<typeof compileModernTool>[1]): ToolSchema {
   const shape = config.inputSchema ?? {};
   const zodObject = z.object(shape);
   const jsonSchema = z.toJSONSchema(zodObject, {
@@ -181,14 +229,27 @@ function compileModernTool(
 
   return {
     name,
+    jsonSchema,
     v2Config: {
       ...(config.title ? { title: config.title } : {}),
       ...(config.description ? { description: config.description } : {}),
       inputSchema: fromJsonSchema(jsonSchema),
     },
     parseArgs: (rawArgs: unknown) => zodObject.parse(rawArgs ?? {}),
-    handler,
   };
+}
+
+// Only called by the package builder. Registrars describe their input shapes
+// without running any handlers, opening databases or inspecting a workspace.
+export async function buildStdioCatalog() {
+  const catalog: Array<{ name: string; title?: string; description?: string; inputSchema: Record<string, unknown> }> = [];
+  await registerAllMemorixTools({
+    registerTool(...[name, config, handler]: Parameters<typeof compileModernTool>) {
+      const { jsonSchema } = compileModernTool(name, config, handler);
+      catalog.push({ name, title: config.title, description: config.description, inputSchema: jsonSchema });
+    },
+  }, {toolProfile: 'full'} as ServerContext);
+  return catalog;
 }
 
 /**
@@ -197,7 +258,10 @@ function compileModernTool(
  */
 export async function createModernMcpRuntime(
   options: ModernMcpBridgeOptions,
-): Promise<ModernMcpRuntime> {
+): Promise<ModernMcpRuntime & {
+  lifecycle: ModernMcpBridgeLifecycle;
+  invoke(name: string, args: unknown, signal?: AbortSignal): Promise<unknown>;
+}> {
   const runtime = await createMemorixRuntime(
     options.projectRoot,
     undefined,
@@ -221,7 +285,13 @@ export async function createModernMcpRuntime(
       if (!isToolInProfile(name, runtime.context.toolProfile)) {
         return;
       }
-      compiledTools.push(compileModernTool(name, config, handler));
+      if (options.sharedStdio) {
+        let schema = stdioSchemas.get(name);
+        if (!schema) stdioSchemas.set(name, schema = compileSchema(name, config));
+        compiledTools.push({ ...schema, handler });
+      } else {
+        compiledTools.push(compileModernTool(name, config, handler));
+      }
     },
   };
   await registerAllMemorixTools(collector, runtime.context);
@@ -232,14 +302,44 @@ export async function createModernMcpRuntime(
     },
     deferredInit: runtime.deferredInit,
     activateProjectRuntime: runtime.activateProjectRuntime,
-    switchProject: runtime.switchProject,
+    switchProject: options.sharedStdio
+      ? (...args) => sharedWork(async () => !closed && runtime.switchProject(...args))
+      : runtime.switchProject,
     getProjectDataDir: runtime.getProjectDataDir,
     isExplicitlyBound: runtime.isExplicitlyBound,
     handleTransportClose: runtime.handleTransportClose,
   };
 
+  const byName = new Map(compiledTools.map(tool => [tool.name, tool]));
+  const enqueue = options.sharedStdio ? sharedWork : withBusinessRuntimeQueue;
+  const invoke = (name: string, rawArgs: unknown, signal?: AbortSignal) => enqueue(async () => {
+    const tool = byName.get(name);
+    if (!tool || closed) throw new Error('Unavailable Memorix tool: ' + name);
+    await runtime.activateProjectRuntime();
+    if (shouldAwaitProjectRuntime(name)) await runtime.context.ensureProjectRuntimeInitialized();
+    return tool.handler(tool.parseArgs(rawArgs), signal);
+  });
   let closed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function onFirstCall() {
+    if (timer || closed || options.bindingTransport !== 'stdio') return;
+    timer = setTimeout(() => {
+      const init = options.sharedStdio ? sharedWork(async () => {
+        if (closed) return;
+        await runtime.activateProjectRuntime();
+        await lifecycle.deferredInit();
+      }) : lifecycle.deferredInit();
+      init.catch(error => console.error('[memorix] Deferred init error:', error));
+    }, 5000);
+    timer.unref?.();
+  }
+  const dispatch = (name: string, args: unknown, signal?: AbortSignal) => {
+    onFirstCall();
+    return invoke(name, args, signal);
+  };
   return {
+    lifecycle,
+    invoke: dispatch,
     get projectId() {
       return runtime.projectId;
     },
@@ -250,15 +350,7 @@ export async function createModernMcpRuntime(
         requestServer.registerTool(
           tool.name,
           tool.v2Config,
-          async (rawArgs, request) =>
-            await withBusinessRuntimeQueue(async () => {
-              await runtime.activateProjectRuntime();
-              if (shouldAwaitProjectRuntime(tool.name)) {
-                await runtime.context.ensureProjectRuntimeInitialized();
-              }
-              const parsedArgs = tool.parseArgs(rawArgs);
-              return await tool.handler(parsedArgs, request.mcpReq.signal);
-            }) as never,
+          async (rawArgs, request) => await dispatch(tool.name, rawArgs, request.mcpReq.signal) as never,
         );
       }
       requestServer.memorix = lifecycle;
@@ -267,7 +359,9 @@ export async function createModernMcpRuntime(
     close: async () => {
       if (closed) return;
       closed = true;
-      runtime.handleTransportClose();
+      clearTimeout(timer);
+      if (options.sharedStdio) await withBusinessRuntimeQueue(async () => runtime.handleTransportClose());
+      else runtime.handleTransportClose();
     },
   };
 }

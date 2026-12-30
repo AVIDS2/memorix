@@ -873,6 +873,60 @@ describe('OpenAI-compatible ordinary and streaming calls', () => {
     vi.restoreAllMocks();
   });
 
+  async function collectStream(chunks: Uint8Array[]) {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    globalThis.fetch = vi.fn(async () => new Response(body, {
+      headers: { 'Content-Type': 'text/event-stream' },
+    }));
+    const events = [];
+    for await (const event of callLLMWithToolsStream([{ role: 'user', content: 'hi' }], [])) {
+      events.push(event);
+    }
+    return events;
+  }
+
+  it('keeps split UTF-8 and the final tool argument fragment without a trailing newline', async () => {
+    setLLMConfig({ provider: 'openai', apiKey: 'test', model: 'gpt-6.3-astra', baseUrl: 'https://example.com/v1' });
+    const first = { index: 0, id: 'call-1', function: { name: 'lookup', arguments: '{"q":"' } };
+    const last = { index: 0, function: { arguments: '星"}' } };
+    const data = [
+      'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [first] } }] }),
+      'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [last] }, finish_reason: 'tool_calls' }] }),
+    ].join('\r\n\r\n');
+    const bytes = new TextEncoder().encode(data);
+    const split = bytes.indexOf(0xe6) + 1; // Inside the three-byte character.
+    const events = await collectStream([bytes.slice(0, split), bytes.slice(split)]);
+    const toolCall = { id: 'call-1', name: 'lookup', arguments: '{"q":"星"}' };
+    expect(events).toEqual([
+      { type: 'tool_call', toolCall },
+      { type: 'done', response: { content: '', toolCalls: [toolCall], stopReason: 'tool_use' } },
+    ]);
+  });
+
+  it('accepts compact data fields and stops at the first DONE marker', async () => {
+    setLLMConfig({ provider: 'openai', apiKey: 'test', model: 'gpt-6.3-astra', baseUrl: 'https://example.com/v1' });
+    const data = 'data:{"choices":[{"delta":{"content":"ok"}}]}\n\n'
+      + 'data: {"choices":[{"finish_reason":"stop"}]}\n\n'
+      + 'data: [DONE]\n\ndata: {"choices":[{"delta":{"content":"extra"}}]}\n\n';
+    expect(await collectStream([new TextEncoder().encode(data)])).toEqual([
+      { type: 'text', content: 'ok' },
+      { type: 'done', response: { content: 'ok', toolCalls: [], stopReason: 'stop' } },
+    ]);
+  });
+
+  it('uses the final unterminated Anthropic message delta for the stop reason', async () => {
+    setLLMConfig({ provider: 'anthropic', apiKey: 'test', model: 'claude-opus-5-6', baseUrl: 'https://example.com/v1' });
+    const data = 'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}';
+    expect(await collectStream([new TextEncoder().encode(data)])).toEqual([
+      { type: 'done', response: { content: '', toolCalls: [], stopReason: 'end_turn' } },
+    ]);
+  });
+
   it('uses a provider-supplied /api/v3 root for ordinary chat calls', async () => {
     setLLMConfig({
       provider: 'openai',

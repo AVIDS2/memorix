@@ -116,6 +116,8 @@ export async function createMemorixRuntime(
   const deferProjectInitUntilBound = options.deferProjectInitUntilBound ?? false;
   const deferProjectRuntimeInit = options.deferProjectRuntimeInit ?? false;
   const dashboardMode = options.dashboardMode ?? (sharedTeam ? 'control-plane' : 'standalone');
+  const interactiveHttp = dashboardMode === 'control-plane' &&
+    (options.bindingTransport === 'legacy-http' || options.bindingTransport === 'stateless-http');
   const configuredDashboardPort = options.dashboardPort ?? (dashboardMode === 'control-plane' ? 3211 : 3210);
   const toolProfile = resolveToolProfile({
     explicit: options.toolProfile,
@@ -269,7 +271,9 @@ export async function createMemorixRuntime(
     await graphManager.init();
     await initObservations(projectDir);
 
-    const indexed = await prepareSearchIndex();
+    // Keep coverage for jobs already in the durable queue. Merely binding
+    // an HTTP project must not schedule recovery across the shared store.
+    const indexed = await prepareSearchIndex(interactiveHttp ? { enqueueMissingVectors: false } : undefined);
     if (indexed > 0) {
       console.error(`[memorix] Prepared search index for ${indexed} observations in project: ${project.id}`);
     }
@@ -380,7 +384,7 @@ export async function createMemorixRuntime(
     if (generation !== maintenanceGeneration) return;
     const queue = new MaintenanceJobStore(projectDir);
     const vectorStatus = observations.getVectorStatus(project.id);
-    if (vectorStatus.missing > 0) {
+    if (!interactiveHttp && vectorStatus.missing > 0) {
       queue.enqueue({
         projectId: project.id,
         kind: 'vector-backfill',

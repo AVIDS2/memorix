@@ -1678,7 +1678,13 @@ export async function waitForMissingVectorDetection(): Promise<void> {
 }
 
 export async function prepareSearchIndex(
-  options: { skipCachedVectors?: boolean; awaitMissingVectors?: boolean; requirePersistentVectors?: boolean; skipVectorMaintenance?: boolean } = {},
+  options: {
+    skipCachedVectors?: boolean;
+    awaitMissingVectors?: boolean;
+    requirePersistentVectors?: boolean;
+    skipVectorMaintenance?: boolean;
+    enqueueMissingVectors?: boolean;
+  } = {},
 ): Promise<number> {
   const interactive = options.skipVectorMaintenance && !options.awaitMissingVectors && !options.requirePersistentVectors;
   if (searchIndexPrepared === true || (interactive && searchIndexPrepared === 'interactive')) {
@@ -1724,7 +1730,7 @@ export async function prepareSearchIndex(
           cursor = ids[ids.length - 1];
           await new Promise<void>(resolve => setImmediate(resolve));
         }
-        if (pending) queueVectorBackfill(projectId);
+        if (pending && options.enqueueMissingVectors !== false) queueVectorBackfill(projectId);
       }
     }
     return 0;
@@ -1779,7 +1785,9 @@ export async function prepareSearchIndex(
           projectsWithMissingVectors.add(obs.projectId);
         }
       }
-      for (const projectId of projectsWithMissingVectors) queueVectorBackfill(projectId);
+      if (options.enqueueMissingVectors !== false) {
+        for (const projectId of projectsWithMissingVectors) queueVectorBackfill(projectId);
+      }
     }
   };
 

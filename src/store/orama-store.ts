@@ -1388,7 +1388,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   // Resolve project aliases — safety net for observations not yet migrated to canonical ID.
   // After migration, this is typically a single-element array matching options.projectId.
   let projectIds: string[] | null = null;
-  if (options.projectId) {
+  if (options.projectId && options.exactProject) {
+    projectIds = [options.projectId];
+  } else if (options.projectId) {
     try {
       const { resolveAliases } = await import('../project/aliases.js');
       projectIds = await resolveAliases(options.projectId);

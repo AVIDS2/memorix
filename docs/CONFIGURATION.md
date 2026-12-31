@@ -604,7 +604,7 @@ fallback continue to work.
 
 ```text
 MEMORIX_ORAMA_HYDRATION_THRESHOLD=10000   # working-set switch, not a quota
-MEMORIX_SEMANTIC_INDEX=auto               # auto | off | orama
+MEMORIX_SEMANTIC_INDEX=auto               # auto | refined | exact | off | orama
 MEMORIX_SEMANTIC_INDEX_THRESHOLD=10000    # train ANN index after this many vectors
 ```
 
@@ -614,6 +614,23 @@ while full memory text remains in SQLite. The semantic index uses HNSW with
 scalar quantization after its threshold is reached; before that, its table is
 still searchable without a training step. The derived index can be deleted and
 recreated by the background vector backfill without affecting durable memories.
+
+`refined` opts into cosine vector search with `refineFactor(3)`,
+`ef(max(160, 6 * limit))`, and `nprobes(32)`. Approximate nearest-neighbor
+search can miss neighbors. Check results with the actual project filters
+and candidate limits used by your workload. `exact` explicitly uses cosine and
+bypasses the vector index without creating a new one. Use it as an
+exact-search fallback when recall matters. The existing `auto` behavior remains
+unchanged. In particular, default L2 and explicit cosine can rank non-unit
+vectors differently.
+
+With `MEMORIX_SEMANTIC_INDEX=refined`, `memorix repair index` also builds or
+reuses the HNSW/SQ index when the table meets
+`MEMORIX_SEMANTIC_INDEX_THRESHOLD`, in addition to its existing optimization.
+It does not generate embeddings. The threshold defaults to 10000. An operator
+may set a lower threshold for a single maintenance invocation and keep query
+processes configured for `refined`. Schedule a maintenance window and back up
+the data before maintenance. See [LanceDB semantic index maintenance](PERFORMANCE.md#lancedb-semantic-index-maintenance).
 
 ### `[rerank]`
 

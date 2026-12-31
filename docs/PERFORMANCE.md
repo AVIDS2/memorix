@@ -135,6 +135,31 @@ may have an in-progress transaction. It can therefore leave some recent space
 unreclaimed; rerun after the retention window if necessary. Do not manually
 delete `_versions` or `data` files.
 
+For an opt-in refined index, schedule a maintenance window and back up the data
+first. Run `memorix repair index` with `MEMORIX_SEMANTIC_INDEX=refined`.
+After optimization, it builds or reuses the HNSW/SQ index when the table
+meets `MEMORIX_SEMANTIC_INDEX_THRESHOLD`, without generating embeddings. The
+default threshold is 10000 vectors. For a smaller table, an operator may set a
+lower threshold for this maintenance invocation only. Query processes should
+continue to use `refined`. The JSON repair response includes `indexedTables`
+and `belowThreshold` in this mode. Repair checks the existing index type and
+distance metric and does not replace an incompatible index.
+
+Refined queries explicitly use cosine, `refineFactor(3)`,
+`ef(max(160, 6 * limit))`, and `nprobes(32)`. ANN cannot guarantee recall,
+even with refinement. Evaluate the actual project filters and candidate limits
+used by the workload. `MEMORIX_SEMANTIC_INDEX=exact` uses cosine and bypasses
+the vector index without creating an ANN index, providing an exact-search
+fallback. The existing `auto` path is unchanged. Default L2 and explicit cosine
+can rank non-unit vectors differently. A failed refined query warns once per
+process and retries with an exact cosine scan under the same project filter.
+
+Run `node scripts/benchmark-semantic-refinement.mjs` from a source checkout
+with development and optional dependencies installed. It creates synthetic
+data under the system temporary directory, compares the default flat table,
+exact cosine and refined search, and reports candidate overlap and latency.
+The benchmark exits nonzero on a mismatch with the exact cosine reference.
+
 `MEMORIX_SEMANTIC_WRITE_BATCH_SIZE`, `MEMORIX_SEMANTIC_WRITE_FLUSH_MS`,
 `MEMORIX_SEMANTIC_OPTIMIZE_EVERY`, and
 `MEMORIX_SEMANTIC_VERSION_RETENTION_MS` tune these defaults. The batch size and
@@ -179,7 +204,7 @@ On the release development machine used for this check, the healthy HTTP service
 | `MEMORIX_EMBEDDING_CACHE_MAX_BYTES` | `268435456` API / `67108864` local providers | Disposable embedding-vector cache budget; raise for large warm caches, or lower when the host is memory constrained |
 | Team coordination list APIs | `100` default / `500` maximum | Bound agent, lock, task, and inbox result sets; use task/agent detail endpoints for individual records |
 | `MEMORIX_ORAMA_HYDRATION_THRESHOLD` | `10000` | Above this durable corpus size, skip full Orama hydration and use persistent SQLite/semantic indexes; this is a working-set threshold, not a memory quota |
-| `MEMORIX_SEMANTIC_INDEX` | `auto` | `auto` uses the optional local LanceDB shadow index when installed; `off` or `orama` keeps the legacy semantic path |
+| `MEMORIX_SEMANTIC_INDEX` | `auto` | `auto` uses the optional local LanceDB shadow index when installed. `refined` selects refined cosine ANN queries, `exact` bypasses ANN using cosine, and `off` or `orama` keeps the legacy semantic path |
 | `MEMORIX_SEMANTIC_INDEX_THRESHOLD` | `10000` | Minimum vectors before the optional HNSW/SQ index is trained; vectors remain searchable before training |
 | `memorix memory search --quality fast` | n/a | Force a fully local retrieval path for a latency-sensitive call |
 | `npm run benchmark:retrieval -- --records 1000 --runs 100` | n/a | Reproduce hot in-process lexical retrieval latency; not an end-to-end claim |

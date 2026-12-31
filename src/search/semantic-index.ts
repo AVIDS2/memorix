@@ -61,6 +61,7 @@ type PendingVectorBatch = {
 };
 const pendingVectorBatches = new Map<string, PendingVectorBatch>();
 let availability: boolean | undefined;
+let warnedRefinedFallback = false;
 const requireFromHere = createRequire(import.meta.url);
 
 export function createSemanticIndexProfile(provider: Pick<EmbeddingProvider, 'name' | 'dimensions'>): SemanticIndexProfile {
@@ -470,7 +471,10 @@ export function optimizeSemanticIndex(
 }
 
 /** Repair all persisted semantic tables without needing an active embedding provider. */
-export async function optimizeSemanticIndexes(dataDir: string): Promise<string[]> {
+export async function optimizeSemanticIndexes(
+  dataDir: string,
+  reportIndex?: (name: string, indexed: boolean) => void,
+): Promise<string[]> {
   if (!existsSync(indexRoot(dataDir))) return [];
   const lance = await loadLanceDb();
   if (!lance) throw new Error('LanceDB is unavailable; install the optional @lancedb/lancedb package');
@@ -482,11 +486,20 @@ export async function optimizeSemanticIndexes(dataDir: string): Promise<string[]
     const optimized: string[] = [];
     for (const name of names.filter((value) => value.startsWith(TABLE_PREFIX))) {
       const table = await connection.openTable(name);
-      await table.optimize({
-        cleanupOlderThan: new Date(Date.now() - semanticVersionRetentionMs()),
-        deleteUnverified: false,
-      });
-      optimized.push(name);
+      try {
+        await table.optimize({
+          cleanupOlderThan: new Date(Date.now() - semanticVersionRetentionMs()),
+          deleteUnverified: false,
+        });
+        // Existing, read-mostly stores should not need a dummy write or another embedding.
+        if (process.env.MEMORIX_SEMANTIC_INDEX === 'refined') {
+          const indexed = await buildIndex(table, true);
+          reportIndex?.(name, indexed);
+        }
+        optimized.push(name);
+      } finally {
+        table.close?.();
+      }
     }
     return optimized;
   } finally {
@@ -520,23 +533,38 @@ function resolvePartitionCount(rowCount: number): number {
   return Math.max(1, Math.min(MAX_INDEX_PARTITIONS, Math.round(Math.sqrt(rowCount) / 8)));
 }
 
-async function buildIndex(state: SemanticIndexState): Promise<boolean> {
-  if (!state.table) return false;
-  const indices = await state.table.listIndices();
-  if (indices.some((index: any) => index.columns?.includes('vector'))) return true;
+async function buildIndex(table: SemanticIndexState['table'], verify = false): Promise<boolean> {
+  if (!table) return false;
+  const vectorIndex = async () => (await table.listIndices()).find((index: any) => index.columns?.includes('vector'));
+  const validate = async (name: string | undefined) => {
+    const stats = name && await table.indexStats(name);
+    if (!stats || stats.indexType !== 'IVF_HNSW_SQ' || stats.distanceType !== 'cosine') {
+      throw new Error('Expected a cosine IVF_HNSW_SQ vector index. Check the table before retrying repair.');
+    }
+  };
+  const existing = await vectorIndex();
+  if (existing) {
+    if (verify) await validate(existing.name);
+    return true;
+  }
 
-  const rowCount = await state.table.countRows();
+  const rowCount = await table.countRows();
   if (rowCount < resolveIndexThreshold()) return false;
 
   const lance = await loadLanceDb();
-  if (!lance?.Index?.hnswSq) return false;
-  await state.table.createIndex('vector', {
+  if (!lance?.Index?.hnswSq) {
+    if (verify) throw new Error('Refined repair requires LanceDB HNSW/SQ support');
+    return false;
+  }
+  await table.createIndex('vector', {
+    ...(verify ? { replace: false } : {}),
     config: lance.Index.hnswSq({
       distanceType: 'cosine',
       numPartitions: resolvePartitionCount(rowCount),
     }),
     waitTimeoutSeconds: 3_600,
   });
+  if (verify) await validate((await vectorIndex())?.name);
   return true;
 }
 
@@ -545,11 +573,12 @@ export function ensureSemanticIndex(
   dataDir: string,
   profile: SemanticIndexProfile,
 ): Promise<boolean> {
+  if (process.env.MEMORIX_SEMANTIC_INDEX === 'exact') return Promise.resolve(false);
   const key = stateKey(dataDir, profile);
   const existing = indexBuilds.get(key);
   if (existing) return existing;
   const build = getState(dataDir, profile)
-    .then((state) => state ? buildIndex(state) : false)
+    .then((state) => state ? buildIndex(state.table) : false)
     .catch(() => false)
     .finally(() => {
       indexBuilds.delete(key);
@@ -575,17 +604,34 @@ export async function searchSemanticVectors(options: {
 
     const requestedLimit = Math.max(1, Math.floor(options.limit ?? 20));
     const limit = Math.min(10_000, requestedLimit);
-    let query = state.table.vectorSearch(options.vector);
+    const mode = process.env.MEMORIX_SEMANTIC_INDEX;
     const projectWhere = projectPredicate(options.projectId);
-    if (projectWhere) query = query.where(projectWhere);
     // Status and visibility are intentionally checked against SQLite after the
     // bounded candidate fetch. The shadow row can lag a lifecycle update by a
     // few milliseconds; filtering here would make a newly-reactivated memory
     // invisible until the next vector write.
-    const rows = await query
-      .limit(limit)
-      .select(['observation_id', 'project_id', 'status', 'visibility', '_distance'])
-      .toArray();
+    const search = async (strategy: string | undefined) => {
+      let query = state.table.vectorSearch(options.vector);
+      if (projectWhere) query = query.where(projectWhere);
+      if (strategy === 'exact') {
+        query = query.distanceType('cosine').bypassVectorIndex();
+      } else if (strategy === 'refined') {
+        // Reordering SQ candidates alone cannot recover neighbors HNSW never visited.
+        // Probe all Memorix partitions and widen exploration even for a small top-k.
+        query = query.distanceType('cosine').refineFactor(3)
+          .ef(Math.max(160, limit * 6)).nprobes(MAX_INDEX_PARTITIONS);
+      }
+      return query.limit(limit)
+        .select(['observation_id', 'project_id', 'status', 'visibility', '_distance'])
+        .toArray();
+    };
+    const rows = mode === 'refined' ? await search(mode).catch(() => {
+      if (!warnedRefinedFallback) {
+        warnedRefinedFallback = true;
+        console.warn('[memorix] Refined vector query failed. Retrying once with an exact cosine scan.');
+      }
+      return search('exact');
+    }) : await search(mode);
 
     return rows
       .map((row: any) => ({
@@ -655,4 +701,5 @@ export function resetSemanticIndexRuntime(): void {
   indexBuilds.clear();
   mutationCounts.clear();
   availability = undefined;
+  warnedRefinedFallback = false;
 }

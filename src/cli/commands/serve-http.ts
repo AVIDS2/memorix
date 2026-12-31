@@ -1824,6 +1824,14 @@ export default defineCommand({
         res.end(JSON.stringify({ error: 'Local HTTP client required' }));
         return;
       }
+      const url = new URL(req.url || '/', `http://localhost:${port}`);
+      // A remote project selector must never be interpreted by the local control plane.
+      // Check presence, not truthiness, so empty and repeated headers fail closed too.
+      if (url.pathname === '/mcp' && req.headersDistinct['mcp-project-origin'] !== undefined) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Remote project origin is not supported by the local control plane' }));
+        return;
+      }
       setCorsHeaders(req, res);
 
       // Handle CORS preflight
@@ -1832,8 +1840,6 @@ export default defineCommand({
         res.end();
         return;
       }
-
-      const url = new URL(req.url || '/', `http://localhost:${port}`);
 
       if (bindSecurity.requiresAuth && url.pathname !== '/health' && !isAuthorizedHttpRequest(req, httpAuthToken)) {
         res.writeHead(401, {

@@ -3,7 +3,8 @@ import { readFileSync, existsSync } from 'node:fs';
 import { personalDigest, personalRequest } from '../../src/remote/personal-contract.js';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { LongTermMemoryStore } from '../../src/memory/long-term-store.js';
 import { makeMigrationFixture } from './personal-migration-fixture.js';
 import { applyPersonalImport, previewPersonalImport, previewPersonalReturn, restorePersonalCopy } from '../../src/remote/personal-migration.js';
 
@@ -205,6 +206,34 @@ it('cannot reclaim a renamed copy under a different person on the same account',
   const other = { ...request, sources: [{ ...request.sources[0], source: 'renamed' }],
     review: { owners: [{ ...request.review.owners[0], source: 'renamed', personId: 'other' }] } };
   expect(previewPersonalImport(other).counts.conflict).toBe(1);
+});
+
+it('prepares each lookup once per borrowed store and never reuses it across snapshots', () => {
+  f.withDb(f.sourceFile, db => {
+    const prepare = vi.spyOn(db, 'prepare');
+    try {
+      for (let pass = 1; pass <= 2; pass++) {
+        db.exec('BEGIN');
+        const expired = LongTermMemoryStore.withTransaction(db, store => {
+          for (let i = 0; i < 12; i++) {
+            const id = i % 2 ? f.firstId : f.secondId;
+            expect(store.get(id)?.id).toBe(i % 2 ? id : undefined);
+            expect(store.listEvidence(id)).toHaveLength(i % 2 ? 1 : 0);
+            expect(store.listEvents(id)).toHaveLength(i % 2 ? 2 : 0);
+          }
+          return store;
+        });
+        expect(prepare).toHaveBeenCalledTimes(3 * pass);
+        expect(() => expired.get(f.firstId)).toThrow();
+        expect(() => expired.listEvidence(f.firstId)).toThrow();
+        expect(() => expired.listEvents(f.firstId)).toThrow();
+        db.exec('ROLLBACK');
+      }
+    } finally {
+      prepare.mockRestore();
+      if (db.isTransaction) db.exec('ROLLBACK');
+    }
+  });
 });
 
 it('rejects sidecars, rechecks the reviewed snapshot and never partially enrolls a changed source', () => {

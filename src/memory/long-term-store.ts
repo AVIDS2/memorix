@@ -143,7 +143,7 @@ export class LongTermMemoryStore {
   }
 
   get(id: string): LongTermMemory | undefined {
-    const row = this.db.prepare('SELECT * FROM long_term_memories WHERE id = ?').get(id);
+    const row = this.lookup('SELECT * FROM long_term_memories WHERE id = ?').get(id);
     return row ? rowToMemory(row) : undefined;
   }
 
@@ -310,7 +310,7 @@ export class LongTermMemoryStore {
   }
 
   listEvidence(memoryId: string): LongTermMemoryEvidence[] {
-    return this.db.prepare(`
+    return this.lookup(`
       SELECT * FROM long_term_memory_evidence WHERE memoryId = ? ORDER BY createdAt ASC, id
     `).all(memoryId).map(rowToEvidence);
   }
@@ -339,7 +339,7 @@ export class LongTermMemoryStore {
   }
 
   listEvents(memoryId: string): LongTermMemoryEvent[] {
-    return this.db.prepare(`
+    return this.lookup(`
       SELECT * FROM long_term_memory_events WHERE memoryId = ? ORDER BY createdAt ASC, rowid ASC
     `).all(memoryId).map(rowToEvent);
   }
@@ -360,4 +360,15 @@ export class LongTermMemoryStore {
     }, 'LongTermMemoryStore markAccess');
   }
 
+  // Import and recovery read the same three shapes thousands of times. Keep
+  // statements on this short-lived store only, never rows or caller data.
+  private lookups?: Map<string, import('node:sqlite').StatementSync>;
+
+  private lookup(sql: string): any {
+    const db = this.db; // Check the transaction even on a cache hit.
+    if (!this.borrowed) return db.prepare(sql);
+    const statements = this.lookups ??= new Map();
+    if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
+    return statements.get(sql);
+  }
 }

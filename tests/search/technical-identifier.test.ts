@@ -9,6 +9,9 @@ describe('single technical identifiers', () => {
     ['src/run.ts 怎么用', 'src/run.ts', '../src/run.ts'],
     ['src/run.ts 怎么用', 'src/run.ts', '@scope/src/run.ts'],
     ['src/run.ts 怎么用', 'src/run.ts', '/src/run.ts'],
+    ['config.json 放在哪', 'config.json', 'C:\\archive\\config.json'],
+    ['config.json 放在哪', 'config.json', 'config.json.bak'],
+    ['查看 #812', '#812', 'doc.md#812'],
     ['Archive/West 设置', 'Archive/West', 'Archive/West 已迁移至 archive/west'],
     ['查 v2.7.1 更新', 'v2.7.1', 'v2.7.11'],
     ['src/store/read.ts 的说明', 'src/store/read.ts', 'old/src/store/read.ts'],
@@ -26,6 +29,11 @@ describe('single technical identifiers', () => {
     expect(containsIdentifier(['Archive/West', '已迁移至 archive/west'], 'Archive/West')).toBe(false);
     expect(containsIdentifier(['Archive/West', 'See unrelated.md'], 'Archive/West')).toBe(true);
   });
+
+  it.each(['C:\\old\\config.json', '不用 package-lock.json，改看新配置', '不查 #812', 'ignore #812', 'without legacy.ini', 'use defaults instead of legacy.ini'])(
+    'does not infer a positive lookup from %s',
+    query => expect(singleIdentifier(query)).toBeUndefined(),
+  );
 
   it.each(['3.14', 'plain text', 'near-miss', 'a/b 和 c/d', '不要 #123', 'not data/file', 'https://a.test/dev', 'a@b.net'])(
     'leaves ambiguous or ordinary input alone: %s',

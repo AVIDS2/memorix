@@ -1,14 +1,17 @@
 // A compound token is compared as a whole. Keep case and separators significant
 // even when FTS or the embedding model folds them together.
 function identifiers(text: string): string[] {
-  const chunks = text.match(/[A-Za-z0-9#@._/-]+/g) ?? [];
+  // Keep a Windows path together so its basename cannot become a separate key.
+  const chunks = text.match(/[A-Za-z0-9#@._/\\-]+/g) ?? [];
   return chunks.map(chunk => chunk.replace(/\.$/, '')).filter(chunk =>
     /^#[0-9]+$/.test(chunk) || /^[A-Za-z0-9]+(?:[._/-][A-Za-z0-9]+)+$/.test(chunk));
 }
 
 export function singleIdentifier(query: string): string | undefined {
   const tokens = identifiers(query);
-  if (tokens.length !== 1 || /:\/\/|@|不要|排除|不是|别查|\b(?:not|except|exclude)\b/i.test(query)) return;
+  if (tokens.length !== 1 || /:\/\/|@/.test(query)) return;
+  // For explicit exclusions, defer to the unmodified retrieval order.
+  if (/不要|排除|不是|别查|不查|不用|忽略|\b(?:not|except|exclude|ignore|without|instead of)\b/i.test(query)) return;
   const token = tokens[0];
   if (token.startsWith('#')) return token;
   // Avoid treating decimals and ordinary hyphenated words as technical keys.

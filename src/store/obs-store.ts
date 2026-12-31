@@ -54,13 +54,13 @@ export interface StoreTransaction {
 }
 
 export interface LexicalSearchOptions {
-  prefix?: boolean;
   query: string;
   projectId?: string | string[];
   status?: string | 'all';
   type?: string;
   source?: string;
   limit?: number;
+  prefix?: boolean;
 }
 
 export interface LexicalSearchHit {

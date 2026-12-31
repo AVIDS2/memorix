@@ -595,7 +595,6 @@ export function rebuildObservationLexicalIndex(db: any): boolean {
 }
 
 export interface SqliteLexicalSearchOptions {
-  prefix?: boolean;
   /** A prompt hook may abstain instead of rebuilding a large pending CJK index. */
   backgroundRecall?: boolean;
   query: string;
@@ -604,6 +603,7 @@ export interface SqliteLexicalSearchOptions {
   type?: string;
   source?: string;
   limit?: number;
+  prefix?: boolean;
 }
 
 function searchObservationLexicallyCjk(db: any, options: SqliteLexicalSearchOptions): SqliteLexicalHit[] {

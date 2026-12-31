@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { remoteReadConfigured } from '../invocation.js';
 import { readTopicDetail, validateTopicKey } from '../../memory/topic-detail.js';
 import { sanitizeCredentials } from '../../memory/secret-filter.js';
 import type { Observation } from '../../types.js';
@@ -84,6 +85,17 @@ export default defineCommand({
       ? (positional[0] || asStringArg(args.action) || 'list').trim().toLowerCase()
       : undefined;
     const asJson = !!args.json;
+    // Partial configuration must fail closed before local identity, storage or embedding setup.
+    if (remoteReadConfigured()) {
+      try {
+        const { runRemoteRead } = await import('../remote-read.js');
+        const input = action === 'search' ? getStringArg(args.query, positional) : getIdArg(args, positional);
+        await runRemoteRead(action, args, input ?? '', asJson);
+      } catch (error) {
+        emitError(error instanceof Error ? error.message : 'Remote memory read failed.', asJson);
+      }
+      return;
+    }
 
     try {
       const readOnlyActions = new Set(['', 'privacy', 'local', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);

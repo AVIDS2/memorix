@@ -3,16 +3,23 @@ import { closeSync, lstatSync, openSync, readSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { readProjectPage } from './remote-project-reader.js';
+import { readProjectPage, visibleSnapshot } from './remote-project-reader.js';
+import { searchSnapshot } from '../search/snapshot-search.js';
+import type { createSnapshotQuery } from './snapshot-query.js';
+import type { RetrievalQuality } from '../types.js';
 
 const requireFromHere = createRequire(import.meta.url);
 
-export interface RemoteReadPaths { dataDir: string; accessDir: string }
+export interface RemoteReadPaths {
+  dataDir: string;
+  accessDir: string;
+  queryProvider?: ReturnType<typeof createSnapshotQuery>;
+}
 export interface ReadBinding { digest: string; origin: string; projectId: string; accountId: string; deviceId: string }
 
 // A read-only SQLite connection can still create WAL sidecars. Only accept
 // prepared standalone rollback-journal files. Never initialize a local store.
-function readOnly<T>(file: string, run: (db: DatabaseSync) => T): T {
+function openReadOnly(file: string): DatabaseSync {
   if (!lstatSync(file).isFile()) throw new Error('Expected a standalone SQLite file');
   const fd = openSync(file, 'r');
   try {
@@ -27,10 +34,48 @@ function readOnly<T>(file: string, run: (db: DatabaseSync) => T): T {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec('PRAGMA query_only = ON; PRAGMA trusted_schema = OFF');
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+function readOnly<T>(file: string, run: (db: DatabaseSync) => T): T {
+  const db = openReadOnly(file);
+  try {
     return run(db);
   } finally {
     db.close();
   }
+}
+
+export async function rankedPage(
+  paths: RemoteReadPaths, bound: ReadBinding,
+  input: { query: string; quality: RetrievalQuality; mode: 'keyword' | 'vector' | 'hybrid'; limit: number },
+) {
+  if (!stillAuthorized(paths, bound)) return null;
+  const provider = paths.queryProvider?.(bound.accountId, bound.projectId);
+  const result = await searchSnapshot({
+    ...input, projectId: bound.projectId,
+    semantic: provider && {
+      ...provider, dataDir: paths.dataDir,
+      embedQuery: async text => {
+        if (!stillAuthorized(paths, bound)) throw new Error('Access denied');
+        return provider.embedQuery(text);
+      },
+    },
+    *documents() {
+      if (!stillAuthorized(paths, bound)) return;
+      const db = openReadOnly(join(paths.dataDir, 'memorix.db'));
+      try { yield* visibleSnapshot(db, bound.projectId); } finally { db.close(); }
+    },
+  });
+  if (!stillAuthorized(paths, bound)) return null;
+  return {
+    data: result.entries.map(({ id, title, narrative, revision }) => ({ id, title, narrative, revision })),
+    retrieval: result.retrieval,
+  };
 }
 
 export function validateReadFiles(paths: RemoteReadPaths): void {

@@ -369,6 +369,19 @@ export function upsertSemanticVectors(
   return queueOperation(stateKey(dataDir, profile), () => mergeVectors(dataDir, profile, records));
 }
 
+/** Probe only the requested project before spending a query embedding on a snapshot. */
+export async function hasProjectVectors(
+  dataDir: string, profile: SemanticIndexProfile, projectId: string,
+): Promise<boolean> {
+  if (!projectId || !existsSync(indexRoot(dataDir)) || !semanticIndexEnabled()) return false;
+  return readIndex(dataDir, profile, async state => {
+    if (!state?.table) return false;
+    const rows = await state.table.query().where(projectPredicate(projectId)!)
+      .select(['observation_id']).limit(1).toArray();
+    return rows.length > 0;
+  });
+}
+
 /** Return persisted project/id keys without loading vector payloads. */
 export async function listSemanticVectorKeys(
   dataDir: string,

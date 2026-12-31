@@ -154,6 +154,19 @@ it('isolates project reads, rejects writes and rechecks an existing session afte
   const legacy = await result(await send('tools/call', query, { session: session! }));
   expect(legacy.structuredContent.data).toEqual(expect.arrayContaining([expect.objectContaining({ id: 1 })]));
   expect(legacy.structuredContent.data).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: 2 })]));
+  expect(legacy.structuredContent.retrieval).toBeUndefined();
+  expect(legacy.structuredContent.binding.capabilities.ranked).toBe(true);
+  for (const options of [{ session: session! }, { modern: true }]) {
+    const page = await result(await send('tools/call', {
+      name: 'memorix_search', arguments: { query: 'why was the needle chosen?', quality: 'thorough', mode: 'hybrid' },
+    }, options));
+    expect(page.structuredContent.data.map((row: { id: number }) => row.id)).toEqual([1]);
+    expect(page.structuredContent.retrieval).toMatchObject({ backend: 'keyword', quality: 'thorough', vectorUsed: false });
+  }
+  const unavailable = await result(await send('tools/call', {
+    name: 'memorix_search', arguments: { query: 'needle', mode: 'vector' },
+  }, { modern: true }));
+  expect(unavailable.isError).toBe(true);
   const modern = await result(await send('tools/call', query, { modern: true }));
   expect(modern.structuredContent.data).toEqual(expect.arrayContaining([expect.objectContaining({ id: 1 })]));
   expect((await result(await send('tools/list', {}, { modern: true }))).tools.map((tool: { name: string }) => tool.name)).not.toContain('memorix_store');

@@ -11,8 +11,9 @@ import { z } from 'zod/v4';
 import { parseTcpPort } from '../cli/port.js';
 import { getMcpServerInfo, createMcpStartupDiscoverResult, MCP_MODERN_PROTOCOL_VERSION } from './mcp-discovery.js';
 import {
-  bindRead, readBoundPage, stillAuthorized, validateReadFiles, type ReadBinding, type RemoteReadPaths,
+  bindRead, rankedPage, readBoundPage, stillAuthorized, validateReadFiles, type ReadBinding, type RemoteReadPaths,
 } from './remote-read-access.js';
+import { createSnapshotQuery } from './snapshot-query.js';
 
 const definitions = {
   memorix_session_start: {
@@ -20,11 +21,13 @@ const definitions = {
     schema: z.strictObject({ agent: z.string().min(1).max(128).optional() }),
   },
   memorix_search: {
-    description: 'Literal search in project-visible titles and narratives, newest IDs first.',
+    description: 'Project-only search. Omit mode and quality for legacy literal order, or request ranked retrieval.',
     schema: z.strictObject({
       query: z.string().trim().min(1).max(512).refine(value => !value.includes('\0')),
       limit: z.number().int().min(1).max(50).optional(),
       scope: z.literal('project').optional(),
+      quality: z.enum(['fast', 'balanced', 'thorough']).optional(),
+      mode: z.enum(['keyword', 'hybrid', 'vector']).optional(),
     }),
   },
   memorix_detail: {
@@ -44,12 +47,21 @@ function toolError(message: string) {
   return { isError: true, content: [{ type: 'text' as const, text: message }] };
 }
 
-function call(paths: RemoteReadPaths, binding: ReadBinding, name: string, args: unknown) {
+async function call(paths: RemoteReadPaths, binding: ReadBinding, name: string, args: unknown) {
   try {
-    let data;
+    let data, retrieval;
     if (name === 'memorix_search') {
       const parsed = definitions.memorix_search.schema.parse(args);
-      data = readBoundPage(paths, binding, { action: 'search', query: parsed.query, limit: parsed.limit ?? 20 });
+      if (parsed.mode || parsed.quality) {
+        const page = await rankedPage(paths, binding, {
+          query: parsed.query, limit: parsed.limit ?? 20, quality: parsed.quality ?? 'balanced',
+          mode: parsed.mode ?? (parsed.quality === 'fast' ? 'keyword' : 'hybrid'),
+        });
+        if (!page) return toolError('Access denied');
+        ({ data, retrieval } = page);
+      } else {
+        data = readBoundPage(paths, binding, { action: 'search', query: parsed.query, limit: parsed.limit ?? 20 });
+      }
     } else if (name === 'memorix_detail') {
       const parsed = definitions.memorix_detail.schema.parse(args);
       data = readBoundPage(paths, binding, { action: 'detail', ids: parsed.ids });
@@ -60,8 +72,8 @@ function call(paths: RemoteReadPaths, binding: ReadBinding, name: string, args: 
     if (data === null) return toolError('Access denied');
     const result = {
       binding: { projectId: binding.projectId, origin: binding.origin, mode: 'read-only',
-        capabilities: { search: 'literal', detail: true, global: false, write: false } },
-      data,
+        capabilities: { search: 'literal', ranked: true, detail: true, global: false, write: false } },
+      data, ...(retrieval ? { retrieval } : {}),
     };
     return { structuredContent: result, content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
   } catch (error) {
@@ -97,7 +109,7 @@ export async function startRemoteReadMcp(options: {
       realpathSync(dataDir) === realpathSync(accessDir)) {
     throw new Error('Set separate absolute MEMORIX_REMOTE_DATA_DIR and MEMORIX_REMOTE_ACCESS_DIR paths');
   }
-  const paths = { dataDir, accessDir };
+  const paths = { dataDir, accessDir, queryProvider: createSnapshotQuery() };
   validateReadFiles(paths);
   const sessions = new Map<string, Session>();
   let pending = 0;

@@ -33,10 +33,22 @@ function projectObservation(row: Row | undefined, now: number): ProjectObservati
   };
 }
 
+const columns = 'id, title, narrative, revisionCount, status, supersededBy, visibility, sharedWithAgentIds, '
+  + 'admissionState, valueCategory, validFrom, validUntil, entityName, topicKey';
+
+export function* visibleSnapshot(db: DatabaseSync, projectId: string) {
+  const hasType = db.prepare("SELECT 1 FROM pragma_table_info('observations') WHERE name = 'type'").get();
+  const rows = db.prepare(`SELECT ${columns}${hasType ? ', type' : ''} FROM observations
+    WHERE projectId = ? AND status = 'active' ORDER BY id DESC`).iterate(projectId);
+  const now = Date.now();
+  for (const row of rows) {
+    const item = projectObservation(row, now);
+    if (item) yield { ...item, projectId, type: typeof row.type === 'string' ? row.type : undefined };
+  }
+}
+
 /** Read only the authorized project's durable, project-visible observations. */
 export function readProjectPage(db: DatabaseSync, projectId: string, input: ProjectReadInput): ProjectObservation[] {
-  const columns = 'id, title, narrative, revisionCount, status, supersededBy, visibility, sharedWithAgentIds, '
-    + 'admissionState, valueCategory, validFrom, validUntil, entityName, topicKey';
   const now = Date.now();
   const data: ProjectObservation[] = [];
   if (input.action === 'search') {

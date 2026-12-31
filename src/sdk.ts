@@ -48,6 +48,7 @@ import { retrievalFacade } from './search/retrieval-facade.js';
 
 // ── Re-exports for convenience ──────────────────────────────────────
 
+export { reviewPersonalMemories, previewPersonalArchive, applyPersonalArchive } from './remote/personal-bulk.js';
 export type { DeviceState, DeviceStateQuery } from './memory/device-state.js';
 export { selectIssueHistory, type IssueHistoryEntry } from './search/issue-history.js';
 export { createMemorixServer } from './server.js';

@@ -68,6 +68,7 @@ export {
   prepareMemoryReader, readMemory, type ReaderOptions, type MemoryRequest, type MemoryResponder, type MemoryPassage,
 } from './search/memory-reader.js';
 export { rerankMemoryPassages } from './search/passage-ranking.js';
+export { searchSnapshot, type SnapshotSearchOptions, type SnapshotDocument } from './search/snapshot-search.js';
 export type { ObservationRevisionView } from './memory/observation-history.js';
 export { reviewMemory, type EvidenceLine, type EvidenceResult, type EvidenceVerdict, type ReviewOptions } from './search/evidence-review.js';
 export {

@@ -3,7 +3,8 @@
  *
  * Conservative credential detection and redaction for Memorix memory content.
  * Designed for low false-positive risk: only matches explicit credential
- * assignments (key=value / key: value), not generic discussion of auth concepts.
+ * assignments (key=value / key: value) and forms with a distinctive shape, such
+ * as token prefixes and password flags, not generic discussion of auth concepts.
  *
  *   sanitizeCredentials()  — store-time: called inside storeObservation() before write
  *   redactCredentials()    — retrieval-time: called in format/output paths for legacy safety
@@ -12,6 +13,7 @@
  * Both sanitize and redact share the same pattern logic. They are kept as
  * separate named exports so call-site semantics remain clear.
  */
+import { redactCommandCredentials } from './command-credentials.js';
 
 /**
  * Replaces the VALUE portion of matched credential patterns with [REDACTED].
@@ -23,10 +25,13 @@
  *      discussion text like "password must be 8 chars".
  *   2. Bearer authorization header tokens (20+ chars)
  *   3. Structured token prefixes: GitHub (ghp_/ghs_/gho_), OpenAI (sk-), JWT (eyJ)
+ *   4. Command lines, URLs and key files — see command-credentials.ts
  */
 function applyRedaction(text: string): string {
   if (!text) return text;
-  let out = text;
+  // The rules below run last and must not change already masked text: a device
+  // that only has these rules would otherwise send the note back as an edit.
+  let out = redactCommandCredentials(text);
 
   // Quoted values can contain spaces or separators. Handle them before bare values.
   out = out.replace(

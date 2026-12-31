@@ -24,6 +24,17 @@ function mock(...replies: unknown[]) {
   return fetcher;
 }
 
+it('keeps recognized credentials out of the transport before capability discovery', async () => {
+  const secret = 'password=' + 'synthetic'.repeat(3);
+  const write = { action: 'add', scope: 'user', portability: 'portable', kind: 'semantic', title: 'rule', content: 'safe text' };
+  const send = mock(caps);
+  for (const request of [{ ...write, content: secret }, { ...write, tags: [secret] },
+    { action: 'context', task: secret }]) {
+    await expect(callPersonal(target, request)).rejects.toThrow();
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
 it('requires a bound capability and a matching account, project, action and origin on every result', async () => {
   const request = { action: 'list' };
   const fetcher = mock(caps, list);
@@ -53,7 +64,7 @@ it('fails closed on partial config, redirects, unknown receipts and denied write
 
 it('checks returned facts and tags even with a matching request digest', async () => {
   const req = { action: 'add', scope: 'user', kind: 'semantic', portability: 'portable',
-    title: 't', content: 'c', facts: ['blue'], tags: ['ink'] } as const;
+    title: 't', content: 'git status --short', facts: ['blue'], tags: ['ink'] } as const;
   const createdAt = new Date().toISOString();
   const id = crypto.randomUUID();
   const mutation = { ...req, facts: [...req.facts], tags: [...req.tags] };

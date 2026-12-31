@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { z } from 'zod/v4';
+import { containsCredential } from '../memory/secret-filter.js';
 import { resolveGitRemoteIdentity } from '../project/remote-identity.js';
 import { MCP_MODERN_PROTOCOL_VERSION as version } from '../server/mcp-discovery.js';
 import {
@@ -94,6 +95,11 @@ export async function callPersonal(target: Target, raw: unknown): Promise<Page &
   const send = transport(target);
   const parsed = personalRequest.safeParse(raw);
   if (!parsed.success) throw new Error('Invalid remote personal arguments.');
+  // Apply the server's existing policy before any private text leaves the client.
+  if ((isMutation(parsed.data) || parsed.data.action === 'context') &&
+      Object.values(parsed.data).flat().some(value => typeof value === 'string' && containsCredential(value))) {
+    throw new Error('Remove credentials before sending personal memory.');
+  }
   async function request(input: PersonalRequest) {
     const name = isMutation(input) ? 'memorix_personal_write' :
       input.action === 'context' ? 'memorix_personal_context' : 'memorix_personal_read';

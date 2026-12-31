@@ -24,20 +24,33 @@ Use `--expected-revision 0` for create-only. Without a precondition concurrent
 updates can overwrite each other. Only project-visible records are supported.
 Resolve and archive retain the current body and clear prior topic snapshots.
 
-The CLI obtains the binding from the authenticated writer. It reserves a UUID in
-a separate per-user SQLite journal before the first write attempt. The journal
-under `~/.memorix/remote-write-journal` contains only binding and request hashes
-and pending UUIDs. Protect the user profile, including its parent directories and
-Windows ACLs. Hashes can still disclose low-entropy inputs through guessing.
+## Recovery without a client journal
 
-A dropped connection or 5xx response gets one immediate retry. If the outcome
-is unknown, **repeat the same command from the same user profile**. No operation
-ID needs to be copied. Keep the journal until the request is reconciled. Altering
-the payload, rebinding the project, switching profiles or deleting the journal
-can start a separate operation. Separate devices do not synchronize pending IDs.
-An exact receipt or definitive writer conflict releases the pending key. After
-confirmation, intentional repeats can get new IDs. A stored receipt describes
-the original commit and may differ from the current observation.
+Upgrade the dedicated writer first. It must advertise `recovery: server-v1`.
+The CLI refuses older writers before sending credentials. If upgrading from
+the experimental journal build, finish outstanding commands using that build.
+This CLI only inspects a pre-existing journal in read-only mode and refuses a
+matching pending entry. It never creates or removes a journal.
+
+Repeat the exact command after an uncertain commit. A different checkout or
+authorized device can recover it using the same account, canonical origin and
+project. No operation ID or Agent identity is needed. The server matches the
+normalized request, including expected revision, fields and ID order. Changing
+those values can start a different operation. The original text is never queued
+for background delivery. A lost commit response or 5xx gets one immediate retry.
+
+The CLI prints the verified receipt before acknowledging it. If acknowledgement
+fails, keep the successful result. Each participating device acknowledges its
+own reservation. An abandoned reservation may remain on the server. If a
+target changed while the operation was pending, inspect the current state
+before choosing a fresh `--expected-revision`. Do not retry blindly on conflict.
+
+After acknowledgement a repeat can get a new receipt. Unchanged content and
+completed transitions do not increment revisions. For intentional A to B to A
+edits, acknowledge each change. A server cannot identify intent before it
+receives the prepare request or after all participants acknowledge it. Use an
+explicit revision for concurrent edits. Receipt metadata describes the commit,
+which may differ from the latest observation.
 
 Unsupported remote commands fail instead of entering local storage. A build with
 the remote reader can additionally use `MEMORIX_REMOTE_URL` for reads. To

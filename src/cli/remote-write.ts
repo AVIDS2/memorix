@@ -7,7 +7,7 @@ import { validateTopicKey } from '../memory/topic-detail.js';
 import { resolveGitRemoteIdentity } from '../project/remote-identity.js';
 import { projectMutation, writeBinding, writeReceipt, type ProjectMutation } from '../remote/write-contract.js';
 import { asStringArg, coerceObservationType, emitResult, parseCsvList } from './commands/operator-shared.js';
-import { confirmOperation, reserveOperation } from './remote-write-journal.js';
+import { checkLegacyPending } from './remote-write-journal.js';
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const reply = z.strictObject({ binding: writeBinding, replayed: z.boolean(), receipt: writeReceipt });
@@ -35,7 +35,7 @@ function mutation(action: string, args: Record<string, unknown>, positional: str
   }
   const raw = args['expected-revision'];
   if (raw != null && (typeof raw !== 'string' || !/^\d+$/.test(raw))) throw new Error('Invalid expected revision.');
-  // Validate and normalize before deriving the pending request key. This temporary ID is never sent.
+  // The server replaces this provisional ID and excludes it from the canonical intent.
   const base = { operationId: randomUUID(), ...(raw != null ? { expectedRevision: Number(raw) } : {}) };
   let input;
   if (action === 'store') {
@@ -91,8 +91,8 @@ export async function remoteWrite(action: string, args: Record<string, unknown>,
     method: 'POST', body, headers, redirect: 'error', signal: AbortSignal.timeout(10_000),
   });
   const health = await fetch(url + '/health', { redirect: 'error', signal: AbortSignal.timeout(5000) }).catch(() => null);
-  if (!health?.ok || !z.object({ mode: z.literal('remote-write') }).safeParse(await health.json().catch(() => null)).success) {
-    throw new Error('Remote writer unavailable or wrong mode. Nothing sent.');
+  if (!health?.ok || !z.object({ mode: z.literal('remote-write'), recovery: z.literal('server-v1') }).safeParse(await health.json().catch(() => null)).success) {
+    throw new Error('Writer unavailable or missing server-v1 recovery. No credential or write sent.');
   }
   const bound = await post('/v1/bind', '{}').catch(() => null);
   if (!bound?.ok) throw new Error('Remote writer unavailable or access denied. Nothing sent.');
@@ -100,30 +100,36 @@ export async function remoteWrite(action: string, args: Record<string, unknown>,
   if (!result.success || result.data.binding.origin !== origin) throw new Error('Remote writer binding mismatch.');
   const { binding } = result.data;
   const scope = hash(binding);
-  const digest = hash({ ...request, operationId: undefined });
-  request.operationId = reserveOperation(scope, digest);
+  checkLegacyPending(scope, hash({ ...request, operationId: undefined }));
+  const prepared = await post('/v1/prepare', JSON.stringify({ binding, operation: request })).catch(() => null);
+  const conflict = 'Remote write conflict. Review the latest target and use --expected-revision for a new intent.';
+  if (prepared?.status === 409) throw new Error(conflict);
+  if (prepared?.status !== 200) throw new Error('Remote preparation failed. No commit sent.');
+  const ticket = z.strictObject({ binding: writeBinding, operationId: z.uuid() })
+    .safeParse(await prepared.json().catch(() => null));
+  if (!ticket.success || hash(ticket.data.binding) !== scope) throw new Error('Unconfirmed preparation. No commit sent.');
+  request.operationId = ticket.data.operationId;
   const body = JSON.stringify({ binding, operation: request });
 
   // An uncertain response never causes a new operation ID or dispatch to the local store.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await post('/v1/operations', body).catch(() => null);
+    const response = await post('/v1/commit', body).catch(() => null);
     if (!response || response.status >= 500) continue;
-    if (response.status === 409 && z.strictObject({ error: z.literal('Write conflict') })
-      .safeParse(await response.json().catch(() => null)).success) {
-      // The writer checked for a committed receipt before evaluating the precondition.
-      confirmOperation(scope, digest, request.operationId);
-      throw new Error('Remote write conflict. Check the topic, IDs and expected revision.');
-    }
-    if (response.status !== 200) {
-      throw new Error('Remote write rejected (HTTP ' + response.status + '). Pending ID retained.');
-    }
+    if (response.status === 409) throw new Error(conflict);
+    if (response.status !== 200) throw new Error('Remote write rejected (HTTP ' + response.status + ').');
     const value = await response.json().catch(() => null);
     const ack = verifyResult(value, request, scope);
-    confirmOperation(scope, digest, request.operationId);
     const changes = ack.receipt.changes.map(change => '#' + change.id + ' r' + change.revisionCount + ' ' + change.status);
     emitResult({ project: { id: binding.projectId, origin }, receipt: ack.receipt, replayed: ack.replayed },
       '[remote' + (ack.replayed ? ' replay' : '') + '] ' + changes.join(', '), !!args.json);
+    // Output the validated receipt first. Losing its acknowledgement must never resubmit a mutation.
+    const confirmed = await post('/v1/ack', JSON.stringify({ binding, operationId: request.operationId })).catch(() => null);
+    const status = confirmed?.ok && z.strictObject({ binding: writeBinding, acknowledged: z.literal(true) })
+      .safeParse(await confirmed.json().catch(() => null));
+    if (!status || !status.success || hash(status.data.binding) !== scope) {
+      console.error('Receipt verified, but acknowledgement is uncertain. Do not resubmit to confirm it.');
+    }
     return;
   }
-  throw new Error('Remote write unconfirmed. Repeat the same command to resume with its saved ID.');
+  throw new Error('Remote write unconfirmed. Repeat the same command to resume on the server.');
 }

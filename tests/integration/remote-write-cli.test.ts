@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -20,7 +20,10 @@ it.skipIf(!process.env.CI && !existsSync(cli))('retries remote writes without cr
   const origin = 'https://example.org/Team/books';
   const binding = { origin, projectId: 'legacy/books', accountId: 'owner', mode: 'write' };
   const ids: string[] = [];
-  let mode: 'lost' | 'ok' | '401' | '403' | 'offline' | 'wrong-id' | 'conflict' = 'lost';
+  const acknowledgements: string[] = [];
+  const pending = new Map<string, string>();
+  let mode: 'lost' | 'ok' | '401' | '403' | 'offline' | 'wrong-id' | 'conflict' | 'old-health' | 'ack-failed' = 'lost';
+  let credentialRequests = 0;
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     if (mode === 'offline') {
@@ -29,9 +32,10 @@ it.skipIf(!process.env.CI && !existsSync(cli))('retries remote writes without cr
     }
     if (req.url === '/health') {
       expect(req.headers.authorization).toBeUndefined();
-      res.end(JSON.stringify({ mode: 'remote-write' }));
+      res.end(JSON.stringify({ mode: 'remote-write', ...(mode === 'old-health' ? {} : { recovery: 'server-v1' }) }));
       return;
     }
+    credentialRequests++;
     expect(req.method).toBe('POST');
     expect(req.headers.authorization === 'Bearer ' + token).toBe(true);
     expect(req.headers['mcp-project-origin']).toBe(origin);
@@ -44,16 +48,36 @@ it.skipIf(!process.env.CI && !existsSync(cli))('retries remote writes without cr
       res.end(JSON.stringify({ binding }));
       return;
     }
-    expect(req.url).toBe('/v1/operations');
     let body = '';
     for await (const chunk of req) body += chunk;
     const request = JSON.parse(body);
     expect(request.binding).toEqual(binding);
+    if (req.url === '/v1/ack') {
+      acknowledgements.push(request.operationId);
+      if (mode === 'ack-failed') {
+        res.writeHead(503);
+        res.end('{}');
+        return;
+      }
+      for (const [key, id] of pending) if (id === request.operationId) pending.delete(key);
+      res.end(JSON.stringify({ binding, acknowledged: true }));
+      return;
+    }
     const { operationId, action } = request.operation;
     expect(operationId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
     expect(action).toBe('store');
+    if (req.url === '/v1/prepare') {
+      const key = JSON.stringify({ ...request.operation, operationId: undefined });
+      const savedId = pending.get(key) ?? randomUUID();
+      pending.set(key, savedId);
+      res.end(JSON.stringify({ binding, operationId: savedId }));
+      return;
+    }
+    expect(req.url).toBe('/v1/commit');
+    expect([...pending.values()]).toContain(operationId);
     ids.push(operationId);
     if (mode === 'conflict') {
+      for (const [key, id] of pending) if (id === operationId) pending.delete(key);
       res.writeHead(409);
       res.end(JSON.stringify({ error: 'Write conflict' }));
       return;
@@ -93,19 +117,35 @@ it.skipIf(!process.env.CI && !existsSync(cli))('retries remote writes without cr
     expect(ids).toHaveLength(2);
     mode = 'wrong-id';
     await denied();
+    expect(acknowledgements).toHaveLength(0);
     mode = 'ok';
     const result = JSON.parse((await run()).stdout);
     expect(result.receipt.operationId).toBe(ids[0]);
     expect(result.replayed).toBe(true);
     expect(new Set(ids).size).toBe(1);
+    expect(acknowledgements).toEqual([ids[0]]);
     mode = 'conflict';
     await denied();
     const conflictId = ids.at(-1);
     mode = 'ok';
     await run();
     expect(ids.at(-1)).not.toBe(conflictId);
+    mode = 'ack-failed';
+    const beforeAckFailure = ids.length;
+    const unacknowledged = JSON.parse((await run()).stdout);
+    expect(unacknowledged.receipt.operationId).toBe(ids.at(-1));
+    expect(ids).toHaveLength(beforeAckFailure + 1);
+    expect(acknowledgements.at(-1)).toBe(ids.at(-1));
+    mode = 'ok';
+    const resumed = JSON.parse((await run()).stdout);
+    expect(resumed.receipt.operationId).toBe(unacknowledged.receipt.operationId);
+    mode = 'old-health';
+    const beforeOldHealth = credentialRequests;
+    await denied();
+    expect(credentialRequests).toBe(beforeOldHealth);
     for (mode of ['401', '403', 'offline'] as const) await denied();
     expect(existsSync(dataDir)).toBe(false);
+    expect(existsSync(path.join(root, '.memorix', 'remote-write-journal'))).toBe(false);
   } finally {
     if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });

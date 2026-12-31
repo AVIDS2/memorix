@@ -36,6 +36,7 @@ import { withTimeout, withTimeoutSignal } from '../timeout.js';
 import { getObservationStore } from './obs-store.js';
 import { getResolvedConfig } from '../config/resolved-config.js';
 import { isCjkHeavyQuery } from '../config/retrieval-strategy.js';
+import { containsIdentifier, singleIdentifier } from '../search/technical-identifier.js';
 import { comparisonOperands, labelMatchReasons, promoteComplementaryNeighbors, promoteOverlappingNeighbors, queryOverlapTokens } from '../search/match-reasons.js';
 import { createSemanticDerivedView } from '../search/semantic-view.js';
 import {
@@ -1989,6 +1990,28 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       : entry);
     intermediate.sort((a, b) => b.score - a.score);
     intermediate = applySurfacedDemotion(intermediate, options.surfacedIds);
+  }
+
+  // Resolve case and punctuation collisions only within the authorized window.
+  // Respect exact titles, session demotion, chronological order and automatic recall.
+  if (persistent && queryVector && originalQuery && quality === 'balanced' && !options.automaticRecall &&
+      !exactKeys.size && !options.surfacedIds?.length && !intentResult?.preferChronological && intermediate.length > 1) {
+    const identifier = singleIdentifier(originalQuery);
+    if (identifier) {
+      const matches = new Set<string>();
+      for (const doc of [...readable.map(hit => hit.document as MemorixDocument), ...lexicalSupplements]) {
+        if (containsIdentifier([doc.title, doc.entityName, doc.narrative, doc.facts, doc.filesModified], identifier)) {
+          matches.add(makeEntryKey(doc.projectId, doc.observationId));
+        }
+      }
+      const index = intermediate.findIndex(entry => matches.has(makeEntryKey(entry.projectId, entry.id)));
+      if (index > 0) {
+        const [match] = intermediate.splice(index, 1);
+        // Keep the ordering consistent with scores through the downstream
+        // provenance and entity tie-breaks (at most 1.06 * 1.08).
+        intermediate.unshift({ ...match, score: Math.max(intermediate[0].score * 1.15, match.score) });
+      }
+    }
   }
 
   // Keep the filtered tail separate from local tie-breaking and fallback order.

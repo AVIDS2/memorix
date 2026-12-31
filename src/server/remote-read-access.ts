@@ -50,21 +50,56 @@ function readOnly<T>(file: string, run: (db: DatabaseSync) => T): T {
   }
 }
 
+type VectorSyncState = { generation: number; model: string; dimensions: number; dirty: number[] | null };
+
+function vectorSyncState(file: string, projectId: string): VectorSyncState | null {
+  return readOnly(file, db => {
+    db.exec('BEGIN');
+    try {
+      const marker = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'remote_vector_sync'").get();
+      if (!marker) return null;
+      const rows = db.prepare('SELECT singleton, model, dimensions, generation FROM remote_vector_sync LIMIT 2').all();
+      if (rows.length !== 1 || rows[0].singleton !== 1 || typeof rows[0].model !== 'string' || !rows[0].model ||
+          !Number.isSafeInteger(rows[0].dimensions) || Number(rows[0].dimensions) < 1 ||
+          !Number.isSafeInteger(rows[0].generation) || Number(rows[0].generation) < 0) {
+        throw new Error('Invalid remote vector sync marker');
+      }
+      const dirty = db.prepare('SELECT observation_id FROM remote_vector_dirty WHERE project_id = ? LIMIT 257').all(projectId);
+      if (dirty.some(row => !Number.isSafeInteger(row.observation_id) || Number(row.observation_id) < 1)) {
+        throw new Error('Invalid remote vector sync record');
+      }
+      return { model: rows[0].model, dimensions: Number(rows[0].dimensions), generation: Number(rows[0].generation),
+        dirty: dirty.length > 256 ? null : dirty.map(row => Number(row.observation_id)) };
+    } finally {
+      db.exec('ROLLBACK');
+    }
+  });
+}
+
 export async function rankedPage(
   paths: RemoteReadPaths, bound: ReadBinding,
   input: { query: string; quality: RetrievalQuality; mode: 'keyword' | 'vector' | 'hybrid'; limit: number },
 ) {
   if (!stillAuthorized(paths, bound)) return null;
   const provider = paths.queryProvider?.(bound.accountId, bound.projectId);
+  const file = join(paths.dataDir, 'memorix.db');
+  const sync = input.mode === 'keyword' ? null : vectorSyncState(file, bound.projectId);
+  const enabled = process.env.MEMORIX_REMOTE_VECTOR_SYNC === '1';
+  if (input.mode !== 'keyword' && enabled && (!sync || !provider || sync.model !== provider.model || sync.dimensions !== provider.dimensions)) {
+    throw new Error('Remote vector sync configuration mismatch');
+  }
+  // Bound the SQL predicate. An oversized backlog must never expose unfiltered hits.
+  const semanticAllowed = !sync || (enabled && sync.dirty !== null);
   const result = await searchSnapshot({
     ...input, projectId: bound.projectId,
-    semantic: provider && {
+    semantic: provider && semanticAllowed ? {
       ...provider, dataDir: paths.dataDir,
+      excludeIds: sync?.dirty ?? undefined,
       embedQuery: async text => {
         if (!stillAuthorized(paths, bound)) throw new Error('Access denied');
         return provider.embedQuery(text);
       },
-    },
+    } : undefined,
     *documents() {
       if (!stillAuthorized(paths, bound)) return;
       const db = openReadOnly(join(paths.dataDir, 'memorix.db'));
@@ -72,9 +107,18 @@ export async function rankedPage(
     },
   });
   if (!stillAuthorized(paths, bound)) return null;
+  if (input.mode !== 'keyword') {
+    const current = vectorSyncState(file, bound.projectId);
+    if ((sync === null) !== (current === null) || (sync && current &&
+        (sync.generation !== current.generation || sync.model !== current.model || sync.dimensions !== current.dimensions))) {
+      throw new Error('Remote vector sync changed during search');
+    }
+  }
   return {
     data: result.entries.map(({ id, title, narrative, revision }) => ({ id, title, narrative, revision })),
-    retrieval: result.retrieval,
+    retrieval: input.mode === 'hybrid' && sync && !semanticAllowed
+      ? { ...result.retrieval, semanticUnavailable: enabled ? 'pending-limit' : 'sync-disabled' }
+      : result.retrieval,
   };
 }
 

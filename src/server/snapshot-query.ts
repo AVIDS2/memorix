@@ -24,6 +24,7 @@ export function createSnapshotQuery(env: NodeJS.ProcessEnv = process.env) {
   const cache = new Map<string, CacheEntry>();
   return (accountId: string, projectId: string) => ({
     provider,
+    model,
     dimensions,
     embedQuery(text: string): Promise<number[]> {
       const key = createHash('sha256').update(JSON.stringify([accountId, projectId, text])).digest('hex');

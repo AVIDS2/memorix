@@ -25,6 +25,7 @@ export interface SnapshotSearchOptions<T extends SnapshotDocument> {
     dataDir: string;
     provider: string;
     dimensions: number;
+    excludeIds?: number[];
     embedQuery: (text: string) => Promise<number[]>;
   };
 }
@@ -33,14 +34,16 @@ async function nearest<T extends SnapshotDocument>(
   { projectId, semantic, mode }: SnapshotSearchOptions<T>, query: string, window: number,
 ) {
   if (mode === 'keyword' || !semantic) return [];
-  const { dataDir, provider, dimensions } = semantic;
+  const { dataDir, provider, dimensions, excludeIds } = semantic;
   if (!provider || !Number.isSafeInteger(dimensions) || dimensions < 1) throw new Error('Invalid semantic profile');
   const profile = createSemanticIndexProfile({ name: provider, dimensions });
-  if (!await hasProjectVectors(dataDir, profile, projectId)) return [];
+  if (!await hasProjectVectors(dataDir, profile, projectId, excludeIds)) return [];
   const vector = await semantic.embedQuery(query);
   if (vector.length !== dimensions || !vector.every(Number.isFinite)) throw new Error('Invalid query vector');
-  const hits = await searchSemanticVectors({ dataDir, profile, projectId, vector, limit: window });
-  return (hits ?? []).filter(hit => hit.projectId === projectId);
+  const scope = excludeIds?.length ? { projectId, excludeIds } : projectId;
+  const hits = await searchSemanticVectors({ dataDir, profile, projectId: scope, vector, limit: window });
+  const excluded = new Set(excludeIds);
+  return (hits ?? []).filter(hit => hit.projectId === projectId && !excluded.has(hit.observationId));
 }
 
 /**

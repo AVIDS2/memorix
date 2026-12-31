@@ -1,6 +1,6 @@
 /** Integration test against a freshly built dist/cli/index.js, not a mock handler. */
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
@@ -66,7 +66,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve, reject) => reserve.close(error => error ? reject(error) : resolve()));
   child = spawn(process.execPath, [path.resolve('dist/cli/index.js'), 'serve-http', '--remote-read-only', '--port', String(port)], {
     cwd: root, stdio: 'ignore', env: {
-      ...process.env, HOME: home, USERPROFILE: home, MEMORIX_DATA_DIR: localData,
+      ...process.env, HOME: home, USERPROFILE: home, MEMORIX_DATA_DIR: localData, MEMORIX_CLI_PROJECT_ROOT: '',
       MEMORIX_HTTP_AUTH_TOKEN: '', MEMORIX_EMBEDDING: 'off', MEMORIX_LLM: 'off',
       MEMORIX_REMOTE_ACCESS_DIR: accessDir, MEMORIX_REMOTE_DATA_DIR: dataDir, __MEMORIX_HEAP: '1',
     },
@@ -88,6 +88,21 @@ afterAll(async () => {
   }
   if (root) await rm(root, { recursive: true, force: true, maxRetries: 5 });
 });
+
+it('refuses a global project root consumed by CLI argument normalization', () => {
+  const trial = spawnSync(process.execPath, [
+    path.resolve('dist/cli/index.js'), 'serve-http', '--remote-read-only', '--cwd', root,
+  ], {
+    cwd: root, encoding: 'utf8', timeout: 15_000, env: {
+      ...process.env, HOME: path.join(root, 'home'), USERPROFILE: path.join(root, 'home'),
+      MEMORIX_DATA_DIR: path.join(root, 'local-data'), MEMORIX_REMOTE_ACCESS_DIR: accessDir,
+      MEMORIX_REMOTE_DATA_DIR: path.join(root, 'remote-data'), MEMORIX_HTTP_AUTH_TOKEN: '', __MEMORIX_HEAP: '1',
+    },
+  });
+  expect(trial.error).toBeUndefined();
+  expect(trial.status).toBe(1);
+  expect(trial.stderr).toContain('Remote reads require a dedicated loopback listener');
+}, 20_000);
 
 async function send(method: string, params: Record<string, unknown> = {}, options: {
   modern?: boolean; session?: string; headers?: Record<string, string>; noAuth?: boolean; notification?: boolean;

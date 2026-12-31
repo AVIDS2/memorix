@@ -33,6 +33,7 @@ import { canManageObservation, filterReadableObservations } from '../../memory/v
 import { CURRENT_MCP_PROTOCOL_VERSION, MCP_SERVER_NAME, getMcpDiagnostics } from '../../server/mcp-diagnostics.js';
 import { createMcpStartupDiscoverResult, getMcpServerInfo } from '../../server/mcp-discovery.js';
 import { parseTcpPortOrReport } from '../port.js';
+import { getCliInvocation } from '../invocation.js';
 import { mcpFileUriToPath } from '../mcp-root-path.js';
 import {
   DEFAULT_SESSION_DISCONNECT_GRACE_MS,
@@ -280,7 +281,7 @@ export default defineCommand({
   run: async ({ args }) => {
     if (args['remote-read-only']) {
       const host = args.host || '127.0.0.1';
-      if (!isLoopbackHost(host) || args.cwd || args.mode || args['managed-logs'] ||
+      if (!isLoopbackHost(host) || args.cwd || getCliInvocation().projectRoot || args.mode || args['managed-logs'] ||
           process.env.MEMORIX_HTTP_AUTH_TOKEN?.trim()) {
         throw new Error('Remote reads require a dedicated loopback listener with device credentials');
       }

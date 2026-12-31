@@ -28,8 +28,16 @@ references. Batches contain up to 20 IDs. Search returns `project`, `entries` an
 projections, without local paths or full local metadata.
 
 Search covers active project-visible records only, with a 512-character query and
-at most 50 results. The backend is `remote-literal`. These client profiles use
-literal matching, with no embeddings or semantic ranking.
+at most 50 results. If the server advertises ranked search, the CLI sends one search
+with the selected quality. Fast selects keywords by default. Balanced and thorough
+request hybrid ranking. Use `--retrieval keyword|vector|hybrid` to override this
+selection, for example `memorix search "why did we rotate credentials" --quality thorough --retrieval hybrid --json`.
+Check `retrieval.backend`, `vectorUsed` and `intent`. Without a matching index,
+hybrid can report keyword-only results. Explicit vector mode fails if unavailable.
+Only a server explicitly configured with a query provider can embed queries.
+
+An older literal-only endpoint rejects explicit mode selection in this CLI. Without
+that flag it retains the following client profiles (backend `remote-literal`).
 
 | Quality | Behavior |
 | --- | --- |

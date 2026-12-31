@@ -52,6 +52,7 @@ export default defineCommand({
     action: { type: 'string', description: 'Secondary action for advanced memory commands' },
     limit: { type: 'string', description: 'Limit for search/recent output' },
     quality: { type: 'string', description: 'Retrieval profile: fast, balanced (default), or thorough' },
+    retrieval: { type: 'string', description: 'Remote search only: keyword, vector, or hybrid' },
     graphLimit: { type: 'string', description: 'Limit for graph-context output' },
     graphQuery: { type: 'string', description: 'Query for graph-context packet' },
     format: { type: 'string', description: 'Output format for graph-context: summary or prompt' },
@@ -98,6 +99,7 @@ export default defineCommand({
     }
 
     try {
+      if (args.retrieval != null) throw new Error('--retrieval requires a configured remote search endpoint.');
       const readOnlyActions = new Set(['', 'privacy', 'local', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
       const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';

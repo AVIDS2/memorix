@@ -19,10 +19,17 @@ const receipt = z.object({
     origin: z.string(),
     mode: z.literal('read-only'),
     capabilities: z.object({
-      search: z.literal('literal'), detail: z.literal(true), global: z.literal(false), write: z.literal(false),
+      search: z.literal('literal'), ranked: z.boolean().optional(),
+      detail: z.literal(true), global: z.literal(false), write: z.literal(false),
     }),
   }),
   data: z.array(row).max(50),
+  retrieval: z.object({
+    quality: z.enum(['fast', 'balanced', 'thorough']),
+    backend: z.enum(['keyword', 'hybrid', 'vector']),
+    vectorUsed: z.boolean(),
+    intent: z.string(),
+  }).optional(),
 });
 
 const reply = z.object({
@@ -57,6 +64,7 @@ async function connect() {
   const origin = currentOrigin();
   let sequence = 0;
   let projectId: string | undefined;
+  let ranked = false;
 
   async function request(name?: string, args?: object) {
     const id = ++sequence;
@@ -84,22 +92,24 @@ async function connect() {
       if (!z.object({ mode: z.literal('remote-read-only') }).safeParse(body).success) {
         throw new Error('Endpoint did not confirm remote read-only mode.');
       }
-      return [];
+      return { data: [], retrieval: undefined };
     }
     const parsed = reply.safeParse(body);
     if (!parsed.success || parsed.data.id !== id) throw new Error('Invalid or failed remote read response.');
-    const { binding, data } = parsed.data.result.structuredContent;
-    if (binding.origin !== origin || (projectId && binding.projectId !== projectId)) {
+    const { binding, data, retrieval } = parsed.data.result.structuredContent;
+    if (binding.origin !== origin || (projectId && (binding.projectId !== projectId ||
+        ranked !== !!binding.capabilities.ranked))) {
       throw new Error('Remote project binding changed.');
     }
     projectId = binding.projectId;
-    return data;
+    ranked = !!binding.capabilities.ranked;
+    return { data, retrieval };
   }
 
   await request(); // No credential before positive mode discovery.
   const initial = await request('memorix_session_start', {});
-  if (!projectId || initial.length) throw new Error('Missing remote binding.');
-  return { project: { id: projectId, origin, mode: 'read-only' }, request };
+  if (!projectId || initial.data.length) throw new Error('Missing remote binding.');
+  return { project: { id: projectId, origin, mode: 'read-only' }, ranked, request };
 }
 
 export async function runRemoteRead(
@@ -108,7 +118,7 @@ export async function runRemoteRead(
   if (action !== 'search' && action !== 'detail') {
     throw new Error('Remote memory is read-only. Only search and detail by ID are supported.');
   }
-  const allowed = action === 'search' ? ['query', 'limit', 'quality', 'status'] : ['id', 'ids'];
+  const allowed = action === 'search' ? ['query', 'limit', 'quality', 'status', 'retrieval'] : ['id', 'ids'];
   if (Object.keys(args).some(key => !['_', 'json', 'scope', 'visibility', ...allowed].includes(key) &&
       args[key] != null && args[key] !== false) ||
       (args.scope != null && args.scope !== 'project') || (args.visibility != null && args.visibility !== 'project') ||
@@ -122,12 +132,31 @@ export async function runRemoteRead(
     if (!query || query.length > 512 || query.includes('\0') || limit > 50) {
       throw new Error('Remote search requires 1–512 characters and a limit of 1–50.');
     }
-    const { project, request } = await connect();
-    const { entries, retrieval } = await searchRemote(query, quality, limit,
-      (text, size) => request('memorix_search', { query: text, limit: size, scope: 'project' }));
+    const mode = args.retrieval ?? (quality === 'fast' ? 'keyword' : 'hybrid');
+    if (mode !== 'keyword' && mode !== 'vector' && mode !== 'hybrid') {
+      throw new Error('--retrieval must be keyword, vector or hybrid.');
+    }
+    const { project, ranked, request } = await connect();
+    let entries, retrieval;
+    if (ranked) {
+      const page = await request('memorix_search', { query, quality, mode, limit, scope: 'project' });
+      const info = page.retrieval;
+      if (!info || info.quality !== quality || page.data.length > limit ||
+          (mode !== info.backend && !(mode === 'hybrid' && info.backend === 'keyword')) ||
+          (info.backend === 'keyword' && info.vectorUsed) ||
+          (info.backend !== 'keyword' && page.data.length && !info.vectorUsed)) {
+        throw new Error('Invalid remote retrieval receipt.');
+      }
+      entries = page.data;
+      retrieval = info;
+    } else {
+      if (args.retrieval != null) throw new Error('The selected server supports literal search only.');
+      ({ entries, retrieval } = await searchRemote(query, quality, limit,
+        async (text, size) => (await request('memorix_search', { query: text, limit: size, scope: 'project' })).data));
+    }
     const index = entries.map(({ id, title, revision }) => ({ id, title, revision, projectId: project.id }));
     const summary = index.map(item => '#' + item.id + ' ' + item.title).join('\n') || 'No results.';
-    emitResult({ project, entries: index, retrieval }, '[remote literal / ' + quality + '] ' + project.id + '\n' + summary, json);
+    emitResult({ project, entries: index, retrieval }, '[remote ' + retrieval.backend + ' / ' + quality + '] ' + project.id + '\n' + summary, json);
     return;
   }
 
@@ -144,7 +173,7 @@ export async function runRemoteRead(
   const documents: RemoteObservation[] = [];
   for (let offset = 0; offset < ids.length; offset += 20) {
     const batch = ids.slice(offset, offset + 20);
-    const page = await request('memorix_detail', { ids: batch });
+    const { data: page } = await request('memorix_detail', { ids: batch });
     if (page.some(item => !batch.includes(item.id))) throw new Error('Unexpected remote detail response.');
     documents.push(...page);
   }

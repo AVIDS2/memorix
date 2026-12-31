@@ -20,6 +20,7 @@ it.skipIf(!process.env.CI && !existsSync(cli))('uses the remote read-only CLI co
   const origin = 'https://example.org/Team/books';
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
   let scenario: 'ok' | 'revoked' | 'error' | 'local' | 'switched' | 'redirect' = 'ok';
+  let ranked: 'off' | 'on' | 'no-retrieval' | 'no-binding-ranked' = 'off';
   let healthAuthorization: string | undefined;
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
@@ -55,10 +56,17 @@ it.skipIf(!process.env.CI && !existsSync(cli))('uses the remote read-only CLI co
       res.end(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32000, message: 'fixture failure' } }));
       return;
     }
-    const binding = { origin, projectId: 'legacy/books', mode: 'read-only', capabilities: { search: 'literal', detail: true, global: false, write: false } };
+    const binding = { origin, projectId: 'legacy/books', mode: 'read-only', capabilities: { search: 'literal', ...(ranked !== 'off' && !(ranked === 'no-binding-ranked' && request.params.name !== 'memorix_session_start') ? { ranked: true } : {}), detail: true, global: false, write: false } };
     if (scenario === 'switched' && request.params.name !== 'memorix_session_start') binding.projectId = 'other/books';
-    const data = request.params.name === 'memorix_session_start' ? [] : [{ id: 42, title: 'Harbor', narrative: 'Fixture', revision: 1 }];
-    res.end(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { structuredContent: { binding, data } } }));
+    const data = request.params.name === 'memorix_session_start' ? [] : ranked !== 'off' && request.params.name === 'memorix_search'
+      ? [{ id: 42, title: 'Harbor', narrative: 'Fixture', revision: 1 }, { id: 11, title: 'Harbor second', narrative: 'Fixture', revision: 1 }]
+      : [{ id: 42, title: 'Harbor', narrative: 'Fixture', revision: 1 }];
+    const backend = request.params.arguments.mode === 'vector' ? 'vector'
+      : request.params.arguments.mode === 'keyword' ? 'keyword' : 'hybrid';
+    const retrieval = ranked !== 'off' && ranked !== 'no-retrieval' && request.params.name === 'memorix_search'
+      ? { quality: request.params.arguments.quality, backend, vectorUsed: backend !== 'keyword', intent: 'general' }
+      : undefined;
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { structuredContent: { binding, data, retrieval } } }));
   });
   try {
     await mkdir(project);
@@ -80,6 +88,36 @@ it.skipIf(!process.env.CI && !existsSync(cli))('uses the remote read-only CLI co
       expect(calls[0].args).toEqual({});
       expect(healthAuthorization).toBeUndefined();
     }
+    ranked = 'on';
+    for (const quality of ['fast', 'balanced', 'thorough']) {
+      calls.length = 0;
+      const result = JSON.parse((await run('search', '--query', 'Harbor', '--quality', quality)).stdout);
+      const backend = quality === 'fast' ? 'keyword' : 'hybrid';
+      expect(calls.map(call => call.name)).toEqual(['memorix_session_start', 'memorix_search']);
+      expect(calls[1].args).toEqual(expect.objectContaining({ quality, mode: backend }));
+      expect(result.entries).toEqual(expect.arrayContaining([expect.objectContaining({ id: 42, title: 'Harbor' })]));
+      expect(result.entries.map((entry: { id: number }) => entry.id)).toEqual([42, 11]);
+      expect(result.retrieval).toEqual(expect.objectContaining({ quality, backend, vectorUsed: backend !== 'keyword', intent: 'general' }));
+    }
+    for (const backend of ['vector', 'keyword', 'hybrid']) {
+      calls.length = 0;
+      const result = JSON.parse((await run('search', '--query', 'Harbor', '--quality', 'balanced', '--retrieval', backend)).stdout);
+      expect(calls.map(call => call.name)).toEqual(['memorix_session_start', 'memorix_search']);
+      expect(calls[1].args).toEqual(expect.objectContaining({ quality: 'balanced', mode: backend }));
+      expect(result.retrieval).toEqual(expect.objectContaining({ quality: 'balanced', backend, vectorUsed: backend !== 'keyword', intent: 'general' }));
+    }
+    ranked = 'off';
+    const deniedRanked = async (...args: string[]) => {
+      const error = await run(...args).then(() => null, failure => failure);
+      expect(error?.code).toBe(1);
+      expect(error.stdout).toBe('');
+    };
+    await deniedRanked('search', '--query', 'Harbor', '--retrieval', 'vector');
+    ranked = 'no-retrieval';
+    await deniedRanked('search', '--query', 'Harbor', '--quality', 'balanced');
+    ranked = 'no-binding-ranked';
+    await deniedRanked('search', '--query', 'Harbor', '--quality', 'balanced');
+    ranked = 'off';
     calls.length = 0;
     await exec('git', ['-C', project, 'remote', 'set-url', 'origin', origin], { windowsHide: true });
     const detail = JSON.parse((await run('detail', '--id', '42')).stdout);

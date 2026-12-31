@@ -431,19 +431,20 @@ model registry is unchanged. The default model is text-only, so image analysis
 needs an explicitly selected vision model (for example
 `google-aistudio/gemini-4-neon`).
 
-### Anubis Router and MartLLM memory presets
+### Anubis Router, MartLLM and AI API memory presets
 
-Choose one gateway in `memorix init` or the configuration TUI. Both use the
+Choose one gateway in `memorix init` or the configuration TUI. All use the
 OpenAI-compatible chat transport. The account you choose pays for requests.
 
 | Provider | Endpoint | Default model | Dedicated key |
 | --- | --- | --- | --- |
 | [Anubis Router](https://anubisrouter.com/docs) (`anubisrouter`) | `https://api.anubisrouter.com/v1` | `deepseek/deepseek-v4.1-flash` | `ANUBIS_ROUTER_API_KEY` |
 | [MartLLM](https://martllm.com/) (`martllm`) | `https://api.martllm.com/v1` | `deepseek/deepseek-v4-flash` | `MARTLLM_API_KEY` |
+| [AI API (aiapi.network)](https://docs.aiapi.network) (`aiapi-network`) | `https://api.aiapi.network/v1` | `deepseek-v4.1-flash` | `AIAPI_NETWORK_API_KEY` |
 
 ```toml
 [memory.llm]
-provider = "anubisrouter" # or "martllm"
+provider = "anubisrouter" # or "martllm" or "aiapi-network"
 ```
 
 Set the matching dedicated key or use `api_key` in your private global

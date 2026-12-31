@@ -26,6 +26,7 @@ export type LLMProviderId =
   | 'anubisrouter'
   | 'trustedrouter'
   | 'martllm'
+  | 'aiapi-network'
   | 'litellm'
   | 'custom';
 
@@ -174,6 +175,15 @@ export const PROVIDER_REGISTRY: Readonly<Record<LLMProviderId, LLMProviderSpec>>
     defaultBaseUrl: 'https://api.martllm.com/v1',
     defaultModel: 'deepseek/deepseek-v4-flash',
     apiKeyEnv: 'MARTLLM_API_KEY',
+    usesPresetKeyOnly: true,
+    openaiCompatible: true,
+  },
+  'aiapi-network': {
+    id: 'aiapi-network',
+    label: 'AI API (aiapi.network)',
+    defaultBaseUrl: 'https://api.aiapi.network/v1',
+    defaultModel: 'deepseek-v4.1-flash',
+    apiKeyEnv: 'AIAPI_NETWORK_API_KEY',
     usesPresetKeyOnly: true,
     openaiCompatible: true,
   },

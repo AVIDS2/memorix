@@ -20,6 +20,7 @@ describe('canonical provider registry', () => {
     expect(isPresetKeyOnlyProvider('AnubisRouter')).toBe(true);
     expect(isPresetKeyOnlyProvider('TrustedRouter')).toBe(true);
     expect(isPresetKeyOnlyProvider('MartLLM')).toBe(true);
+    expect(isPresetKeyOnlyProvider('AIAPI-Network')).toBe(true);
     expect(isPresetKeyOnlyProvider('LiteLLM')).toBe(true);
     expect(isPresetKeyOnlyProvider('openai')).toBe(false);
     expect(getProviderSpec('__proto__')).toBeUndefined();

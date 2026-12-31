@@ -51,6 +51,7 @@ const LLM_ENV_KEYS = [
   'ANUBIS_ROUTER_API_KEY',
   'TRUSTEDROUTER_API_KEY',
   'MARTLLM_API_KEY',
+  'AIAPI_NETWORK_API_KEY',
   'LITELLM_API_KEY',
 ];
 
@@ -341,8 +342,31 @@ describe('initLLM config scopes', () => {
     });
   });
 
+  it('initializes AI API memory with its dedicated key and preserves explicit overrides', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'aiapi-network';
+    process.env.AIAPI_NETWORK_API_KEY = 'aiapi-test-key';
+    const options = { scope: 'memory' as const, projectRoot: TEST_PROJECT, homeDir: TEST_HOME };
+    expect(initLLM(options)).toEqual({
+      provider: 'aiapi-network', apiKey: 'aiapi-test-key',
+      model: 'deepseek-v4.1-flash', baseUrl: 'https://api.aiapi.network/v1',
+    });
+    process.env.MEMORIX_LLM_MODEL = 'custom-model';
+    process.env.MEMORIX_LLM_BASE_URL = 'https://gateway.example/v1';
+    expect(initLLM(options)).toMatchObject({
+      model: 'custom-model', baseUrl: 'https://gateway.example/v1',
+    });
+  });
+
   it('leaves MartLLM memory disabled when only unrelated keys are available', () => {
     process.env.MEMORIX_LLM_PROVIDER = 'martllm';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    expect(initLLM({ scope: 'memory', projectRoot: TEST_PROJECT, homeDir: TEST_HOME })).toBeNull();
+  });
+
+  it('leaves AI API memory disabled when only unrelated keys are available', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'aiapi-network';
     process.env.OPENAI_API_KEY = 'openai-test-key';
     process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
     process.env.OPENROUTER_API_KEY = 'router-test-key';
@@ -821,6 +845,25 @@ describe('callLLMWithTools', () => {
     expect(options.headers.Authorization).toBe('Bearer martllm-test-key');
     expect(options.headers['X-Title']).toBeUndefined();
     expect(JSON.parse(options.body).model).toBe('deepseek/deepseek-v4-flash');
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(new Response('unavailable', { status: 503 }));
+    await expect(callLLM('Summarize.', 'A project fact.')).rejects.toThrow('503');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes AI API memory calls with the selected model and surfaces endpoint failures', async () => {
+    setLLMConfig({ provider: 'aiapi-network', apiKey: 'aiapi-test-key',
+      model: 'deepseek-v4.1-flash', baseUrl: 'https://api.aiapi.network/v1' });
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { content: 'memory summary' } }],
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    globalThis.fetch = fetchMock;
+    expect((await callLLM('Summarize.', 'A project fact.')).content).toBe('memory summary');
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.aiapi.network/v1/chat/completions');
+    expect(options.headers.Authorization).toBe('Bearer aiapi-test-key');
+    expect(options.headers['X-Title']).toBeUndefined();
+    expect(JSON.parse(options.body).model).toBe('deepseek-v4.1-flash');
     fetchMock.mockClear();
     fetchMock.mockResolvedValue(new Response('unavailable', { status: 503 }));
     await expect(callLLM('Summarize.', 'A project fact.')).rejects.toThrow('503');

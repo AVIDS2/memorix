@@ -38,6 +38,28 @@ function open(file: string, readOnly: boolean) {
   } catch (error) { db.close(); throw error; }
 }
 
+// The dedicated database and its schema must remain under administrator control.
+function validateVectorMode(db: DatabaseSync, dataDir: string) {
+  const hasSync = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_vector_sync'").get();
+  if (process.env.MEMORIX_REMOTE_VECTOR_SYNC !== '1') {
+    if (hasSync || existsSync(join(dataDir, 'semantic-index'))) {
+      throw new Error('Writer requires an unindexed store unless vector sync is explicitly enabled');
+    }
+    return;
+  }
+  if (!hasSync) throw new Error('Missing remote vector sync schema');
+  const sync = db.prepare('SELECT model, dimensions, generation FROM remote_vector_sync WHERE singleton=1').get();
+  if (!sync || typeof sync.model !== 'string' || !sync.model.trim() ||
+      typeof sync.dimensions !== 'number' || !Number.isSafeInteger(sync.dimensions) || sync.dimensions <= 0 ||
+      typeof sync.generation !== 'number' || !Number.isSafeInteger(sync.generation) || sync.generation < 0) {
+    throw new Error('Invalid remote vector sync metadata');
+  }
+  db.prepare('SELECT project_id, observation_id, token, phase, vector FROM remote_vector_dirty LIMIT 0');
+  const triggers = db.prepare(`SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='observations'
+    AND name IN ('remote_vector_insert', 'remote_vector_update', 'remote_vector_delete')`).all();
+  if (triggers.length !== 3) throw new Error('Missing remote vector sync triggers');
+}
+
 function withWriteGrant<T>(
   accessDir: string, token: string, origin: string, run: (grant: z.infer<typeof writeBinding>, deviceId: string) => T,
 ): T | undefined {
@@ -89,9 +111,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, accessDir: stri
     if (!input) return { binding };
     if (input.binding.origin !== binding.origin || input.binding.accountId !== binding.accountId ||
         input.binding.projectId !== binding.projectId) return;
-    if (existsSync(join(dataDir, 'semantic-index'))) throw new Error('Writer requires an unindexed store');
     const db = open(join(dataDir, 'memorix.db'), false);
     try {
+      validateVectorMode(db, dataDir);
       if ('operationId' in input) return { binding, ...acknowledgeProjectWrite(db, binding, deviceId, input.operationId) };
       if (req.url === '/v1/prepare') return { binding, ...prepareProjectWrite(db, binding, deviceId, input.operation) };
       return { binding, ...applyProjectWrite(db, binding, input.operation, req.url === '/v1/commit' ? deviceId : undefined) };
@@ -119,12 +141,13 @@ export default defineCommand({
     const accessDir = process.env.MEMORIX_REMOTE_ACCESS_DIR;
     const { actorId, projectRoot } = getCliInvocation();
     if (actorId || projectRoot || !dataDir || !accessDir || !isAbsolute(dataDir) || !isAbsolute(accessDir) ||
-        realpathSync(dataDir) === realpathSync(accessDir) || existsSync(join(dataDir, 'semantic-index'))) {
-      throw new Error('Set separate absolute remote write and access directories. Use an unindexed project database.');
+        realpathSync(dataDir) === realpathSync(accessDir)) {
+      throw new Error('Set separate absolute remote write and access directories.');
     }
     for (const file of ['remote-devices.sqlite', 'remote-projects.sqlite']) open(join(accessDir, file), true).close();
     const db: DatabaseSync = open(join(dataDir, 'memorix.db'), false);
     try {
+      validateVectorMode(db, dataDir);
       db.prepare('SELECT id, projectId, writeGeneration FROM observations LIMIT 0');
       if (cutoff != null) {
         const result = retireProjectWrites(db, { before: Date.parse(cutoff), apply: args['apply-retirement'] === true });

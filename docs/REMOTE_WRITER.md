@@ -9,12 +9,30 @@ the administrator's exclusive control. Set the following in the server process:
   `remote-projects.sqlite` registry and `remote-devices.sqlite` grants.
 - `MEMORIX_REMOTE_WRITE_DIR`: separate absolute directory containing a dedicated
   current-schema `memorix.db`. Use a consistent standalone rollback-journal
-  copy without a semantic-index directory. Do not point at a live desktop
+  copy without a semantic-index directory by default. Do not point at a live desktop
   store, a WAL database, or a root shared with other writers.
 
 Prepare the store and confirm the registration-to-history mapping before starting.
 This command does not migrate data, create grants, launch workers, or generate
 vectors. Treat the snapshot and its receipts as one backup and restore unit.
+
+## Optional vector synchronization
+
+Set `MEMORIX_REMOTE_VECTOR_SYNC=1` only for a dedicated database prepared by
+an administrator for vector synchronization. Without this setting the writer
+rejects both a semantic-index directory and a database with a
+`remote_vector_sync` table. With it, startup and each write request verify the
+sync metadata row (singleton 1, nonempty model, positive dimensions and
+nonnegative generation), the `remote_vector_dirty` columns, and the three
+observation triggers `remote_vector_insert`, `remote_vector_update` and
+`remote_vector_delete`. The writer refuses writes if validation fails.
+
+The administrator must provision and verify the schema and trigger behavior
+before enabling this mode. Only the administrator may change the schema.
+The writer does not run embeddings or maintain the semantic index. Run the
+separately configured synchronization worker and monitor its dirty queue
+and failures. Back up the synchronization metadata and dirty records with
+the database. Do not enable this mode on an unprepared store.
 
 ## Request contract
 
@@ -115,6 +133,7 @@ including retries. A write already holding the grant read lock can finish first.
 
 Receipts currently have no automatic expiry. This writer favors consistency over
 throughput, and synchronous lock waits can delay other calls. It enqueues the
-project projection job only. Operators must plan maintenance and index refresh
-separately. Stop the listener to disable access. Reverting code does not undo
+project projection job. In vector-sync mode the administrator-provided
+triggers record vector changes for separate processing. Operators must plan
+maintenance and index refresh separately. Stop the listener to disable access. Reverting code does not undo
 committed operations.

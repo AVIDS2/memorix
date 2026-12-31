@@ -189,3 +189,62 @@ it('authorizes writes, replays across devices, and rejects revoked or forged bin
   expect((await send(peer, peerBinding)).status).toBe(200);
   expect(counts()).toEqual({ observations: 1, revisions: 0, operations: 1 });
 }, 45_000);
+
+it('requires explicit opt-in and a complete administrator-prepared vector schema', async () => {
+  const dir = path.join(root, 'vector-data');
+  await mkdir(dir);
+  getDatabase(dir);
+  closeDatabase(dir);
+  const db = new DatabaseSync(path.join(dir, 'memorix.db'));
+  try {
+    db.exec(`PRAGMA journal_mode=DELETE;
+      CREATE TABLE remote_vector_sync(singleton INTEGER PRIMARY KEY, model TEXT, dimensions INTEGER, generation INTEGER);
+      INSERT INTO remote_vector_sync VALUES(1, 'synthetic', 3, 0);
+      CREATE TABLE remote_vector_dirty(project_id TEXT, observation_id INTEGER, token TEXT, phase TEXT, vector BLOB);
+      CREATE TRIGGER remote_vector_insert AFTER INSERT ON observations BEGIN SELECT 1; END;
+      CREATE TRIGGER remote_vector_update AFTER UPDATE ON observations BEGIN SELECT 1; END;
+      CREATE TRIGGER remote_vector_delete AFTER DELETE ON observations BEGIN SELECT 1; END;`);
+    // Use a separate free port for the vector writer.
+    const reserve = createServer();
+    await new Promise<void>(resolve => reserve.listen(0, '127.0.0.1', resolve));
+    const vectorPort = (reserve.address() as { port: number }).port;
+    await new Promise<void>(resolve => reserve.close(() => resolve()));
+    const start = (enabled: string) => spawn(process.execPath,
+      [path.resolve('dist/cli/index.js'), 'serve-remote-write', '--port', String(vectorPort)], {
+        stdio: 'ignore',
+        env: { ...process.env, MEMORIX_CLI_PROJECT_ROOT: '', MEMORIX_REMOTE_ACCESS_DIR: accessDir,
+          MEMORIX_REMOTE_WRITE_DIR: dir, MEMORIX_REMOTE_VECTOR_SYNC: enabled, __MEMORIX_HEAP: '1' },
+      });
+    const exitCode = (process: ChildProcess) => new Promise<number | null>(resolve => process.once('exit', resolve));
+    expect(await exitCode(start(''))).not.toBe(0);
+    await mkdir(path.join(dir, 'semantic-index'));
+    expect(await exitCode(start(''))).not.toBe(0);
+    const running = start('1');
+    try {
+      const deadline = Date.now() + 20_000;
+      while (Date.now() < deadline) {
+        if (running.exitCode !== null) throw new Error('Vector writer exited');
+        try { if ((await fetch(`http://127.0.0.1:${vectorPort}/health`)).ok) break; } catch { /* starting */ }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      const request = (route: string, body: unknown) => fetch(`http://127.0.0.1:${vectorPort}${route}`, {
+        method: 'POST', headers: { authorization: `Bearer ${peer}`, 'mcp-project-origin': origin,
+          'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const bound = await request('/v1/bind', {});
+      expect(bound.status).toBe(200);
+      const { binding } = await bound.json();
+      const operation = { action: 'store', operationId: randomUUID(), title: 'Vector fixture',
+        narrative: 'Synthetic body', entityName: 'Example', type: 'decision', topicKey: 'example/vector',
+        facts: [], concepts: [], filesModified: [] };
+      expect((await request('/v1/operations', { binding, operation })).status).toBe(200);
+      db.exec('DROP TRIGGER remote_vector_update');
+      expect((await request('/v1/operations', { binding, operation: { ...operation, operationId: randomUUID() } })).status).toBe(503);
+    } finally {
+      const exited = exitCode(running);
+      running.kill();
+      await exited;
+    }
+    expect(await exitCode(start('1'))).not.toBe(0);
+  } finally { db.close(); }
+}, 60_000);

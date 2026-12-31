@@ -133,12 +133,13 @@ export function isEligibleLongTermMemory(memory: LongTermMemory): boolean {
 }
 
 function taskTerms(task: string): string[] {
-  const matches = task.toLocaleLowerCase('en-US').match(/[\p{L}\p{N}_./:-]+/gu) ?? [];
+  // The matcher uses default Unicode casing, with no locale-specific tailoring.
+  const matches = task.toLowerCase().match(/[\p{L}\p{N}_./:-]+/gu) ?? [];
   return [...new Set(matches.filter(term => term.length > 1 && !STOP_TERMS.has(term)))].slice(0, 16);
 }
 
 function kindFitScore(kind: LongTermMemoryKind, task: string): number {
-  const normalized = task.toLocaleLowerCase('en-US');
+  const normalized = task.toLowerCase();
   const hints: Record<LongTermMemoryKind, string[]> = {
     episodic: ['resume', 'continue', 'handoff', 'previous', 'session', '接手', '继续', '交接', '上次', '会话'],
     semantic: ['why', 'what', 'architecture', 'design', 'decision', 'reason', '为什么', '是什么', '架构', '设计', '决策', '原因'],
@@ -160,11 +161,11 @@ function validationFreshnessScore(memory: LongTermMemory): number {
 
 function scoreForTask(memory: LongTermMemory, task: string, terms: string[]) {
   if (terms.length === 0) return undefined;
-  const title = memory.title.toLocaleLowerCase('en-US');
-  const content = memory.content.toLocaleLowerCase('en-US');
-  const facts = memory.facts.join(' ').toLocaleLowerCase('en-US');
-  const tags = memory.tags.join(' ').toLocaleLowerCase('en-US');
-  const applicability = (memory.applicability ?? '').toLocaleLowerCase('en-US');
+  const title = memory.title.toLowerCase();
+  const content = memory.content.toLowerCase();
+  const facts = memory.facts.length ? memory.facts.join(' ').toLowerCase() : '';
+  const tags = memory.tags.length ? memory.tags.join(' ').toLowerCase() : '';
+  const applicability = (memory.applicability ?? '').toLowerCase();
   let score = memory.state === 'approved' ? 0.5 : 0;
   const matched: string[] = [];
   for (const term of terms) {
@@ -181,9 +182,10 @@ function scoreForTask(memory: LongTermMemory, task: string, terms: string[]) {
   }
   if (matched.length === 0) return undefined;
   score += kindFitScore(memory.kind, task);
-  score += validationFreshnessScore(memory);
+  const freshnessScore = validationFreshnessScore(memory);
+  score += freshnessScore;
   const kindLabel = memory.kind === 'procedural' ? 'procedure' : memory.kind === 'semantic' ? 'fact' : 'episode';
-  const freshness = validationFreshnessScore(memory) > 0 ? '; recently validated' : '';
+  const freshness = freshnessScore > 0 ? '; recently validated' : '';
   return { score, matched, reason: kindLabel + ' matches ' + matched.slice(0, 3).join(', ') + freshness };
 }
 

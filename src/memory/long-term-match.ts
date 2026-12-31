@@ -42,8 +42,18 @@ export function intentClauses(task: string): string[] {
 export function hanEvidence(task: string): (memory: LongTermMemory) => {
   priority: number; supported: boolean; corroborated: boolean; hits: Set<string>; focusHits: Set<string>;
 } {
-  const runs = (task.slice(0, 1024).match(/\p{Script=Han}{2,}/gu) ?? []).map(run => [...run]);
+  // Prepare once per task. Keep a slot for every pair, including excluded
+  // pairs, because a match must skip exactly one overlapping position.
   const generic = new Set(['这个', '那个', '我们', '项目', '仓库', '需要', '可以', '一下', '帮我', '之前', '一个', '今天']);
+  const runs = (task.slice(0, 1024).match(/\p{Script=Han}{2,}/gu) ?? []).map(run => {
+    const chars = Array.from(run);
+    const pairs: string[] = [];
+    for (let i = 1; i < chars.length; i++) {
+      const pair = chars[i - 1] + chars[i];
+      pairs.push(generic.has(pair) || /[的了]/u.test(pair) ? '' : pair);
+    }
+    return pairs;
+  });
   return memory => {
     const hits = new Set<string>();
     const focusHits = new Set<string>();
@@ -53,9 +63,9 @@ export function hanEvidence(task: string): (memory: LongTermMemory) => {
     const detail = [memory.content, ...memory.facts].join(' ').normalize('NFKC');
     let applicable = false;
     for (const run of runs) {
-      for (let i = 0; i + 1 < run.length; i++) {
-        const pair = run[i] + run[i + 1];
-        if (generic.has(pair) || /[的了]/u.test(pair) || hits.has(pair)) continue;
+      for (let i = 0; i < run.length; i++) {
+        const pair = run[i];
+        if (!pair || hits.has(pair)) continue;
         if (focus.includes(pair)) {
           focusHits.add(pair);
           if (scope.includes(pair)) applicable = true;

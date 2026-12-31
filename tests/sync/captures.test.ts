@@ -163,6 +163,16 @@ describe('automatic capture sync', () => {
     expect(await relayText()).not.toContain(token.slice(0, 12));
   });
 
+  it('keeps a capture local when it holds the cut start of a prefixed key', async () => {
+    const a = await device([
+      capture(1, 'project key', { narrative: `use ${'sk-'}proj-Ab1` }),
+      capture(2, 'vendor key', { narrative: `use ${'sk-'}ant-api03-Ab1` }),
+      capture(3, 'edit'),
+    ]);
+    expect((await a.sync('all')).pushed).toBe(1);
+    expect(await relayText()).not.toMatch(/sk-(?:proj|ant)/);
+  });
+
   it('skips and counts captures on a device with the setting off, and fetches them later', async () => {
     const a = await device([note(1, 'shared'), capture(2, 'edit'), trace(3, 'command')]);
     const b = await device();

@@ -127,7 +127,7 @@ export function isHeldCapture(row: Observation, sharing: CaptureSharing, now: nu
  */
 function hasCutToken(row: Observation): boolean {
   return [row.title, row.narrative, ...row.facts].some((text) =>
-    /\b(?:ghp|ghs|gho|github_pat)_[A-Za-z0-9]|\bsk-[A-Za-z0-9]{6}|\beyJ[A-Za-z0-9]{6}|Bearer\s+[A-Za-z0-9._\-/+]{6}/
+    /\b(?:ghp|ghs|gho|github_pat)_[A-Za-z0-9]|\bsk-(?:(?:proj|ant|svcacct|admin)-|[A-Za-z0-9]{6})|\beyJ[A-Za-z0-9]{6}|Bearer\s+[A-Za-z0-9._\-/+]{6}/
       .test(sanitizeCredentials(text)));
 }
 

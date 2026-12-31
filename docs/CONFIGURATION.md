@@ -938,8 +938,8 @@ them between your own devices, set `MEMORIX_SYNC_CAPTURES` on each of them:
 Any other value is an error. Only records written by the hook handler and not
 yet promoted qualify. Private, team and agent-targeted notes, handoffs and
 orchestration records stay local. Captures can contain prompts, commands and
-file excerpts, and the credential filter only knows common formats. Enable
-this only on a relay that nobody else can read.
+file excerpts. Redaction matches known credential patterns and cannot catch
+every secret. Enable this only on a relay that nobody else can read.
 
 - **Upgrade every device first.** Versions without this setting stop pulling
   at the first batch with a capture. Turning the setting off again does not
@@ -959,8 +959,11 @@ this only on a relay that nobody else can read.
 
 Plan for volume. In a synthetic test, 100,000 captures took 140 to 295 MiB in
 197 to 415 batches, so the 128 MiB of the Cloudflare relay hold roughly 43,000
-to 92,000. The relay never evicts events. When it is full, pushes fail for
-project notes too until you compact it.
+to 92,000. It also stops at 4,096 batches, and frequent small syncs use one
+batch each. The relay never evicts events. When it is full, pushes fail for
+project notes too until you compact it. Compact only up to batches that every
+device has already applied. Other relays have no limit built into Memorix, so
+watch their size yourself.
 
 The filesystem relay needs `MEMORIX_SYNC_FS_ROOT`. The GitHub relay needs a
 private relay repository and token:

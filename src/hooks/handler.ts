@@ -214,11 +214,11 @@ function extractContent(input: NormalizedHookInput): string {
       parts.push(`File: ${input.toolInput.file_path as string}`);
     }
     if (input.toolInput.content) {
-      parts.push(sanitizeCredentials(input.toolInput.content as string).slice(0, 1000));
+      parts.push(sanitizeCredentials(String(input.toolInput.content)).slice(0, 1000));
     }
     if (input.toolInput.old_string || input.toolInput.new_string) {
-      const oldStr = (input.toolInput.old_string as string) ?? '';
-      const newStr = (input.toolInput.new_string as string) ?? '';
+      const oldStr = String(input.toolInput.old_string ?? '');
+      const newStr = String(input.toolInput.new_string ?? '');
       parts.push(`Edit: ${sanitizeCredentials(oldStr).slice(0, 300)} → ${sanitizeCredentials(newStr).slice(0, 300)}`);
     }
     if (input.toolInput.query) parts.push(`Query: ${input.toolInput.query as string}`);

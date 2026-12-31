@@ -68,6 +68,17 @@ describe('Claude Code Hook Handler E2E', () => {
     }
   });
 
+  it('accepts tool input that is not plain text', async () => {
+    for (const value of [[{ type: 'text', text: 'export const retryLimit = 4;' }], { text: 'export const retryLimit = 4;' }]) {
+      for (const toolInput of [{ content: value }, { old_string: value, new_string: value }]) {
+        await expect(handleHookEvent({
+          event: 'post_tool', agent: 'claude', sessionId: 's', cwd: tmpdir(), timestamp: new Date().toISOString(),
+          raw: {}, toolName: 'Write', filePath: '/tmp/a.ts', toolInput,
+        }, { deferMaintenance: true })).resolves.toHaveProperty('output.continue', true);
+      }
+    }
+  });
+
   // ─── PostToolUse: Write (most common during development) ───
   it('should auto-store for Write tool (file creation)', async () => {
     const payload = {

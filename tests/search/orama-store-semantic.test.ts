@@ -54,6 +54,23 @@ describe('orama-store semantic hybrid search', () => {
     expect(result.derivedViews).toHaveProperty('orama');
   });
 
+  it('keeps a strong semantic hit above weak lexical matches in a mixed CJK query', async () => {
+    const { insertObservation, makeOramaObservationId, searchObservations } =
+      await import('../../src/store/orama-store.js');
+    const projectId = 'mixed-query';
+    const createdAt = new Date().toISOString();
+    const add = (observationId: number, title: string, embedding: number[]) => insertObservation({
+      id: makeOramaObservationId(projectId, observationId),
+      observationId, projectId, title, embedding, createdAt,
+      entityName: 'reference', type: 'discovery', narrative: '', facts: '', filesModified: '',
+      concepts: '', tokens: 10, accessCount: 0, lastAccessedAt: createdAt, status: 'active', source: 'agent',
+    });
+    await add(1, 'RiverKit 请求频率上限', [0, 1]);
+    await add(2, 'Unrelated rate limit history', [0.8660254, 0.5]);
+    const entries = await searchObservations({ query: 'RivrKit 的 rate limit', projectId, limit: 5 });
+    expect(entries[0]?.id).toBe(1);
+  });
+
   it('keeps a semantically correct english paraphrase result in hybrid mode', async () => {
     const {
       insertObservation,

@@ -81,6 +81,10 @@ const NON_CJK_HYBRID_SIMILARITY = 0.45;
 const CJK_CHARACTER = /[\p{Unified_Ideograph}\u3040-\u30ff\uac00-\ud7af]/u;
 const CJK_RUN = new RegExp(`${CJK_CHARACTER.source}+`, 'gu');
 
+function hasCjkTokens(query: string): boolean {
+  return CJK_CHARACTER.test(query.normalize('NFKC'));
+}
+
 /** CJK tokenization already emits character and bigram tokens. Fuzzy matching
  * those expanded tokens grows superlinearly on large Orama indexes. */
 export function resolveSearchFuzzyTolerance(query: string, quality: 'fast' | 'balanced' | 'thorough'): number | undefined {
@@ -88,9 +92,9 @@ export function resolveSearchFuzzyTolerance(query: string, quality: 'fast' | 'ba
   // Numeric identifiers are exact lookup terms: fuzzy traversal can turn
   // round27 into round20 (or one issue/version number into another).
   if (/[\p{L}_-]*\d[\p{L}\p{N}_-]*/u.test(query)) return undefined;
-  const characters = [...query];
-  const cjkCount = characters.filter((char) => CJK_CHARACTER.test(char)).length;
-  if (characters.length > 0 && cjkCount / characters.length > 0.3) return undefined;
+  // Orama applies one tolerance to every token. Even a single CJK character
+  // can match unrelated short tokens in a mostly Latin query.
+  if (hasCjkTokens(query)) return undefined;
   return query.length > 6 ? 2 : 1;
 }
 
@@ -1537,7 +1541,8 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
             options.signal,
           );
           mark('embedding');
-          // Detect CJK-heavy queries: BM25 can't tokenize Chinese/Japanese/Korean well
+          // Keep the existing similarity floor. Short CJK tokens can dominate
+          // lexical scores even when a long Latin identifier dilutes the ratio.
           const cjkRatio = (originalQuery!.match(/[\u4e00-\u9fff\u3040-\u309f\u30a0-\u30ff\uac00-\ud7af]/g) || []).length / originalQuery!.length;
           const isCJKHeavy = cjkRatio > 0.3;
           setMode('hybrid');
@@ -1551,8 +1556,8 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
             // English paraphrase queries were getting clipped just below 0.5
             // even when vector-only search could already find the right memory.
             similarity: isCJKHeavy ? 0.3 : NON_CJK_HYBRID_SIMILARITY,
-            hybridWeights: isCJKHeavy
-              ? { text: 0.2, vector: 0.8 }  // CJK: trust vector over BM25
+            hybridWeights: isCJKHeavy || hasCjkTokens(originalQuery!)
+              ? { text: 0.2, vector: 0.8 }
               : { text: 0.6, vector: 0.4 },
           };
         }

@@ -69,6 +69,7 @@ export {
 } from './search/memory-reader.js';
 export { rerankMemoryPassages } from './search/passage-ranking.js';
 export type { ObservationRevisionView } from './memory/observation-history.js';
+export { previewPersonalErasure, applyPersonalErasure } from './remote/personal-erase.js';
 export { reviewMemory, type EvidenceLine, type EvidenceResult, type EvidenceVerdict, type ReviewOptions } from './search/evidence-review.js';
 export {
   readAdaptiveMemory, type AdaptiveReaderOptions, type AdaptiveReadResult, type ReadDecision, type ReadTrigger,

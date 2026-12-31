@@ -109,6 +109,18 @@ describe('small corpus Lance fallback', () => {
     }
   });
 
+  it('fuses an empty Lance hit list with FTS when the project is under 10000', async () => {
+    const entries = await searchObservations({
+      query: 'maintenance recovery',
+      projectId: 'small-project',
+      limit: 5,
+    });
+
+    expect(state.semanticHits).toHaveBeenCalled();
+    expect(entries.map((entry) => entry.title)).toContain('Maintenance search recovery');
+    expect(entries.find(entry => entry.id === 7)?.retrievalSources).toEqual(['fts']);
+  });
+
   it('reports only the contributions actually scored for each persistent hybrid hit', async () => {
     const store = getObservationStore();
     const projectId = observation().projectId;
@@ -135,17 +147,5 @@ describe('small corpus Lance fallback', () => {
     } finally {
       vi.unstubAllEnvs();
     }
-  });
-
-  it('fuses an empty Lance hit list with FTS when the project is under 10000', async () => {
-    const entries = await searchObservations({
-      query: 'maintenance recovery',
-      projectId: 'small-project',
-      limit: 5,
-    });
-
-    expect(state.semanticHits).toHaveBeenCalled();
-    expect(entries.map((entry) => entry.title)).toContain('Maintenance search recovery');
-    expect(entries.find(entry => entry.id === 7)?.retrievalSources).toEqual(['fts']);
   });
 });

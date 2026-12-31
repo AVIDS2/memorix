@@ -23,7 +23,21 @@ describe('Orama CJK tokenizer', () => {
     expect(resolveSearchFuzzyTolerance('cahce timeout', 'fast')).toBeUndefined();
   });
 
-  it('does not expand a mixed query to unrelated short tokens', async () => {
+  it('still retrieves a misspelled English term without CJK tokens', async () => {
+    const db = await create({
+      schema: { title: 'string' },
+      components: { tokenizer: createSearchTokenizer() },
+    });
+    await insert(db, { title: 'calibration' });
+    const term = 'calibraton';
+    const exact = await search(db, { term, properties: ['title'] });
+    expect(exact.count).toBe(0);
+    const tolerance = resolveSearchFuzzyTolerance(term, 'balanced');
+    const fuzzy = await search(db, { term, properties: ['title'], tolerance });
+    expect(fuzzy.hits.map(hit => hit.document.title)).toEqual(['calibration']);
+  });
+
+  it.each(['的', 'の', '의'])('avoids unrelated short tokens in a mixed query containing %s', async (particle) => {
     const db = await create({
       schema: { title: 'string' } as const,
       components: { tokenizer: createSearchTokenizer() },
@@ -31,7 +45,7 @@ describe('Orama CJK tokenizer', () => {
     await insert(db, { title: '青山发布流程' });
     await insert(db, { title: '松林缓存更新' });
     await insert(db, { title: 'RimeKey retry interval' });
-    const term = 'RimeKey 的 retry interval';
+    const term = `RimeKey ${particle} retry interval`;
     const control = await search(db, { term, properties: ['title'], tolerance: 2 });
     expect(control.hits.some(hit => hit.document.title === '松林缓存更新')).toBe(true);
     const tolerance = resolveSearchFuzzyTolerance(term, 'balanced');

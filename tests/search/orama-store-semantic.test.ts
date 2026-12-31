@@ -54,7 +54,11 @@ describe('orama-store semantic hybrid search', () => {
     expect(result.derivedViews).toHaveProperty('orama');
   });
 
-  it('keeps a strong semantic hit above weak lexical matches in a mixed CJK query', async () => {
+  it.each([
+    ['RivrKit 的 rate limit', 'RiverKit 请求频率上限'],
+    ['RivrKit の rate limit', 'RiverKit リクエスト制限'],
+    ['RivrKit 의 rate limit', 'RiverKit 요청 한도'],
+  ])('keeps the stronger semantic hit first for %s', async (query, title) => {
     const { insertObservation, makeOramaObservationId, searchObservations } =
       await import('../../src/store/orama-store.js');
     const projectId = 'mixed-query';
@@ -65,9 +69,9 @@ describe('orama-store semantic hybrid search', () => {
       entityName: 'reference', type: 'discovery', narrative: '', facts: '', filesModified: '',
       concepts: '', tokens: 10, accessCount: 0, lastAccessedAt: createdAt, status: 'active', source: 'agent',
     });
-    await add(1, 'RiverKit 请求频率上限', [0, 1]);
+    await add(1, title, [0, 1]);
     await add(2, 'Unrelated rate limit history', [0.8660254, 0.5]);
-    const entries = await searchObservations({ query: 'RivrKit 的 rate limit', projectId, limit: 5 });
+    const entries = await searchObservations({ query, projectId, limit: 5 });
     expect(entries[0]?.id).toBe(1);
   });
 

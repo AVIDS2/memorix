@@ -32,6 +32,7 @@ export default defineConfig([
       'cli/stdio-host': 'src/cli/stdio-host.ts',
       'cli/stdio-entry': 'src/cli/stdio-entry.ts',
       'cli/resources-entry': 'src/cli/resources-entry.ts',
+      'cli/personal-entry': 'src/cli/personal-entry.ts',
       'cli/stdio-bootstrap': 'src/cli/stdio-bootstrap.ts',
       'cli/stdio-runtime': 'src/server/modern-mcp-bridge.ts',
       'cli/index-runtime': 'src/cli/index.ts',

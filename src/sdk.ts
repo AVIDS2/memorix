@@ -48,6 +48,7 @@ import { retrievalFacade } from './search/retrieval-facade.js';
 
 // ── Re-exports for convenience ──────────────────────────────────────
 
+export { reviewPersonalMemories, previewPersonalArchive, applyPersonalArchive } from './remote/personal-bulk.js';
 export type { DeviceState, DeviceStateQuery } from './memory/device-state.js';
 export { selectIssueHistory, type IssueHistoryEntry } from './search/issue-history.js';
 export { createMemorixServer } from './server.js';
@@ -70,6 +71,7 @@ export {
 } from './search/memory-reader.js';
 export { rerankMemoryPassages } from './search/passage-ranking.js';
 export type { ObservationRevisionView } from './memory/observation-history.js';
+export { previewPersonalErasure, applyPersonalErasure } from './remote/personal-erase.js';
 export { reviewMemory, type EvidenceLine, type EvidenceResult, type EvidenceVerdict, type ReviewOptions } from './search/evidence-review.js';
 export {
   readAdaptiveMemory, type AdaptiveReaderOptions, type AdaptiveReadResult, type ReadDecision, type ReadTrigger,

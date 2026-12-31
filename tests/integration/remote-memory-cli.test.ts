@@ -134,6 +134,9 @@ it.skipIf(!process.env.CI && !existsSync(cli))('uses the remote read-only CLI co
       expect(JSON.parse(error.stderr).error).toBeTruthy();
       expect(error.stderr.includes(token)).toBe(false);
     };
+    calls.length = 0;
+    await denied('search', '--query', 'password=' + 'synthetic'.repeat(3));
+    expect(calls).toHaveLength(0);
     await denied('search', 'Harbor', '--quality', 'invalid');
     await denied('search', 'Harbor', '--scope', 'global');
     await denied('search', 'Harbor', '--as', 'someone-else');

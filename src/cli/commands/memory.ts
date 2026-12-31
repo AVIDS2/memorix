@@ -85,18 +85,18 @@ export default defineCommand({
     const longTermAction = action === 'long-term'
       ? (positional[0] || asStringArg(args.action) || 'list').trim().toLowerCase()
       : undefined;
-    const asJson = !!args.json;
     // Partial configuration must fail closed before local identity, storage or embedding setup.
     if (remoteReadConfigured()) {
       try {
         const { runRemoteRead } = await import('../remote-read.js');
         const input = action === 'search' ? getStringArg(args.query, positional) : getIdArg(args, positional);
-        await runRemoteRead(action, args, input ?? '', asJson);
+        await runRemoteRead(action, args, input ?? '', !!args.json);
       } catch (error) {
-        emitError(error instanceof Error ? error.message : 'Remote memory read failed.', asJson);
+        emitError(error instanceof Error ? error.message : 'Remote memory read failed.', !!args.json);
       }
       return;
     }
+    const asJson = !!args.json;
 
     try {
       if (args.retrieval != null) throw new Error('--retrieval requires a configured remote search endpoint.');

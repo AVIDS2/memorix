@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { z } from 'zod/v4';
+import { containsCredential } from '../memory/secret-filter.js';
 import { resolveGitRemoteIdentity } from '../project/remote-identity.js';
 import { MCP_MODERN_PROTOCOL_VERSION as version } from '../server/mcp-discovery.js';
 import { coerceRetrievalQuality, emitResult, parseCsvList, parsePositiveInt } from './commands/operator-shared.js';
@@ -126,6 +127,7 @@ export async function runRemoteRead(
     throw new Error('Unsupported remote option. Only active project observations are available.');
   }
   if (action === 'search') {
+    if (containsCredential(input)) throw new Error('Remove credentials before searching remotely.');
     const query = input.trim();
     const limit = parsePositiveInt(args.limit as string | undefined, 10);
     const quality = coerceRetrievalQuality(args.quality);

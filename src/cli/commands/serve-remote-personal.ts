@@ -18,7 +18,31 @@ import { personalInput, personalRequest, isMutation } from '../../remote/persona
 import { runPersonalRequest } from '../../server/personal-memory.js';
 import { getMcpServerInfo, MCP_MODERN_PROTOCOL_VERSION } from '../../server/mcp-discovery.js';
 
-type Config = { accessDir: string; dataDir: string; write: boolean; context: boolean };
+import { personalIds } from '../../remote/personal-admin.js';
+import { reviewPersonalMemories, previewPersonalArchive, applyPersonalArchive } from '../../remote/personal-bulk.js';
+import { previewPersonalErasure, applyPersonalErasure } from '../../remote/personal-erase.js';
+
+type Config = {
+  accessDir: string; dataDir: string; write: boolean; context: boolean;
+  management?: boolean; erasure?: boolean;
+};
+const review = z.strictObject({
+  before: z.iso.datetime().optional(), afterId: z.uuid().optional(),
+  limit: z.int().min(1).max(100).optional(), archived: z.boolean().optional(),
+});
+const batch = z.strictObject({
+  action: z.enum(['preview', 'apply']), mode: z.enum(['revoke', 'archive', 'erase']),
+  ids: personalIds, except: z.array(z.uuid()).max(1000).optional(), digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+});
+const reviewTool: Tool = {
+  name: 'memorix_personal_review', description: 'Browse authorized personal records by ID. Age only filters review.',
+  inputSchema: schema(review), annotations: { readOnlyHint: true, openWorldHint: false },
+};
+const batchTool: Tool = {
+  name: 'memorix_personal_batch',
+  description: 'Preview explicit IDs. Only after user approval apply that selection with its returned digest. Never auto-approve.',
+  inputSchema: schema(batch), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+};
 const tools: Tool[] = [
   {
     name: 'memorix_personal_read', description: 'Inspect personal capabilities, list or show manual user memories.',
@@ -102,10 +126,40 @@ export function createPersonalServer(config: Config) {
     const enabled = tools.filter(tool => tool.name === 'memorix_personal_read' ||
       (tool.name === 'memorix_personal_context' ? config.context : config.write && bound.canWrite));
 
+    if (config.management) {
+      enabled.push(reviewTool);
+      if (config.write && bound.canWrite) enabled.push(config.erasure ? batchTool : {
+        ...batchTool, inputSchema: schema(batch.extend({ mode: z.enum(['revoke', 'archive']) })),
+      });
+    }
+
     function call(name: string, args: unknown) {
-      const parsed = personalRequest.safeParse(args);
       const error = (code: string) => ({ isError: true, structuredContent: { ok: false, code },
         content: [{ type: 'text' as const, text: code }] });
+      if (name === reviewTool.name || name === batchTool.name) {
+        if (!enabled.some(tool => tool.name === name)) return error('forbidden');
+        // The SDK holds the live registry grant through its own synchronous
+        // transaction. Do not nest a second grant or use the discovery snapshot.
+        const ctx = { accessDir, dataDir: target, credential: token!, origin };
+        const reply = (value: object) => {
+          const data = { ok: true, origin, ...value };
+          return { structuredContent: data, content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
+        };
+        try {
+          if (name === reviewTool.name) return reply(reviewPersonalMemories(ctx, review.parse(args)));
+          const { action, mode, ids, except, digest } = batch.parse(args);
+          if ((action === 'apply') !== (digest !== undefined)) return error('invalid_request');
+          if (mode === 'erase') {
+            if (!config.erasure || except !== undefined) return error('forbidden');
+            return reply({ mode, ...(digest ? applyPersonalErasure(ctx, { ids }, digest) : previewPersonalErasure(ctx, { ids })) });
+          }
+          const selection = { ids, except, mode };
+          return reply({ mode, ...(digest ? applyPersonalArchive(ctx, selection, digest) : previewPersonalArchive(ctx, selection)) });
+        } catch (cause) {
+          return error(cause instanceof z.ZodError ? 'invalid_request' : 'conflict');
+        }
+      }
+      const parsed = personalRequest.safeParse(args);
       if (!parsed.success) return error('invalid_request');
       const mutation = isMutation(parsed.data);
       const required = mutation ? 'memorix_personal_write' :
@@ -159,6 +213,8 @@ export default defineCommand({
     port: { type: 'string', description: 'Loopback port' },
     'enable-writes': { type: 'boolean', description: 'Allow personal writes from explicitly authorized devices' },
     'enable-context': { type: 'boolean', description: 'Allow task-based personal briefs' },
+    'enable-management': { type: 'boolean', description: 'Enable review and, with writes, batch withdrawal and archive' },
+    'enable-erasure': { type: 'boolean', description: 'Also allow separately reviewed erasure of eligible archives' },
   },
   run: async ({ args }) => {
     const { actorId, projectRoot } = getCliInvocation();
@@ -168,6 +224,7 @@ export default defineCommand({
       accessDir: process.env.MEMORIX_REMOTE_ACCESS_DIR ?? '',
       dataDir: process.env.MEMORIX_REMOTE_PERSONAL_DIR ?? '',
       write: args['enable-writes'] === true, context: args['enable-context'] === true,
+      management: args['enable-management'] === true, erasure: args['enable-erasure'] === true,
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);

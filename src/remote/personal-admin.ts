@@ -82,11 +82,18 @@ export function personalBatch(ctx: PersonalAdmin, batch: Batch, approval?: strin
         digest TEXT PRIMARY KEY, intent TEXT NOT NULL, changed INTEGER NOT NULL, committed_at TEXT NOT NULL,
         outcome TEXT NOT NULL
       ) STRICT`);
-      const prior = db.prepare('SELECT * FROM remote_personal_admin_receipts WHERE digest=?').get(approval!);
+      db.exec('CREATE INDEX IF NOT EXISTS remote_personal_admin_intent ON remote_personal_admin_receipts(intent)');
+    }
+    // After a lost response, the identical selection can recover its outcome
+    // without a client-side journal. A preview never authorizes a new write.
+    if (write || db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_personal_admin_receipts'").get()) {
+      const prior = write
+        ? db.prepare('SELECT * FROM remote_personal_admin_receipts WHERE digest=?').get(approval!)
+        : db.prepare('SELECT * FROM remote_personal_admin_receipts WHERE intent=? ORDER BY rowid DESC LIMIT 1').get(intent);
       if (prior) {
         if (prior.intent !== intent || prior.changed !== ids.length) throw new Error('Different batch.');
         if (hash(batch.verify(session, ids)) !== prior.outcome) throw new Error('Personal outcome changed.');
-        return { ids, digest: approval!, changed: 0, replayed: true, items: [] };
+        return { ids, digest: String(prior.digest), changed: 0, replayed: true, items: [] };
       }
     }
     const find = db.prepare('SELECT m.* ' + visiblePersonal + ' AND m.id=?');

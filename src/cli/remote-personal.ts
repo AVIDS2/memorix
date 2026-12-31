@@ -55,18 +55,14 @@ function verify(input: PersonalRequest, page: Page) {
   return memory.state === ({ qualify: 'qualified', approve: 'approved', archive: 'archived' } as const)[input.action];
 }
 
-export async function callPersonal({ url, token, origin }: Target, raw: unknown): Promise<Page & { origin: string }> {
+function transport({ url, token, origin }: Target) {
   const port = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/.exec(url)?.[1];
   if (!port || Number(port) > 65535 || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
     throw new Error('Set MEMORIX_REMOTE_PERSONAL_URL to a loopback origin with port and supply MEMORIX_REMOTE_DEVICE_TOKEN.');
   }
-  const parsed = personalRequest.safeParse(raw);
-  if (!parsed.success) throw new Error('Invalid remote personal arguments.');
   let sequence = 0;
-  async function request(input: PersonalRequest) {
+  return async (name: string, input: unknown, mutation: boolean) => {
     const id = ++sequence;
-    const name = isMutation(input) ? 'memorix_personal_write' :
-      input.action === 'context' ? 'memorix_personal_context' : 'memorix_personal_read';
     const method = 'tools/call';
     const res = await fetch(url + '/mcp', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
@@ -79,7 +75,7 @@ export async function callPersonal({ url, token, origin }: Target, raw: unknown)
         'io.modelcontextprotocol/clientInfo': { name: 'memorix-cli', version: '1' },
       } } }),
     }).catch(() => null);
-    if (!res || res.status >= 500) throw new Error(isMutation(input)
+    if (!res || res.status >= 500) throw new Error(mutation
       ? 'Personal write outcome unknown. Retry the identical command with the same account.'
       : 'Remote personal service unavailable.');
     if (res.status !== 200) throw new Error('Personal request rejected (HTTP ' + res.status + ').');
@@ -88,9 +84,22 @@ export async function callPersonal({ url, token, origin }: Target, raw: unknown)
     const data = rpc.data.result.structuredContent;
     const failure = personalFailure.safeParse(data);
     if (failure.success) throw new Error('Remote personal request failed: ' + failure.data.code);
-    const { origin: returned, ...rest } = data;
+    if (rpc.data.result.isError || data.origin !== origin) throw mismatch();
+    return data;
+  };
+}
+
+export async function callPersonal(target: Target, raw: unknown): Promise<Page & { origin: string }> {
+  const { origin } = target;
+  const send = transport(target);
+  const parsed = personalRequest.safeParse(raw);
+  if (!parsed.success) throw new Error('Invalid remote personal arguments.');
+  async function request(input: PersonalRequest) {
+    const name = isMutation(input) ? 'memorix_personal_write' :
+      input.action === 'context' ? 'memorix_personal_context' : 'memorix_personal_read';
+    const { origin: returned, ...rest } = await send(name, input, isMutation(input));
     const parsedPage = personalSuccess.safeParse(rest);
-    if (rpc.data.result.isError || returned !== origin || !parsedPage.success || !verify(input, parsedPage.data)) throw mismatch();
+    if (returned !== origin || !parsedPage.success || !verify(input, parsedPage.data)) throw mismatch();
     return { ...parsedPage.data, origin };
   }
 
@@ -106,13 +115,18 @@ export async function callPersonal({ url, token, origin }: Target, raw: unknown)
 }
 
 export async function runPersonalCli(args: string[], asJson: boolean) {
+  const target = {
+    url: process.env.MEMORIX_REMOTE_PERSONAL_URL ?? '', token: process.env.MEMORIX_REMOTE_DEVICE_TOKEN ?? '',
+    origin: currentOrigin(),
+  };
+  if (args[0] === 'manage') {
+    const { managePersonal } = await import('./personal-management.js');
+    return managePersonal(args.slice(1), asJson, transport(target), target.origin);
+  }
   let request;
   try { request = buildPersonalRequest(args); } catch { throw new Error('Invalid remote personal command or option.'); }
   const at = performance.now();
-  const page = await callPersonal({
-    url: process.env.MEMORIX_REMOTE_PERSONAL_URL ?? '', token: process.env.MEMORIX_REMOTE_DEVICE_TOKEN ?? '',
-    origin: currentOrigin(),
-  }, request);
+  const page = await callPersonal(target, request);
   if (page.action === 'context') {
     const { renderPersonalBrief } = await import('./remote-personal-brief.js');
     const result = renderPersonalBrief(page, performance.now() - at);

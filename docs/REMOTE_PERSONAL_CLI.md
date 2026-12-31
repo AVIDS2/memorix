@@ -1,6 +1,6 @@
 # Using personal preferences from the CLI
 
-The client is opt-in. It needs the separate personal MCP service (#566),
+The client is opt-in. It needs the [personal MCP service](REMOTE_PERSONAL.md),
 registry (#551) and device enrollment (#552). A project grant by itself
 cannot read or change personal preferences. Local commands work as before
 when no remote environment is configured.
@@ -52,6 +52,36 @@ brief text. A long instruction may be a reference only. Use
 `memory long-term show --id durable:<id>` to read the full active rule.
 An ordinary ID can inspect an accessible historical version. List defaults
 to 50 records, accepts a limit up to 100 and supports `--all` for history.
+
+## Review several preferences
+
+Use `memory long-term manage` with the remote personal profile. Ask the
+server operator to enable management first. The examples use memory IDs
+from the list. There are no operation numbers to remember or copy.
+
+```sh
+memorix memory long-term manage list --cwd ./books --limit 100 --json
+memorix memory long-term manage list --cwd ./books --after "$cursor"
+memorix memory long-term manage revoke --cwd ./books --ids "$a,$b,$c" --except "$c"
+memorix memory long-term manage revoke --cwd ./books --ids "$a,$b,$c" --except "$c" --apply
+memorix memory long-term manage list --cwd ./books --archived
+memorix memory long-term manage erase --cwd ./books --ids "$a" --apply
+```
+
+A batch without `--apply` only previews the current selection or reports a
+verified prior commit. In a terminal, `--apply` shows the exact targets
+again and asks you to type the verb. Any other reply cancels. Use
+`archive` for routine retirement or `revoke` to withdraw a rule. Both
+preserve history. Erasure is irreversible in the current store and separately
+disabled. See the service guide for exclusions.
+
+In a noninteractive workflow, first request a preview with `--json`.
+After the operator has reviewed it, pass that entire JSON on standard
+input to the same command with `--apply --json`. The client compares it
+with a fresh preview. Do not pipe an unreviewed preview directly to apply.
+A bare yes, a digest alone or a different selection cannot approve changes.
+If the reply is lost, repeat the original preview. Only an intact prior
+outcome can be reported as committed. No client file is needed.
 
 ## Replace, retire and retry
 

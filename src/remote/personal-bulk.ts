@@ -13,6 +13,11 @@ const page = z.strictObject({
 export function reviewPersonalMemories(ctx: PersonalAdmin, input: z.input<typeof page> = {}) {
   const { limit, afterId, before, archived } = page.parse(input);
   return administer(ctx, 'read', ({ db, grant }) => {
+    // The service creates both tables on the first authorized write.
+    const installed = db.prepare(`SELECT count(*) AS n FROM sqlite_master WHERE type='table'
+      AND name IN ('remote_personal_records','remote_personal_operations')`).get()!.n;
+    if (installed === 0) return { items: [] };
+    if (installed !== 2) throw new Error('Incomplete personal ledger.');
     const date = archived ? 'm.archivedAt' : 'COALESCE(m.lastValidatedAt,m.approvedAt,m.qualifiedAt,m.updatedAt)';
     const status = archived ? "m.state='archived'" : "m.state IN ('candidate','qualified','approved')";
     const rows = db.prepare(`SELECT m.id,m.title,m.state,m.portability,m.updatedAt,${date} AS reviewDate

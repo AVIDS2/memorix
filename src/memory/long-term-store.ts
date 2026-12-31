@@ -23,6 +23,8 @@ function arrayValue(value: unknown): string[] {
   }
 }
 
+// Share row decoding with read-only projections that apply their own scoped SQL.
+export { rowToMemory as decodeLongTermMemoryRow };
 function rowToMemory(row: any): LongTermMemory {
   return {
     id: row.id,
@@ -77,15 +79,66 @@ function rowToEvent(row: any): LongTermMemoryEvent {
 
 /** Persistence only. Lifecycle, privacy, and portability policy live in long-term.ts. */
 export class LongTermMemoryStore {
-  private db: any = null;
-  readonly feedback = new MemoryFeedbackStore();
+  private connection: any = null;
+  private borrowed = false;
+  private readonly feedbackStore = new MemoryFeedbackStore();
+
+  /** Only for manual records inside a caller-owned transaction. Never initialize
+   * the local feedback store, migrate the database or commit the caller's work. */
+  static withTransaction<T>(db: import('node:sqlite').DatabaseSync, apply: (store: LongTermMemoryStore) => T): T {
+    if (!db.isTransaction) throw new Error('An active transaction is required.');
+    const store = new LongTermMemoryStore();
+    store.connection = db;
+    store.borrowed = true;
+    try {
+      const result = apply(store);
+      if (result && typeof (result as { then?: unknown }).then === 'function') {
+        throw new Error('The transaction callback must be synchronous.');
+      }
+      return result;
+    } finally {
+      store.connection = null;
+    }
+  }
+
+  private get db(): any {
+    if (this.borrowed && !this.connection?.isTransaction) {
+      throw new Error('The borrowed transaction is no longer active.');
+    }
+    return this.connection;
+  }
+
+  private requireLocal(): void {
+    if (this.borrowed) throw new Error('This operation is unavailable on a borrowed transaction.');
+  }
+
+  get feedback(): MemoryFeedbackStore {
+    this.requireLocal();
+    return this.feedbackStore;
+  }
+
+  private write<T>(operation: () => T, label: string): T {
+    if (this.borrowed) return operation();
+    return retrySqliteBusySync(operation, label);
+  }
+
+  private prepareNamed(sql: string): any {
+    const statement = this.db.prepare(sql);
+    if (this.borrowed) {
+      statement.setAllowBareNamedParameters(true);
+      statement.setAllowUnknownNamedParameters(true);
+    }
+    return statement;
+  }
 
   async init(dataDir: string): Promise<void> {
-    this.db = retrySqliteBusySync(() => getDatabase(dataDir), 'LongTermMemoryStore init');
+    this.requireLocal();
+    this.connection = retrySqliteBusySync(() => getDatabase(dataDir), 'LongTermMemoryStore init');
     await this.feedback.init(dataDir);
   }
 
   transaction<T>(fn: () => T): T {
+    this.requireLocal();
     return retrySqliteBusySync(() => this.db.transaction(fn)(), 'LongTermMemoryStore transaction');
   }
 
@@ -95,6 +148,7 @@ export class LongTermMemoryStore {
   }
 
   list(options: { ownerId?: string; originProjectId?: string; limit?: number } = {}): LongTermMemory[] {
+    this.requireLocal();
     const limit = Math.max(1, Math.min(1_000, Math.floor(options.limit ?? 500)));
     const clauses: string[] = [];
     const params: unknown[] = [];
@@ -116,6 +170,7 @@ export class LongTermMemoryStore {
   /** Page by immutable ID. The browse order must not decide which rules
    * participate in task matching. The selector still checks live sources. */
   *retrievalPages(reader: LongTermMemoryReader): Generator<LongTermMemory[]> {
+    this.requireLocal();
     const pageSize = 1000;
     const page = this.db.prepare(`
       SELECT * FROM long_term_memories
@@ -138,6 +193,7 @@ export class LongTermMemoryStore {
 
   /** Exact source lookup includes dismissed records regardless of browse recency. */
   byObservation(projectId: string, referenceId: string): LongTermMemory[] {
+    this.requireLocal();
     return this.db.prepare(`
       SELECT m.* FROM long_term_memory_evidence e
       JOIN long_term_memories m ON m.id = e.memoryId
@@ -147,6 +203,7 @@ export class LongTermMemoryStore {
   }
 
   evidenceFor(ids: string[]): Map<string, LongTermMemoryEvidence[]> {
+    this.requireLocal();
     const result = new Map<string, LongTermMemoryEvidence[]>();
     if (!ids.length) return result;
     const rows = this.db.prepare(`
@@ -162,8 +219,8 @@ export class LongTermMemoryStore {
   }
 
   insert(memory: LongTermMemory): void {
-    retrySqliteBusySync(() => {
-      this.db.prepare(`
+    this.write(() => {
+      this.prepareNamed(`
       INSERT INTO long_term_memories (
         id, originProjectId, ownerId, scope, kind, state, portability,
         title, content, factsJson, tagsJson, applicability, origin,
@@ -191,8 +248,8 @@ export class LongTermMemoryStore {
   }
 
   update(memory: LongTermMemory): void {
-    retrySqliteBusySync(() => {
-      this.db.prepare(`
+    this.write(() => {
+      this.prepareNamed(`
       UPDATE long_term_memories SET
         scope = @scope,
         kind = @kind,
@@ -233,7 +290,7 @@ export class LongTermMemoryStore {
       ...input,
       createdAt: input.createdAt ?? new Date().toISOString(),
     };
-    retrySqliteBusySync(() => {
+    this.write(() => {
       this.db.prepare(`
       INSERT INTO long_term_memory_evidence (
         id, memoryId, kind, referenceId, relation, locator, capturedHash, createdAt
@@ -264,7 +321,7 @@ export class LongTermMemoryStore {
       ...input,
       createdAt: input.createdAt ?? new Date().toISOString(),
     };
-    retrySqliteBusySync(() => {
+    this.write(() => {
       this.db.prepare(`
       INSERT INTO long_term_memory_events (id, memoryId, kind, fromState, toState, detail, createdAt)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -288,6 +345,7 @@ export class LongTermMemoryStore {
   }
 
   markAccess(ids: string[], at = new Date().toISOString()): void {
+    this.requireLocal();
     const unique = [...new Set(ids.filter(Boolean))];
     if (unique.length === 0) return;
     const statement = this.db.prepare(`

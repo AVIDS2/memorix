@@ -8,7 +8,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod/v4';
 import { resolveGitRemoteIdentity } from '../../project/remote-identity.js';
 import { projectMutation, writeBinding } from '../../remote/write-contract.js';
-import { acknowledgeProjectWrite, applyProjectWrite, prepareProjectWrite, WriteConflict } from '../../server/project-write.js';
+import {
+  acknowledgeProjectWrite, applyProjectWrite, prepareProjectWrite, retireProjectWrites, WriteConflict, WriteRetired,
+} from '../../server/project-write.js';
 import { getCliInvocation } from '../invocation.js';
 import { parseTcpPort } from '../port.js';
 import { parseJsonBody } from './serve-http.js';
@@ -101,8 +103,17 @@ async function handle(req: IncomingMessage, res: ServerResponse, accessDir: stri
 
 export default defineCommand({
   meta: { name: 'serve-remote-write', description: 'Loopback-only writer for an isolated project database' },
-  args: { port: { type: 'string', description: 'Dedicated loopback port' } },
+  args: {
+    port: { type: 'string', description: 'Dedicated loopback port' },
+    'retire-before': { type: 'string', description: 'Preview one batch older than this UTC timestamp and exit' },
+    'apply-retirement': { type: 'boolean', description: 'Apply the specified retirement batch and exit' },
+  },
   run: async ({ args }) => {
+    const cutoff = args['retire-before'];
+    if (args['apply-retirement'] && !cutoff) throw new Error('Retirement requires --retire-before');
+    if (cutoff != null && (!z.iso.datetime().safeParse(cutoff).success || args.port != null)) {
+      throw new Error('Specify a UTC retirement cutoff without a listener port');
+    }
     const port = parseTcpPort(args.port, 3212);
     const dataDir = process.env.MEMORIX_REMOTE_WRITE_DIR;
     const accessDir = process.env.MEMORIX_REMOTE_ACCESS_DIR;
@@ -113,10 +124,17 @@ export default defineCommand({
     }
     for (const file of ['remote-devices.sqlite', 'remote-projects.sqlite']) open(join(accessDir, file), true).close();
     const db: DatabaseSync = open(join(dataDir, 'memorix.db'), false);
-    try { db.prepare('SELECT id, projectId, writeGeneration FROM observations LIMIT 0'); }
-    finally { db.close(); }
+    try {
+      db.prepare('SELECT id, projectId, writeGeneration FROM observations LIMIT 0');
+      if (cutoff != null) {
+        const result = retireProjectWrites(db, { before: Date.parse(cutoff), apply: args['apply-retirement'] === true });
+        console.log(JSON.stringify(result));
+        return;
+      }
+    } finally { db.close(); }
     const server = createServer((req, res) => {
       void handle(req, res, accessDir, dataDir).catch(error => {
+        if (error instanceof WriteRetired) return respond(res, 410, { error: 'Write retired' });
         if (error instanceof WriteConflict) return respond(res, 409, { error: 'Write conflict' });
         if (error instanceof z.ZodError || error instanceof SyntaxError || error?.statusCode === 413) {
           return respond(res, error?.statusCode === 413 ? 413 : 400, { error: 'Invalid write' });

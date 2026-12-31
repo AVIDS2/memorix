@@ -66,6 +66,33 @@ try {
   assert.deepEqual(await call('compact', { through: { 'example-device': 8 }, dryRun: true }), { candidates: 8, deleted: 0 });
   assert.deepEqual(await call('compact', { through: { 'example-device': 8 }, dryRun: false }), { candidates: 8, deleted: 8 });
   assert.equal(await db.prepare('SELECT batches FROM sync_storage WHERE id=1').first('batches'), 3);
+
+  // Acknowledged cleanup: nothing goes until every device has applied it.
+  const join = (deviceId, seq, applied, token = writer, expected = 200) => call('pull', {
+    since: applied, limit: 8, device: { deviceId, applied, sequence: seq, record: true },
+  }, token, expected);
+  const acknowledged = (through, dryRun = false) => call('compact', { through, dryRun, acknowledged: true });
+  assert.equal((await join('example-device', 11, { 'example-device': 11 })).acknowledged, true);
+  assert.deepEqual(await acknowledged({ 'example-device': 10 }), { candidates: 0, deleted: 0 });
+  assert.equal((await join('example-reader', 0, { 'example-device': 9 }, reader)).acknowledged, true);
+  assert.deepEqual(await acknowledged({ 'example-device': 10 }), { candidates: 0, deleted: 0 });
+  assert.deepEqual(await acknowledged({ 'example-device': 9 }, true), { candidates: 1, deleted: 0 });
+  assert.deepEqual((await Promise.all([1, 2, 3].map(() => acknowledged({ 'example-device': 9 })))).map((row) => row.deleted).sort(), [0, 0, 1]);
+  const state = await call('devices', {});
+  assert.deepEqual(state.origins, [{ deviceId: 'example-device', first: 10, last: 11, compactedThrough: 9 }]);
+  assert.deepEqual(state.devices.map((row) => row.deviceId), ['example-device', 'example-reader']);
+  await call('devices', {}, reader, 401);
+  // A device that still needs removed events is stopped, with or without joining.
+  assert.equal((await call('pull', { since: {}, limit: 8 })).batches[0].formatVersion, 0);
+  assert.equal((await join('example-late', 0, {})).batches[0].formatVersion, 0);
+  assert.equal((await call('devices', {})).devices.length, 2);
+  await join('example-device', 5, { 'example-device': 11 }, writer, 409);
+  await call('push', { batch: batch(9) }, writer, 409);
+  await call('retire', { deviceId: 'example-reader' });
+  await call('retire', { deviceId: 'example-unknown' }, writer, 404);
+  assert.equal((await call('devices', {})).devices[1].retired, true);
+  await db.prepare('DELETE FROM sync_compacted').run();
+
   await db.prepare('UPDATE sync_storage SET bytes=134217728 WHERE id=1').run();
   await call('push', { batch: batch(12) }, writer, 507);
   await call('push', { batch: batch(11) });
@@ -119,7 +146,7 @@ try {
     assert.equal(seen.size, rows);
     console.log(`Client adapter: ${seen.size} synthetic rows shipped and received exactly once`);
   }
-  console.log('Cloudflare Workers + D1: auth, namespace, idempotency, pagination, compaction, and quota checks passed');
+  console.log('Cloudflare Workers + D1: auth, namespace, idempotency, pagination, compaction, acknowledged cleanup, and quota checks passed');
 } finally {
   await mf.dispose();
 }

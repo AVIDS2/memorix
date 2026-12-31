@@ -7,6 +7,7 @@
  * moves data between that state, the observation store, and the remote.
  */
 import type { Observation } from '../types.js';
+import { isCleanupMarker, SyncHistoryGapError, SyncStaleReplicaError } from './cleanup.js';
 import { computeChanges, contentHash, nowIso } from './journal.js';
 import { compareVersion, mergeOne } from './merge.js';
 import { eligibleObservations, type SyncScope } from './policy.js';
@@ -64,6 +65,8 @@ export interface SyncStorePort {
   markBatchShipped(sequence: number): Promise<void>;
   /** Next monotonic batch sequence for this device. */
   nextSequence(): Promise<number>;
+  /** Newest sequence handed out so far, without reserving one. */
+  lastSequence(): Promise<number>;
 }
 
 export class UnshippedLocalChangeError extends Error {
@@ -83,6 +86,8 @@ export interface RunOptions {
   push: boolean;
   /** When false, only push (no remote changes applied). */
   pull: boolean;
+  /** Tell the relay what this device has applied, for acknowledged cleanup. */
+  acknowledge?: boolean;
 }
 
 export async function runSync(
@@ -124,7 +129,24 @@ export async function runSync(
     // or bucket prefix. A copied data directory must not gain write access by
     // merely starting a sync run.
     if (opts.push && !opts.dryRun) store.assertCanPublish();
+    if (opts.acknowledge && !remote.join) {
+      throw new Error(`[memorix] the ${remote.kind} relay does not support MEMORIX_SYNC_CLEANUP`);
+    }
+    const record = opts.pull && !opts.dryRun;
+    // A copied data directory must not acknowledge in the name of the original.
+    if (opts.acknowledge && record) store.assertCanPublish();
     await remote.init({ create: opts.push && !opts.dryRun });
+    if (opts.acknowledge) {
+      // Only the cursor committed by earlier runs is acknowledged. A crash can
+      // therefore delay an acknowledgement but never send one too early.
+      const applied = opts.pull ? (await store.loadCursor()).applied : undefined;
+      const queued = await store.loadPendingBatches();
+      // A queued batch may be sent again, so the relay has to keep its first copy.
+      if (applied?.[opts.deviceId] !== undefined && queued.length > 0) {
+        applied[opts.deviceId] = Math.min(applied[opts.deviceId], ...queued.map(({ batch }) => batch.sequence - 1));
+      }
+      await remote.join!({ deviceId: opts.deviceId, applied, sequence: await store.lastSequence(), record });
+    }
 
     // ── Push ──────────────────────────────────────────────────────────
     if (opts.push) {
@@ -202,6 +224,9 @@ export async function runSync(
       const cursor = await store.loadCursor();
       const state = await store.loadState();
       const pullSince = { ...cursor.applied };
+      const unsent = new Map(opts.acknowledge
+        ? (await store.loadPendingBatches()).map(({ batch }) => [batch.sequence, batch] as const)
+        : []);
       let pageToken: string | undefined;
       let hasMore = true;
       while (hasMore) {
@@ -209,11 +234,16 @@ export async function runSync(
         // advance through one logical pull; passing the mutating cursor here
         // can skip later rows after page one.
         const page = await remote.pull(pullSince, PULL_PAGE_SIZE, pageToken);
+        if (page.batches.some(isCleanupMarker)) throw new SyncHistoryGapError();
         report.pulledBatches += page.batches.length;
         validateBatches(page.batches, store.projectId(), remote.namespace, store.scope());
 
         for (const batch of page.batches) {
           if (batch.deviceId === opts.deviceId) {
+            // A restored database can reuse a number for a different event.
+            // Skipping the relay's event here would lose it for good.
+            const queued = unsent.get(batch.sequence);
+            if (queued && JSON.stringify(queued) !== JSON.stringify(batch)) throw new SyncStaleReplicaError();
             cursor.applied[batch.deviceId] = Math.max(cursor.applied[batch.deviceId] ?? 0, batch.sequence);
             continue;
           }

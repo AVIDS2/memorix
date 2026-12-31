@@ -52,6 +52,22 @@ not an exact maximum bill. Users who require a strict no-overage policy should
 evaluate Workers Free's enforced quotas (including its lower Worker CPU limit)
 or use the filesystem provider; the Paid plan cannot guarantee a $5 invoice.
 
+## Acknowledged cleanup
+
+Set `MEMORIX_SYNC_CLEANUP` on the clients to remove events that every device has
+applied. See [the configuration guide](../../docs/CONFIGURATION.md#acknowledged-relay-cleanup).
+Acknowledgements travel with the normal pull and need no extra request. An
+automatic cleanup needs up to two requests every six hours per `auto` device.
+
+To upgrade an existing relay, run `schema.sql` again **before** deploying the new
+Worker. It only adds two tables and keeps stored events. The new Worker answers
+HTTP 503 until they exist. Once a cleanup has run, do not go back to an older
+Worker: it cannot tell a new device that history is missing.
+
+A full relay keeps answering pulls, so devices can still acknowledge and make
+room. The read-only token can acknowledge for its own pull-only device, but it
+cannot list or retire devices or delete anything.
+
 ## Local test
 
 The integration test needs Miniflare 4 with a Workers runtime supporting the

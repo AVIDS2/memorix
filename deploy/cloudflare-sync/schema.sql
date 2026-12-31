@@ -6,6 +6,19 @@ CREATE TABLE IF NOT EXISTS sync_batches (
   bytes INTEGER NOT NULL,
   PRIMARY KEY (device_id, sequence)
 ) WITHOUT ROWID;
+-- What each device has applied, for acknowledged cleanup.
+CREATE TABLE IF NOT EXISTS sync_devices (
+  device_id TEXT PRIMARY KEY,
+  applied TEXT NOT NULL,
+  retired INTEGER NOT NULL,
+  reader INTEGER NOT NULL,
+  seen_at TEXT NOT NULL
+) WITHOUT ROWID;
+-- How far acknowledged cleanup removed the events of each device.
+CREATE TABLE IF NOT EXISTS sync_compacted (
+  device_id TEXT PRIMARY KEY,
+  sequence INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sync_storage (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   batches INTEGER NOT NULL,

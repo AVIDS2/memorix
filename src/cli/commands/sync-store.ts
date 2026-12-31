@@ -14,9 +14,12 @@ import { getCliProjectContext, emitError, emitResult } from './operator-shared.j
 import { getObservationStore, initObservationStore } from '../../store/obs-store.js';
 import { getProjectDataDir } from '../../store/persistence.js';
 import { acquireLock, releaseLock } from '../../store/file-lock.js';
-import { runSync, UnshippedLocalChangeError } from '../../sync/engine.js';
-import { createSqliteSyncStore } from '../../sync/store-port.js';
-import { resolveSyncConfig, createRemote } from '../../sync/remote-factory.js';
+import {
+  describeBlocker, runCleanup, syncCleanupMode, SyncRefusedError, type SyncCleanupReport,
+} from '../../sync/cleanup.js';
+import { runSync, UnshippedLocalChangeError, type RunOptions } from '../../sync/engine.js';
+import { createSqliteSyncStore, type SqliteSyncStore } from '../../sync/store-port.js';
+import { resolveSyncConfig, createRemote, type SyncProvider } from '../../sync/remote-factory.js';
 import { USER_SYNC_SCOPE_ID } from '../../sync/namespace.js';
 import { allowedSyncProjects, type SyncScope } from '../../sync/policy.js';
 import type { SyncReport } from '../../sync/types.js';
@@ -46,7 +49,47 @@ async function openSyncStore(scope: SyncScope) {
   };
 }
 
-function renderReport(report: SyncReport): string {
+type StoreSyncReport = SyncReport & { cleanup?: SyncCleanupReport };
+
+function renderCleanup(report: SyncCleanupReport): string {
+  const lines = [
+    `Acknowledged cleanup${report.dryRun ? ' [dry-run]' : ''}`,
+    `- Applied by every device: ${report.candidates}; deleted: ${report.deleted}`,
+  ];
+  for (const blocker of report.blockers) lines.push(`- Kept: ${describeBlocker(blocker)}`);
+  return lines.join('\n');
+}
+
+/** One sync run, followed by an occasional cleanup when that is enabled. */
+async function syncOnce(
+  provider: SyncProvider,
+  syncStore: SqliteSyncStore,
+  options: Pick<RunOptions, 'dryRun' | 'push' | 'pull'>,
+): Promise<StoreSyncReport> {
+  const mode = syncCleanupMode();
+  const cleanup = async () => runCleanup(await createRemote(provider, syncStore.namespace()), { dryRun: false });
+  const automatic = mode === 'auto' && !options.dryRun && options.push && options.pull;
+  const sync = async (push: boolean) => runSync(syncStore, await createRemote(provider, syncStore.namespace()), {
+    ...options, push, deviceId: syncStore.deviceId(), acknowledge: mode !== 'off',
+  });
+  let report: SyncReport;
+  try {
+    report = await sync(options.push);
+  } catch (error) {
+    // A full relay rejects every push. Pulling anyway lets this device
+    // acknowledge, which is what allows a cleanup to make room again.
+    if (mode !== 'off' && !options.dryRun && options.push && options.pull && !(error instanceof SyncRefusedError)) {
+      try {
+        await sync(false);
+        if (automatic) await cleanup();
+      } catch { /* The first error is the one to report. */ }
+    }
+    throw error;
+  }
+  return automatic && syncStore.claimCleanup() ? { ...report, cleanup: await cleanup() } : report;
+}
+
+function renderReport(report: StoreSyncReport): string {
   const lines = [
     `Store sync (${report.remote}, scope ${report.scope}) — device ${report.deviceId}${report.dryRun ? ' [dry-run]' : ''}`,
     `- Pushed changes:   ${report.pushed}`,
@@ -66,6 +109,7 @@ function renderReport(report: SyncReport): string {
       lines.push(`  ${d.syncKey} ${d.kind} -> ${d.outcome} (${d.reason})`);
     }
   }
+  if (report.cleanup) lines.push('', renderCleanup(report.cleanup));
   return lines.join('\n');
 }
 
@@ -99,7 +143,7 @@ async function watchSync(intervalMs: number, run: (signal: AbortSignal) => Promi
         retryMs = Math.min(retryMs * 2, 3_600_000);
         const warning = err instanceof UnshippedLocalChangeError
           ? 'Store pull paused to protect an unshipped local change; retrying'
-          : 'Store sync did not complete; retrying';
+          : err instanceof SyncRefusedError ? err.message : 'Store sync did not complete; retrying';
         console.error(asJson ? JSON.stringify({ warning, retryInSeconds: waitMs / 1000 }) : `${warning} in ${waitMs / 1000}s.`);
       }
       if (!stop.signal.aborted) {
@@ -127,6 +171,7 @@ export default defineCommand({
     'push-only': { type: 'boolean', description: 'Only push local changes', default: false },
     'pull-only': { type: 'boolean', description: 'Only pull remote changes', default: false },
     through: { type: 'string', description: 'Compaction cutoff: device=sequence,device=sequence' },
+    acknowledged: { type: 'boolean', description: 'Compact only what every participating device has applied', default: false },
     yes: { type: 'boolean', description: 'Confirm destructive remote compaction', default: false },
     interval: { type: 'string', description: 'Seconds between watch runs (5–3600, default 300)' },
     scope: {
@@ -153,8 +198,37 @@ export default defineCommand({
     }
     if (action === 'device') {
       const subaction = (args._ as string[])?.[1] || '';
+      if (subaction === 'list' || subaction === 'retire') {
+        const retired = (args._ as string[])?.[2] || '';
+        if (subaction === 'retire' && !retired) {
+          emitError('expected "memorix sync store device retire <device-id>"', asJson);
+          process.exitCode = 2;
+          return;
+        }
+        try {
+          const { provider } = resolveSyncConfig();
+          if (!provider) throw new Error('[memorix] store sync is disabled; set MEMORIX_SYNC_PROVIDER first');
+          const { projectId, syncStore } = await openSyncStore(scope);
+          const remote = await createRemote(provider, syncStore.namespace());
+          if (!remote.devices || !remote.retire) {
+            throw new Error(`[memorix] the ${remote.kind} relay does not support acknowledged cleanup`);
+          }
+          await remote.init({ create: false });
+          if (retired) await remote.retire(retired);
+          const { devices } = await remote.devices();
+          const self = syncStore.deviceId();
+          emitResult({ project: projectId, scope, deviceId: self, devices }, devices.length === 0
+            ? 'No device has acknowledged anything on this relay.'
+            : devices.map((device) => `${device.deviceId}${device.deviceId === self ? ' (this device)' : ''}: `
+              + `${device.retired ? 'retired' : 'active'}, last seen ${device.seenAt || 'never'}`).join('\n'), asJson);
+        } catch (err) {
+          emitError((err as Error).message, asJson);
+          process.exitCode = 1;
+        }
+        return;
+      }
       if (subaction !== 'rotate') {
-        emitError('expected "memorix sync store device rotate"', asJson);
+        emitError('expected "memorix sync store device rotate|list|retire <device-id>"', asJson);
         process.exitCode = 2;
         return;
       }
@@ -165,7 +239,7 @@ export default defineCommand({
       return;
     }
     if (action !== 'push' && action !== 'pull' && action !== 'status' && action !== 'compact' && action !== 'watch') {
-      emitError(`unknown action "${action}" (expected push|pull|watch|status|compact|device rotate)`, asJson);
+      emitError(`unknown action "${action}" (expected push|pull|watch|status|compact|device rotate|list|retire)`, asJson);
       process.exitCode = 2;
       return;
     }
@@ -180,6 +254,7 @@ export default defineCommand({
 
     let config;
     try {
+      syncCleanupMode();
       config = resolveSyncConfig();
       allowedSyncProjects();
     } catch (err) {
@@ -201,15 +276,11 @@ export default defineCommand({
     if (action === 'watch') {
       await watchSync(intervalSeconds * 1000, async (signal) => {
         const { projectId, dataDir, syncStore } = await openSyncStore(scope);
-        const report = await withSyncLock(dataDir, async () => {
-          const remote = await createRemote(provider, syncStore.namespace());
-          return runSync(syncStore, remote, {
-            deviceId: syncStore.deviceId(),
-            dryRun: Boolean(args.dry),
-            push: !args['pull-only'],
-            pull: !args['push-only'],
-          });
-        }, signal);
+        const report = await withSyncLock(dataDir, () => syncOnce(provider, syncStore, {
+          dryRun: Boolean(args.dry),
+          push: !args['pull-only'],
+          pull: !args['push-only'],
+        }), signal);
         if (asJson) console.log(JSON.stringify({ project: projectId, ...report }));
         else emitResult(report, renderReport(report));
       }, asJson);
@@ -222,6 +293,25 @@ export default defineCommand({
       if (!args.yes && !args.dry) {
         emitError('remote compaction deletes relay events; repeat with --yes after specifying --through device=sequence', asJson);
         process.exitCode = 2;
+        return;
+      }
+      if (args.acknowledged) {
+        if (args.through) {
+          emitError('--acknowledged and --through cannot be combined', asJson);
+          process.exitCode = 2;
+          return;
+        }
+        try {
+          const report = await withSyncLock(dataDir, async () => {
+            const remote = await createRemote(provider, syncStore.namespace());
+            await remote.init({ create: false });
+            return runCleanup(remote, { dryRun: Boolean(args.dry) });
+          });
+          emitResult({ project: projectId, scope, ...report }, renderCleanup(report), asJson);
+        } catch (err) {
+          emitError((err as Error).message, asJson);
+          process.exitCode = 1;
+        }
         return;
       }
       const raw = String(args.through ?? '');
@@ -279,6 +369,7 @@ export default defineCommand({
           dryRun: true,
           push: true,
           pull: true,
+          acknowledge: syncCleanupMode() !== 'off',
         });
         emitResult({ project: projectId, ...report }, renderReport(report), asJson);
       } catch (err) {
@@ -292,15 +383,9 @@ export default defineCommand({
     const doPull = !args['push-only'];
 
     try {
-      const report = await withSyncLock(dataDir, async () => {
-        const remote = await createRemote(provider, syncStore.namespace());
-        return runSync(syncStore, remote, {
-          deviceId: syncStore.deviceId(),
-          dryRun: Boolean(args.dry),
-          push: doPush,
-          pull: doPull,
-        });
-      });
+      const report = await withSyncLock(dataDir, () => syncOnce(provider, syncStore, {
+        dryRun: Boolean(args.dry), push: doPush, pull: doPull,
+      }));
       emitResult({ project: projectId, ...report }, renderReport(report), asJson);
     } catch (err) {
       emitError((err as Error).message, asJson);

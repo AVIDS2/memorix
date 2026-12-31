@@ -206,6 +206,10 @@ starting and lets any active transfer finish.
 
 Use `memorix sync store compact --dry --through device=sequence` to preview
 remote log cleanup; add `--yes` only when the acknowledged cutoffs are correct.
+With `MEMORIX_SYNC_CLEANUP` set on every device, `compact --acknowledged` works
+out safe cutoffs itself and reports what blocks them. `device list` and
+`device retire <device-id>` manage the devices it waits for. See
+[acknowledged relay cleanup](CONFIGURATION.md#acknowledged-relay-cleanup).
 The S3 adapter supports an optional `MEMORIX_SYNC_S3_PREFIX` so several
 independent stores can share one bucket without crossing key spaces.
 

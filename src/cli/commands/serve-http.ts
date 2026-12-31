@@ -217,12 +217,44 @@ export function resolveServeHttpDefaults(
   return { port, transportNotice };
 }
 
+function ensureMcpAccept(req: IncomingMessage): void {
+  // Ensure Accept header includes both application/json and text/event-stream.
+  // Some MCP clients (e.g. rmcp) omit text/event-stream, causing the SDK's
+  // StreamableHTTPServerTransport to reject with 406 Not Acceptable.
+  // Hono's node-server reads rawHeaders (not req.headers), so we must patch both.
+  const accept = req.headers['accept'] || '';
+  const needs: string[] = [];
+  if (!accept.includes('application/json')) needs.push('application/json');
+  if (!accept.includes('text/event-stream')) needs.push('text/event-stream');
+  if (needs.length > 0) {
+    const patched = accept ? `${accept}, ${needs.join(', ')}` : needs.join(', ');
+    req.headers['accept'] = patched;
+    // Patch rawHeaders array (Hono reads this for Web Standard Request conversion)
+    let found = false;
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      if (req.rawHeaders[i].toLowerCase() === 'accept') {
+        req.rawHeaders[i + 1] = patched;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      req.rawHeaders.push('Accept', patched);
+    }
+  }
+}
+
 export default defineCommand({
   meta: {
     name: 'serve-http',
     description: 'Start the shared Memorix MCP control plane over HTTP',
   },
   args: {
+    'remote-read-only': {
+      type: 'boolean',
+      description: 'Serve only authorized MCP reads from prepared remote snapshot and access directories',
+      default: false,
+    },
     'managed-logs': { type: 'boolean', default: false, description: 'Rotate managed background console logs' },
     port: {
       type: 'string',
@@ -246,6 +278,22 @@ export default defineCommand({
     },
   },
   run: async ({ args }) => {
+    if (args['remote-read-only']) {
+      const host = args.host || '127.0.0.1';
+      if (!isLoopbackHost(host) || args.cwd || args.mode || args['managed-logs'] ||
+          process.env.MEMORIX_HTTP_AUTH_TOKEN?.trim()) {
+        throw new Error('Remote reads require a dedicated loopback listener with device credentials');
+      }
+      const { startRemoteReadMcp } = await import('../../server/remote-read-mcp.js');
+      return startRemoteReadMcp({
+        host: host === '[::1]' ? '::1' : host, port: args.port,
+        timeoutMs: parseSessionTimeoutMs(process.env.MEMORIX_SESSION_TIMEOUT_MS),
+        local: isLocalHttpRequest, parseBody: parseJsonBody, ensureAccept: ensureMcpAccept,
+      });
+    }
+    if (process.env.MEMORIX_REMOTE_DATA_DIR !== undefined || process.env.MEMORIX_REMOTE_ACCESS_DIR !== undefined) {
+      throw new Error('Remote directories require --remote-read-only');
+    }
     if (args['managed-logs']) {
       const { directBackgroundLogs } = await import('../../runtime/rolling-log.js');
       const { join } = await import('node:path');
@@ -1895,30 +1943,7 @@ export default defineCommand({
 
       // MCP endpoint
       if (url.pathname === '/mcp') {
-        // Ensure Accept header includes both application/json and text/event-stream.
-        // Some MCP clients (e.g. rmcp) omit text/event-stream, causing the SDK's
-        // StreamableHTTPServerTransport to reject with 406 Not Acceptable.
-        // Hono's node-server reads rawHeaders (not req.headers), so we must patch both.
-        const accept = req.headers['accept'] || '';
-        const needs: string[] = [];
-        if (!accept.includes('application/json')) needs.push('application/json');
-        if (!accept.includes('text/event-stream')) needs.push('text/event-stream');
-        if (needs.length > 0) {
-          const patched = accept ? `${accept}, ${needs.join(', ')}` : needs.join(', ');
-          req.headers['accept'] = patched;
-          // Patch rawHeaders array (Hono reads this for Web Standard Request conversion)
-          let found = false;
-          for (let i = 0; i < req.rawHeaders.length; i += 2) {
-            if (req.rawHeaders[i].toLowerCase() === 'accept') {
-              req.rawHeaders[i + 1] = patched;
-              found = true;
-              break;
-            }
-          }
-          if (!found) {
-            req.rawHeaders.push('Accept', patched);
-          }
-        }
+        ensureMcpAccept(req);
 
         try {
           switch (req.method) {

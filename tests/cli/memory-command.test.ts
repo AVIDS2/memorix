@@ -70,6 +70,7 @@ describe('memory store CLI argument coercion', () => {
 
   it('expands only the selected search hits using the same scoped detail read', async () => {
     const engine = await import('../../src/compact/engine.js');
+    const search = vi.spyOn(engine, 'compactSearch');
     const detail = vi.spyOn(engine, 'compactDetail');
     try {
       for (const name of ['east', 'west', 'north']) {
@@ -86,6 +87,8 @@ describe('memory store CLI argument coercion', () => {
       const expanded = await runCommand(memoryCommand, { ...args, 'include-details': true });
       expect(expanded.exitCode).toBe(0);
       const { project, entries, retrieval, documents } = JSON.parse(expanded.stdout);
+      expect(search).toHaveBeenCalledTimes(2);
+      expect(entries.map(({ id }: { id: number }) => id)).toEqual(compact.entries.map(({ id }: { id: number }) => id));
       expect(entries).toHaveLength(2);
       expect(retrieval.resultCount).toBe(2);
       expect(detail).toHaveBeenCalledTimes(1);
@@ -96,6 +99,7 @@ describe('memory store CLI argument coercion', () => {
       expect(documents).toEqual(entries.map(({ id, title }: { id: number; title: string }) =>
         expect.objectContaining({ projectId: project.id, observationId: id, title, narrative: expect.stringContaining('Harbor note') })));
     } finally {
+      search.mockRestore();
       detail.mockRestore();
     }
   });

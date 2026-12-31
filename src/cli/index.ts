@@ -155,19 +155,19 @@ const main = defineCommand({
       meta: { name: 'search', description: 'Shortcut for `memorix memory search`' },
       args: {
         query: { type: 'string', description: 'Search query (also accepts the first positional argument)', required: false },
+        'include-details': { type: 'boolean', description: 'Include readable observation documents in search JSON' },
         limit: { type: 'string', description: 'Maximum results' },
         quality: { type: 'string', description: 'Retrieval profile: fast, balanced (default), or thorough' },
         status: { type: 'string', description: 'Observation status: active, resolved, or archived' },
-        'include-details': { type: 'boolean', description: 'Include readable observation documents in search JSON' },
         json: { type: 'boolean', description: 'Emit machine-readable JSON output' },
       },
       async run({ args }) {
         await runMemoryShortcut('search', {
           query: args.query ?? (args._ as string[] | undefined)?.[0],
+          'include-details': args['include-details'],
           limit: args.limit,
           quality: args.quality,
           status: args.status,
-          'include-details': args['include-details'],
           json: args.json,
         });
       },

@@ -132,18 +132,32 @@ async function loadAliasActiveSessions(projectIds: Set<string>): Promise<Session
 
 const SESSION_RESUME_OBSERVATION_LIMIT = 64;
 const SESSION_CONTEXT_OBSERVATION_LIMIT = 128;
+const SESSION_OBSERVATION_SCAN_LIMIT = 10_000;
 
+/**
+ * Newest readable rows. The store applies its limit before visibility, so
+ * private captures must not crowd out project memory: widen until enough fit.
+ */
 async function loadAliasActiveObservations(
   projectIds: Set<string>,
   limit: number = SESSION_RESUME_OBSERVATION_LIMIT,
+  reader?: ObservationReader,
 ): Promise<Observation[]> {
   const store = getObservationStore();
   const groups = await Promise.all(
-    [...projectIds].map((projectId) => store.loadByProject(projectId, {
-      status: 'active',
-      limit,
-      newestFirst: true,
-    })),
+    [...projectIds].map(async (projectId) => {
+      for (let window = limit; ; window = Math.min(SESSION_OBSERVATION_SCAN_LIMIT, window * 4)) {
+        const rows = await store.loadByProject(projectId, {
+          status: 'active',
+          limit: window,
+          newestFirst: true,
+        });
+        const readable = readableAliasObservations(rows, projectIds, reader);
+        if (readable.length >= limit || rows.length < window || window >= SESSION_OBSERVATION_SCAN_LIMIT) {
+          return readable.slice(0, limit);
+        }
+      }
+    }),
   );
   return groups.flat();
 }
@@ -320,7 +334,7 @@ export async function getSessionResumeBrief(
   const aliasSet = await resolveProjectIds(projectId);
   const [sessions, allObs] = await Promise.all([
     loadAliasSessions(aliasSet),
-    loadAliasActiveObservations(aliasSet),
+    loadAliasActiveObservations(aliasSet, SESSION_RESUME_OBSERVATION_LIMIT, reader),
   ]);
   const readableObs = readableAliasObservations(allObs, aliasSet, reader);
   const previous = sessions
@@ -553,7 +567,7 @@ export async function getSessionContext(
   const aliasSet = await resolveProjectIds(projectId);
   const [sessions, allObs] = await Promise.all([
     loadAliasSessions(aliasSet),
-    loadAliasActiveObservations(aliasSet, SESSION_CONTEXT_OBSERVATION_LIMIT),
+    loadAliasActiveObservations(aliasSet, SESSION_CONTEXT_OBSERVATION_LIMIT, reader),
   ]);
   const readableObs = readableAliasObservations(allObs, aliasSet, reader);
   /** Check if a session summary contains noise/system-self content */

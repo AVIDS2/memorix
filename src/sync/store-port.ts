@@ -15,7 +15,7 @@ import { contentHash, CREATE_SYNC_TABLES } from './journal.js';
 import { sourceProjectIdFromSyncKey, syncNamespace, userSyncNamespace, USER_SYNC_SCOPE_ID } from './namespace.js';
 import { UnshippedLocalChangeError, type SyncStorePort } from './engine.js';
 import type { SyncConflict, SyncCursor, SyncPendingBatch, SyncRowState } from './types.js';
-import { allowedSyncProjects, type SyncScope } from './policy.js';
+import { allowedSyncProjects, captureSharing, isHookCapture, type SyncScope } from './policy.js';
 
 const SEQ_KEY = 'local_sequence';
 const DEVICE_KEY = 'device_id';
@@ -37,6 +37,7 @@ export function createSqliteSyncStore(
   const scope: SyncScope = options.scope ?? 'project';
   const scopeId = scope === 'user' ? USER_SYNC_SCOPE_ID : projectId;
   const allowedProjects = allowedSyncProjects();
+  const captures = captureSharing();
   ensureSyncSchema(db, scope === 'user' ? LEGACY_PROJECT_ID : projectId);
   const getMeta = db.prepare('SELECT value FROM sync_meta WHERE key = ?');
   const setMeta = db.prepare('INSERT OR REPLACE INTO sync_meta (key, value) VALUES (?, ?)');
@@ -87,6 +88,12 @@ export function createSqliteSyncStore(
     if (!prior || prior.kind !== 'upsert' || prior.obsId == null) return;
     if (!existing && incoming.kind === 'tombstone') return; // Both sides deleted it.
     if (!existing) throw new UnshippedLocalChangeError();
+    if (isHookCapture(existing) && existing.status !== 'active') {
+      // Retiring a capture is never shipped, so it is not an unshipped edit.
+      // Compare the row as it was exchanged; nothing else edits a capture.
+      const { validUntil: _validUntil, updatedAt: _updatedAt, ...exchanged } = existing;
+      existing = { ...exchanged, status: 'active' };
+    }
     const hash = contentHash(existing);
     if (hash === prior.contentHash || hash === incoming.contentHash) return;
     // New journals fingerprint the transmitted copy. Older entries can still
@@ -125,17 +132,20 @@ export function createSqliteSyncStore(
   }
 
   function cursorKey(): string {
-    if (!allowedProjects) return `cursor:${namespace}`;
+    // Captures skipped at one level must still arrive when it is raised later.
+    const suffix = captures.level === 'off' ? '' : `:captures-${captures.level}`;
+    if (!allowedProjects) return `cursor:${namespace}${suffix}`;
     // A cursor only covers the projects it was read with. Each list gets its
     // own, so a project allowed later is read from the start of the relay.
     const list = createHash('sha256').update(JSON.stringify([...allowedProjects].sort())).digest('hex');
-    return `cursor:${namespace}:${list}`;
+    return `cursor:${namespace}:${list}${suffix}`;
   }
 
   return {
     projectId: () => scopeId,
     scope: () => scope,
     allowedProjects: () => allowedProjects,
+    captures: () => captures,
     namespace: () => namespace,
     deviceId: ensureDevice,
     assertCanPublish,
@@ -314,6 +324,18 @@ export function createSqliteSyncStore(
   };
 }
 
+/** Which of these local rows came from another device and were never sent from here. */
+export function importedObservationIds(dataDir: string, ids: number[]): Set<number> {
+  if (ids.length === 0) return new Set();
+  const db = getDatabase(dataDir);
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_row_state'").get()) return new Set();
+  const rows = db.prepare(
+    `SELECT obsId FROM sync_row_state
+     WHERE kind = 'upsert' AND shippedSeq = 0 AND obsId IN (SELECT value FROM json_each(?))`,
+  ).all(JSON.stringify(ids)) as Array<{ obsId: number }>;
+  return new Set(rows.map((row) => row.obsId));
+}
+
 function ensureSyncSchema(db: any, projectId: string): void {
   db.exec(CREATE_SYNC_TABLES);
   const columns = db.prepare('PRAGMA table_info(sync_row_state)').all() as Array<{ name: string }>;
@@ -325,6 +347,7 @@ function ensureSyncSchema(db: any, projectId: string): void {
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS sync_row_state_project_key ON sync_row_state(projectId, syncKey)');
   db.exec('CREATE INDEX IF NOT EXISTS sync_row_state_project_idx ON sync_row_state(projectId)');
+  db.exec('CREATE INDEX IF NOT EXISTS sync_row_state_obs_idx ON sync_row_state(obsId)');
   db.exec('CREATE INDEX IF NOT EXISTS sync_outbox_project_idx ON sync_outbox(projectId, namespace, deviceId, sequence)');
 
   // Attach legacy live rows to the project they already belong to. Legacy

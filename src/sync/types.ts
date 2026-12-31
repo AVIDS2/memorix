@@ -172,6 +172,8 @@ export interface SyncReport {
   redacted: number;
   /** Remote changes not applied because their project is not allowed here. */
   withheld: number;
+  /** Remote automatic captures not stored because of this device's setting. */
+  capturesSkipped: number;
   conflicts: number;
   pending: number;
   dryRun: boolean;

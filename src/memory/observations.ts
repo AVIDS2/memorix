@@ -71,6 +71,8 @@ export interface ObservationRuntimeOptions {
   skipCorpusLoad?: boolean;
   /** Force a maintenance worker to load the corpus for vector backfill. */
   forceCorpusLoad?: boolean;
+  /** Restrict a fresh detached worker's in-memory corpus to its triggering project. */
+  backfillProjectId?: string;
 }
 
 let embeddingWriteMode: ObservationEmbeddingWriteMode = 'background';
@@ -440,7 +442,7 @@ export async function initObservations(
   await initObservationStore(dir);
   const store = getObservationStore();
 
-  if (projectDir === dir && loadedObservationStore === store) {
+  if (!options.backfillProjectId && projectDir === dir && loadedObservationStore === store) {
     if (options.skipCorpusLoad || corpusLoaded) return;
   }
 
@@ -453,6 +455,16 @@ export async function initObservations(
   if (options.skipCorpusLoad) {
     observations = [];
     corpusLoaded = false;
+    loadedObservationStore = store;
+    return;
+  }
+
+  if (options.backfillProjectId) {
+    // First-vector schema upgrades reuse this snapshot. Keep all statuses,
+    // but never hydrate or schedule another project's observations.
+    observations = await store.loadByProject(options.backfillProjectId);
+    largeCorpusLazyMode = false;
+    corpusLoaded = false; // A later ordinary initialization still needs the full corpus.
     loadedObservationStore = store;
     return;
   }

@@ -6,6 +6,7 @@ const mockBatchGenerateEmbeddings = vi.fn();
 const mockHydrateIndexForStartup = vi.fn();
 const mockInsertObservation = vi.fn();
 const mockLoadObservationsJson = vi.fn();
+const mockLoadByProject = vi.fn();
 const mockLoadIdCounter = vi.fn();
 const mockIsEmbeddingEnabled = vi.fn();
 const mockHasObservationVector = vi.fn();
@@ -41,6 +42,7 @@ vi.mock('../../src/store/persistence.js', () => ({
 vi.mock('../../src/store/obs-store.js', () => {
   const store = {
     loadAll: mockLoadObservationsJson,
+    loadByProject: mockLoadByProject,
     loadIdCounter: mockLoadIdCounter,
     ensureFresh: vi.fn().mockResolvedValue(false),
     close: vi.fn(),
@@ -81,6 +83,7 @@ describe('prepareSearchIndex', () => {
     mockHydrateIndexForStartup.mockReset();
     mockInsertObservation.mockReset();
     mockLoadObservationsJson.mockReset();
+    mockLoadByProject.mockReset();
     mockLoadIdCounter.mockReset();
     mockIsEmbeddingEnabled.mockReset();
     mockHasObservationVector.mockReset();
@@ -91,6 +94,48 @@ describe('prepareSearchIndex', () => {
     mockGetPersistentSemanticVectorIds.mockResolvedValue(null);
     mockIsEmbeddingExplicitlyDisabled.mockReset();
     mockIsEmbeddingExplicitlyDisabled.mockReturnValue(false);
+  });
+
+  it.each(['absent', 'due', 'single'])('isolates detached startup with B %s', async scenario => {
+    const a = { id: 1, projectId: 'A', status: 'resolved' };
+    const b = { id: 2, projectId: 'B', status: 'active' };
+    mockLoadObservationsJson.mockResolvedValue(scenario === 'single' ? [a] : [a, b]);
+    mockLoadByProject.mockResolvedValue([a]);
+    mockLoadIdCounter.mockResolvedValue(3);
+    mockHydrateIndexForStartup.mockResolvedValue(1);
+    const { initObservations, prepareSearchIndex, getVectorMissingIds } = await import('../../src/memory/observations.js');
+    const { MaintenanceJobStore, MaintenanceJobWorker } = await import('../../src/runtime/maintenance-jobs.js');
+    const { closeAllDatabases } = await import('../../src/store/sqlite-db.js');
+    const queue = new MaintenanceJobStore(dataDir);
+    const now = Date.now();
+    try {
+      if (scenario === 'due') {
+        queue.enqueue({ projectId: 'B', kind: 'vector-backfill', dedupeKey: 'vector-backfill', now: now - 1000 });
+      }
+      const before = queue.list({ projectId: 'B' });
+      await initObservations(dataDir, { backfillProjectId: 'A' });
+      await prepareSearchIndex({ awaitMissingVectors: true });
+      expect(mockLoadByProject).toHaveBeenCalledWith('A');
+      expect(mockLoadObservationsJson).not.toHaveBeenCalled();
+      expect(getVectorMissingIds()).toEqual([1]);
+      await vi.waitFor(() => expect(queue.list({ projectId: 'A' })).toHaveLength(1));
+      const handled: string[] = [];
+      const handle = async (job: { projectId: string }) => {
+        handled.push(job.projectId);
+        return { action: 'complete' as const };
+      };
+      const scoped = new MaintenanceJobWorker(queue, handle, { projectId: 'A', kinds: ['vector-backfill'] });
+      expect((await scoped.runOnce(now + 5000)).state).toBe('completed');
+      expect((await scoped.runOnce(now + 5000)).state).toBe('idle');
+      expect(handled).toEqual(['A']);
+      expect(queue.list({ projectId: 'B' })).toEqual(before);
+      if (scenario === 'due') {
+        await new MaintenanceJobWorker(queue, handle, { kinds: ['vector-backfill'] }).runOnce(now + 5000);
+        expect(handled).toEqual(['A', 'B']);
+      }
+    } finally {
+      closeAllDatabases();
+    }
   });
 
   it('hydrates the lexical index without triggering batch embeddings and queues active docs for backfill', async () => {

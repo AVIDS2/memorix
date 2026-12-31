@@ -172,7 +172,15 @@ export async function runSync(
         projectId: store.projectId(),
       });
       if (changes.length > 0) {
-        const chunks = chunkChanges(changes);
+        const chunks = chunkChanges(changes, {
+          formatVersion: 3,
+          namespace: remote.namespace,
+          projectId: store.projectId(),
+          deviceId: opts.deviceId,
+          sequence: 0,
+          producedAt: nowIso(),
+          entries: [],
+        });
         for (const chunk of chunks) {
           const sequence = opts.dryRun ? 0 : await store.nextSequence();
           const batch: ChangeBatch = {
@@ -372,17 +380,22 @@ function validateBatches(batches: ChangeBatch[], projectId: string, namespace: s
   }
 }
 
-function chunkChanges<T extends { entry: ChangeBatch['entries'][number] }>(changes: T[]): T[][] {
+/** Split changes so that each batch fits the relay limit together with its envelope. */
+function chunkChanges<T extends { entry: ChangeBatch['entries'][number] }>(changes: T[], envelope: ChangeBatch): T[][] {
+  const envelopeBytes = Buffer.byteLength(
+    JSON.stringify({ ...envelope, sequence: Number.MAX_SAFE_INTEGER, entries: [] }),
+    'utf8',
+  );
   const chunks: T[][] = [];
   let current: T[] = [];
-  let currentBytes = 2;
+  let currentBytes = envelopeBytes;
   for (const change of changes) {
     const bytes = Buffer.byteLength(JSON.stringify(change.entry), 'utf8') + 1;
-    if (bytes + 2 > MAX_BATCH_BYTES) throw new Error('[memorix] one sync event is too large for the relay');
+    if (envelopeBytes + bytes > MAX_BATCH_BYTES) throw new Error('[memorix] one sync event is too large for the relay');
     if (current.length > 0 && currentBytes + bytes > MAX_BATCH_BYTES) {
       chunks.push(current);
       current = [];
-      currentBytes = 2;
+      currentBytes = envelopeBytes;
     }
     current.push(change);
     currentBytes += bytes;
@@ -416,7 +429,7 @@ async function replaceUnredactedBatches(
         state: state && { ...state, revision: version.revision, contentHash: hash },
       };
     });
-    for (const chunk of chunkChanges(changes)) {
+    for (const chunk of chunkChanges(changes, batch)) {
       const sequence = await store.nextSequence();
       await store.enqueueBatch({
         batch: { ...batch, sequence, producedAt: nowIso(), entries: chunk.map((change) => change.entry) },

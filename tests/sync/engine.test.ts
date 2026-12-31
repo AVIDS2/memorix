@@ -303,6 +303,22 @@ describe('runSync end-to-end', () => {
     expect(B.cursor.applied.remote).toBe(105);
   });
 
+  it('splits a push whose entries only exceed the batch limit together with the envelope', async () => {
+    // Sweep the total entry size across the limit in steps smaller than the
+    // envelope, so one of the pairs lands between the two sums.
+    for (let size = 374_300; size <= 375_000; size += 40) {
+      const remote = new FakeRemote();
+      const A = new FakeStore('A', [
+        obs({ id: 1, title: 'first', narrative: 'x'.repeat(size) }),
+        obs({ id: 2, title: 'second', narrative: 'x'.repeat(size) }),
+      ]);
+      expect((await runSync(A, remote, { deviceId: 'A', ...both })).pushed).toBe(2);
+      for (const batch of remote.batches) {
+        expect(Buffer.byteLength(JSON.stringify(batch), 'utf8')).toBeLessThanOrEqual(750_000);
+      }
+    }
+  });
+
   it('replicates other-project rows when scope is user', async () => {
     const remote = new FakeRemote('user-global');
     const A = new FakeStore('A', [

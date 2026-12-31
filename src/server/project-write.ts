@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { countTextTokens } from '../compact/token-budget.js';
 import { containsCredential } from '../memory/secret-filter.js';
@@ -78,7 +78,6 @@ function plan(db: DatabaseSync, projectId: string, input: ProjectMutation, now: 
     Number(db.prepare('SELECT COALESCE(MAX(id),0) AS n FROM observations').get()?.n) + 1);
   if (!prior) {
     if (!Number.isSafeInteger(id + 1) || id < 1) throw new Error('Invalid next ID');
-    db.prepare("UPDATE meta SET value=? WHERE key='next_id'").run(String(id + 1));
   }
   return [{ changed: true, observation: {
     ...prior, ...fields, id, projectId, revisionCount: revision + 1,
@@ -88,29 +87,96 @@ function plan(db: DatabaseSync, projectId: string, input: ProjectMutation, now: 
   } }];
 }
 
-/** Called only inside a live write grant. A replay never revisits the topic's current state. */
-export function applyProjectWrite(db: DatabaseSync, grant: Grant, input: unknown) {
-  const request = projectMutation.parse(input);
-  const { projectId, accountId } = grant;
-  const { operationId, action } = request;
-  const digest = createHash('sha256').update(JSON.stringify(request)).digest('hex');
-  const key = [accountId, projectId, operationId] as const;
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const intent = (request: ProjectMutation) => hash({ ...request, operationId: undefined });
+
+function transaction<T>(db: DatabaseSync, run: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS remote_operations (
       account_id TEXT NOT NULL, project_id TEXT NOT NULL, operation_id TEXT NOT NULL,
       request_hash TEXT NOT NULL, result_json TEXT NOT NULL,
       PRIMARY KEY (account_id, project_id, operation_id)
-    ) STRICT`);
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS remote_pending (
+      account_id TEXT NOT NULL, project_id TEXT NOT NULL, intent_hash TEXT NOT NULL,
+      device_id TEXT NOT NULL, operation_id TEXT NOT NULL, state_hash TEXT NOT NULL,
+      PRIMARY KEY (account_id, project_id, intent_hash, device_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS remote_pending_operation ON remote_pending(account_id, project_id, operation_id)`);
+    const result = run();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+// Fence the affected targets, never an unrelated project's storage generation.
+function state(db: DatabaseSync, project: string, request: ProjectMutation) {
+  const select = 'SELECT id, revisionCount, status, writeGeneration, updatedAt, supersededBy, visibility FROM observations WHERE projectId=?';
+  if (request.action === 'store') {
+    return hash(db.prepare(select + ' AND topicKey=? ORDER BY id LIMIT 2').all(project, request.topicKey));
+  }
+  const get = db.prepare(select + ' AND id=?');
+  return hash(request.ids.map(id => get.get(project, id)));
+}
+
+export function prepareProjectWrite(db: DatabaseSync, grant: Grant, deviceId: string, input: unknown) {
+  const request = projectMutation.parse(input);
+  const { accountId, projectId } = grant;
+  return transaction(db, () => {
+    const key = [accountId, projectId, intent(request)] as const;
+    const prior = db.prepare(`SELECT operation_id, state_hash FROM remote_pending
+      WHERE account_id=? AND project_id=? AND intent_hash=? LIMIT 1`).get(...key);
+    const snapshot = state(db, projectId, request);
+    if (prior && prior.state_hash !== snapshot) throw new WriteConflict('Target changed since preparation');
+    // A committed retry can have a now-obsolete expectedRevision. Validate only new work here.
+    if (!prior) plan(db, projectId, request, new Date().toISOString());
+    const operationId = prior ? String(prior.operation_id) : randomUUID();
+    db.prepare(`INSERT INTO remote_pending VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(account_id, project_id, intent_hash, device_id) DO NOTHING`)
+      .run(...key, deviceId, operationId, snapshot);
+    return { operationId };
+  });
+}
+
+export function acknowledgeProjectWrite(db: DatabaseSync, grant: Grant, deviceId: string, operationId: string) {
+  return transaction(db, () => {
+    const key = [grant.accountId, grant.projectId, operationId] as const;
+    if (!db.prepare('SELECT 1 FROM remote_operations WHERE account_id=? AND project_id=? AND operation_id=?').get(...key)) {
+      throw new WriteConflict('Uncommitted operation');
+    }
+    db.prepare('DELETE FROM remote_pending WHERE account_id=? AND project_id=? AND operation_id=? AND device_id=?')
+      .run(...key, deviceId);
+    return { acknowledged: true };
+  });
+}
+
+/** Without a device this is the original explicit-ID protocol. Both paths share one receipt ledger. */
+export function applyProjectWrite(db: DatabaseSync, grant: Grant, input: unknown, deviceId?: string) {
+  const request = projectMutation.parse(input);
+  const { projectId, accountId } = grant;
+  const { operationId, action } = request;
+  const digest = hash(request);
+  const key = [accountId, projectId, operationId] as const;
+  return transaction(db, () => {
+    const pending = db.prepare(`SELECT intent_hash, state_hash FROM remote_pending
+      WHERE account_id=? AND project_id=? AND operation_id=? AND (? IS NULL OR device_id=?) LIMIT 1`)
+      .get(...key, deviceId ?? null, deviceId ?? null);
+    if (pending && (pending.intent_hash !== intent(request) || pending.state_hash !== state(db, projectId, request))) {
+      throw new WriteConflict('Pending operation changed');
+    }
     const previous = db.prepare(`SELECT request_hash, result_json FROM remote_operations
       WHERE account_id=? AND project_id=? AND operation_id=?`).get(...key);
     if (previous) {
       if (previous.request_hash !== digest) throw new WriteConflict('Operation conflict');
       const receipt = writeReceipt.parse(JSON.parse(String(previous.result_json)));
       if (receipt.operationId !== operationId || receipt.action !== action) throw new Error('Invalid receipt');
-      db.exec('COMMIT');
       return { replayed: true, receipt };
     }
+    if (deviceId !== undefined && !pending) throw new WriteConflict('Preparation required');
 
     const committedAt = new Date().toISOString();
     const updates = plan(db, projectId, request, committedAt);
@@ -118,6 +184,9 @@ export function applyProjectWrite(db: DatabaseSync, grant: Grant, input: unknown
     const changes = updates.map(({ observation, changed }) => {
       const { id, revisionCount, status } = observation;
       if (changed) {
+        if (action === 'store' && revisionCount === 1) {
+          db.prepare("UPDATE meta SET value=? WHERE key='next_id'").run(String(id + 1));
+        }
         writeObservationInTransaction(db, { ...observation, writeGeneration: generation });
         enqueueMaintenanceInTransaction(db, {
           projectId, kind: 'observation-project', dedupeKey: 'observation-project:' + id, payload: { observationId: id },
@@ -131,10 +200,10 @@ export function applyProjectWrite(db: DatabaseSync, grant: Grant, input: unknown
     const receipt = writeReceipt.parse({ operationId, action, committedAt, changes });
     db.prepare('INSERT INTO remote_operations (account_id, project_id, operation_id, request_hash, result_json) VALUES (?,?,?,?,?)')
       .run(...key, digest, JSON.stringify(receipt));
-    db.exec('COMMIT');
+    if (pending) {
+      db.prepare('UPDATE remote_pending SET state_hash=? WHERE account_id=? AND project_id=? AND operation_id=?')
+        .run(state(db, projectId, request), ...key);
+    }
     return { replayed: false, receipt };
-  } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK');
-    throw error;
-  }
+  });
 }

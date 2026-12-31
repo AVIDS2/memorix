@@ -8,7 +8,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod/v4';
 import { resolveGitRemoteIdentity } from '../../project/remote-identity.js';
 import { projectMutation, writeBinding } from '../../remote/write-contract.js';
-import { applyProjectWrite, WriteConflict } from '../../server/project-write.js';
+import { acknowledgeProjectWrite, applyProjectWrite, prepareProjectWrite, WriteConflict } from '../../server/project-write.js';
 import { getCliInvocation } from '../invocation.js';
 import { parseTcpPort } from '../port.js';
 import { parseJsonBody } from './serve-http.js';
@@ -37,11 +37,11 @@ function open(file: string, readOnly: boolean) {
 }
 
 function withWriteGrant<T>(
-  accessDir: string, token: string, origin: string, run: (grant: z.infer<typeof writeBinding>) => T,
+  accessDir: string, token: string, origin: string, run: (grant: z.infer<typeof writeBinding>, deviceId: string) => T,
 ): T | undefined {
   const devices = open(join(accessDir, 'remote-devices.sqlite'), true);
   try {
-    const rows = devices.prepare(`SELECT d.account_id, g.project_id FROM devices d
+    const rows = devices.prepare(`SELECT d.account_id, d.device_id, g.project_id FROM devices d
       JOIN grants g ON d.account_id=g.account_id AND d.device_id=g.device_id
       WHERE d.digest=? AND g.origin=? AND g.access='write' LIMIT 2`)
       .all(createHash('sha256').update(token).digest('hex'), origin);
@@ -54,7 +54,7 @@ function withWriteGrant<T>(
         .all(origin, grant.projectId);
       if (matches.length !== 1 || matches[0].account_id !== accountId ||
           matches[0].project_id !== projectId || matches[0].origin !== origin) return;
-      return run(grant);
+      return run(grant, z.string().min(1).parse(rows[0].device_id));
     } finally { registry.close(); }
   } finally { devices.close(); }
 }
@@ -69,8 +69,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, accessDir: stri
   const deny = () => respond(res, 403, { error: 'Access denied' });
   if (headers.host?.length !== 1 || !/^127\.0\.0\.1(?::\d{1,5})?$/.test(req.headers.host ?? '') ||
       headers.origin || headers['mcp-project-root'] || headers['mcp-project-handle']) return deny();
-  if (req.method === 'GET' && req.url === '/health') return respond(res, 200, { mode: 'remote-write' });
-  if (req.method !== 'POST' || (req.url !== '/v1/bind' && req.url !== '/v1/operations')) {
+  if (req.method === 'GET' && req.url === '/health') return respond(res, 200, { mode: 'remote-write', recovery: 'server-v1' });
+  if (req.method !== 'POST' || !['/v1/bind', '/v1/operations', '/v1/prepare', '/v1/commit', '/v1/ack'].includes(req.url ?? '')) {
     return respond(res, 404, { error: 'Unknown endpoint' });
   }
   const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization ?? '')?.[1];
@@ -78,18 +78,22 @@ async function handle(req: IncomingMessage, res: ServerResponse, accessDir: stri
   if (headers.authorization?.length !== 1 || !token || origins?.length !== 1 ||
       resolveGitRemoteIdentity(origins[0])?.origin !== origins[0]) return deny();
   const raw = await parseJsonBody(req, 256 * 1024);
-  const input = req.url === '/v1/operations' ? envelope.parse(raw) : undefined;
+  const input = req.url === '/v1/bind' ? undefined : req.url === '/v1/ack'
+    ? z.strictObject({ binding: writeBinding, operationId: z.uuid() }).parse(raw) : envelope.parse(raw);
   if (!input) z.strictObject({}).parse(raw);
 
   // No await between the authority check and COMMIT, including when returning a replay.
-  const result = withWriteGrant(accessDir, token, origins[0], binding => {
+  const result = withWriteGrant(accessDir, token, origins[0], (binding, deviceId) => {
     if (!input) return { binding };
     if (input.binding.origin !== binding.origin || input.binding.accountId !== binding.accountId ||
         input.binding.projectId !== binding.projectId) return;
     if (existsSync(join(dataDir, 'semantic-index'))) throw new Error('Writer requires an unindexed store');
     const db = open(join(dataDir, 'memorix.db'), false);
-    try { return { binding, ...applyProjectWrite(db, binding, input.operation) }; }
-    finally { db.close(); }
+    try {
+      if ('operationId' in input) return { binding, ...acknowledgeProjectWrite(db, binding, deviceId, input.operationId) };
+      if (req.url === '/v1/prepare') return { binding, ...prepareProjectWrite(db, binding, deviceId, input.operation) };
+      return { binding, ...applyProjectWrite(db, binding, input.operation, req.url === '/v1/commit' ? deviceId : undefined) };
+    } finally { db.close(); }
   });
   if (!result) return deny();
   respond(res, 200, result);

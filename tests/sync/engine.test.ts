@@ -251,6 +251,42 @@ describe('runSync end-to-end', () => {
     expect(remote.batches).toHaveLength(1);
   });
 
+  it.each<[string, (store: FakeStore) => void]>([
+    ['made personal', (store) => { store.rows.set(1, { ...store.rows.get(1)!, visibility: 'personal' }); }],
+    ['shared with one agent', (store) => { store.rows.set(1, { ...store.rows.get(1)!, sharedWithAgentIds: ['agent-b'] }); }],
+    ['deleted', (store) => { store.rows.delete(1); }],
+  ])('never sends a queued note that was %s before the retry', async (_change, change) => {
+    const remote = new FakeRemote();
+    remote.failNextPush = true;
+    const A = new FakeStore('A', [obs({ id: 1, title: 'withdrawn-note' }), obs({ id: 2, title: 'other-note' })]);
+    const B = new FakeStore('B');
+    await expect(runSync(A, remote, { deviceId: 'A', ...both })).rejects.toThrow('temporary remote failure');
+    change(A);
+    await runSync(A, remote, { deviceId: 'A', ...both });
+    expect(JSON.stringify(remote.batches)).not.toContain('withdrawn-note');
+    expect(A.pending).toHaveLength(0);
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    expect([...B.rows.values()].map((row) => row.title)).toEqual(['other-note']);
+    expect((await runSync(A, remote, { deviceId: 'A', ...both })).pushed).toBe(0);
+  });
+
+  it('retracts a queued note that had already reached the relay when it became personal', async () => {
+    const remote = new FakeRemote();
+    const push = remote.push.bind(remote);
+    remote.push = async (batch) => { await push(batch); throw new Error('connection lost'); };
+    const A = new FakeStore('A', [obs({ id: 1, title: 'withdrawn-note' })]);
+    const B = new FakeStore('B');
+    await expect(runSync(A, remote, { deviceId: 'A', ...both })).rejects.toThrow('connection lost');
+    remote.push = push;
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    expect(B.find('withdrawn-note')).toBeDefined();
+    A.rows.set(1, { ...A.rows.get(1)!, visibility: 'personal' });
+    await runSync(A, remote, { deviceId: 'A', ...both });
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    expect(B.find('withdrawn-note')).toBeUndefined();
+    expect(A.find('withdrawn-note')).toBeDefined();
+  });
+
   it('fails closed on a foreign project or tampered content hash', async () => {
     const remote = new FakeRemote();
     remote.batches.push({

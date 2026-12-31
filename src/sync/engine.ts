@@ -9,7 +9,7 @@
 import type { Observation } from '../types.js';
 import { computeChanges, contentHash, nowIso } from './journal.js';
 import { compareVersion, mergeOne } from './merge.js';
-import { eligibleObservations, type SyncScope } from './policy.js';
+import { eligibleObservations, syncEligibility, type SyncScope } from './policy.js';
 import { isSafeSyncDeviceId, sourceProjectIdFromSyncKey } from './namespace.js';
 import { redactObservation, restoreOriginals } from './redact.js';
 import type {
@@ -139,7 +139,10 @@ export async function runSync(
           if (pendingBatch.batch.deviceId !== opts.deviceId) {
             throw new Error('[memorix] sync outbox rejected: batch belongs to another device');
           }
-          if (!pendingBatch.batch.entries.every((entry) => isAllowedEntry(entry, allowed))) {
+          if (
+            !pendingBatch.batch.entries.every((entry) => isAllowedEntry(entry, allowed))
+            || await holdsUnshareableRow(store, pendingBatch, allowed)
+          ) {
             await withdrawBatch(store, pendingBatch);
             continue;
           }
@@ -313,8 +316,23 @@ function isAllowedEntry(entry: ChangeBatch['entries'][number], allowed: Readonly
   return isAllowedKey(entry.syncKey, allowed) && (!entry.row || allowed.has(entry.row.projectId));
 }
 
+/** True when a queued note was deleted or may no longer be shared since it was queued. */
+async function holdsUnshareableRow(
+  store: SyncStorePort,
+  pending: SyncPendingBatch,
+  allowed: ReadonlySet<string> | undefined,
+): Promise<boolean> {
+  for (const state of pending.states) {
+    if (state.kind !== 'upsert' || state.obsId == null) continue;
+    const row = await store.getById(state.obsId);
+    if (!row || (allowed && !allowed.has(row.projectId))) return true;
+    if (!syncEligibility(row, store.projectId(), store.scope()).eligible) return true;
+  }
+  return false;
+}
+
 /**
- * Drop a queued batch that holds a project which is no longer allowed. The
+ * Drop a queued batch that holds a row which may no longer be shared. The
  * relay may already have it, so its versions stay used; the empty hash marks
  * the rows as changed and the next push ships them under a newer version.
  */

@@ -7,6 +7,7 @@ import { compactDetail, compactSearch, compactTimeline } from '../../compact/eng
 import { resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
 import { listObservationRevisions } from '../../memory/observation-history.js';
 import { formatGraphContextPrompt } from '../../memory/graph-context.js';
+import { remoteProfileSelected } from '../invocation.js';
 import { readProjectGraphContext } from '../../memory/project-graph-context.js';
 import { applyDeduplicationPlan, planMemoryDeduplication } from '../../memory/deduplication.js';
 import { canManageObservation, filterReadableObservations, resolveObservationVisibility } from '../../memory/visibility.js';
@@ -77,7 +78,17 @@ export default defineCommand({
     'include-inactive': { type: 'boolean', description: 'Kebab-case alias for --includeInactive' },
     json: { type: 'boolean', description: 'Emit machine-readable JSON output' },
   },
-  run: async ({ args }) => {
+  run: async ({ args, rawArgs }) => {
+    if (remoteProfileSelected() && rawArgs?.[0] === 'long-term') {
+      const json = rawArgs.some(arg => ['--briefJson', '--brief-json', '--json'].includes(arg));
+      try {
+        const { runPersonalCli } = await import('../remote-personal.js');
+        await runPersonalCli(rawArgs.slice(1), json);
+      } catch (error) {
+        emitError(error instanceof Error ? error.message : 'Personal memory unavailable.', json);
+      }
+      return;
+    }
     const action = (args._ as string[])?.[0] || '';
     const positional = ((args._ as string[]) ?? []).slice(1);
     const longTermAction = action === 'long-term'
@@ -87,6 +98,7 @@ export default defineCommand({
 
     try {
       const readOnlyActions = new Set(['', 'privacy', 'local', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
+      if (remoteProfileSelected()) throw new Error('Unsupported remote operation. Local access is disabled.');
       const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
       const context = readOnlyActions.has(action) || longTermReadOnly

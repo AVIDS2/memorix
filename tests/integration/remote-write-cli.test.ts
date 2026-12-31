@@ -22,7 +22,7 @@ it.skipIf(!process.env.CI && !existsSync(cli))('retries remote writes without cr
   const ids: string[] = [];
   const acknowledgements: string[] = [];
   const pending = new Map<string, string>();
-  let mode: 'lost' | 'ok' | '401' | '403' | 'offline' | 'wrong-id' | 'conflict' | 'old-health' | 'ack-failed' = 'lost';
+  let mode: 'lost' | 'ok' | '401' | '403' | 'offline' | 'wrong-id' | 'conflict' | 'old-health' | 'ack-failed' | 'prepare-retired' | 'commit-retired' | 'ack-retired' = 'lost';
   let credentialRequests = 0;
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
@@ -54,8 +54,8 @@ it.skipIf(!process.env.CI && !existsSync(cli))('retries remote writes without cr
     expect(request.binding).toEqual(binding);
     if (req.url === '/v1/ack') {
       acknowledgements.push(request.operationId);
-      if (mode === 'ack-failed') {
-        res.writeHead(503);
+      if (mode === 'ack-failed' || mode === 'ack-retired') {
+        res.writeHead(mode === 'ack-retired' ? 410 : 503);
         res.end('{}');
         return;
       }
@@ -67,6 +67,11 @@ it.skipIf(!process.env.CI && !existsSync(cli))('retries remote writes without cr
     expect(operationId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
     expect(action).toBe('store');
     if (req.url === '/v1/prepare') {
+      if (mode === 'prepare-retired') {
+        res.writeHead(410);
+        res.end('{}');
+        return;
+      }
       const key = JSON.stringify({ ...request.operation, operationId: undefined });
       const savedId = pending.get(key) ?? randomUUID();
       pending.set(key, savedId);
@@ -76,6 +81,11 @@ it.skipIf(!process.env.CI && !existsSync(cli))('retries remote writes without cr
     expect(req.url).toBe('/v1/commit');
     expect([...pending.values()]).toContain(operationId);
     ids.push(operationId);
+    if (mode === 'commit-retired') {
+      res.writeHead(410);
+      res.end('{}');
+      return;
+    }
     if (mode === 'conflict') {
       for (const [key, id] of pending) if (id === operationId) pending.delete(key);
       res.writeHead(409);
@@ -112,6 +122,7 @@ it.skipIf(!process.env.CI && !existsSync(cli))('retries remote writes without cr
       expect(error.stdout).toBe('');
       expect(error.stderr.includes(token)).toBe(false);
       expect(existsSync(dataDir)).toBe(false);
+      return error;
     };
     await denied();
     expect(ids).toHaveLength(2);
@@ -143,6 +154,27 @@ it.skipIf(!process.env.CI && !existsSync(cli))('retries remote writes without cr
     const beforeOldHealth = credentialRequests;
     await denied();
     expect(credentialRequests).toBe(beforeOldHealth);
+    mode = 'prepare-retired';
+    const beforePrepareRetired = ids.length;
+    const prepareRetired = await denied();
+    expect(prepareRetired.stderr).toMatch(/retired/i);
+    expect(prepareRetired.stderr).toContain('--expected-revision');
+    expect(ids).toHaveLength(beforePrepareRetired);
+    mode = 'commit-retired';
+    const beforeCommitRetired = ids.length;
+    const beforeRetiredAck = acknowledgements.length;
+    const commitRetired = await denied();
+    expect(commitRetired.stderr).toMatch(/retired/i);
+    expect(commitRetired.stderr).toContain('--expected-revision');
+    expect(ids).toHaveLength(beforeCommitRetired + 1);
+    expect(acknowledgements).toHaveLength(beforeRetiredAck);
+    mode = 'ack-retired';
+    const beforeAckRetired = ids.length;
+    const ackRetired = await run();
+    expect(JSON.parse(ackRetired.stdout).receipt.operationId).toBe(ids.at(-1));
+    expect(ackRetired.stderr).toContain('acknowledgement is uncertain');
+    expect(ids).toHaveLength(beforeAckRetired + 1);
+    expect(existsSync(dataDir)).toBe(false);
     for (mode of ['401', '403', 'offline'] as const) await denied();
     expect(existsSync(dataDir)).toBe(false);
     expect(existsSync(path.join(root, '.memorix', 'remote-write-journal'))).toBe(false);

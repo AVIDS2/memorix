@@ -103,6 +103,8 @@ export async function remoteWrite(action: string, args: Record<string, unknown>,
   checkLegacyPending(scope, hash({ ...request, operationId: undefined }));
   const prepared = await post('/v1/prepare', JSON.stringify({ binding, operation: request })).catch(() => null);
   const conflict = 'Remote write conflict. Review the latest target and use --expected-revision for a new intent.';
+  const retired = 'Remote write receipt retired. Review the latest target before deciding on a new intent with --expected-revision.';
+  if (prepared?.status === 410) throw new Error(retired);
   if (prepared?.status === 409) throw new Error(conflict);
   if (prepared?.status !== 200) throw new Error('Remote preparation failed. No commit sent.');
   const ticket = z.strictObject({ binding: writeBinding, operationId: z.uuid() })
@@ -115,6 +117,7 @@ export async function remoteWrite(action: string, args: Record<string, unknown>,
   for (let attempt = 0; attempt < 2; attempt++) {
     const response = await post('/v1/commit', body).catch(() => null);
     if (!response || response.status >= 500) continue;
+    if (response.status === 410) throw new Error(retired);
     if (response.status === 409) throw new Error(conflict);
     if (response.status !== 200) throw new Error('Remote write rejected (HTTP ' + response.status + ').');
     const value = await response.json().catch(() => null);

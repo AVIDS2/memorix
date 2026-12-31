@@ -45,6 +45,17 @@ own reservation. An abandoned reservation may remain on the server. If a
 target changed while the operation was pending, inspect the current state
 before choosing a fresh `--expected-revision`. Do not retry blindly on conflict.
 
+The server has no default expiry. An administrator may explicitly select a UTC
+cutoff to retire pending intents. A 410 from prepare or commit means the intent
+is retired. Stop and inspect the current target before deliberately starting a
+new operation with its current `--expected-revision`. The CLI never adds a
+revision automatically. A 410 from acknowledgement does not undo a verified
+receipt or trigger another write; keep the receipt and note the warning.
+
+If the server is offline or the device has been revoked, stop and verify access
+and the target state when access is restored. Repeated commands cannot resolve a
+retired intent or restore access. The CLI does not fall back to local writes.
+
 After acknowledgement a repeat can get a new receipt. Unchanged content and
 completed transitions do not increment revisions. For intentional A to B to A
 edits, acknowledge each change. A server cannot identify intent before it

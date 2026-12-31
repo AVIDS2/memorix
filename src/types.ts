@@ -330,6 +330,8 @@ export interface IndexEntry {
   visibility?: ObservationVisibility;
   /** Explainable recall: why this result matched. */
   matchedFields?: string[];
+  /** Scored candidate sources for persistent hybrid results, independent of literal field matches. */
+  retrievalSources?: Array<'fts' | 'vector'>;
   /** Entity name — used for entity-affinity scoring and workstream deduplication. */
   entityName?: string;
   /** Document type: observation or mini-skill (Phase 3a) */

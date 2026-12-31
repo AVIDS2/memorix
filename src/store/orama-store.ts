@@ -369,6 +369,7 @@ function observationToSearchDocument(observation: Observation): MemorixDocument 
 }
 
 type SearchHitLike = {
+  retrievalSources?: IndexEntry['retrievalSources'];
   id: string;
   score: number;
   document: MemorixDocument;
@@ -681,6 +682,8 @@ async function searchPersistentSemantically(
       const key = makeEntryKey(hit.document.projectId, hit.document.observationId);
       scores.set(key, (scores.get(key) ?? 0) + 0.6 / (RRF_K + index + 1));
     }
+    // Snapshot the lexical votes before the vector pass adds new keys.
+    const lexicalKeys = new Set(scores.keys());
     for (const [index, hit] of vectorHits.entries()) {
       const key = vectorDocumentKeys.get(semanticVectorKey(hit.projectId, hit.observationId));
       if (!key) continue;
@@ -691,21 +694,25 @@ async function searchPersistentSemantically(
     const hits = [...scores.entries()]
       .sort((left, right) => right[1] - left[1])
       .slice(0, limit)
-      .map(([key, score]) => ({
-        id: documents.get(key)!.id,
-        score,
-        document: documents.get(key)!,
-      }));
+      .map(([key, score]): SearchHitLike => {
+        const document = documents.get(key)!;
+        const retrievalSources: NonNullable<IndexEntry['retrievalSources']> = [];
+        if (lexicalKeys.has(key)) retrievalSources.push('fts');
+        if (vectorDocumentKeys.has(semanticVectorKey(document.projectId, document.observationId))) {
+          retrievalSources.push('vector');
+        }
+        return { id: document.id, score, document, retrievalSources };
+      });
     // Keep a vector-only result set useful when the FTS tokenizer cannot see
     // the query language (for example a paraphrase or CJK text).
     if (hits.length === 0 && vectorObservations.some(Boolean)) {
       return {
         count: vectorHits.length,
         hits: vectorHits
-          .map((hit, index) => {
+          .map((hit, index): SearchHitLike | null => {
             const key = vectorDocumentKeys.get(semanticVectorKey(hit.projectId, hit.observationId));
             const document = key ? documents.get(key) : undefined;
-            return document ? { id: document.id, score: 0.4 / (RRF_K + index + 1), document } : null;
+            return document ? { id: document.id, score: 0.4 / (RRF_K + index + 1), document, retrievalSources: ['vector'] } : null;
           })
           .filter((hit): hit is SearchHitLike => hit !== null)
           .slice(0, limit),
@@ -2187,9 +2194,10 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     // punctuation can be significant in identifiers, patterns and paths.
     const sentenceLiteral = queryLower.trim().match(/^([\p{L}\p{N}_]{2,})[。！？]$/u)?.[1];
     const entryMap = new Map(entries.map(e => [makeEntryKey(e.projectId, e.id), e]));
-    const explain = (doc: MemorixDocument, mode: string) => {
+    const explain = (doc: MemorixDocument, mode: string, sources?: IndexEntry['retrievalSources']) => {
       const entry = entryMap.get(makeEntryKey(doc.projectId, doc.observationId));
       if (!entry) return;
+      if (sources?.length) entry.retrievalSources = sources;
 
       const fieldHits: string[] = [];
       const fields: [string, string][] = [
@@ -2224,7 +2232,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     };
     // Supplemental rows came from FTS even when the query used vector order.
     for (const doc of lexicalSupplements) explain(doc, 'fulltext');
-    for (const hit of results.hits) explain(hit.document as unknown as MemorixDocument, requestMode);
+    for (const hit of results.hits) {
+      explain(hit.document as unknown as MemorixDocument, requestMode, 'retrievalSources' in hit ? hit.retrievalSources : undefined);
+    }
   }
 
   // Apply token budget if specified (inspired by MemCP)

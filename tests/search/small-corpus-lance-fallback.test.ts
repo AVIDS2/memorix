@@ -26,6 +26,7 @@ vi.mock('../../src/search/semantic-index.js', () => ({
   upsertSemanticVectors: vi.fn(async () => undefined),
 }));
 
+import { formatIndexTable } from '../../src/compact/index-format.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
 import {
   getObservationStore,
@@ -95,11 +96,42 @@ describe('small corpus Lance fallback', () => {
         state.semanticHits.mockResolvedValue([foreign, archived, first, second, ...(duplicate ? [second] : []), third]);
         const result = await searchObservationsDetailed({ query: 'celestial nebula', projectId, limit: 5 });
         expect(result.diagnostics.mode).toBe(strategy);
+        for (const entry of result.entries) {
+          expect(entry.retrievalSources).toEqual(strategy === 'hybrid' ? ['vector'] : undefined);
+        }
         return result.entries.map(({ id, score }) => ({ id, score }));
       };
       const original = await search(false);
       expect(original.map(entry => entry.id)).toEqual([7, 8, 9]);
       expect(await search(true)).toEqual(original);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reports only the contributions actually scored for each persistent hybrid hit', async () => {
+    const store = getObservationStore();
+    const projectId = observation().projectId;
+    await store.insert({ ...observation(), id: 8, title: 'Second maintenance record' });
+    await store.insert({ ...observation(), id: 9, title: 'A paraphrase', narrative: 'Keep it healthy.', concepts: [] });
+    await store.insert({ ...observation(), id: 10, status: 'archived' });
+    state.semanticHits.mockResolvedValue([
+      { projectId: 'elsewhere', observationId: 8, distance: 0.01 },
+      ...[10, 9, 9, 7].map((observationId, index) => ({ projectId, observationId, distance: 0.1 + index * 0.01 })),
+    ]);
+    vi.stubEnv('MEMORIX_RETRIEVAL_ASCII', 'hybrid');
+    try {
+      const { entries, diagnostics } = await searchObservationsDetailed({ query: 'maintenance recovery', projectId, limit: 5 });
+      expect(state.semanticHits).toHaveBeenCalledOnce();
+      expect(diagnostics.mode).toBe('hybrid');
+      expect(entries.map(e => e.id)).toEqual([7, 8, 9]);
+      expect(entries.map(e => e.retrievalSources)).toEqual([['fts', 'vector'], ['fts'], ['vector']]);
+      expect(entries[2].matchedFields).toEqual(['fuzzy']);
+      for (const surface of ['cli', 'mcp'] as const) {
+        const table = formatIndexTable(entries, 'maintenance recovery', false, surface);
+        expect(table).toContain('via fts+vector');
+        expect(table).toContain('fuzzy (via vector)');
+      }
     } finally {
       vi.unstubAllEnvs();
     }
@@ -114,5 +146,6 @@ describe('small corpus Lance fallback', () => {
 
     expect(state.semanticHits).toHaveBeenCalled();
     expect(entries.map((entry) => entry.title)).toContain('Maintenance search recovery');
+    expect(entries.find(entry => entry.id === 7)?.retrievalSources).toEqual(['fts']);
   });
 });

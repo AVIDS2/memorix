@@ -67,11 +67,23 @@ try {
   assert.deepEqual(await call('compact', { through: { 'example-device': 8 }, dryRun: false }), { candidates: 8, deleted: 8 });
   assert.equal(await db.prepare('SELECT batches FROM sync_storage WHERE id=1').first('batches'), 3);
 
+  // A database from before acknowledged cleanup keeps syncing; only cleanup is refused.
+  await db.batch(['sync_devices', 'sync_compacted'].map((table) => db.prepare(`DROP TABLE ${table}`)));
+  await call('push', { batch: batch(11) });
+  await call('push', { batch: { ...batch(11), projectId: 'different' } }, writer, 409);
+  assert.deepEqual((await call('pull', { since: {}, limit: 2 }, reader)).batches.map((row) => row.sequence), [9, 10]);
+  for (const [route, body] of [
+    ['pull', { since: {}, limit: 8, device: { deviceId: 'example-device', applied: {}, sequence: 11, record: true } }],
+    ['cleanup', { through: { 'example-device': 9 }, dryRun: false }], ['devices', {}], ['retire', { deviceId: 'example-device' }],
+  ]) assert.equal((await call(route, body, writer, 501)).code, 'cleanup-schema');
+  await db.batch(setup.map((sql) => db.prepare(sql)));
+  assert.equal(await db.prepare('SELECT batches FROM sync_storage WHERE id=1').first('batches'), 3);
+
   // Acknowledged cleanup: nothing goes until every device has applied it.
   const join = (deviceId, seq, applied, token = writer, expected = 200) => call('pull', {
     since: applied, limit: 8, device: { deviceId, applied, sequence: seq, record: true },
   }, token, expected);
-  const acknowledged = (through, dryRun = false) => call('compact', { through, dryRun, acknowledged: true });
+  const acknowledged = (through, dryRun = false) => call('cleanup', { through, dryRun });
   assert.equal((await join('example-device', 11, { 'example-device': 11 })).acknowledged, true);
   assert.deepEqual(await acknowledged({ 'example-device': 10 }), { candidates: 0, deleted: 0 });
   assert.equal((await join('example-reader', 0, { 'example-device': 9 }, reader)).acknowledged, true);

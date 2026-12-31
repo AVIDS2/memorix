@@ -1018,10 +1018,21 @@ changed is refused rather than given a partial set. To bring it up to date:
 A database restored from a backup is refused when the relay already holds newer
 events from it. Rotate its device id, sync, and retire the old id.
 
-Use one shared directory for the filesystem relay. Do not enable cleanup on a
-folder that a file synchronization tool copies between devices, because removals
-and markers can arrive there in any order. `compact --through` stays available,
-but it does not check acknowledgements and leaves no marker for new devices.
+On the filesystem relay, reporting a position and deleting share one lock, which
+the operating system releases if a process dies. Such a lock is only dependable
+on one running machine with a local disk. Acknowledged cleanup, automatic or by
+hand, therefore deletes nothing on a network share or an unknown filesystem, nor
+while an active device last synced from another machine, and names the device.
+After a restart, every device may have to sync once before cleanup continues.
+Syncing itself is not affected. Do not enable cleanup on a local folder that other
+machines also reach, for example through a synchronization tool: a known device
+that is restored on another machine is only noticed once its report arrives. Use
+the Cloudflare relay to clean up between machines; it checks and deletes in one
+database transaction. The S3, Postgres and GitHub relays do not support
+acknowledged cleanup.
+
+`compact --through` stays available, but it does not check acknowledgements and
+leaves no marker for new devices.
 
 Use `memorix sync store status --json` first. It reports the current project
 namespace, eligible/excluded records, pending outbox work, and conflicts without

@@ -34,6 +34,8 @@ export interface SyncRelayDevice {
   applied: Record<string, number>;
   retired: boolean;
   seenAt: string;
+  /** Its position can change while this relay deletes, so nothing may be deleted. */
+  separateLock?: boolean;
 }
 
 /** Events the relay holds from one device. */
@@ -51,7 +53,7 @@ export interface SyncRelayDevices {
 }
 
 export interface SyncCleanupBlocker {
-  reason: 'never-acknowledged' | 'behind' | 'too-few-devices';
+  reason: 'never-acknowledged' | 'behind' | 'too-few-devices' | 'separate-lock';
   deviceId?: string;
   seenAt?: string;
   /** Devices whose events are kept because of this one. */
@@ -76,6 +78,17 @@ export class SyncHistoryGapError extends SyncRefusedError {
       + 'sync, and then retire the previous device id',
     );
     this.name = 'SyncHistoryGapError';
+  }
+}
+
+/** The relay syncs, but it cannot take part in acknowledged cleanup yet. */
+export class SyncCleanupUnavailableError extends SyncRefusedError {
+  constructor() {
+    super(
+      '[memorix] this Cloudflare relay is not ready for MEMORIX_SYNC_CLEANUP: run the current schema.sql on its database '
+      + 'and deploy the current Worker, or unset MEMORIX_SYNC_CLEANUP to sync without cleanup',
+    );
+    this.name = 'SyncCleanupUnavailableError';
   }
 }
 
@@ -121,6 +134,7 @@ export function planCleanup({ devices, origins }: SyncRelayDevices): SyncCleanup
   const blockers: SyncCleanupBlocker[] = origins
     .filter((origin) => !known.has(origin.deviceId))
     .map((origin) => ({ reason: 'never-acknowledged', deviceId: origin.deviceId }));
+  for (const { deviceId } of active.filter((device) => device.separateLock)) blockers.push({ reason: 'separate-lock', deviceId });
   // One device alone would empty the relay before a second one has joined.
   if (active.length < 2) blockers.push({ reason: 'too-few-devices' });
 
@@ -159,6 +173,10 @@ export function describeBlocker(blocker: SyncCleanupBlocker): string {
   if (blocker.reason === 'too-few-devices') return 'fewer than two devices acknowledge what they applied';
   if (blocker.reason === 'never-acknowledged') {
     return `${blocker.deviceId} sent events but never acknowledged any; set MEMORIX_SYNC_CLEANUP there, or retire it if it is gone`;
+  }
+  if (blocker.reason === 'separate-lock') {
+    return `${blocker.deviceId} does not verifiably share a lock with this process; a filesystem relay is only cleaned up `
+      + 'when it is on a local disk, every device last synced on this machine since it started, and no file synchronization tool copies it';
   }
   return `${blocker.deviceId} has not acknowledged all events from ${blocker.waitingFor?.join(', ')} (last seen ${blocker.seenAt || 'never'})`;
 }

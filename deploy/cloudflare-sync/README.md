@@ -59,9 +59,12 @@ applied. See [the configuration guide](../../docs/CONFIGURATION.md#acknowledged-
 Acknowledgements travel with the normal pull and need no extra request. An
 automatic cleanup needs up to two requests every six hours per `auto` device.
 
-To upgrade an existing relay, run `schema.sql` again **before** deploying the new
-Worker. It only adds two tables and keeps stored events. The new Worker answers
-HTTP 503 until they exist. Once a cleanup has run, do not go back to an older
+To upgrade an existing relay, run `schema.sql` again, deploy the new Worker, and
+only then set `MEMORIX_SYNC_CLEANUP` on the clients. The schema only adds two
+tables and keeps stored events. Without them the new Worker still serves push,
+pull and `compact --through`, and older clients keep working; cleanup requests
+get HTTP 501. A client that already has the variable set stops with a message
+until both steps are done. Once a cleanup has run, do not go back to an older
 Worker: it cannot tell a new device that history is missing.
 
 A full relay keeps answering pulls, so devices can still acknowledge and make

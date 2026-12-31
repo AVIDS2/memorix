@@ -5,12 +5,20 @@ import {
   cleanupMarker, findRefusal, isCleanupMarker, planCleanup, SyncStaleReplicaError,
   type SyncMember, type SyncRelayDevice, type SyncRelayDevices, type SyncRelayOrigin,
 } from '../cleanup.js';
+import { lockDomain, withRelayLock } from './fs-lock.js';
 import { comparePageKey, decodePageCursor, encodePageCursor } from '../paging.js';
 import { isSafeSyncDeviceId } from '../namespace.js';
 
 export interface FsRemoteOptions {
   root: string;
   namespace: string;
+  /** Where locks are shared; detected by default, null when they cannot be trusted. */
+  machine?: string | null;
+}
+
+/** A device's position as stored in the relay directory. */
+interface StoredDevice extends Omit<SyncRelayDevice, 'separateLock'> {
+  machine?: string;
 }
 
 export class FsRemote implements SyncRemote {
@@ -59,7 +67,14 @@ export class FsRemote implements SyncRemote {
 
     try {
       if (await exists(target)) await assertSameBatch(target, batch);
-      else await atomicWrite(target, batch);
+      else {
+        await atomicWrite(target, batch);
+        // A cleanup may have passed this number in the meantime. The next one
+        // removes the file; the sender must not count it as delivered.
+        for (const sequence of (await listSequences(directory)).filter((value) => value >= batch.sequence)) {
+          if (await isMarkerFile(batchFile(directory, sequence))) throw new SyncStaleReplicaError();
+        }
+      }
     } finally {
       await rm(lock, { force: true });
     }
@@ -114,25 +129,49 @@ export class FsRemote implements SyncRemote {
 
   async join(member: SyncMember): Promise<void> {
     this.member = member;
-    const { devices, origins } = await this.devices();
+    // Cleanup holds the same lock from checking the positions to the last
+    // removal, so it sees this position or this device sees its markers.
+    if (member.record && member.applied) {
+      await mkdir(this.projectPath, { recursive: true });
+      await this.locked((machine) => this.introduce(member, machine));
+    } else await this.introduce(member, await this.machine());
+  }
+
+  private async introduce(member: SyncMember, machine: string | null): Promise<void> {
+    const { devices, origins } = await this.inspect(machine);
     const known = devices.find((device) => device.deviceId === member.deviceId);
     const refusal = findRefusal(origins, member);
     // A refused device must not start to hold back cleanup, but one that is
     // already waited for still has to report that it fell behind.
     if (member.record && member.applied && (!refusal || (known && !known.retired))) {
-      await this.writeDevice({ deviceId: member.deviceId, applied: member.applied, retired: false, seenAt: new Date().toISOString() });
+      await this.writeDevice({
+        deviceId: member.deviceId, applied: member.applied, retired: false, seenAt: new Date().toISOString(),
+        machine: machine ?? undefined,
+      });
     }
     if (refusal) throw refusal;
   }
 
   async devices(): Promise<SyncRelayDevices> {
+    return this.inspect(await this.machine());
+  }
+
+  private async inspect(machine: string | null): Promise<SyncRelayDevices> {
     const devices: SyncRelayDevice[] = [];
+    const copied = new Set<string>();
     for (const file of await readdirIfPresent(this.devicesPath)) {
       if (!file.isFile() || !file.name.endsWith('.json')) continue;
-      const device = JSON.parse(await readFile(path.join(this.devicesPath, file.name), 'utf8')) as SyncRelayDevice;
-      // Skip conflict copies that a file synchronization tool may have added.
-      if (`${device.deviceId}.json` === file.name) devices.push(device);
+      const device = JSON.parse(await readFile(path.join(this.devicesPath, file.name), 'utf8')) as StoredDevice;
+      // A second copy comes from a file synchronization tool, so the position
+      // may have been written where this lock does not reach.
+      if (`${device.deviceId}.json` !== file.name) {
+        copied.add(device.deviceId);
+        continue;
+      }
+      const { machine: usedOn, ...known } = device;
+      devices.push(machine && usedOn === machine ? known : { ...known, separateLock: true });
     }
+    for (const device of devices) if (copied.has(device.deviceId)) device.separateLock = true;
     const origins: SyncRelayOrigin[] = [];
     for (const entry of await readdirIfPresent(this.batchesPath)) {
       if (!entry.isDirectory()) continue;
@@ -143,6 +182,10 @@ export class FsRemote implements SyncRemote {
   }
 
   async retire(deviceId: string): Promise<void> {
+    await this.locked(() => this.markRetired(deviceId));
+  }
+
+  private async markRetired(deviceId: string): Promise<void> {
     const { devices, origins } = await this.devices();
     const known = devices.find((device) => device.deviceId === deviceId);
     if (!known && !origins.some((origin) => origin.deviceId === deviceId)) {
@@ -155,7 +198,10 @@ export class FsRemote implements SyncRemote {
     through: Record<string, number>,
     options: { dryRun?: boolean; acknowledged?: boolean } = {},
   ): Promise<SyncCompactReport> {
-    if (options.acknowledged) return this.compactAcknowledged(through, options.dryRun ?? false);
+    if (options.acknowledged) {
+      if (options.dryRun) return this.compactAcknowledged(through, true, await this.machine());
+      return this.locked((machine) => this.compactAcknowledged(through, false, machine));
+    }
     let candidates = 0;
     const files: string[] = [];
     let devices: Array<import('node:fs').Dirent>;
@@ -185,8 +231,10 @@ export class FsRemote implements SyncRemote {
 
   async close(): Promise<void> {}
 
-  private async compactAcknowledged(through: Record<string, number>, dryRun: boolean): Promise<SyncCompactReport> {
-    const current = planCleanup(await this.devices()).through;
+  private async compactAcknowledged(
+    through: Record<string, number>, dryRun: boolean, machine: string | null,
+  ): Promise<SyncCompactReport> {
+    const current = planCleanup(await this.inspect(machine)).through;
     let candidates = 0;
     let deleted = 0;
     for (const [deviceId, cutoff] of Object.entries(through)) {
@@ -220,18 +268,36 @@ export class FsRemote implements SyncRemote {
     return { candidates, deleted };
   }
 
-  private async writeDevice(device: SyncRelayDevice): Promise<void> {
+  private async machine(): Promise<string | null> {
+    return this.options.machine === undefined ? lockDomain(this.projectPath) : this.options.machine;
+  }
+
+  /**
+   * Without a dependable lock there is no cleanup either, so syncing goes on
+   * without one. The operation gets the same answer the lock was chosen by.
+   */
+  private async locked<T>(operation: (machine: string | null) => Promise<T>): Promise<T> {
+    const machine = await this.machine();
+    if (!machine) return operation(null);
+    return withRelayLock(path.join(this.projectPath, 'cleanup-lock.db'), () => operation(machine));
+  }
+
+  private async writeDevice(device: StoredDevice): Promise<void> {
     if (!isSafeSyncDeviceId(device.deviceId)) throw new Error('[memorix] sync device id is invalid');
     await mkdir(this.devicesPath, { recursive: true });
     await atomicWrite(path.join(this.devicesPath, `${device.deviceId}.json`), device);
   }
 
   private get batchesPath(): string {
-    return path.join(this.options.root, 'projects', this.options.namespace, 'batches');
+    return path.join(this.projectPath, 'batches');
+  }
+
+  private get projectPath(): string {
+    return path.join(this.options.root, 'projects', this.options.namespace);
   }
 
   private get devicesPath(): string {
-    return path.join(this.options.root, 'projects', this.options.namespace, 'devices');
+    return path.join(this.projectPath, 'devices');
   }
 }
 

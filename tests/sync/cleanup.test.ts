@@ -8,6 +8,9 @@ import { SqliteBackend } from '../../src/store/sqlite-store.js';
 import { closeAllDatabases, closeDatabase } from '../../src/store/sqlite-db.js';
 import { CloudflareSyncRemote } from '../../src/sync/adapters/cloudflare.js';
 import { FsRemote } from '../../src/sync/adapters/fs.js';
+import { GitHubRemote } from '../../src/sync/adapters/github.js';
+import { ObjectStoreRemote } from '../../src/sync/adapters/object-store.js';
+import { PostgresSyncRemote } from '../../src/sync/adapters/postgres.js';
 import {
   planCleanup, runCleanup, syncCleanupMode, SyncHistoryGapError, SyncStaleReplicaError,
 } from '../../src/sync/cleanup.js';
@@ -444,19 +447,55 @@ describe('Cloudflare Worker upgrade and cost', () => {
     }
   });
 
-  it('adds its tables to an existing database without touching stored events', async () => {
-    const schema = await readFile(new URL('../../deploy/cloudflare-sync/schema.sql', import.meta.url), 'utf8');
+  it('keeps serving an existing database until its schema is updated', async () => {
     worker.db.exec('DROP TABLE sync_devices; DROP TABLE sync_compacted');
-    worker.db.prepare("INSERT INTO sync_batches VALUES ('a', 1, '{}', 2)").run();
-    await expect(connect().pull({}, 8)).rejects.toThrow(/HTTP 503/);
-    worker.db.exec(schema);
-    expect(worker.db.prepare('SELECT batches, bytes FROM sync_storage').get()).toEqual({ batches: 1, bytes: 2 });
-    expect((await connect().devices()).origins).toEqual([{ deviceId: 'a', first: 1, last: 1, compactedThrough: 0 }]);
+    const event = (sequence: number, projectId = PROJECT) => ({
+      formatVersion: 3, namespace: NAMESPACE, projectId, deviceId: 'a', sequence, producedAt: '2026-01-01T00:00:00.000Z',
+      entries: [{ syncKey: 'row', kind: 'tombstone', contentHash: '', version: { revision: sequence, writer: 'a' } }],
+    }) as unknown as ChangeBatch;
+    /** The requests a release without cleanup support sends. */
+    const older = async (route: string, body: object) => {
+      const response = await fetch(`${worker.origin}/v1/${route}`, {
+        method: 'POST', headers: { authorization: `Bearer ${WRITE_TOKEN}` }, body: JSON.stringify({ namespace: NAMESPACE, ...body }),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    for (let sequence = 1; sequence <= 9; sequence++) await connect().push(event(sequence));
+    await connect().push(event(9));
+    await expect(connect().push(event(9, 'other/project'))).rejects.toThrow(/HTTP 409/);
+    expect(await older('push', { batch: event(10) })).toEqual({ status: 200, body: { ok: true } });
+    const first = await connect().pull({}, 100);
+    expect(first.batches.map((row) => row.sequence)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect((await connect().pull({}, 100, first.nextPageToken)).batches).toEqual([event(9), event(10)]);
+    expect(await older('pull', { since: { a: 9 }, limit: 8 })).toEqual({ status: 200, body: { batches: [event(10)], hasMore: false } });
+    expect(await connect().compact({ a: 1 })).toEqual({ candidates: 1, deleted: 1 });
+
+    // Only cleanup is refused, and the message says what to do.
+    const member = { deviceId: 'a', applied: { a: 10 }, sequence: 10, record: true };
+    for (const refused of [
+      () => connect().join(member), () => connect().devices(), () => connect().retire('a'),
+      () => connect().compact({ a: 10 }, { acknowledged: true }),
+    ]) await expect(refused()).rejects.toThrow(/schema\.sql/);
+    expect(worker.db.prepare('SELECT COUNT(*) AS count FROM sync_batches').get().count).toBe(9);
+
+    const before = worker.db.prepare('SELECT * FROM sync_batches').all();
+    worker.db.exec(await readFile(new URL('../../deploy/cloudflare-sync/schema.sql', import.meta.url), 'utf8'));
+    expect(worker.db.prepare('SELECT * FROM sync_batches').all()).toEqual(before);
+    expect(worker.db.prepare('SELECT batches FROM sync_storage').get()).toEqual({ batches: 9 });
+    await connect().join(member);
+    expect((await connect().devices()).origins).toEqual([{ deviceId: 'a', first: 2, last: 10, compactedThrough: 0 }]);
+  });
+
+  it('never sends an acknowledged cleanup to a Worker that would ignore the check', async () => {
+    worker.requests.length = 0;
+    await connect().compact({ a: 1 }, { acknowledged: true });
+    // An older Worker answers this route with 404 instead of deleting.
+    expect(worker.requests).toEqual(['/v1/cleanup']);
   });
 
   it('says so when the deployed Worker is too old', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ batches: [], hasMore: false }));
-    await expect(connect().join({ deviceId: 'a', applied: {}, sequence: 0, record: true })).rejects.toThrow(/update its schema and Worker/);
+    await expect(connect().join({ deviceId: 'a', applied: {}, sequence: 0, record: true })).rejects.toThrow(/deploy the current Worker/);
     vi.restoreAllMocks();
   });
 
@@ -500,6 +539,15 @@ describe('acknowledged cleanup details', () => {
     await runCleanup(remote, { dryRun: false });
     expect(await readdir(directory)).toEqual(['00000000000000000003.jsonl']);
     await expect(remote.push(batch('a', 2))).rejects.toThrow(SyncStaleReplicaError);
+  });
+
+  it.each([
+    ['object store', () => new ObjectStoreRemote({} as never, NAMESPACE)],
+    ['Postgres', () => new PostgresSyncRemote({} as never, NAMESPACE)],
+    ['GitHub', () => new GitHubRemote({ repo: 'example/relay', branch: 'main', token: 'synthetic', namespace: NAMESPACE } as never)],
+  ])('is refused by the %s relay, which does not track devices', async (_name, create) => {
+    // The clients are empty, so any attempt to read or delete would fail differently.
+    await expect(runCleanup(create(), { dryRun: false })).rejects.toThrow(/does not support acknowledged cleanup/);
   });
 
   it('runs automatic cleanup at most once per interval', async () => {

@@ -1,5 +1,5 @@
 import {
-  isCleanupMarker, SyncHistoryGapError, SyncStaleReplicaError, type SyncMember, type SyncRelayDevices,
+  isCleanupMarker, SyncCleanupUnavailableError, SyncHistoryGapError, SyncStaleReplicaError, type SyncMember, type SyncRelayDevices,
 } from '../cleanup.js';
 import { decodePageCursor } from '../paging.js';
 import type { ChangeBatch, SyncCompactReport, SyncPullPage, SyncRemote } from '../types.js';
@@ -37,7 +37,8 @@ export class CloudflareSyncRemote implements SyncRemote {
     through: Record<string, number>,
     options?: { dryRun?: boolean; acknowledged?: boolean },
   ): Promise<SyncCompactReport> {
-    return this.call('compact', { through, dryRun: options?.dryRun ?? false, acknowledged: options?.acknowledged });
+    // A route of its own: an older Worker would ignore a flag and delete unchecked.
+    return this.call(options?.acknowledged ? 'cleanup' : 'compact', { through, dryRun: options?.dryRun ?? false });
   }
 
   /**
@@ -50,9 +51,7 @@ export class CloudflareSyncRemote implements SyncRemote {
     const page = await this.call<SyncPullPage & { acknowledged?: boolean }>('pull', {
       since: applied ?? {}, limit: applied ? 100 : 1, device: { deviceId, applied: applied ?? {}, sequence, record },
     });
-    if (page.acknowledged === undefined) {
-      throw new Error('[memorix] this Cloudflare relay does not support MEMORIX_SYNC_CLEANUP; update its schema and Worker');
-    }
+    if (page.acknowledged === undefined) throw new SyncCleanupUnavailableError();
     if (!applied) return;
     if (page.batches.some(isCleanupMarker)) throw new SyncHistoryGapError();
     if (record && !page.acknowledged) {
@@ -82,9 +81,10 @@ export class CloudflareSyncRemote implements SyncRemote {
       const retry = after && /^\d{1,8}$/.test(after) ? `; retry in ${after} seconds` : '';
       throw new Error(`[memorix] Cloudflare relay usage limit reached${retry}`);
     }
-    if (response.status === 409) {
-      const body = await response.json().catch(() => null) as { code?: unknown } | null;
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { code?: unknown; error?: unknown } | null;
       if (body?.code === 'stale-replica') throw new SyncStaleReplicaError();
+      if (body?.code === 'cleanup-schema' || body?.error === 'unknown route') throw new SyncCleanupUnavailableError();
     }
     if (!response.ok) throw new Error(`[memorix] Cloudflare sync ${route} failed (HTTP ${response.status})`);
     return await response.json() as T;

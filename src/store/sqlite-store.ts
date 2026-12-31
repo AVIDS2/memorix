@@ -23,6 +23,7 @@ import { getDatabase, closeDatabase } from './sqlite-db.js';
 import { capturePriorTopicRevision } from './observation-history-store.js';
 import { retrySqliteBusy } from './sqlite-reliability.js';
 import {
+  hookCaptureClauses,
   isObservationLexicalIndexEnabled,
   rebuildObservationLexicalIndex,
   searchObservationLexically,
@@ -509,6 +510,9 @@ export class SqliteBackend implements ObservationStore {
       where.push('source = ?');
       params.push(options.source);
     }
+    const captures = hookCaptureClauses(options);
+    where.push(...captures.clauses);
+    params.push(...captures.params);
 
     const requestedLimit = Number.isFinite(options.limit) ? Math.floor(options.limit!) : 20;
     const limit = Math.max(1, Math.min(requestedLimit, 100_000));

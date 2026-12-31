@@ -76,6 +76,10 @@ memorix --cwd /path/to/repo resume "continue release checklist"
 memorix memory search --query "release blocker"
 memorix reasoning search --query "why sqlite"
 
+# Also list unreviewed automatic captures, then open one by its ref
+memorix memory search --query "release blocker" --include-captures
+memorix memory detail obs:42@org/project --include-captures
+
 # Project SQLite memory into an auditable Markdown + [[wikilinks]] tree
 memorix memory project-md --dry-run
 memorix memory project-md --out ./.memorix/projection
@@ -998,6 +1002,15 @@ token count, and measured search/format elapsed time. `memorix memory search
 --json` exposes the same receipt under `retrieval`; the human-readable table
 remains unchanged. The receipt contains no query text or raw memory content.
 
+Set `includeCaptures: true` to also search the records that agent hooks saved
+automatically in the current project. They are listed in a separate section and
+under `structuredContent.captures`, and never change the normal results. With
+`maxTokens`, captures only use what the normal results leave over. Captures stay
+unreviewed: reading them does not promote them, and they remain out of automatic
+context, the timeline and the dashboard. The option needs project scope and works
+only over a local stdio connection or the CLI (`--include-captures`). HTTP
+connections refuse it because a server can be shared by several people.
+
 ### `memorix_detail`
 
 Fetch full observation, mini-skill, or curated long-term memory detail.
@@ -1013,6 +1026,11 @@ Choose one lookup form:
   emitted by a Task Workset. A matching `user + portable` durable item is
   intentionally reusable across local projects, but remains background guidance
   rather than a current-project fact.
+
+Set `includeCaptures: true` to open an automatic capture that `memorix_search`
+listed with the same option. The text is marked `[UNREVIEWED]` and credentials are
+masked. Captures of other projects are not returned, and HTTP connections refuse
+the option.
 
 Examples:
 

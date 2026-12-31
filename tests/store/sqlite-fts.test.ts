@@ -79,6 +79,49 @@ describe('SQLite persistent lexical index', () => {
     expect(loadAll).not.toHaveBeenCalled();
   });
 
+  it('selects hook captures before the limit and ignores the dates without capturesOnly', async () => {
+    const capture = observation({
+      title: 'oauth2', createdAt: '2026-01-01T00:00:00.000Z', visibility: 'personal', sourceDetail: 'hook',
+      createdByAgentId: `hook:${'0a'.repeat(12)}`, admissionState: 'candidate', sharedWithAgentIds: [], topicKey: '',
+    });
+    await store.insert(capture);
+    const others: Array<Partial<Observation>> = [
+      { createdByAgentId: `hook:${'0A'.repeat(12)}` }, { sharedWithAgentIds: ['agent'] }, { visibility: 'project' },
+      { topicKey: 'oauth2/topic1' }, { admissionState: 'qualified' }, { sourceDetail: 'explicit' },
+    ];
+    for (const [index, change] of others.entries()) {
+      await store.insert({ ...capture, id: index + 2, createdAt: '2026-02-01T00:00:00.000Z', ...change });
+    }
+
+    const filter = { projectId: 'project-alpha', limit: 1, capturesOnly: true };
+    const search = async (options: object) => (await store.searchLexical({ query: 'oauth2', ...options })).map((hit) => hit.observation.id);
+    const browse = async (options: object) => (await store.listRecent(options)).map((row) => row.id);
+    for (const read of [search, browse]) {
+      expect(await read(filter)).toEqual([1]);
+      expect(await read({ ...filter, since: '2026-01-02' })).toEqual([]);
+      expect(await read({ ...filter, since: 'not a date' })).toEqual([1]);
+      expect(await read({ projectId: 'project-alpha', limit: 10, until: '2020-01-01' })).toHaveLength(7);
+    }
+  });
+
+  it('starts capture searches from the full-text match', async () => {
+    await store.insert(observation());
+    const db = (store as any).db;
+    const prepare = vi.spyOn(db, 'prepare');
+    for (const query of ['oauth2', 'oauth2/topic1', '登录会话缓存']) {
+      await store.searchLexical({ query, projectId: 'project-alpha', limit: 10, capturesOnly: true });
+    }
+    const statements = [...new Set(prepare.mock.calls.map(([sql]) => String(sql)))].filter((sql) => /_fts\w* MATCH/.test(sql));
+    prepare.mockRestore();
+
+    expect(statements.length).toBeGreaterThan(1);
+    for (const sql of statements) {
+      const values = Array.from(sql.matchAll(/\?/g), () => 'x');
+      const [first] = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...values) as Array<{ detail: string }>;
+      expect(first.detail, sql).toMatch(/^SCAN observations\w*_fts\w* VIRTUAL TABLE/);
+    }
+  });
+
   it('rebuilds a stale derived index from durable observations', async () => {
     await store.insert(observation());
     const db = (store as any).db;

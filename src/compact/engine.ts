@@ -9,7 +9,7 @@
  * Layer 3 (detail)   → Full observation content (~500-1000 tokens/result)
  */
 
-import type { SearchOptions, IndexEntry, TimelineContext, MemorixDocument, ObservationRef, MemoryRef, MiniSkill, SourceSnapshot, ObservationReader } from '../types.js';
+import type { SearchOptions, IndexEntry, TimelineContext, MemorixDocument, Observation, ObservationRef, MemoryRef, MiniSkill, SourceSnapshot, ObservationReader } from '../types.js';
 import {
   getTimeline,
   getObservationsByIds,
@@ -27,6 +27,7 @@ import { getMiniSkillStore } from '../store/mini-skill-store.js';
 import { miniSkillToDocument, resolveProvenanceStatus, type ProvenanceStatus } from '../skills/mini-skills.js';
 import { redactCredentials } from '../memory/secret-filter.js';
 import { canReadObservation, filterReadableObservations } from '../memory/visibility.js';
+import { isHookCapture } from '../memory/hook-captures.js';
 
 export function normalizeMemoryBrowseQuery(query: string): string {
   const trimmed = query.trim();
@@ -207,10 +208,13 @@ export async function compactTimeline(
  *
  * Phase 3a: Accepts typed MemoryRef inputs (obs:42, skill:3) alongside
  * legacy bare numbers and ObservationRef objects.
+ *
+ * captureProjectIds additionally opens automatic hook captures of those
+ * projects, redacted and marked as unreviewed.
  */
 export async function compactDetail(
   idsOrRefs: Array<number | ObservationRef | string>,
-  options: { reader?: ObservationReader } = {},
+  options: { reader?: ObservationReader; captureProjectIds?: readonly string[] } = {},
 ): Promise<{
   documents: MemorixDocument[];
   formatted: string;
@@ -285,6 +289,9 @@ export async function compactDetail(
   await ensureFreshIndex({ loadCorpus: false }); // avoid hydrating full 10k+ corpus for ID lookups
   const toRefKey = (ref: ObservationRef) => `${ref.projectId ?? ''}::${ref.id}`;
   const documentMap = new Map<string, MemorixDocument>();
+  const captureKeys = new Set<string>();
+  const canOpenCapture = (obs: Observation) =>
+    Boolean(options.captureProjectIds?.includes(obs.projectId)) && isHookCapture(obs);
   const missingRefs: ObservationRef[] = [];
   for (const ref of refs) {
     const obs = getObservation(ref.id, ref.projectId);
@@ -314,6 +321,9 @@ export async function compactDetail(
         createdByAgentId: obs.createdByAgentId ?? '',
         sharedWithAgentIds: JSON.stringify(obs.sharedWithAgentIds ?? []),
       });
+    } else if (obs && canOpenCapture(obs)) {
+      documentMap.set(toRefKey(ref), redactDocument(observationToDocument(obs)));
+      captureKeys.add(toRefKey(ref));
     } else {
       missingRefs.push(ref);
     }
@@ -330,6 +340,9 @@ export async function compactDetail(
       const stored = await getPersistedObservation(ref);
       if (stored && canReadObservation(stored, options.reader)) {
         documentMap.set(toRefKey(ref), observationToDocument(stored));
+      } else if (stored && canOpenCapture(stored)) {
+        documentMap.set(toRefKey(ref), redactDocument(observationToDocument(stored)));
+        captureKeys.add(toRefKey(ref));
       }
     }
   }
@@ -432,6 +445,9 @@ export async function compactDetail(
       if (xrefs && xrefs.length > 0) {
         detail += '\n\nEvidence support:\n' + xrefs.join('\n');
       }
+      if (captureKeys.has(toRefKey(ref))) {
+        detail = `[UNREVIEWED] Automatic capture. Not reviewed, not project knowledge.\n${redactCredentials(detail)}`;
+      }
       slotFormatted.set(idx, detail);
     }
   }
@@ -460,6 +476,21 @@ async function getPersistedObservation(ref: ObservationRef) {
   } catch {
     return undefined;
   }
+}
+
+/** The CLI prints documents as JSON, so masking only the formatted text is not enough. */
+function redactDocument(doc: MemorixDocument): MemorixDocument {
+  return {
+    ...doc,
+    entityName: redactCredentials(doc.entityName),
+    title: redactCredentials(doc.title),
+    narrative: redactCredentials(doc.narrative),
+    facts: redactCredentials(doc.facts),
+    filesModified: redactCredentials(doc.filesModified),
+    concepts: redactCredentials(doc.concepts),
+    attachments: redactCredentials(doc.attachments ?? ''),
+    admissionReason: redactCredentials(doc.admissionReason ?? ''),
+  };
 }
 
 function observationToDocument(obs: ReturnType<typeof getAllObservations>[number]): MemorixDocument {

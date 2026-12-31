@@ -158,6 +158,8 @@ const main = defineCommand({
         limit: { type: 'string', description: 'Maximum results' },
         quality: { type: 'string', description: 'Retrieval profile: fast, balanced (default), or thorough' },
         status: { type: 'string', description: 'Observation status: active, resolved, or archived' },
+        includeCaptures: { type: 'boolean', description: 'Include unreviewed automatic hook captures' },
+        'include-captures': { type: 'boolean', description: 'Kebab-case alias for --includeCaptures' },
         json: { type: 'boolean', description: 'Emit machine-readable JSON output' },
       },
       async run({ args }) {
@@ -166,6 +168,7 @@ const main = defineCommand({
           limit: args.limit,
           quality: args.quality,
           status: args.status,
+          includeCaptures: args.includeCaptures || args['include-captures'],
           json: args.json,
         });
       },

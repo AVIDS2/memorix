@@ -71,7 +71,11 @@ describe('remote read CLI entry', () => {
   it('supports the search shortcut and rejects actor overrides before contacting the service', async () => {
     await run('search', 'Fixture', '--quality', 'fast', '--as', 'another-actor');
     expect(process.exitCode).toBe(1);
-    expect(JSON.parse(String(errors.mock.calls[0][0])).error).toContain('Actor overrides');
+    // A combined build can reject the override during shared invocation normalization.
+    expect([
+      'Remote reads use device grants. Actor overrides are unsupported.',
+      'Remote commands use device grants, not actor overrides.',
+    ]).toContain(JSON.parse(String(errors.mock.calls[0][0])).error);
     expect(calls).toEqual([]);
   });
 

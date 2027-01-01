@@ -11,9 +11,10 @@ import type { LongTermMemory } from '../memory/long-term-types.js';
 import { containsCredential } from '../memory/secret-filter.js';
 import type { RemotePersonalGrant } from '../project/personal-access.js';
 import {
-  isMutation, personalDigest, personalReceipt, personalReference, personalRequest, personalSuccess, samePersonalDocument, personalNeedsReview,
+  isMutation, personalDigest, personalReceipt, personalReference, personalRequest, personalSuccess, samePersonalDocument,
   type PersonalRequest, type PersonalResult,
 } from '../remote/personal-contract.js';
+import { personalNeedsReview } from '../remote/personal-review.js';
 
 type Options = { write: boolean; context: boolean };
 type Failure = Extract<PersonalResult, { ok: false }>;

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { personalNeedsReview } from '../remote/personal-contract.js';
+import { personalNeedsReview } from '../remote/personal-review.js';
 import { getLongTermMemoryDetail } from '../memory/long-term.js';
 import { resolveLocalMemoryOwner } from '../memory/owner.js';
 import type { LongTermMemoryReader } from '../memory/long-term-types.js';
@@ -28,7 +28,7 @@ export async function buildReviewedPersonalSync(input: {
       !(memory.state === 'qualified' && manualQualified || memory.state === 'approved' && manualApproved)) {
     throw new Error('Local memory requires a deliberate review in its originating project.');
   }
-  if (personalNeedsReview({ ...memory, scope: 'user' })) {
+  if (personalNeedsReview(memory)) {
     throw new Error('Local memory still requires confirmed wording before sending.');
   }
   return { action: 'add' as const, scope: 'user' as const, kind: memory.kind, portability: memory.portability,

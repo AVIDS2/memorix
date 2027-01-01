@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod/v4';
-import { needsConfirmation } from '../memory/formation/evidence.js';
 import {
   LONG_TERM_MEMORY_KINDS, LONG_TERM_MEMORY_PORTABILITIES, LONG_TERM_MEMORY_STATES,
 } from '../memory/long-term-types.js';
@@ -49,10 +48,6 @@ export function personalDigest(input: PersonalMutation): string {
 }
 
 type Document = Pick<Extract<PersonalMutation, { action: 'add' }>, keyof typeof fields>;
-export function personalNeedsReview(value: Document): boolean {
-  const body = [value.content, ...value.facts, ...value.tags, value.applicability ?? ''].join(' ');
-  return needsConfirmation(value.title, body) || /待确认/u.test(value.title + ' ' + body);
-}
 function documentFields(value: Document) {
   const compact = (s: string) => s.replace(/\s+/g, ' ').trim();
   const terms = (list: string[]) => [...new Set(list.map(compact))];

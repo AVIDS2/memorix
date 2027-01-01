@@ -4,8 +4,9 @@ import { containsCredential } from '../memory/secret-filter.js';
 import { resolveGitRemoteIdentity } from '../project/remote-identity.js';
 import { MCP_MODERN_PROTOCOL_VERSION as version } from '../server/mcp-discovery.js';
 import {
-  personalDigest, personalRequest, personalFailure, personalSuccess, isMutation, samePersonalDocument, personalNeedsReview, type PersonalRequest,
+  personalDigest, personalRequest, personalFailure, personalSuccess, isMutation, samePersonalDocument, type PersonalRequest,
 } from '../remote/personal-contract.js';
+import { personalNeedsReview } from '../remote/personal-review.js';
 import { buildPersonalRequest } from './remote-personal-args.js';
 import { emitResult } from './commands/operator-shared.js';
 

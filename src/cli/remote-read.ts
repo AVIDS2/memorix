@@ -3,7 +3,7 @@ import { z } from 'zod/v4';
 import { containsCredential } from '../memory/secret-filter.js';
 import { resolveGitRemoteIdentity } from '../project/remote-identity.js';
 import { MCP_MODERN_PROTOCOL_VERSION as version } from '../server/mcp-discovery.js';
-import { coerceRetrievalQuality, emitResult, parseCsvList, parsePositiveInt } from './commands/operator-shared.js';
+import { coerceRetrievalQuality, emitResult, parseCsvList, parsePositiveInt } from './cli-args.js';
 import { searchRemote, type RemoteObservation } from './remote-read-quality.js';
 
 const row = z.object({

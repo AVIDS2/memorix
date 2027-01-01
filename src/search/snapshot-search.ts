@@ -17,6 +17,8 @@ export interface SnapshotSearchOptions<T extends SnapshotDocument> {
   projectId: string;
   /** The caller supplies only authorized, current, redacted documents from the same snapshot. */
   documents: () => Iterable<T>;
+  /** Optional conservative candidate view for fast keyword search. */
+  keywordDocuments?: (tokens: readonly string[]) => Iterable<T>;
   query: string;
   mode: 'keyword' | 'vector' | 'hybrid';
   quality: RetrievalQuality;
@@ -67,7 +69,10 @@ export async function searchSnapshot<T extends SnapshotDocument>(options: Snapsh
   const semantic = new Map<number, T>();
   const lexical: { doc: T; score: number }[] = [];
   const compare = (a: { score: number }, b: { score: number }) => b.score - a.score;
-  for (const doc of documents()) {
+  // A phrase match must also match a token before a token-only prefilter is safe.
+  const candidates = mode === 'keyword' && quality === 'fast' && options.keywordDocuments
+    && tokens.some(token => phrase.includes(token)) ? options.keywordDocuments(tokens) : documents();
+  for (const doc of candidates) {
     if (doc.projectId !== projectId) continue;
     if (ranks.has(doc.id)) semantic.set(doc.id, doc);
     if (mode === 'vector') continue;

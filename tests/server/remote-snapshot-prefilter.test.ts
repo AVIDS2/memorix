@@ -1,0 +1,142 @@
+import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { visibleSnapshot } from '../../src/server/remote-project-reader.js';
+import { bindRead, rankedPage } from '../../src/server/remote-read-access.js';
+import { searchSnapshot } from '../../src/search/snapshot-search.js';
+
+let db: DatabaseSync;
+beforeEach(() => {
+  db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE observations (
+    id INTEGER PRIMARY KEY, projectId TEXT, entityName TEXT, topicKey TEXT,
+    title TEXT, narrative TEXT, revisionCount INTEGER, status TEXT,
+    supersededBy INTEGER, visibility TEXT, sharedWithAgentIds TEXT,
+    admissionState TEXT, valueCategory TEXT, validFrom TEXT, validUntil TEXT
+  )`);
+  const insert = db.prepare('INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const add = (id: number, title: string, narrative: string, project = 'org/repo', visibility = 'project') =>
+    insert.run(id, project, 'entity', null, title, narrative, 1, 'active', null, visibility, null, 'qualified', null, null, null);
+  for (let i = 1; i <= 1000; i++) add(i, '常规记录', '普通内容，供日常查看。\n第二行记录。');
+  add(1001, 'needle 青岚', '已审核');
+  add(1002, 'ＮＥＥＤＬＥ', '全角字符');
+  add(1003, 'needle', 'restricted', 'org/repo', 'personal');
+  add(1004, 'needle', 'other project', 'other/repo');
+  add(1005, 'legacy', 'token=abcdef123456');
+});
+afterEach(() => db.close());
+
+it('returns only conservative keyword candidates across the SQLite boundary', () => {
+  let returned = 0;
+  const tracked = {
+    prepare(sql: string) {
+      const statement = db.prepare(sql);
+      if (!sql.includes('FROM observations')) return statement;
+      return {
+        get: statement.get.bind(statement),
+        *iterate(...args: Parameters<typeof statement.iterate>) {
+          for (const row of statement.iterate(...args)) { returned++; yield row; }
+        },
+      };
+    },
+  } as unknown as DatabaseSync;
+  const selected = [...visibleSnapshot(tracked, 'org/repo', ['needle'])];
+  expect(selected.map(row => row.id)).toEqual([1002, 1001]);
+  expect(returned).toBeLessThan(20);
+});
+
+it('falls back to the full view for dense matches without dropping rare rows', () => {
+  const all = [...visibleSnapshot(db, 'org/repo')];
+  expect([...visibleSnapshot(db, 'org/repo', ['常规'])]).toEqual(all);
+});
+
+it('preserves ranked results for Unicode, redaction, empty matches and restricted rows', async () => {
+  for (const [query, needles] of [
+    ['needle', ['needle']],
+    ['青岚', ['青岚']],
+    ['ＮＥＥＤＬＥ', ['needle']],
+    ['redacted', ['redacted']],
+    ['absent', ['absent']],
+    ['，', []],
+  ] as const) {
+    const options = {
+      projectId: 'org/repo', query, mode: 'keyword' as const, quality: 'fast' as const, limit: 5,
+    };
+    const full = await searchSnapshot({ ...options, documents: () => visibleSnapshot(db, 'org/repo') });
+    const filtered = await searchSnapshot({ ...options,
+      documents: () => visibleSnapshot(db, 'org/repo', needles),
+    });
+    expect(filtered).toEqual(full);
+  }
+});
+
+it('retains matches introduced by Unicode normalization and credential redaction', async () => {
+  const insert = db.prepare('INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const add = (id: number, title: string) =>
+    insert.run(id, 'org/repo', 'entity', null, title, 'body', 1, 'active', null, 'project', null, 'qualified', null, null, null);
+  add(1010, 'Ｆｏｏ，Ｂａｒ');
+  add(1011, 'ﬁle');
+  add(1012, '豈');
+  add(1013, 'Cafe\u0301');
+  add(1014, 'before\0needle');
+  add(1015, 'token=abcdef123456 suffix');
+  for (const [query, tokens, id] of [
+    ['foo', ['foo'], 1010], ['bar', ['bar'], 1010], ['file', ['file'], 1011],
+    ['豈', ['豈'], 1012], ['café', ['café'], 1013], ['needle', ['needle'], 1014],
+    ['acted', ['acted'], 1015], ['redacted] suffix', ['redacted', 'suffix'], 1015],
+  ] as const) {
+    const options = { projectId: 'org/repo', query, mode: 'keyword' as const, quality: 'fast' as const, limit: 5 };
+    const full = await searchSnapshot({ ...options, documents: () => visibleSnapshot(db, 'org/repo') });
+    const filtered = await searchSnapshot({ ...options, documents: () => visibleSnapshot(db, 'org/repo'),
+      keywordDocuments: () => visibleSnapshot(db, 'org/repo', tokens) });
+    expect(full.entries.some(row => row.id === id)).toBe(true);
+    expect(filtered).toEqual(full);
+  }
+});
+
+it('uses the candidate view only for fast keyword searches with a phrase token', async () => {
+  const insert = db.prepare('INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  insert.run(1010, 'org/repo', 'entity', null, '！', 'body', 1, 'active', null, 'project', null, 'qualified', null, null, null);
+  let candidates = 0, full = 0;
+  const options = {
+    projectId: 'org/repo', query: 'needle', mode: 'keyword' as const, quality: 'fast' as const, limit: 5,
+    documents: () => { full++; return visibleSnapshot(db, 'org/repo'); },
+    keywordDocuments: (tokens: readonly string[]) => { candidates++; return visibleSnapshot(db, 'org/repo', tokens); },
+  };
+  await searchSnapshot(options);
+  expect([candidates, full]).toEqual([1, 0]);
+  const punctuation = await searchSnapshot({ ...options, query: '!' });
+  expect(punctuation.entries.map(row => row.id)).toEqual([1010]);
+  await searchSnapshot({ ...options, quality: 'balanced' });
+  await searchSnapshot({ ...options, mode: 'hybrid' });
+  expect([candidates, full]).toEqual([1, 3]);
+});
+
+it('routes fast keyword requests through the authorized snapshot and observes revocation', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'memorix-keyword-snapshot-'));
+  const origin = 'https://example.org/org/repo';
+  const paths = { dataDir: root, accessDir: root };
+  try {
+    db.prepare('VACUUM INTO ?').run(join(root, 'memorix.db'));
+    const projects = new DatabaseSync(join(root, 'remote-projects.sqlite'));
+    try {
+      projects.exec('CREATE TABLE projects (origin TEXT, account_id TEXT, project_id TEXT)');
+      projects.prepare('INSERT INTO projects VALUES (?, ?, ?)').run(origin, 'account', 'org/repo');
+    } finally { projects.close(); }
+    const devices = new DatabaseSync(join(root, 'remote-devices.sqlite'));
+    try {
+      devices.exec('CREATE TABLE devices (account_id TEXT, device_id TEXT, digest TEXT); CREATE TABLE grants (account_id TEXT, device_id TEXT, origin TEXT, project_id TEXT, access TEXT)');
+      devices.prepare('INSERT INTO devices VALUES (?, ?, ?)').run('account', 'device', createHash('sha256').update('secret').digest('hex'));
+      devices.prepare('INSERT INTO grants VALUES (?, ?, ?, ?, ?)').run('account', 'device', origin, 'org/repo', 'read');
+      const bound = bindRead(paths, 'secret', origin)!;
+      const input = { query: '青岚', quality: 'fast' as const, mode: 'keyword' as const, limit: 5 };
+      const page = await rankedPage(paths, bound, input);
+      expect(page?.data.map(row => row.id)).toEqual([1001]);
+      devices.exec('DELETE FROM grants');
+      expect(await rankedPage(paths, bound, input)).toBeNull();
+    } finally { devices.close(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

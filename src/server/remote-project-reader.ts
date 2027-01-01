@@ -36,10 +36,31 @@ function projectObservation(row: Row | undefined, now: number): ProjectObservati
 const columns = 'id, title, narrative, revisionCount, status, supersededBy, visibility, sharedWithAgentIds, '
   + 'admissionState, valueCategory, validFrom, validUntil, entityName, topicKey';
 
-export function* visibleSnapshot(db: DatabaseSync, projectId: string) {
+export function* visibleSnapshot(db: DatabaseSync, projectId: string, tokens?: readonly string[]) {
   const hasType = db.prepare("SELECT 1 FROM pragma_table_info('observations') WHERE name = 'type'").get();
+  // SQLite's lower() covers ASCII only. Keep rows with characters outside the
+  // stable ASCII/Han set, including compatibility characters that NFKC may
+  // turn into a match. Common punctuation cannot introduce a word token.
+  // Redaction can introduce "REDACTED" even when it is absent from the row.
+  const needles = tokens?.filter(Boolean) ?? [];
+  const filter = needles.length > 0 && needles.length <= 8 &&
+    !needles.some(token => '[redacted]'.includes(token.toLowerCase()));
+  const unsafe = '*[^ -~\t\r\n一-鿿，。！？；：、（）【】“”‘’《》「」『』…·]*';
+  const matches = needles.map(() => '(instr(lower(title), ?) > 0 OR instr(lower(narrative), ?) > 0)').join(' OR ');
+  const parameters = needles.flatMap(token => [token, token]);
+  // Dense matches would pay for both the SQL predicate and full JS scoring.
+  // This bounded sample only chooses a plan; it never alters the result set.
+  const dense = filter && Number(db.prepare(`SELECT count(*) AS hits FROM (
+    SELECT title, narrative FROM observations WHERE projectId = ? AND status = 'active'
+    ORDER BY id DESC LIMIT 16
+  ) WHERE ${matches}`).get(projectId, ...parameters)?.hits) >= 8;
+  const predicate = filter && !dense
+    ? ` AND (${matches} OR title GLOB ? OR narrative GLOB ? OR instr(title, char(0)) > 0
+        OR instr(narrative, char(0)) > 0)`
+    : '';
+  const args = predicate ? [projectId, ...parameters, unsafe, unsafe] : [projectId];
   const rows = db.prepare(`SELECT ${columns}${hasType ? ', type' : ''} FROM observations
-    WHERE projectId = ? AND status = 'active' ORDER BY id DESC`).iterate(projectId);
+    WHERE projectId = ? AND status = 'active'${predicate} ORDER BY id DESC`).iterate(...args);
   const now = Date.now();
   for (const row of rows) {
     const item = projectObservation(row, now);

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { remoteReadConfigured } from '../invocation.js';
 import { readTopicDetail, validateTopicKey } from '../../memory/topic-detail.js';
 import { sanitizeCredentials } from '../../memory/secret-filter.js';
 import type { Observation } from '../../types.js';
@@ -51,6 +52,7 @@ export default defineCommand({
     action: { type: 'string', description: 'Secondary action for advanced memory commands' },
     limit: { type: 'string', description: 'Limit for search/recent output' },
     quality: { type: 'string', description: 'Retrieval profile: fast, balanced (default), or thorough' },
+    retrieval: { type: 'string', description: 'Remote search only: keyword, vector, or hybrid' },
     graphLimit: { type: 'string', description: 'Limit for graph-context output' },
     graphQuery: { type: 'string', description: 'Query for graph-context packet' },
     format: { type: 'string', description: 'Output format for graph-context: summary or prompt' },
@@ -83,9 +85,21 @@ export default defineCommand({
     const longTermAction = action === 'long-term'
       ? (positional[0] || asStringArg(args.action) || 'list').trim().toLowerCase()
       : undefined;
+    // Partial configuration must fail closed before local identity, storage or embedding setup.
+    if (remoteReadConfigured()) {
+      try {
+        const { runRemoteRead } = await import('../remote-read.js');
+        const input = action === 'search' ? getStringArg(args.query, positional) : getIdArg(args, positional);
+        await runRemoteRead(action, args, input ?? '', !!args.json);
+      } catch (error) {
+        emitError(error instanceof Error ? error.message : 'Remote memory read failed.', !!args.json);
+      }
+      return;
+    }
     const asJson = !!args.json;
 
     try {
+      if (args.retrieval != null) throw new Error('--retrieval requires a configured remote search endpoint.');
       const readOnlyActions = new Set(['', 'privacy', 'local', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
       const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';

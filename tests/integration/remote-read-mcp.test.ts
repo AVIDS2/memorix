@@ -1,6 +1,6 @@
 /** Integration test against a freshly built dist/cli/index.js, not a mock handler. */
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
@@ -129,6 +129,38 @@ async function result(response: Response): Promise<any> {
   const data = text.split('\n').find(line => line.startsWith('data:'));
   return JSON.parse(data ? data.slice(5).trim() : text).result;
 }
+
+it('reads the registered HTTPS project from an SSH checkout using the built CLI and real MCP listener', async () => {
+  const checkout = path.join(root, 'different-local-name');
+  execFileSync('git', ['init', '-q', checkout], { windowsHide: true });
+  execFileSync('git', ['-C', checkout, 'config', '--local', 'remote.origin.url', 'git@example.org:org/repo.git'], { windowsHide: true });
+  const home = path.join(root, 'home');
+  const dataDir = path.join(root, 'client-data');
+  await mkdir(dataDir);
+  const read = (...args: string[]) => spawnSync(process.execPath, [
+    path.resolve('dist/cli/index.js'), '--cwd', checkout, 'memory', ...args, '--json',
+  ], {
+    cwd: root, encoding: 'utf8', timeout: 15_000, windowsHide: true,
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home,
+      MEMORIX_DATA_DIR: dataDir, MEMORIX_REMOTE_URL: `http://127.0.0.1:${port}`,
+      MEMORIX_REMOTE_DEVICE_TOKEN: credential, __MEMORIX_HEAP: '1',
+    },
+  });
+  const search = read('search', '--query', 'needle', '--quality', 'fast');
+  expect(search.status, search.stderr).toBe(0);
+  expect(JSON.parse(search.stdout)).toMatchObject({
+    project: { id: projectId, mode: 'read-only' }, entries: [{ id: 1, title: 'needle decision' }],
+  });
+  const detail = read('detail', '--id', '1');
+  expect(detail.status, detail.stderr).toBe(0);
+  expect(JSON.parse(detail.stdout).documents).toMatchObject([{ id: 1, narrative: 'isolated fixture' }]);
+  const denied = read('detail', '--id', '2');
+  expect(denied.status).toBe(1);
+  expect(denied.stdout).toBe('');
+  expect(denied.stderr).not.toContain('needle secret');
+  expect(await readdir(dataDir)).toEqual([]);
+}, 50_000);
 
 it('isolates project reads, rejects writes and rechecks an existing session after revocation', async () => {
   const url = `http://127.0.0.1:${port}`;

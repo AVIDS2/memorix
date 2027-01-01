@@ -11,7 +11,7 @@ import type { LongTermMemory } from '../memory/long-term-types.js';
 import { containsCredential } from '../memory/secret-filter.js';
 import type { RemotePersonalGrant } from '../project/personal-access.js';
 import {
-  isMutation, personalDigest, personalReceipt, personalReference, personalRequest, personalSuccess, samePersonalDocument,
+  isMutation, personalDigest, personalReceipt, personalReference, personalRequest, personalSuccess, samePersonalDocument, personalNeedsReview,
   type PersonalRequest, type PersonalResult,
 } from '../remote/personal-contract.js';
 
@@ -227,6 +227,10 @@ export function runPersonalRequest(
   const mutation = isMutation(request);
   const write = options.write && grant.canWrite;
   if (mutation && !write) return fail('forbidden');
+  if ((request.action === 'add' || request.action === 'replace') &&
+      personalNeedsReview(request)) {
+    return fail('invalid_request');
+  }
   if ((mutation || request.action === 'context') && Object.values(request).flat().some(value =>
     typeof value === 'string' && containsCredential(value))) return fail('invalid_request');
   try {

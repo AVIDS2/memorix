@@ -30,6 +30,13 @@ adapters (#557, #562) and URLs. This change only supplies personal commands.
 
 ## Add a rule and check a fresh task
 
+Remote add and replace accept confirmed statements only. A title, body, fact,
+tag or applicability containing an unconfirmed proposal is rejected before
+the client contacts the service, and the server also rejects it. Keep a
+proposal in the local long-term store and review it locally. Even after local
+review, text that still matches the unconfirmed-wording check is not sent;
+record the reviewed decision as a clear, confirmed statement instead.
+
 ```sh
 memorix memory long-term add --scope user --portability portable --kind semantic --title "Release notebook" --text "Use blue ink." --applicability "Only when no color is specified" --cwd ./books --json
 memorix context "Release notebook" --brief-json --refresh never --cwd ./another
@@ -38,14 +45,42 @@ memorix context "Release notebook" --brief-json --refresh never --cwd ./another
 Use another checkout and another authorized device to check portability.
 Omit `--portability` to keep a user record project-bound. The optional
 `--agent` task label does not grant access. Actor overrides are rejected.
-Only manual user records are in scope. New proposals can remain candidates.
-Review before using `qualify` or `approve` with `--id` and `--reason`.
+Only manual user records are in scope. Unconfirmed proposals must stay local
+for review and cannot be added to the service.
 
 The remote context is personal only. It contains no local project snapshot,
 code graph, project history or session handoff. It is built on request.
 For a new Agent session, run the context command with the complete task and
 supply the returned brief as context. The CLI does not install a hook or
 guarantee that an Agent will request, read or follow the brief.
+
+## Sync a locally reviewed record
+
+Use the normal local `memory long-term qualify` or `approve` command first,
+with a reason, while the remote profile is unset. Then explicitly opt into
+remote personal access and run:
+
+```sh
+memorix memory long-term sync-reviewed --id LOCAL_ID --cwd ./books --json
+```
+
+`LOCAL_ID` also accepts a `durable:` reference. The command reads the existing local store, checks the current local owner,
+the source project, scope, active source evidence and a deliberate review
+event, then sends only the approved document fields through the personal add
+contract. Automatic qualification alone is insufficient. A manual
+qualification or approval event is accepted. The local source is checked
+again immediately before sending. The remote device must have personal write
+permission; no local data is sent when the review check fails. A local record
+with unresolved wording still cannot be sent. No state flag or text supplied
+to `sync-reviewed` can substitute for the local record.
+
+The service trusts a device that already has write permission; it cannot
+independently attest local human review. Treat access to the local store and
+that device credential as trusted. Repeating the command with an unchanged
+record uses the existing remote add receipt and does not create a duplicate.
+The remote record is a separate manual personal record; local source evidence
+and audit history are not uploaded. Project-bound records stay project-bound;
+the command must be run from their original checkout.
 
 Check `receipt.selected` and `receipt.retrieval.durable` separately from the
 brief text. A long instruction may be a reference only. Use

@@ -33,6 +33,7 @@ export default defineConfig([
       'cli/stdio-entry': 'src/cli/stdio-entry.ts',
       'cli/resources-entry': 'src/cli/resources-entry.ts',
       'cli/personal-entry': 'src/cli/personal-entry.ts',
+      'cli/personal-sync-module': 'src/cli/remote-personal-sync.ts',
       'cli/stdio-bootstrap': 'src/cli/stdio-bootstrap.ts',
       'cli/stdio-runtime': 'src/server/modern-mcp-bridge.ts',
       'cli/index-runtime': 'src/cli/index.ts',

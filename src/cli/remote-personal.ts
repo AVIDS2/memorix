@@ -4,7 +4,7 @@ import { containsCredential } from '../memory/secret-filter.js';
 import { resolveGitRemoteIdentity } from '../project/remote-identity.js';
 import { MCP_MODERN_PROTOCOL_VERSION as version } from '../server/mcp-discovery.js';
 import {
-  personalDigest, personalRequest, personalFailure, personalSuccess, isMutation, samePersonalDocument, type PersonalRequest,
+  personalDigest, personalRequest, personalFailure, personalSuccess, isMutation, samePersonalDocument, personalNeedsReview, type PersonalRequest,
 } from '../remote/personal-contract.js';
 import { buildPersonalRequest } from './remote-personal-args.js';
 import { emitResult } from './commands/operator-shared.js';
@@ -90,11 +90,15 @@ function transport({ url, token, origin }: Target) {
   };
 }
 
-export async function callPersonal(target: Target, raw: unknown): Promise<Page & { origin: string }> {
+export async function callPersonal(target: Target, raw: unknown, beforeWrite?: () => Promise<void>): Promise<Page & { origin: string }> {
   const { origin } = target;
   const send = transport(target);
   const parsed = personalRequest.safeParse(raw);
   if (!parsed.success) throw new Error('Invalid remote personal arguments.');
+  if ((parsed.data.action === 'add' || parsed.data.action === 'replace') &&
+      personalNeedsReview(parsed.data)) {
+    throw new Error('Personal memory requires local review and confirmed wording before sending.');
+  }
   // Apply the server's existing policy before any private text leaves the client.
   if ((isMutation(parsed.data) || parsed.data.action === 'context') &&
       Object.values(parsed.data).flat().some(value => typeof value === 'string' && containsCredential(value))) {
@@ -114,6 +118,7 @@ export async function callPersonal(target: Target, raw: unknown): Promise<Page &
   if (input.action === 'capabilities') return caps;
   if (isMutation(input) && !caps.personal.write) throw new Error('Personal writes are not enabled for this device.');
   if (input.action === 'context' && !caps.personal.context) throw new Error('Personal context is disabled.');
+  if (isMutation(input)) await beforeWrite?.();
   const result = await request(input);
   if (result.projectId !== caps.projectId || result.personal.binding !== caps.personal.binding ||
       result.personal.write !== caps.personal.write || result.personal.context !== caps.personal.context) throw mismatch();
@@ -128,6 +133,14 @@ export async function runPersonalCli(args: string[], asJson: boolean) {
   if (args[0] === 'manage') {
     const { managePersonal } = await import('./personal-management.js');
     return managePersonal(args.slice(1), asJson, transport(target), target.origin);
+  }
+  if (args[0] === 'sync-reviewed') {
+    // Keep local stores out of the light personal entry bundle.
+    const modulePath = new URL('./personal-sync-module.js', import.meta.url);
+    const { syncReviewedPersonal } = await import(modulePath.href) as typeof import('./remote-personal-sync.js');
+    const page = await syncReviewedPersonal(target, args.slice(1));
+    if (page.action !== 'add') throw mismatch();
+    return emitResult(page, (page.replayed ? 'Replayed' : 'Synced') + ' reviewed personal memory.', asJson);
   }
   let request;
   try { request = buildPersonalRequest(args); } catch { throw new Error('Invalid remote personal command or option.'); }

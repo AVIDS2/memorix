@@ -95,6 +95,24 @@ class FakeRemote implements SyncRemote {
 const both = { push: true, pull: true, dryRun: false };
 
 describe('runSync end-to-end', () => {
+  it('keeps hook drafts on the source device and only publishes the reviewed version once', async () => {
+    const remote = new FakeRemote();
+    const row = obs({ id: 1, title: 'private draft', sourceDetail: 'hook', visibility: 'project' });
+    const store = new FakeStore('A', [row]);
+    for (const admissionState of ['candidate', 'ephemeral', undefined] as const) {
+      store.rows.set(1, admissionState ? { ...row, admissionState } : row);
+      await runSync(store, remote, { deviceId: 'A', ...both, pull: false });
+      expect(remote.batches).toHaveLength(0);
+      expect(store.pending).toHaveLength(0);
+    }
+    store.rows.set(1, { ...row, admissionState: 'qualified', title: 'reviewed decision' });
+    await runSync(store, remote, { deviceId: 'A', ...both });
+    await runSync(store, remote, { deviceId: 'A', ...both });
+    expect(remote.batches).toHaveLength(1);
+    expect(remote.batches[0].entries.map(entry => entry.row?.title)).toEqual(['reviewed decision']);
+    expect(JSON.stringify(remote.batches)).not.toContain('private draft');
+  });
+
   it('replicates a new observation from A to B (independent local ids)', async () => {
     const remote = new FakeRemote();
     const A = new FakeStore('A', [obs({ id: 1, title: 'hello', updatedAt: '2026-02-01T00:00:00.000Z' })]);

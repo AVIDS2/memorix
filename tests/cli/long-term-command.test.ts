@@ -66,6 +66,26 @@ describe('long-term memory CLI', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('retains a manual proposal locally and supports the normal deliberate review workflow', async () => {
+    const result = await runCommand(memoryCommand, {
+      _: ['long-term', 'add'], title: 'Draft preference', text: 'Maybe use blue ink.',
+      scope: 'user', kind: 'semantic', portability: 'portable', json: true,
+    });
+    expect(result.exitCode).toBe(0);
+    const memory = JSON.parse(result.stdout).memory;
+    expect(memory.state).toBe('candidate');
+    const qualified = await runCommand(memoryCommand, {
+      _: ['long-term', 'qualify'], id: memory.id, reason: 'Reviewed by user', json: true,
+    });
+    expect(qualified.exitCode).toBe(0);
+    expect(JSON.parse(qualified.stdout).memory.state).toBe('qualified');
+    const approved = await runCommand(memoryCommand, {
+      _: ['long-term', 'approve'], id: memory.id, reason: 'Approved by user', json: true,
+    });
+    expect(approved.exitCode).toBe(0);
+    expect(JSON.parse(approved.stdout).memory.state).toBe('approved');
+  }, 30_000);
+
   it('can open the portable reference from an ordinary Han task in a second Git project', async () => {
     const content = '给观众制作投影时，请用橙色方块标注入口，散场后收回临时指示牌。';
     const created = await runCommand(memoryCommand, {

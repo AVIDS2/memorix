@@ -96,14 +96,19 @@ it('requires a matching archived reference for a deliberate re-add, without revi
   expect(call({ action: 'list' }).memories).toHaveLength(1);
 });
 
-it('never selects an unreviewed proposal and never truncates away a long condition', () => {
-  const proposal = call({ ...add, content: '待确认的方案？' });
-  expect(proposal.memory.state).toBe('candidate');
-  expect(call(task).selection.items).toEqual([]);
-  expect(call({ action: 'qualify', id: proposal.memory.id, reason: 'checked' }).memory.state).toBe('qualified');
-  expect(call({ action: 'approve', id: proposal.memory.id, reason: 'verified' }).memory.state).toBe('approved');
+it('never truncates away a long condition', () => {
   const long = call({ ...add, content: 'condition '.repeat(220) + 'only on Friday' });
   const ref = call(task).selection.items.find((item: { id: string }) => item.id === long.memory.id);
   expect(ref.referenceOnly).toBe(true);
   expect(ref.summary).not.toContain('condition '.repeat(3));
+});
+
+it('rejects tentative direct writes without creating candidates or a ledger', () => {
+  const proposal = call({ ...add, content: '待确认的方案？' });
+  expect(proposal).toMatchObject({ ok: false, code: 'invalid_request' });
+  for (const field of [{ facts: ['unconfirmed'] }, { tags: ['proposal'] }, { applicability: '待确认' }]) {
+    expect(call({ ...add, ...field })).toMatchObject({ ok: false, code: 'invalid_request' });
+  }
+  expect(db.prepare('SELECT COUNT(*) n FROM long_term_memories').get()?.n).toBe(0);
+  expect(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name='remote_personal_operations'").get()?.n).toBe(0);
 });

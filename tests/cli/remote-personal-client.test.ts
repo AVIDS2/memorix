@@ -95,3 +95,14 @@ it('keeps local context untouched and selects the remote path before command dis
   expect(() => normalizeCliInvocation([...input, '--as', 'self'])).toThrow();
   expect(() => normalizeCliInvocation(['node', 'memorix', 'dashboard'])).toThrow();
 });
+
+it('blocks tentative add and replace before any network request', async () => {
+  const send = mock(caps);
+  const base = { action: 'add', scope: 'user', portability: 'portable', kind: 'semantic', title: 'rule', content: 'maybe use blue ink' };
+  await expect(callPersonal(target, base)).rejects.toThrow(/review|confirm/i);
+  await expect(callPersonal(target, { ...base, action: 'replace', id: crypto.randomUUID(), reason: 'change' })).rejects.toThrow(/review|confirm/i);
+  for (const field of [{ facts: ['unconfirmed'] }, { tags: ['proposal'] }, { applicability: '待确认' }]) {
+    await expect(callPersonal(target, { ...base, content: 'Use blue ink.', ...field }), JSON.stringify(field)).rejects.toThrow(/review|confirm/i);
+  }
+  expect(send).not.toHaveBeenCalled();
+});

@@ -36,7 +36,7 @@ function projectObservation(row: Row | undefined, now: number): ProjectObservati
 const columns = 'id, title, narrative, revisionCount, status, supersededBy, visibility, sharedWithAgentIds, '
   + 'admissionState, valueCategory, validFrom, validUntil, entityName, topicKey';
 
-export function* visibleSnapshot(db: DatabaseSync, projectId: string, tokens?: readonly string[]) {
+export function* visibleSnapshot(db: DatabaseSync, projectId: string, tokens?: readonly string[], titleLimit?: number) {
   const hasType = db.prepare("SELECT 1 FROM pragma_table_info('observations') WHERE name = 'type'").get();
   // SQLite's lower() covers ASCII only. Keep rows with characters outside the
   // stable ASCII/Han set, including compatibility characters that NFKC may
@@ -59,12 +59,29 @@ export function* visibleSnapshot(db: DatabaseSync, projectId: string, tokens?: r
         OR instr(narrative, char(0)) > 0)`
     : '';
   const args = predicate ? [projectId, ...parameters, unsafe, unsafe] : [projectId];
-  const rows = db.prepare(`SELECT ${columns}${hasType ? ', type' : ''} FROM observations
+  const projection = columns + (hasType ? ', type' : '');
+  const rows = db.prepare(`SELECT ${projection} FROM observations
     WHERE projectId = ? AND status = 'active'${predicate} ORDER BY id DESC`).iterate(...args);
   const now = Date.now();
+  let titles = 0;
   for (const row of rows) {
     const item = projectObservation(row, now);
-    if (item) yield { ...item, projectId, type: typeof row.type === 'string' ? row.type : undefined };
+    if (!item) continue;
+    yield { ...item, projectId, type: typeof row.type === 'string' ? row.type : undefined };
+    if (!dense || !titleLimit || needles.length !== 1 ||
+        !item.title.normalize('NFKC').toLowerCase().includes(needles[0]) || ++titles < titleLimit) continue;
+    // Keep the first cursor open so both reads share a SQLite snapshot.
+    // A later title tie cannot win. Preserve every possible body match,
+    // including text that can't be normalized safely in SQL.
+    const rest = db.prepare(`SELECT ${projection} FROM observations
+      WHERE projectId = ? AND status = 'active' AND id < ?
+      AND (instr(lower(narrative), ?) > 0 OR narrative GLOB ? OR instr(narrative, char(0)) > 0)
+      ORDER BY id DESC`).iterate(projectId, item.id, needles[0], unsafe);
+    for (const other of rest) {
+      const visible = projectObservation(other, now);
+      if (visible) yield { ...visible, projectId, type: typeof other.type === 'string' ? other.type : undefined };
+    }
+    return;
   }
 }
 

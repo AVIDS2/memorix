@@ -90,10 +90,10 @@ export async function rankedPage(
   }
   // Bound the SQL predicate. An oversized backlog must never expose unfiltered hits.
   const semanticAllowed = !sync || (enabled && sync.dirty !== null);
-  function* documents(tokens?: readonly string[]) {
+  function* documents(tokens?: readonly string[], titleLimit?: number) {
     if (!stillAuthorized(paths, bound)) return;
     const db = openReadOnly(file);
-    try { yield* visibleSnapshot(db, bound.projectId, tokens); } finally { db.close(); }
+    try { yield* visibleSnapshot(db, bound.projectId, tokens, titleLimit); } finally { db.close(); }
   }
   const result = await searchSnapshot({
     ...input, projectId: bound.projectId,

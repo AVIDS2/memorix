@@ -48,6 +48,59 @@ it('returns only conservative keyword candidates across the SQLite boundary', ()
   expect(returned).toBeLessThan(20);
 });
 
+it('skips later title ties but preserves an older, stronger visible result', async () => {
+  db.exec("UPDATE observations SET title='routine ' || id WHERE id <= 1000");
+  db.exec("UPDATE observations SET narrative='ＲＯＵＴＩＮＥ' WHERE id=1");
+  db.exec("UPDATE observations SET visibility='personal' WHERE id=1000");
+  db.exec("UPDATE observations SET admissionState='candidate' WHERE id=999");
+  db.exec("UPDATE observations SET validUntil='2000-01-01' WHERE id=998");
+  db.exec("UPDATE observations SET validFrom='2999-01-01' WHERE id=997");
+  db.exec("UPDATE observations SET narrative='routine', visibility='personal' WHERE id=2");
+  const options = {
+    projectId: 'org/repo', query: 'routine', mode: 'keyword' as const, quality: 'fast' as const, limit: 5,
+    documents: () => visibleSnapshot(db, 'org/repo'),
+  };
+  const full = await searchSnapshot(options);
+  let visited = 0;
+  const result = await searchSnapshot({ ...options, keywordDocuments: function* (tokens, titleLimit) {
+    for (const doc of visibleSnapshot(db, 'org/repo', tokens, titleLimit)) { visited++; yield doc; }
+  } });
+  expect(result).toEqual(full);
+  expect(result.entries.map(row => row.id)).toEqual([1, 996, 995, 994, 993]);
+  expect(visited).toBeLessThan(20);
+});
+
+it('releases both SQLite cursors after older matches fill the maximum-score window', async () => {
+  db.exec("UPDATE observations SET title='routine' WHERE id <= 1000");
+  db.exec("UPDATE observations SET narrative='routine' WHERE id BETWEEN 800 AND 810");
+  const result = await searchSnapshot({
+    projectId: 'org/repo', query: 'routine', mode: 'keyword', quality: 'fast', limit: 5,
+    documents: () => visibleSnapshot(db, 'org/repo'),
+    keywordDocuments: (tokens, limit) => visibleSnapshot(db, 'org/repo', tokens, limit),
+  });
+  expect(result.entries.map(row => row.id)).toEqual([810, 809, 808, 807, 806]);
+  db.exec('DROP TABLE observations');
+});
+
+it('closes the iterator once the first page has unbeatable scores', async () => {
+  let visited = 0;
+  let closed = false;
+  const result = await searchSnapshot({
+    projectId: 'org/repo', query: 'routine', mode: 'keyword', quality: 'fast', limit: 5,
+    documents: function* () {
+      try {
+        for (let id = 1000; id > 0; id--) {
+          visited++;
+          yield { id, projectId: 'org/repo', title: 'routine', narrative: 'routine' };
+        }
+      } finally { closed = true; }
+    },
+  });
+  expect(result.entries.map(row => row.id)).toEqual([1000, 999, 998, 997, 996]);
+  expect(visited).toBe(5);
+  expect(closed).toBe(true);
+});
+
 it('falls back to the full view for dense matches without dropping rare rows', () => {
   const all = [...visibleSnapshot(db, 'org/repo')];
   expect([...visibleSnapshot(db, 'org/repo', ['常规'])]).toEqual(all);

@@ -18,7 +18,7 @@ export interface SnapshotSearchOptions<T extends SnapshotDocument> {
   /** The caller supplies only authorized, current, redacted documents from the same snapshot. */
   documents: () => Iterable<T>;
   /** Optional conservative candidate view for fast keyword search. */
-  keywordDocuments?: (tokens: readonly string[]) => Iterable<T>;
+  keywordDocuments?: (tokens: readonly string[], titleLimit?: number) => Iterable<T>;
   query: string;
   mode: 'keyword' | 'vector' | 'hybrid';
   quality: RetrievalQuality;
@@ -69,9 +69,18 @@ export async function searchSnapshot<T extends SnapshotDocument>(options: Snapsh
   const semantic = new Map<number, T>();
   const lexical: { doc: T; score: number }[] = [];
   const compare = (a: { score: number }, b: { score: number }) => b.score - a.score;
+  // A title phrase contributes at most 8, and each token can contribute 2
+  // from the title and 1 from the body. Include the default type multiplier.
+  const fastKeyword = mode === 'keyword' && quality === 'fast';
+  const upperBound = fastKeyword ? Math.max(...['', ...Object.keys(intent.typeBoosts)].map(type =>
+    applyIntentBoost(8 + 3 * tokens.length, type, intent))) : Infinity;
+  let maximumScores = 0;
+  // Without a type boost, a single-token title hit scores at least 10.
+  // Only a body match can beat it. Later ties lose by stable input order.
+  const titleLimit = intent.confidence < 0.3 && tokens.length === 1 && tokens[0] === phrase ? limit : undefined;
   // A phrase match must also match a token before a token-only prefilter is safe.
-  const candidates = mode === 'keyword' && quality === 'fast' && options.keywordDocuments
-    && tokens.some(token => phrase.includes(token)) ? options.keywordDocuments(tokens) : documents();
+  const candidates = fastKeyword && options.keywordDocuments
+    && tokens.some(token => phrase.includes(token)) ? options.keywordDocuments(tokens, titleLimit) : documents();
   for (const doc of candidates) {
     if (doc.projectId !== projectId) continue;
     if (ranks.has(doc.id)) semantic.set(doc.id, doc);
@@ -81,7 +90,11 @@ export async function searchSnapshot<T extends SnapshotDocument>(options: Snapsh
     const exact = title.includes(phrase) ? 8 : body.includes(phrase) ? 4 : 0;
     const score = exact + 2 * textOverlap(title, tokens) + textOverlap(body, tokens);
     if (!score) continue;
-    lexical.push({ doc, score: applyIntentBoost(score, doc.type ?? '', intent) });
+    const boosted = applyIntentBoost(score, doc.type ?? '', intent);
+    lexical.push({ doc, score: boosted });
+    // Stable sorting preserves input order for ties. Once the fast keyword
+    // window is full of maximum scores, no later document can enter it.
+    if (fastKeyword && boosted === upperBound && ++maximumScores >= window) break;
     // Bound retained documents even when the query matches the whole project.
     if (lexical.length >= window * 2) lexical.sort(compare).length = window;
   }

@@ -139,7 +139,7 @@ export async function runSync(
           if (pendingBatch.batch.deviceId !== opts.deviceId) {
             throw new Error('[memorix] sync outbox rejected: batch belongs to another device');
           }
-          if (!pendingBatch.batch.entries.every((entry) => isAllowedEntry(entry, allowed))) {
+          if (!pendingBatch.batch.entries.every((entry) => entry.row?.sourceDetail !== 'hook' && isAllowedEntry(entry, allowed))) {
             await withdrawBatch(store, pendingBatch);
             continue;
           }
@@ -151,16 +151,17 @@ export async function runSync(
         report.pending = 0;
       }
       const current = await store.loadAll();
-      const shareable = allowed ? current.filter((row) => allowed.has(row.projectId)) : current;
+      // Code Memory can qualify a hook without review. Publish the explicit
+      // decision separately and keep the capture local, including on retry.
+      const shareable = current.filter((row) => row.sourceDetail !== 'hook' && (!allowed || allowed.has(row.projectId)));
       const filtered = eligibleObservations(shareable, store.projectId(), store.scope());
       report.eligible = filtered.eligible.length;
       report.excluded = filtered.excluded + current.length - shareable.length;
       report.redacted = filtered.eligible.filter((row) => redactObservation(row) !== row).length;
       const state = await store.loadState();
-      if (allowed) {
-        // Without this, rows of a project that is not allowed would look
-        // deleted and be shipped as tombstones.
-        const hidden = new Set(current.filter((row) => !allowed.has(row.projectId)).map((row) => row.id));
+      if (allowed || shareable.length !== current.length) {
+        // Excluded rows must not look deleted and ship as tombstones.
+        const hidden = new Set(current.filter((row) => row.sourceDetail === 'hook' || (allowed && !allowed.has(row.projectId))).map((row) => row.id));
         for (const [syncKey, row] of state) {
           if (!isAllowedKey(syncKey, allowed) || (row.obsId != null && hidden.has(row.obsId))) state.delete(syncKey);
         }

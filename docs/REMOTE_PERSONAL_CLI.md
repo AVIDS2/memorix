@@ -56,6 +56,12 @@ guarantee that an Agent will request, read or follow the brief.
 
 ## Sync a locally reviewed record
 
+Project sync keeps original hook captures local, even when a code reference
+automatically qualifies one. After review, save the final decision as a
+separate explicit project observation. Previously queued qualified hook
+captures are withdrawn on retry. This does not erase past relay history.
+The following command applies to personal records only.
+
 Use the normal local `memory long-term qualify` or `approve` command first,
 with a reason, while the remote profile is unset. Then explicitly opt into
 remote personal access and run:

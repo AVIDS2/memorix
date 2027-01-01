@@ -83,6 +83,13 @@ it('retains matches introduced by Unicode normalization and credential redaction
   add(1013, 'Cafe\u0301');
   add(1014, 'before\0needle');
   add(1015, 'token=abcdef123456 suffix');
+  // Node 22 can truncate SQLite TEXT at NUL even though SQLite stores the suffix.
+  // Require the SQL filter to pass the row on both drivers, then compare scoring
+  // with the text the unfiltered reader actually receives.
+  const stored = db.prepare('SELECT title, hex(title) AS bytes FROM observations WHERE id = 1014').get()!;
+  expect(stored.bytes).toBe('6265666F7265006E6565646C65');
+  expect(['before', 'before\0needle']).toContain(stored.title);
+  expect([...visibleSnapshot(db, 'org/repo', ['needle'])].some(row => row.id === 1014)).toBe(true);
   for (const [query, tokens, id] of [
     ['foo', ['foo'], 1010], ['bar', ['bar'], 1010], ['file', ['file'], 1011],
     ['豈', ['豈'], 1012], ['café', ['café'], 1013], ['needle', ['needle'], 1014],
@@ -92,7 +99,7 @@ it('retains matches introduced by Unicode normalization and credential redaction
     const full = await searchSnapshot({ ...options, documents: () => visibleSnapshot(db, 'org/repo') });
     const filtered = await searchSnapshot({ ...options, documents: () => visibleSnapshot(db, 'org/repo'),
       keywordDocuments: () => visibleSnapshot(db, 'org/repo', tokens) });
-    expect(full.entries.some(row => row.id === id)).toBe(true);
+    expect(full.entries.some(row => row.id === id)).toBe(id !== 1014 || stored.title === 'before\0needle');
     expect(filtered).toEqual(full);
   }
 });

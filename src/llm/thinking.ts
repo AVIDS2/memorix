@@ -19,6 +19,10 @@ export function generationOptions(config: LLMConfig, temperature: number, maxTok
     && /^qwen(?:3[.-]|-plus|-flash|-turbo)/.test(model) && !/thinking|instruct|coder/.test(model)) {
     return { ...standard, enable_thinking: on };
   }
+  // These think by default, and thinking counts against max_tokens. Leave other models alone.
+  if (host === 'api.aiapi.network' && !on && /^(?:deepseek-v4\.1-flash|glm-5\.3-flash|gpt-6\.1-terra)$/.test(model)) {
+    return { ...standard, reasoning_effort: 'none' };
+  }
   if (host === 'openrouter.ai') {
     // A mandatory reasoning model can reject "none". Leave unknown routes alone.
     const flash = model === 'qwen/qwen3.7-flash' || model === 'qwen/qwen3.8-flash';

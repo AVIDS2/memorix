@@ -46,6 +46,11 @@ const FLAG_ALIASES: Record<string, string> = {
   '--mark-inbox-read': '--markInboxRead',
 };
 
+export function remoteClientSelected(): boolean {
+  return process.env.MEMORIX_REMOTE_WRITE_URL !== undefined ||
+    process.env.MEMORIX_REMOTE_DEVICE_TOKEN !== undefined || process.env.MEMORIX_REMOTE_URL !== undefined;
+}
+
 function readOption(argument: string): { name: string; value?: string } {
   const equals = argument.indexOf('=');
   return equals === -1
@@ -85,6 +90,13 @@ export function normalizeCliInvocation(argv: string[] = process.argv): CliInvoca
     }
     invocation[target] = value;
     if (inlineValue === undefined) index += 1;
+  }
+
+  if (remoteClientSelected()) {
+    if (invocation.actorId) throw new Error('Remote commands use device grants, not actor overrides.');
+    if (!['memory', 'search', 'help', '--help', '-h', '--version'].includes(normalized[2])) {
+      throw new Error('Unsupported remote command. Local access is disabled.');
+    }
   }
 
   if (invocation.projectRoot) {

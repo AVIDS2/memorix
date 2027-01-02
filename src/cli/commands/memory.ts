@@ -4,6 +4,7 @@ import { readTopicDetail, validateTopicKey } from '../../memory/topic-detail.js'
 import { sanitizeCredentials } from '../../memory/secret-filter.js';
 import type { IndexEntry, Observation, ObservationReader } from '../../types.js';
 import { defineCommand } from 'citty';
+import { remoteClientSelected } from '../invocation.js';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
 import { searchHookCaptures } from '../../compact/captures.js';
 import { resolveAliases } from '../../project/aliases.js';
@@ -50,6 +51,7 @@ export default defineCommand({
     ids: { type: 'string', description: 'Comma-separated observation IDs' },
     id: { type: 'string', description: 'Single observation ID' },
     revision: { type: 'string', description: 'Observation revision to restore' },
+    'expected-revision': { type: 'string', description: 'Remote write precondition (0 for a new topic)' },
     status: { type: 'string', description: 'Resolved or archived' },
     topicKey: { type: 'string', description: 'Stable project key for store or exact detail lookup' },
     action: { type: 'string', description: 'Secondary action for advanced memory commands' },
@@ -87,6 +89,15 @@ export default defineCommand({
   run: async ({ args }) => {
     const action = (args._ as string[])?.[0] || '';
     const positional = ((args._ as string[]) ?? []).slice(1);
+    if (remoteClientSelected() && ['store', 'resolve', 'archive'].includes(action)) {
+      try {
+        const { remoteWrite } = await import('../remote-write.js');
+        await remoteWrite(action, args, positional);
+      } catch (error) {
+        emitError(error instanceof Error ? error.message : 'Remote write failed.', !!args.json);
+      }
+      return;
+    }
     const longTermAction = action === 'long-term'
       ? (positional[0] || asStringArg(args.action) || 'list').trim().toLowerCase()
       : undefined;
@@ -109,6 +120,8 @@ export default defineCommand({
       const readOnlyActions = new Set(['', 'privacy', 'local', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
       const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
+      if (remoteClientSelected()) throw new Error('Unsupported remote operation. Local access is disabled.');
+      if (args['expected-revision'] != null) throw new Error('--expected-revision requires a remote writer.');
       const context = readOnlyActions.has(action) || longTermReadOnly
         ? await getCliReadContext({ searchIndex: needsSearchIndex })
         : await getCliProjectContext({ searchIndex: true });

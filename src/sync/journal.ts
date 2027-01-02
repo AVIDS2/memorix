@@ -127,6 +127,9 @@ export function computeChanges(input: ComputeInput): ComputedChange[] {
     const row = redactObservation(obs);
     const syncKey = priorEntry?.syncKey ?? deriveSyncKey(row, deviceId);
     seenKeys.add(syncKey);
+    // A current code link can qualify a hook without human review. Remember
+    // its key to avoid a false deletion, but only ship the explicit decision.
+    if (obs.sourceDetail === 'hook') continue;
 
     // Only the redacted copy leaves this device, so it is also the basis for
     // change detection. The local row keeps its original text.

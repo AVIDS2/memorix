@@ -146,6 +146,11 @@ export async function runSync(
             await withdrawBatch(store, pendingBatch);
             continue;
           }
+          // An older client may have queued automatically qualified captures.
+          if (pendingBatch.batch.entries.some((entry) => entry.row?.sourceDetail === 'hook')) {
+            await withdrawBatch(store, pendingBatch);
+            continue;
+          }
           await remote.push(pendingBatch.batch);
           await store.saveState(pendingBatch.states);
           await store.markBatchShipped(pendingBatch.batch.sequence);

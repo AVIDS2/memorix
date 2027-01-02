@@ -189,6 +189,60 @@ function scoreForTask(memory: LongTermMemory, task: string, terms: string[]) {
   return { score, matched, reason: kindLabel + ' matches ' + matched.slice(0, 3).join(', ') + freshness };
 }
 
+/** Shared lexical evidence. Authentication and source checks belong to the caller. */
+function prepareLexicalTask(task: string) {
+  const literalTask = task.normalize('NFKC').toLowerCase();
+  const { positive, restricted, excluded } = positiveClauses(task);
+  const terms = taskTerms(positive);
+  const evidence = hanEvidence(positive);
+  const exclusions = hanEvidence(excluded.join(' '));
+  const specified = /(?:就叫|就用|指定为|设为|设置为|固定为)\s*\S+/u.test(positive);
+  const han = /\p{Script=Han}/u.test(positive);
+  const match = (memory: LongTermMemory) => {
+    const lexical = scoreForTask(memory, positive, terms);
+    const phrases = evidence(memory);
+    const exact = memory.title.normalize('NFKC').toLowerCase() === literalTask;
+    const condition = specified && phrases.corroborated ? memory.applicability ?? '' : '';
+    const requiresDefault = /未(?:被|明确)?(?:指定|提供|给出)/u.test(condition);
+    const explicitValue = /(?:明确|已经|已)(?:指定|给出|提供)/u.test(condition);
+    const scope = [memory.title, memory.applicability, ...memory.tags].join(' ').normalize('NFKC').toLowerCase();
+    const suppressed = !exact && (requiresDefault || excluded.some(action => scope.includes(action)));
+    const literal = exact || explicitValue || (lexical && (!han || lexical.matched.length > 1 || terms.length === 1));
+    return { lexical, phrases, exact, explicitValue, suppressed, literal };
+  };
+  return { positive, restricted, excluded, exclusions, han, specified, match };
+}
+
+/** Match only records whose caller has already verified authorization and provenance. */
+export function createAuthorizedLongTermMatcher(task: string): (memory: LongTermMemory) => { score: number; reason: string } | undefined {
+  const trimmed = task.trim();
+  const prepared = prepareLexicalTask(trimmed);
+  return memory => {
+    if (!trimmed || memory.scope !== 'user' || !isEligibleLongTermMemory(memory)) return;
+    const { lexical, phrases, exact, explicitValue, suppressed, literal } = prepared.match(memory);
+    if (suppressed) return;
+    // A positive request to inspect a subject does not cancel a prohibition
+    // on changing it. Require a whole title or two independent scope pairs.
+    if (prepared.restricted) {
+      const title = memory.title.normalize('NFKC').trim().toLowerCase();
+      if ((title.length >= 2 && prepared.excluded.some(action => action.includes(title))) ||
+          prepared.exclusions(memory).focusHits.size >= 2) return;
+    }
+    // A supplied English value must not be replaced by a default preference.
+    // This conservative remote-only check does not change local selection.
+    if (/\b(?:set|name|call)\b.{0,120}\b(?:to|as)\b\s+\S+/iu.test(prepared.positive)
+      && /\b(?:no\s+\w+\s+(?:is\s+)?(?:specified|provided|given)|not\s+(?:specified|provided|given)|unspecified)\b/iu.test(memory.applicability ?? '')
+      && (lexical?.matched.length ?? 0) >= 2) return;
+    if (!literal && !phrases.supported) return;
+    const phraseScore = phrases.supported || explicitValue ? Math.min(10, phrases.priority) : 0;
+    return {
+      score: exact ? 20 : Math.min(10, Math.max(literal ? lexical?.score ?? 0 : 0, phraseScore)),
+      reason: [exact ? 'exact title' : lexical?.reason, explicitValue ? 'explicit scope' : phrases.supported ? 'phrase match' : '']
+        .filter(Boolean).join('; '),
+    };
+  };
+}
+
 type LongTermEmbeddingProvider = Pick<EmbeddingProvider, 'embedBatch' | 'getCachedEmbeddings' | 'local'>;
 
 interface LocalQuery {
@@ -603,6 +657,14 @@ async function createLongTermMemoryWithDataDir(input: CreateLongTermMemoryCandid
   memory: LongTermMemory;
   evidence: LongTermMemoryEvidence[];
 }> {
+  const write = prepareLongTermCandidate(input);
+  const store = await createStore(input.dataDir);
+  return store.transaction(() => write(store));
+}
+
+/** Validate before opening the local store. A caller with its own transaction
+ * can apply the same candidate, evidence and audit writes on that connection. */
+export function prepareLongTermCandidate(input: Omit<CreateLongTermMemoryCandidateInput, 'dataDir'>) {
   assertScope(input.scope);
   assertKind(input.kind);
   const portability = input.portability ?? 'project-bound';
@@ -629,8 +691,7 @@ async function createLongTermMemoryWithDataDir(input: CreateLongTermMemoryCandid
     updatedAt: now,
     accessCount: 0,
   };
-  const store = await createStore(input.dataDir);
-  return store.transaction(() => {
+  return (store: LongTermMemoryStore) => {
     if (!currentDurableSources(store, memory, evidenceInputs, input)) throw new DurableSourceUnavailable();
     const prior = existingDerivation(store, memory, evidenceInputs, input);
     if (prior) return { created: false, memory: prior, evidence: store.listEvidence(prior.id) };
@@ -644,24 +705,30 @@ async function createLongTermMemoryWithDataDir(input: CreateLongTermMemoryCandid
       createdAt: now,
     });
     return { created: true, memory, evidence: written };
-  });
+  };
 }
 
 function transitionDetail(value: string): string {
   return compactText(value, 'transition reason', 1_000);
 }
 
-async function transitionMemory(input: DurableSourceContext & {
-  dataDir: string;
+interface TransitionInput extends DurableSourceContext {
   id: string;
   automatic?: boolean;
   expected: 'candidate' | 'qualified';
   next: 'qualified' | 'approved';
   event: 'qualified' | 'approved';
   reason: string;
-}): Promise<LongTermMemory> {
+}
+
+async function transitionMemory(input: TransitionInput & { dataDir: string }): Promise<LongTermMemory> {
+  const change = prepareLongTermTransition(input);
   const store = await createStore(input.dataDir);
-  return store.transaction(() => {
+  return store.transaction(() => change(store));
+}
+
+export function prepareLongTermTransition(input: TransitionInput) {
+  return (store: LongTermMemoryStore) => {
     const current = store.get(input.id);
     if (!current) throw new Error('Long-term memory was not found.');
     if (input.automatic && needsConfirmation(current.title, current.content)) {
@@ -690,7 +757,7 @@ async function transitionMemory(input: DurableSourceContext & {
       createdAt: now,
     });
     return next;
-  });
+  };
 }
 
 export async function qualifyLongTermMemory(input: DurableSourceContext & { dataDir: string; id: string; reason: string }): Promise<LongTermMemory> {
@@ -703,14 +770,16 @@ export async function approveLongTermMemory(input: DurableSourceContext & { data
 
 export async function archiveLongTermMemory(input: { dataDir: string; id: string; reason: string }): Promise<LongTermMemory> {
   const store = await createStore(input.dataDir);
-  return store.transaction(() => {
-    const current = store.get(input.id);
-    if (!current) throw new Error('Long-term memory was not found.');
-    if (current.state === 'archived' || current.state === 'superseded') {
-      throw new Error('Long-term memory is already inactive.');
-    }
-    return archiveRecord(store, current, input.reason);
-  });
+  return store.transaction(() => archiveLongTermInStore(store, input.id, input.reason));
+}
+
+export function archiveLongTermInStore(store: LongTermMemoryStore, id: string, reason: string): LongTermMemory {
+  const current = store.get(id);
+  if (!current) throw new Error('Long-term memory was not found.');
+  if (current.state === 'archived' || current.state === 'superseded') {
+    throw new Error('Long-term memory is already inactive.');
+  }
+  return archiveRecord(store, current, reason);
 }
 
 function archiveRecord(store: LongTermMemoryStore, current: LongTermMemory, reason: string): LongTermMemory {
@@ -760,7 +829,12 @@ export async function supersedeLongTermMemory(input: DurableSourceContext & {
   reason: string;
 }): Promise<LongTermMemory> {
   const store = await createStore(input.dataDir);
-  return store.transaction(() => {
+  const change = prepareLongTermSupersession(input);
+  return store.transaction(() => change(store));
+}
+
+export function prepareLongTermSupersession(input: DurableSourceContext & { id: string; supersededBy: string; reason: string }) {
+  return (store: LongTermMemoryStore) => {
     const current = store.get(input.id);
     if (!current) throw new Error('Long-term memory was not found.');
     if (current.state === 'archived' || current.state === 'superseded') {
@@ -800,7 +874,7 @@ export async function supersedeLongTermMemory(input: DurableSourceContext & {
       createdAt: now,
     });
     return next;
-  });
+  };
 }
 
 /**
@@ -975,23 +1049,11 @@ export async function selectLongTermMemoriesForTask(input: {
       && canReadLongTermMemory(current, reader)
       && currentDurableSources(store, current, store.listEvidence(current.id), context);
   };
-  const literalTask = task.normalize('NFKC').toLowerCase();
-  const { positive, restricted, excluded } = positiveClauses(task);
-  const terms = taskTerms(positive);
-  const evidence = hanEvidence(positive);
-  const exclusions = hanEvidence(excluded.join(' '));
-  const specified = /(?:就叫|就用|指定为|设为|设置为|固定为)\s*\S+/u.test(positive);
-  const match = (memory: LongTermMemory, refs: LongTermMemoryEvidence[]) => {
-    const lexical = scoreForTask(memory, positive, terms);
-    const phrases = evidence(memory);
-    const exact = memory.title.normalize('NFKC').toLowerCase() === literalTask;
-    // An explicit value overrides an unspecified-value default for that
-    // subject. Do not infer a scope match from the value alone.
-    const condition = specified && phrases.corroborated ? memory.applicability ?? '' : '';
-    const requiresDefault = /未(?:被|明确)?(?:指定|提供|给出)/u.test(condition);
-    const explicitValue = /(?:明确|已经|已)(?:指定|给出|提供)/u.test(condition);
-    return { memory, refs, lexical, phrases, exact, requiresDefault, explicitValue };
-  };
+  const prepared = prepareLexicalTask(task);
+  const { positive, restricted, exclusions, han, specified } = prepared;
+  const match = (memory: LongTermMemory, refs: LongTermMemoryEvidence[]) => ({
+    memory, refs, ...prepared.match(memory),
+  });
   const originalTerms = taskTerms(task);
   const ranked: ReturnType<typeof match>[] = [];
   let eligible = 0;
@@ -1006,8 +1068,7 @@ export async function selectLongTermMemoriesForTask(input: {
       eligible++;
       localOnly ||= Boolean(scoreForTask(memory, task, originalTerms));
       const item = match(memory, sources);
-      const scope = [memory.title, memory.applicability, ...memory.tags].join(' ').normalize('NFKC').toLowerCase();
-      if (!item.exact && (item.requiresDefault || excluded.some(action => scope.includes(action)))) {
+      if (item.suppressed) {
         suppressed++;
         continue;
       }
@@ -1083,14 +1144,12 @@ export async function selectLongTermMemoriesForTask(input: {
     }
     secondary.set(first.memory.id, Math.max(secondary.get(first.memory.id) ?? 0, score));
   }
-  const han = /\p{Script=Han}/u.test(positive);
   const leadingTerms = strongest?.lexical?.matched;
   let selected: LongTermMemorySelection[] = [];
-  for (const { memory, refs, lexical, phrases, exact, explicitValue } of current) {
+  for (const { memory, refs, lexical, phrases, exact, explicitValue, literal } of current) {
     const full = scores.get(memory.id);
     const part = (secondary.size ? secondary : recovered).get(memory.id);
     const similarity = part === undefined ? full : Math.max(part, full ?? 0);
-    const literal = exact || explicitValue || (lexical && (!han || lexical.matched.length > 1 || terms.length === 1));
     // Several shared technical terms can all describe the same subject.
     // Keep a near tie, a distinct clause, or evidence specific to this rule.
     if (han && literal && lexical && !exact && !explicitValue && !part && strongest && leadingTerms

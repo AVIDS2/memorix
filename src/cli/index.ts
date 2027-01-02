@@ -228,6 +228,7 @@ const main = defineCommand({
     memory: () => import('./commands/memory.js').then(m => m.default),
     assistant: () => import('./commands/assistant.js').then(m => m.default),
     context: () => import('./commands/context.js').then(m => m.default),
+    'serve-remote-personal': () => import('./commands/serve-remote-personal.js').then(m => m.default),
     resume: () => import('./commands/resume.js').then(m => m.default),
     explain: () => import('./commands/explain.js').then(m => m.default),
     codegraph: () => import('./commands/codegraph.js').then(m => m.default),
@@ -308,6 +309,7 @@ const main = defineCommand({
     const knownSubs = ['resources', 'ask', 'search', 'remember', 'recent', 'help', 'workbench', 'memcode', 'config',
       'init', 'setup', 'integrate', 'memory', 'context', 'resume', 'explain', 'codegraph', 'checkpoint', 'knowledge', 'reasoning', 'retention', 'formation', 'audit', 'transfer', 'skills', 'identity',
       'session', 'team', 'task', 'message', 'lock', 'handoff', 'poll', 'evidence', 'feedback', 'continuity',
+      'serve-remote-personal',
       'receipt', 'assistant',
       'serve', 'serve-http', 'serve-remote-write', 'status', 'sync',
       'hook', 'hooks', 'ingest', 'media', 'git-hook', 'git-hook-uninstall',
@@ -358,6 +360,7 @@ const main = defineCommand({
       console.error('  memory     Search/store/detail/timeline/resolve observations');
       console.error('  assistant  Personal notebook for everyday tasks, no Git required');
       console.error('  context    Show the Memory Autopilot brief for this project');
+      console.error('  serve-remote-personal Start the dedicated personal memory MCP service');
       console.error('  resume     Resume prior work with one bounded project brief');
       console.error('  explain    Explain where Memorix project context comes from');
       console.error('  codegraph  Refresh/status/context-pack for CodeGraph Memory');

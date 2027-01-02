@@ -20,6 +20,10 @@ export function syncEligibility(
   scopeId: string,
   scope: SyncScope = 'project',
 ): SyncEligibility {
+  // Hook captures need positive admission evidence, including on legacy rows.
+  if (observation.sourceDetail === 'hook' && observation.admissionState !== 'qualified') {
+    return { eligible: false, reason: 'unqualified-observation' };
+  }
   if (scope === 'project' && observation.projectId !== scopeId) {
     return { eligible: false, reason: 'other-project' };
   }

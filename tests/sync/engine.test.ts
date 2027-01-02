@@ -95,6 +95,44 @@ class FakeRemote implements SyncRemote {
 const both = { push: true, pull: true, dryRun: false };
 
 describe('runSync end-to-end', () => {
+  it('keeps hook drafts on the source device and only publishes the reviewed version once', async () => {
+    const remote = new FakeRemote();
+    const row = obs({ id: 1, title: 'private draft', sourceDetail: 'hook', visibility: 'project' });
+    const store = new FakeStore('A', [row]);
+    for (const admissionState of ['candidate', 'ephemeral', undefined, 'qualified'] as const) {
+      store.rows.set(1, admissionState ? { ...row, admissionState } : row);
+      await runSync(store, remote, { deviceId: 'A', ...both, pull: false });
+      expect(remote.batches).toHaveLength(0);
+      expect(store.pending).toHaveLength(0);
+    }
+    // Maintenance can qualify the hook automatically. Only publish the explicit review.
+    store.rows.set(2, obs({ id: 2, sourceDetail: 'explicit', admissionState: 'qualified', title: 'reviewed decision' }));
+    await runSync(store, remote, { deviceId: 'A', ...both });
+    await runSync(store, remote, { deviceId: 'A', ...both });
+    expect(remote.batches).toHaveLength(1);
+    expect(remote.batches[0].entries.map(entry => entry.row?.title)).toEqual(['reviewed decision']);
+    expect(JSON.stringify(remote.batches)).not.toContain('private draft');
+  });
+
+  it('withdraws a previously queued auto-qualified hook without publishing a deletion', async () => {
+    const remote = new FakeRemote();
+    const row = obs({ id: 1, sourceDetail: 'hook', admissionState: 'qualified', topicKey: 'draft' });
+    const store = new FakeStore('A', [row]);
+    const hash = contentHash(row);
+    store.seq = 1;
+    store.pending.push({
+      batch: {
+        formatVersion: 3, namespace: syncNamespace('p'), projectId: 'p', deviceId: 'A', sequence: 1,
+        producedAt: '2026-01-01T00:00:00.000Z',
+        entries: [{ syncKey: 'p:p:t:draft', kind: 'upsert', version: { revision: 1, writer: 'A' }, contentHash: hash, row }],
+      },
+      states: [{ projectId: 'p', syncKey: 'p:p:t:draft', obsId: 1, revision: 1, writer: 'A', kind: 'upsert', contentHash: hash, shippedSeq: 1 }],
+    });
+    await runSync(store, remote, { deviceId: 'A', ...both });
+    expect(store.pending).toHaveLength(0);
+    expect(remote.batches).toHaveLength(0);
+  });
+
   it('replicates a new observation from A to B (independent local ids)', async () => {
     const remote = new FakeRemote();
     const A = new FakeStore('A', [obs({ id: 1, title: 'hello', updatedAt: '2026-02-01T00:00:00.000Z' })]);

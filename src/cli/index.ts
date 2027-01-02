@@ -253,6 +253,7 @@ const main = defineCommand({
     receipt: () => import('./commands/receipt.js').then(m => m.default),
     serve: () => import('./commands/serve.js').then(m => m.default),
     'serve-http': () => import('./commands/serve-http.js').then(m => m.default),
+    'serve-remote-write': () => import('./commands/serve-remote-write.js').then(m => m.default),
     status: () => import('./commands/status.js').then(m => m.default),
     sync: () => import('./commands/sync.js').then(m => m.default),
     hook: () => import('./commands/hook.js').then(m => m.default),
@@ -308,7 +309,7 @@ const main = defineCommand({
       'init', 'setup', 'integrate', 'memory', 'context', 'resume', 'explain', 'codegraph', 'checkpoint', 'knowledge', 'reasoning', 'retention', 'formation', 'audit', 'transfer', 'skills', 'identity',
       'session', 'team', 'task', 'message', 'lock', 'handoff', 'poll', 'evidence', 'feedback', 'continuity',
       'receipt', 'assistant',
-      'serve', 'serve-http', 'status', 'sync',
+      'serve', 'serve-http', 'serve-remote-write', 'status', 'sync',
       'hook', 'hooks', 'ingest', 'media', 'git-hook', 'git-hook-uninstall',
       'background', 'bg', 'bs', 'doctor', 'repair', 'dashboard', 'cleanup', 'purge', 'uninstall', 'orchestrate'];
     if (firstArg && knownSubs.includes(firstArg)) return;
@@ -380,6 +381,7 @@ const main = defineCommand({
       console.error('  poll       Snapshot project coordination state');
       console.error('  receipt    Privacy-safe memory handoff diagnostic');
       console.error('  serve-http Start HTTP MCP + dashboard control plane');
+      console.error('  serve-remote-write Start a dedicated loopback project writer');
       console.error('  serve      Start MCP server on stdio');
       console.error('  init       Create global defaults or project config');
       console.error('  setup      Install Memorix plugin/MCP/rules/hooks for an agent');

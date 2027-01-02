@@ -213,6 +213,13 @@ Credentials recognized by the built-in filter are replaced with `[REDACTED]` in
 the relayed copy only; the local record keeps its original text. Events already
 on the relay are not rewritten, so rotate any credential shared earlier.
 
+The filter covers key/value assignments, password and token flags, passwords in
+URLs, HTTP authorization headers, private key blocks and common token prefixes.
+It is a safety net, not a guarantee: a secret without a recognizable shape is
+sent as written. After an upgrade, a device sends its own affected notes once
+more in redacted form. Upgrade all devices together. An edit from an upgraded
+device can replace the original text on a device with an older filter.
+
 ### Saved project topics
 
 A topic key gives a project convention a stable name. Use a short, non-secret

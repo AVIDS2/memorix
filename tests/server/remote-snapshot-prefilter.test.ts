@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -46,6 +46,64 @@ it('returns only conservative keyword candidates across the SQLite boundary', ()
   const selected = [...visibleSnapshot(tracked, 'org/repo', ['needle'])];
   expect(selected.map(row => row.id)).toEqual([1002, 1001]);
   expect(returned).toBeLessThan(20);
+});
+
+const indexSql = readFileSync(new URL('../../scripts/index-remote-snapshot.sql', import.meta.url), 'utf8');
+
+it('uses trigram postings for older body matches and invalidates them on edits', async () => {
+  db.exec("PRAGMA trusted_schema=OFF; UPDATE observations SET title='routine ' || id WHERE id<=1000");
+  db.exec("UPDATE observations SET narrative='prefixROUTINEsuffix' WHERE id=1");
+  db.exec("UPDATE observations SET narrative='ＲＯＵＴＩＮＥ' WHERE id=2");
+  db.exec("UPDATE observations SET narrative='routine', visibility='personal' WHERE id=3");
+  db.exec(indexSql);
+  const prepared: string[] = [];
+  const tracked = { prepare(sql: string) { prepared.push(sql); return db.prepare(sql); } } as DatabaseSync;
+  const search = async () => {
+    prepared.length = 0;
+    const options = { projectId: 'org/repo', query: 'routine', mode: 'keyword' as const, quality: 'fast' as const, limit: 5,
+      documents: () => visibleSnapshot(db, 'org/repo') };
+    const page = await searchSnapshot({ ...options, keywordDocuments: (tokens, limit) =>
+      visibleSnapshot(tracked, 'org/repo', tokens, limit) });
+    expect(page).toEqual(await searchSnapshot(options));
+    return page.entries.map(row => row.id);
+  };
+  expect(await search()).toEqual([2, 1, 1000, 999, 998]);
+  expect(prepared.some(sql => sql.includes('remote_body_v1 MATCH'))).toBe(true);
+  expect(prepared.some(sql => sql.includes('id < ?') && sql.includes('instr(lower(narrative)'))).toBe(false);
+  db.exec("UPDATE observations SET narrative='routine' WHERE id=4");
+  expect(await search()).toEqual([4, 2, 1, 1000, 999]);
+  expect(prepared.some(sql => sql.includes('remote_body_v1 MATCH'))).toBe(false);
+});
+
+it.each(['DELETE FROM observations WHERE id=1', 'INSERT INTO observations(id) VALUES(2000)'])(
+  'disables the offline index on %s', statement => {
+    db.exec(indexSql);
+    db.exec(statement);
+    expect(db.prepare('SELECT generation FROM remote_body_ready_v1').get()).toBeUndefined();
+  },
+);
+
+it('ignores stale postings after dropping and restoring a write guard', async () => {
+  db.exec("UPDATE observations SET title='routine ' || id WHERE id<=1000");
+  db.exec(indexSql);
+  const guard = db.prepare("SELECT sql FROM sqlite_schema WHERE name='remote_body_v1_au'").get()!;
+  db.exec("DROP TRIGGER remote_body_v1_au; UPDATE observations SET narrative='routine' WHERE id=1");
+  db.exec(String(guard.sql));
+  const page = await searchSnapshot({
+    projectId: 'org/repo', query: 'routine', mode: 'keyword', quality: 'fast', limit: 5,
+    documents: () => visibleSnapshot(db, 'org/repo'),
+    keywordDocuments: (tokens, limit) => visibleSnapshot(db, 'org/repo', tokens, limit),
+  });
+  expect(page.entries[0].id).toBe(1);
+});
+
+it('falls back without truncation when the uncertain posting list is large', () => {
+  db.exec("UPDATE observations SET title='routine', narrative='🌱' WHERE id<=1000");
+  db.exec("UPDATE observations SET narrative='routine' WHERE id=1");
+  db.exec(indexSql);
+  const candidates = [...visibleSnapshot(db, 'org/repo', ['routine'], 5)];
+  expect(candidates.at(-1)?.id).toBe(1);
+  expect(candidates.length).toBeGreaterThan(256);
 });
 
 it('skips later title ties but preserves an older, stronger visible result', async () => {

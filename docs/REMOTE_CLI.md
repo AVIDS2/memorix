@@ -50,3 +50,16 @@ unsupported commands (including context and writes), actor overrides, invalid re
 redirects, lost connectivity and revocation fail with a nonzero exit. With `--json`,
 errors go to stderr and no partial result is written to stdout. Each HTTP request has
 a 15-second timeout. To return to local mode deliberately, unset both variables.
+
+
+## Optional index for a standalone read snapshot
+
+For repeated fast searches with many matching titles but few matching bodies, a snapshot publisher can run [index-remote-snapshot.sql](../scripts/index-remote-snapshot.sql) once on a fresh, offline copy of the authorized rollback-journal snapshot. Run it after all other schema changes. For example, from the source checkout, with a SQLite build supporting FTS5 trigram:
+
+```sh
+sqlite3 -bail /path/to/offline-copy/memorix.db < scripts/index-remote-snapshot.sql
+```
+
+Never run this against a live writer or an agent's local store. Publish only a successful, verified snapshot. Keep the copy private and immutable. Contentless postings still reveal information about terms. Protect the entire file like the original. To roll back, serve the original standalone snapshot. The reader never creates or repairs the index.
+
+The optimization applies to a single unboosted word of 3–64 lowercase ASCII letters, digits or basic Han characters after normalization. Once visible titles fill the page, the reader looks up possible stronger body matches, then checks the original rows for project, visibility, validity and score. Uncertain text is included conservatively. More than 256 postings across the snapshot, short terms, missing FTS support or a missing readiness marker use the scan path. Changes to observations invalidate the marker. Schema changes invalidate the recorded generation. These guards do not detect arbitrary edits to FTS internals or replace snapshot integrity verification. Discard a damaged copy and rebuild from the trusted source.

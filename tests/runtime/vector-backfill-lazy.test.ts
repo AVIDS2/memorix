@@ -46,6 +46,8 @@ it('fills only the three uncovered rows without loading every observation', asyn
       INSERT INTO observations(id,entityName,type,title,narrative,createdAt,projectId)
       SELECT i,'fixture','decision','note '||i,'body','2026-01-01T00:00:00Z',? FROM ids`).run(size, projectId);
     for (let i = 1; i <= size - 3; i++) fixture.covered.add(projectId + ':' + i);
+    db.prepare(`INSERT INTO observations(id,entityName,type,title,narrative,createdAt,projectId)
+      VALUES (2052,'other','decision','unrelated','body','2026-01-01T00:00:00Z','fixture/other')`).run();
     const all = vi.spyOn(store, 'loadAll');
     const pages = vi.spyOn(store, 'projectIdPage');
     const queue = new MaintenanceJobStore(dir);

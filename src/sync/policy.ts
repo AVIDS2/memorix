@@ -36,14 +36,14 @@ export function syncEligibility(
   scope: SyncScope = 'project',
   captures: CaptureLevel = 'off',
 ): SyncEligibility {
-  // Hook captures need positive admission evidence, including on legacy rows.
-  if (observation.sourceDetail === 'hook' && observation.admissionState !== 'qualified') {
-    return { eligible: false, reason: 'unqualified-observation' };
-  }
   if (scope === 'project' && observation.projectId !== scopeId) {
     return { eligible: false, reason: 'other-project' };
   }
   if (isHookCapture(observation) && isCarriedCapture(observation, captures)) return { eligible: true };
+  // Opt-in only covers private hook captures, never legacy drafts without admission evidence.
+  if (observation.sourceDetail === 'hook' && observation.admissionState !== 'qualified') {
+    return { eligible: false, reason: 'unqualified-observation' };
+  }
   if ((observation.visibility ?? 'project') !== 'project') return { eligible: false, reason: 'non-project-visibility' };
   if ((observation.sharedWithAgentIds?.length ?? 0) > 0) {
     return { eligible: false, reason: 'agent-targeted' };

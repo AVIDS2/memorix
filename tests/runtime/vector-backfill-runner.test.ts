@@ -192,10 +192,11 @@ describe('detached vector backfill runner', () => {
         projectId: request.projectId, kinds: ['vector-backfill'],
       });
       const { initObservations } = await import('../../src/memory/observations.js');
-      expect(initObservations).toHaveBeenCalledWith(request.dataDir, { backfillProjectId: request.projectId });
+      expect(initObservations).toHaveBeenCalledWith(request.dataDir, { forceCorpusLoad: !required, backfillProjectId: request.projectId });
       expect(prepareSearchIndex).toHaveBeenCalledWith({
         awaitMissingVectors: true,
         requirePersistentVectors: required,
+        backfillProjectId: request.projectId,
       });
       expect(events).toEqual(['prepareSearchIndex:true', 'worker.runOnce']);
     } finally {

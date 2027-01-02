@@ -257,7 +257,7 @@ export async function executeVectorBackfill(request: VectorBackfillRequest) {
   // A persistent index can supply coverage IDs without hydrating the corpus.
   // Cache-only providers still need the original eager path.
   await initObservations(request.dataDir, { forceCorpusLoad: !requirePersistentVectors, backfillProjectId: request.projectId });
-  await prepareSearchIndex({ awaitMissingVectors: true, requirePersistentVectors });
+  await prepareSearchIndex({ awaitMissingVectors: true, requirePersistentVectors, backfillProjectId: request.projectId });
 
   const queue = new MaintenanceJobStore(request.dataDir);
   // Scope the atomic claim itself. Filtering afterwards would lease other projects' jobs.

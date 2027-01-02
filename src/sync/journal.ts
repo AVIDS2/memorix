@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 
 import type { Observation } from '../types.js';
 import { nextVersion } from './merge.js';
+import { isHookCapture } from './policy.js';
 import { redactObservation } from './redact.js';
 import type { ChangeEntry, SyncRowState } from './types.js';
 
@@ -129,7 +130,7 @@ export function computeChanges(input: ComputeInput): ComputedChange[] {
     seenKeys.add(syncKey);
     // A current code link can qualify a hook without human review. Remember
     // its key to avoid a false deletion, but only ship the explicit decision.
-    if (obs.sourceDetail === 'hook') continue;
+    if (obs.sourceDetail === 'hook' && !isHookCapture(obs)) continue;
 
     // Only the redacted copy leaves this device, so it is also the basis for
     // change detection. The local row keeps its original text.

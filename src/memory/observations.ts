@@ -465,7 +465,14 @@ export async function initObservations(
     return;
   }
 
-  if (options.backfillProjectId) {
+  const durableCount = await store.countAll?.();
+  largeCorpusLazyMode = Boolean(
+    !options.forceCorpusLoad &&
+    durableCount !== undefined &&
+    durableCount >= resolveOramaHydrationThreshold() &&
+    store.hasLexicalIndex?.(),
+  );
+  if (options.backfillProjectId && !largeCorpusLazyMode) {
     // First-vector schema upgrades reuse this snapshot. Keep all statuses,
     // but never hydrate or schedule another project's observations.
     observations = await store.loadByProject(options.backfillProjectId);
@@ -475,13 +482,6 @@ export async function initObservations(
     return;
   }
 
-  const durableCount = await store.countAll?.();
-  largeCorpusLazyMode = Boolean(
-    !options.forceCorpusLoad &&
-    durableCount !== undefined &&
-    durableCount >= resolveOramaHydrationThreshold() &&
-    store.hasLexicalIndex?.(),
-  );
   if (largeCorpusLazyMode) {
     // SQLite/FTS5 and the optional persistent semantic index serve the search
     // path. Management/detail paths explicitly call ensureCorpusLoaded().
@@ -1702,6 +1702,7 @@ export async function prepareSearchIndex(
     requirePersistentVectors?: boolean;
     skipVectorMaintenance?: boolean;
     enqueueMissingVectors?: boolean;
+    backfillProjectId?: string;
   } = {},
 ): Promise<number> {
   const interactive = options.skipVectorMaintenance && !options.awaitMissingVectors && !options.requirePersistentVectors;
@@ -1721,7 +1722,7 @@ export async function prepareSearchIndex(
     searchIndexPrepared = true;
     if (!isEmbeddingExplicitlyDisabled()) {
       const store = getObservationStore();
-      const projects = await store.listProjectIds?.() ?? [];
+      const projects = options.backfillProjectId ? [options.backfillProjectId] : await store.listProjectIds?.() ?? [];
       // Initialize the lightweight vector schema without hydrating the corpus.
       // The persistent Lance ID set is the source of truth in lazy mode.
       await getDb({ allowNetworkProbe: false }).catch(() => undefined);

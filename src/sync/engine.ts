@@ -169,12 +169,12 @@ export async function runSync(
             throw new Error('[memorix] sync outbox rejected: batch belongs to another device');
           }
           if (
-             !pendingBatch.batch.entries.every((entry) => isAllowedEntry(entry, allowed)
-               && (!entry.row || entry.row.sourceDetail !== 'hook'
-                 || (isHookCapture(entry.row) && !isHeldCapture(entry.row, captures, Date.now()))))
-             || await holdsUnshareableRow(store, pendingBatch, allowed, captures)
-           ) {
-             await withdrawBatch(store, pendingBatch);
+            !pendingBatch.batch.entries.every((entry) => isAllowedEntry(entry, allowed)
+              && (!entry.row || entry.row.sourceDetail !== 'hook'
+                || (isHookCapture(entry.row) && !isHeldCapture(entry.row, captures, Date.now()))))
+            || await holdsUnshareableRow(store, pendingBatch, allowed, captures)
+          ) {
+            await withdrawBatch(store, pendingBatch);
             continue;
           }
           await remote.push(pendingBatch.batch);

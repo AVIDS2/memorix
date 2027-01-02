@@ -227,6 +227,11 @@ describe('explicit search of automatic hook captures', () => {
     const cliResult = await cliSearch('quokka cache', { includeCaptures: true });
     expect(cliResult.entries.map((entry) => entry.id)).toEqual([known.id]);
     expect(cliResult.captures.map((entry) => entry.ref)).toEqual([ref]);
+    const combined = await cliSearch('quokka cache', { 'include-captures': true, 'include-details': true });
+    expect(combined).toMatchObject({
+      documents: [{ observationId: known.id }],
+      captures: [{ ref, unreviewed: true }],
+    });
     const cliText = (await cli({ _: ['search'], query: 'quokka cache', 'include-captures': true })).output;
     expect(cliText).toContain(`${HEADING}: 1`);
     expect(cliText).toContain('memorix memory detail <ref> --include-captures');

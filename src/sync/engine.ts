@@ -9,7 +9,10 @@
 import type { Observation } from '../types.js';
 import { computeChanges, contentHash, nowIso } from './journal.js';
 import { compareVersion, mergeOne } from './merge.js';
-import { eligibleObservations, syncEligibility, type SyncScope } from './policy.js';
+import {
+  eligibleObservations, syncEligibility, isHookCapture, isHeldCapture, isUnwantedCapture, NO_CAPTURES,
+  type CaptureLevel, type CaptureSharing, type SyncScope,
+} from './policy.js';
 import { isSafeSyncDeviceId, sourceProjectIdFromSyncKey } from './namespace.js';
 import { redactObservation, restoreOriginals } from './redact.js';
 import type {
@@ -33,6 +36,8 @@ export interface SyncStorePort {
   scope(): SyncScope;
   /** Projects this device may exchange; undefined means no restriction. */
   allowedProjects?(): ReadonlySet<string> | undefined;
+  /** Automatic captures this device exchanges; undefined means none. */
+  captures?(): CaptureSharing;
   namespace(): string;
   /** Stable device id for this replica. */
   deviceId(): string;
@@ -105,6 +110,7 @@ export async function runSync(
     excluded: 0,
     redacted: 0,
     withheld: 0,
+    capturesSkipped: 0,
     conflicts: 0,
     pending: 0,
     dryRun: opts.dryRun,
@@ -112,6 +118,7 @@ export async function runSync(
   };
 
   const allowed = store.allowedProjects?.();
+  const captures = store.captures?.() ?? NO_CAPTURES;
 
   if (remote.namespace !== store.namespace()) {
     throw new Error('[memorix] sync refused: store and remote namespaces do not match');
@@ -140,15 +147,12 @@ export async function runSync(
             throw new Error('[memorix] sync outbox rejected: batch belongs to another device');
           }
           if (
-            !pendingBatch.batch.entries.every((entry) => isAllowedEntry(entry, allowed))
-            || await holdsUnshareableRow(store, pendingBatch, allowed)
-          ) {
-            await withdrawBatch(store, pendingBatch);
-            continue;
-          }
-          // An older client may have queued automatically qualified captures.
-          if (pendingBatch.batch.entries.some((entry) => entry.row?.sourceDetail === 'hook')) {
-            await withdrawBatch(store, pendingBatch);
+             !pendingBatch.batch.entries.every((entry) => isAllowedEntry(entry, allowed)
+               && (!entry.row || entry.row.sourceDetail !== 'hook'
+                 || (isHookCapture(entry.row) && !isHeldCapture(entry.row, captures, Date.now()))))
+             || await holdsUnshareableRow(store, pendingBatch, allowed, captures)
+           ) {
+             await withdrawBatch(store, pendingBatch);
             continue;
           }
           await remote.push(pendingBatch.batch);
@@ -159,8 +163,10 @@ export async function runSync(
         report.pending = 0;
       }
       const current = await store.loadAll();
-      const shareable = allowed ? current.filter((row) => allowed.has(row.projectId)) : current;
-      const filtered = eligibleObservations(shareable, store.projectId(), store.scope());
+      const now = Date.now();
+      const heldCaptures = new Set(current.filter((row) => isHeldCapture(row, captures, now)).map((row) => row.id));
+      const shareable = current.filter((row) => !heldCaptures.has(row.id) && (!allowed || allowed.has(row.projectId)));
+      const filtered = eligibleObservations(shareable, store.projectId(), store.scope(), captures.level);
       report.eligible = filtered.eligible.length;
       report.excluded = filtered.excluded + current.length - shareable.length;
       report.redacted = filtered.eligible.filter((row) => redactObservation(row) !== row).length;
@@ -172,6 +178,10 @@ export async function runSync(
         for (const [syncKey, row] of state) {
           if (!isAllowedKey(syncKey, allowed) || (row.obsId != null && hidden.has(row.obsId))) state.delete(syncKey);
         }
+      }
+      // The same applies to captures that were sent earlier but are held back now.
+      for (const [syncKey, row] of state) {
+        if (row.obsId != null && heldCaptures.has(row.obsId)) state.delete(syncKey);
       }
       const changes = computeChanges({
         current: filtered.eligible,
@@ -236,6 +246,10 @@ export async function runSync(
           for (const entry of batch.entries) {
             if (!isAllowedEntry(entry, allowed)) {
               report.withheld++;
+              continue;
+            }
+            if (isUnwantedEntry(entry, captures.level)) {
+              report.capturesSkipped++;
               continue;
             }
             const local = state.get(entry.syncKey);
@@ -334,18 +348,24 @@ async function holdsUnshareableRow(
   store: SyncStorePort,
   pending: SyncPendingBatch,
   allowed: ReadonlySet<string> | undefined,
+  captures: CaptureSharing,
 ): Promise<boolean> {
   for (const state of pending.states) {
     if (state.kind !== 'upsert' || state.obsId == null) continue;
     const row = await store.getById(state.obsId);
     if (!row || (allowed && !allowed.has(row.projectId))) return true;
-    if (!syncEligibility(row, store.projectId(), store.scope()).eligible) return true;
+    if (row.sourceDetail === 'hook' && (!isHookCapture(row) || isHeldCapture(row, captures, Date.now()))) return true;
+    if (!syncEligibility(row, store.projectId(), store.scope(), captures.level).eligible) return true;
   }
   return false;
 }
 
+function isUnwantedEntry(entry: ChangeBatch['entries'][number], level: CaptureLevel): boolean {
+  return entry.row !== undefined && isUnwantedCapture(entry.row, level);
+}
+
 /**
- * Drop a queued batch that holds a row which may no longer be shared. The
+ * Drop a queued batch that holds a project or capture no longer allowed. The
  * relay may already have it, so its versions stay used; the empty hash marks
  * the rows as changed and the next push ships them under a newer version.
  */
@@ -391,7 +411,7 @@ function validateBatches(batches: ChangeBatch[], projectId: string, namespace: s
       }
       if (
         entry.kind === 'upsert'
-        && (!Number.isSafeInteger(entry.row!.id) || entry.row!.id < 1 || !eligibleObservations([entry.row!], projectId, scope).eligible.length)
+        && (!Number.isSafeInteger(entry.row!.id) || entry.row!.id < 1 || !eligibleObservations([entry.row!], projectId, scope, 'all').eligible.length)
       ) {
         throw new Error('[memorix] sync batch rejected: ineligible observation payload');
       }

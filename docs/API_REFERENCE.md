@@ -194,7 +194,8 @@ The CLI is for direct terminal use, not a 1:1 mirror of MCP tool names. It does 
 uses the current Git project as its namespace by default (`--scope project`),
 or every local project with `--scope user`. `MEMORIX_SYNC_PROJECTS` limits a
 device to the listed project ids. It excludes personal/agent-targeted
-and unqualified records, keeps a local retry outbox, and stores cursors locally.
+and unqualified records, except automatic captures when
+`MEMORIX_SYNC_CAPTURES` is set (see [configuration](CONFIGURATION.md#automatic-captures)), keeps a local retry outbox, and stores cursors locally.
 The default `status` action is preview-only. `push` and `pull` sync in both
 directions by default. Use `--pull-only` to prevent uploads or `--push-only`
 to prevent downloads; the flags cannot be combined.

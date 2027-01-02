@@ -18,7 +18,7 @@ import { runSync, UnshippedLocalChangeError } from '../../sync/engine.js';
 import { createSqliteSyncStore } from '../../sync/store-port.js';
 import { resolveSyncConfig, createRemote } from '../../sync/remote-factory.js';
 import { USER_SYNC_SCOPE_ID } from '../../sync/namespace.js';
-import { allowedSyncProjects, type SyncScope } from '../../sync/policy.js';
+import { allowedSyncProjects, captureSharing, type SyncScope } from '../../sync/policy.js';
 import type { SyncReport } from '../../sync/types.js';
 
 function parseScope(raw: unknown): SyncScope {
@@ -57,6 +57,7 @@ function renderReport(report: SyncReport): string {
     `- Excluded locally:  ${report.excluded}`,
     `- Shared redacted:   ${report.redacted}`,
     `- Withheld (project not allowed): ${report.withheld}`,
+    `- Captures not stored here: ${report.capturesSkipped}`,
     `- Conflicts recorded: ${report.conflicts}`,
     `- Pending outbox:    ${report.pending}`,
   ];
@@ -182,6 +183,7 @@ export default defineCommand({
     try {
       config = resolveSyncConfig();
       allowedSyncProjects();
+      captureSharing();
     } catch (err) {
       emitError((err as Error).message, asJson);
       process.exitCode = 2;

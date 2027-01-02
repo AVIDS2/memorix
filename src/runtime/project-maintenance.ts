@@ -379,12 +379,14 @@ export function createProjectMaintenanceHandler(
         { getObservationStore },
         { qualifyCandidateFromCurrentCode, EDIT_EVIDENCE },
         { updateObservationAdmission },
+        { importedObservationIds },
       ] = await Promise.all([
         import('../codegraph/store.js'),
         import('../codegraph/binder.js'),
         import('../store/obs-store.js'),
         import('../memory/admission.js'),
         import('../memory/observations.js'),
+        import('../sync/store-port.js'),
       ]);
       const codeStore = new CodeGraphStore();
       await codeStore.init(projectDir);
@@ -397,9 +399,14 @@ export function createProjectMaintenanceHandler(
       const hasMore = page.length > limit;
       const observations = hasMore ? page.slice(0, limit) : page;
       const indexedAtMs = Date.parse(codeStore.status(projectId).indexedAt ?? '');
+      const imported = importedObservationIds(projectDir, observations
+        .filter((observation) => observation.admissionState === 'candidate').map((observation) => observation.id));
 
       for (const observation of observations) {
         if (observation.admissionState !== 'candidate') continue;
+        // The edit happened in another device's checkout. That device decides,
+        // and its promotion arrives through store sync.
+        if (imported.has(observation.id)) continue;
         // A candidate may only earn delivery after a Code Memory scan that
         // happened at or after it was captured. A stale snapshot is evidence
         // about an earlier project state, not a reason to inject this record.

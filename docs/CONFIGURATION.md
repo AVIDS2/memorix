@@ -954,6 +954,8 @@ default namespace.
 MEMORIX_SYNC_PROVIDER=fs|github|s3|postgres|cloudflare
 MEMORIX_SYNC_USER_NAMESPACE=your-stable-user-id   # required with --scope user
 MEMORIX_SYNC_PROJECTS=org/app,org/site            # optional, per device
+MEMORIX_SYNC_CAPTURES=off|candidates|all          # optional, per device, default off
+MEMORIX_SYNC_CAPTURE_DAYS=7                       # optional, 1-365
 ```
 
 `MEMORIX_SYNC_PROJECTS` limits which projects this device exchanges. Notes of
@@ -967,6 +969,45 @@ relay can still read all its batches. Use separate relays for different trust
 boundaries. Only credentials recognized by the built-in filter are redacted
 in outbound copies. Prior relay data is unchanged. Rotate previously exposed
 credentials and check backups before resuming sync.
+
+#### Automatic captures
+
+Automatic hook captures stay on the device that recorded them. To exchange
+them between your own devices, set `MEMORIX_SYNC_CAPTURES` on each of them:
+
+- `off` (default) neither sends nor stores captures.
+- `candidates` exchanges captures that await review.
+- `all` also exchanges short-lived traces such as routine command results.
+
+Any other value is an error. Only records written by the hook handler and not
+yet promoted qualify. Private, team and agent-targeted notes, handoffs and
+orchestration records stay local. Captures can contain prompts, commands and
+file excerpts. Redaction matches known credential patterns and cannot catch
+every secret. Enable this only on a relay that nobody else can read.
+
+- **Upgrade every device first.** Versions without this setting stop pulling
+  at the first batch with a capture. Turning the setting off again does not
+  remove that batch from the relay.
+- A copy keeps its private visibility and admission state. As on the
+  recording device, normal search, session start and the dashboard do not show
+  it. It appears there once the recording device promotes it. Other devices
+  never promote a copy themselves.
+- A device with a lower setting skips captures and counts them in
+  `capturesSkipped`. Raising the setting later fetches the skipped captures
+  that are still on the relay.
+- Turning the setting off deletes nothing on other devices. Retention archives
+  each copy locally. Deleting an exchanged capture also deletes its copies,
+  even while the setting is off.
+- `MEMORIX_SYNC_CAPTURE_DAYS` limits how old a capture may be when it is first
+  sent. It does not remove anything from the relay.
+
+Plan for volume. In a synthetic test, 100,000 captures took 140 to 295 MiB in
+197 to 415 batches, so the 128 MiB of the Cloudflare relay hold roughly 43,000
+to 92,000. It also stops at 4,096 batches, and frequent small syncs use one
+batch each. The relay never evicts events. When it is full, pushes fail for
+project notes too until you compact it. Compact only up to batches that every
+device has already applied. Other relays have no limit built into Memorix, so
+watch their size yourself.
 
 The filesystem relay needs `MEMORIX_SYNC_FS_ROOT`. The GitHub relay needs a
 private relay repository and token:

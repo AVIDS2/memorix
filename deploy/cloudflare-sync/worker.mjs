@@ -95,9 +95,14 @@ async function pull(db, body) {
   const batches = results.slice(0, count);
   const last = batches.at(-1);
   const hasMore = results.length > count;
-  return json({ batches: batches.map((row) => JSON.parse(row.payload)), hasMore,
+  const rest = JSON.stringify({ hasMore,
     nextPageToken: hasMore ? btoa(JSON.stringify({ deviceId: last.device_id, sequence: last.sequence }))
       .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '') : undefined });
+  // Payloads are stored as JSON text. Parsing and serializing them again would
+  // only spend CPU time on producing the same bytes.
+  return new Response(`{"batches":[${batches.map((row) => row.payload).join(',')}],${rest.slice(1)}`, {
+    headers: { 'cache-control': 'no-store', 'content-type': 'application/json' },
+  });
 }
 
 async function compact(db, body) {

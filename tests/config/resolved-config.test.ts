@@ -61,6 +61,7 @@ const ENV_KEYS = [
   'TRUSTEDROUTER_API_KEY',
   'MARTLLM_API_KEY',
   'XINDU_API_KEY',
+  'AIAPI_NETWORK_API_KEY',
   'LITELLM_API_KEY',
 ];
 
@@ -451,8 +452,34 @@ describe('resolved config', () => {
     expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('explicit-test-key');
   });
 
+  it('uses the AI API key only for the selected memory preset and preserves explicit keys', () => {
+    process.env.AIAPI_NETWORK_API_KEY = 'aiapi-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    process.env.MEMORIX_LLM_PROVIDER = 'aiapi-network';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('aiapi-test-key');
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).agent.apiKey).toBeUndefined();
+    // Keep the existing agent-to-memory fallback when no agent lane is configured.
+    expect(getResolvedAgentLane({ projectRoot: null, homeDir: HOME }).apiKey).toBe('aiapi-test-key');
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).sources.env).toContain('AIAPI_NETWORK_API_KEY');
+    process.env.MEMORIX_LLM_API_KEY = 'explicit-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBe('explicit-test-key');
+  });
+
   it('does not borrow other provider keys for MartLLM memory', () => {
     process.env.MEMORIX_LLM_PROVIDER = 'martllm';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    process.env.OPENROUTER_API_KEY = 'router-test-key';
+    process.env.REQUESTY_API_KEY = 'requesty-test-key';
+    process.env.TRUSTEDROUTER_API_KEY = 'trustedrouter-test-key';
+    process.env.HOPSCOTCH_API_KEY = 'hopscotch-test-key';
+    expect(getResolvedMemoryLane({ projectRoot: null, homeDir: HOME }).llm.apiKey).toBeUndefined();
+    expect(getResolvedConfig({ projectRoot: null, homeDir: HOME }).embedding.apiKey).toBeUndefined();
+  });
+
+  it('does not borrow other provider keys for AI API memory', () => {
+    process.env.MEMORIX_LLM_PROVIDER = 'aiapi-network';
     process.env.OPENAI_API_KEY = 'openai-test-key';
     process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
     process.env.OPENROUTER_API_KEY = 'router-test-key';

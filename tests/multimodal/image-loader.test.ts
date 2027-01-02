@@ -55,6 +55,7 @@ describe('image-loader', () => {
     ['anubisrouter', 'https://api.anubisrouter.com/v1', 'deepseek/deepseek-v4.1-flash'],
     ['trustedrouter', 'https://api.trustedrouter.com/v1', 'google/gemini-4-neon'],
     ['martllm', 'https://api.martllm.com/v1', 'z-ai/glm-5.3-flash'],
+    ['aiapi-network', 'https://api.aiapi.network/v1', 'deepseek-v4.1-flash'],
     ['requesty', 'https://router.requesty.ai/v1', 'openai/gpt-4o-mini'],
     ['openrouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4o-mini'],
   ] as const)('uses the initialized %s endpoint and explicit vision model', async (provider, baseUrl, model) => {

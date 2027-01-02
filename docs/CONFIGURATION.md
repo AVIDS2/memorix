@@ -43,7 +43,7 @@ Both settings default to `off`. The accepted names are `off`, `minimal`, `low`, 
 - In [Memcode](MEMCODE.md), run `/thinking` to see the current model's actual choices. Enter changes the current session. Ctrl+S saves a native Memcode default. For one launch, use `memcode --thinking high`. An explicit CLI or scoped model choice, restored session level or saved Memcode default takes priority over the TOML fallback. The project TOML overrides the user TOML. The agent clamps the preference to the model's supported levels, using the lowest available level when it cannot turn thinking off.
 - `memorix config models` shows TOML preferences and their sources. A model may enforce reasoning or only support an on/off switch. Changing a preference does not change open sessions. Restart persistent hosts after editing.
 - For an OpenAI-compatible memory connection named `gpt-6-luna`, set `thinking = "xhigh"` under `[memory.llm]` to request `reasoning_effort = "max"`. The lowest enabled level maps to `low`. With `off`, the client omits the field. The gateway decides which levels it honors.
-- Background HTTP requests adapt to recognized model and endpoint combinations. Supported [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) models use `reasoning_effort`. Selected [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode) models use the thinking toggle and mapped effort. Hybrid [Qwen](https://www.alibabacloud.com/help/en/model-studio/deep-thinking) models use `enable_thinking` on DashScope. Selected [Claude](https://platform.claude.com/docs/en/build-with-claude/effort) models use adaptive thinking and effort controls. [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) uses `reasoning.effort` for explicit effort and selected routes that accept `none`. Unknown gateways retain their existing parameters and provider defaults. An `off` preference cannot guarantee zero reasoning tokens.
+- Background HTTP requests adapt to recognized model and endpoint combinations. Supported [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) models use `reasoning_effort`. Selected [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode) models use the thinking toggle and mapped effort. Hybrid [Qwen](https://www.alibabacloud.com/help/en/model-studio/deep-thinking) models use `enable_thinking` on DashScope. Selected [Claude](https://platform.claude.com/docs/en/build-with-claude/effort) models use adaptive thinking and effort controls. [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) uses `reasoning.effort` for explicit effort and selected routes that accept `none`. [AI API (aiapi.network)](https://docs.aiapi.network) receives `reasoning_effort = "none"` with `off` for `deepseek-v4.1-flash`, `glm-5.3-flash` and `gpt-6.1-terra`. Unknown gateways retain their existing parameters and provider defaults. An `off` preference cannot guarantee zero reasoning tokens.
 
 ## Minimal Example
 
@@ -431,19 +431,20 @@ model registry is unchanged. The default model is text-only, so image analysis
 needs an explicitly selected vision model (for example
 `google-aistudio/gemini-4-neon`).
 
-### Anubis Router and MartLLM memory presets
+### Anubis Router, MartLLM and AI API memory presets
 
-Choose one gateway in `memorix init` or the configuration TUI. Both use the
+Choose one gateway in `memorix init` or the configuration TUI. All use the
 OpenAI-compatible chat transport. The account you choose pays for requests.
 
 | Provider | Endpoint | Default model | Dedicated key |
 | --- | --- | --- | --- |
 | [Anubis Router](https://anubisrouter.com/docs) (`anubisrouter`) | `https://api.anubisrouter.com/v1` | `deepseek/deepseek-v4.1-flash` | `ANUBIS_ROUTER_API_KEY` |
 | [MartLLM](https://martllm.com/) (`martllm`) | `https://api.martllm.com/v1` | `deepseek/deepseek-v4-flash` | `MARTLLM_API_KEY` |
+| [AI API (aiapi.network)](https://docs.aiapi.network) (`aiapi-network`) | `https://api.aiapi.network/v1` | `deepseek-v4.1-flash` | `AIAPI_NETWORK_API_KEY` |
 
 ```toml
 [memory.llm]
-provider = "anubisrouter" # or "martllm"
+provider = "anubisrouter" # or "martllm" or "aiapi-network"
 ```
 
 Set the matching dedicated key or use `api_key` in your private global

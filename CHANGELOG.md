@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Added an optional AI API (aiapi.network) memory preset with a dedicated credential.
+
 ## [2.7.1] - 2026-12-30
 
 ### Long-running assistants

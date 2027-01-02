@@ -86,7 +86,11 @@ export function formatIndexTable(
     if (hasLayer) row.push(formatLayerBadge(entry.knowledgeLayer));
     if (hasSrc) row.push(sourceBadge(entry.sourceDetail, entry.source) || '-');
     if (hasProject) row.push(entry.projectId ?? '-');
-    if (hasExplanation) row.push(entry.matchedFields?.join(', ') ?? '-');
+    if (hasExplanation) {
+      const fields = entry.matchedFields?.join(', ') ?? '-';
+      const via = entry.retrievalSources?.join('+');
+      row.push(via ? `${fields} (via ${via})` : fields);
+    }
     lines.push(`| ${row.join(' | ')} |`);
   }
 

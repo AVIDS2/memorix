@@ -41,9 +41,18 @@ export default defineCommand({
       const project = detectProject(process.cwd());
       if (!project) throw new Error('Run `memorix repair index` inside a Git project');
       const dataDir = await getProjectDataDir(project.id);
-      const tables = await optimizeSemanticIndexes(dataDir);
-      if (args.json) console.log(JSON.stringify({ dataDir, optimizedTables: tables }, null, 2));
-      else console.log(`Optimized ${tables.length} semantic table(s) in ${dataDir}`);
+      const indexedTables: string[] = [];
+      const belowThreshold: string[] = [];
+      const tables = await optimizeSemanticIndexes(dataDir, (name, indexed) => {
+        (indexed ? indexedTables : belowThreshold).push(name);
+      });
+      const refined = process.env.MEMORIX_SEMANTIC_INDEX === 'refined';
+      if (args.json) {
+        console.log(JSON.stringify({ dataDir, optimizedTables: tables, ...(refined ? { indexedTables, belowThreshold } : {}) }, null, 2));
+      } else {
+        console.log(`Optimized ${tables.length} semantic table(s) in ${dataDir}`);
+        if (refined) console.log(`Cosine HNSW/SQ on ${indexedTables.length} table(s), ${belowThreshold.length} below threshold`);
+      }
       return;
     }
 

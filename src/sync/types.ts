@@ -17,6 +17,7 @@
  *     reaches the same final state (last-writer-wins, convergent).
  */
 import type { Observation } from '../types.js';
+import type { SyncMember, SyncRelayDevices } from './cleanup.js';
 import type { SyncScope } from './policy.js';
 
 /** Kind of change carried in the journal. */
@@ -119,8 +120,22 @@ export interface SyncRemote {
    * only newer batches, oldest first.
    */
   pull(since: Record<string, number>, limit: number, pageToken?: string): Promise<SyncPullPage>;
-  /** Explicitly remove events that every operator-supplied device cursor passed. */
-  compact(through: Record<string, number>, options?: { dryRun?: boolean }): Promise<SyncCompactReport>;
+  /**
+   * Explicitly remove events that every operator-supplied device cursor passed.
+   * With `acknowledged`, the relay skips every cutoff that a participating
+   * device has not acknowledged and leaves a marker where history was removed.
+   */
+  compact(through: Record<string, number>, options?: { dryRun?: boolean; acknowledged?: boolean }): Promise<SyncCompactReport>;
+  /**
+   * Optional support for acknowledged cleanup. `join` introduces this device
+   * for the rest of the run, before anything is pushed, and refuses it when the
+   * relay no longer holds events it needs. An acknowledgement replaces the previous one, so a
+   * database restored from a backup lowers it again.
+   */
+  join?(member: SyncMember): Promise<void>;
+  devices?(): Promise<SyncRelayDevices>;
+  /** Stop waiting for a lost device. It takes part again once it pulls without a gap. */
+  retire?(deviceId: string): Promise<void>;
   /** Release connections / flush. Safe to call when never initialized. */
   close(): Promise<void>;
 }

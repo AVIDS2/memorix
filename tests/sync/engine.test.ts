@@ -54,6 +54,7 @@ class FakeStore implements SyncStorePort {
   async getById(id: number) { return this.rows.get(id); }
   async recordConflict(conflict: SyncConflict) { this.conflicts.push(conflict); }
   async nextSequence() { return ++this.seq; }
+  async lastSequence() { return this.seq; }
   find(title: string) { return [...this.rows.values()].find((r) => r.title === title); }
 }
 

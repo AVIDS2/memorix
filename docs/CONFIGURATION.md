@@ -1056,6 +1056,69 @@ resolve the conflict before relying on a pull-only replica to be current.
 The watcher uses the current Node.js heap settings; set `NODE_OPTIONS` if
 it needs a larger heap.
 
+#### Acknowledged relay cleanup
+
+A relay keeps every event until someone removes it. `MEMORIX_SYNC_CLEANUP` lets
+the filesystem and Cloudflare relays remove events that every participating
+device has applied. It is off by default.
+
+```text
+MEMORIX_SYNC_CLEANUP=acknowledge   # report what this device has applied
+MEMORIX_SYNC_CLEANUP=auto          # also clean up, at most every six hours
+```
+
+Set `acknowledge` on every device, including pull-only ones, and `auto` on at
+least one device that has write access. `auto` runs after a sync that both
+pushes and pulls. To clean up by hand instead, preview and then confirm:
+
+```bash
+memorix sync store compact --acknowledged --dry
+memorix sync store compact --acknowledged --yes
+memorix sync store device list
+memorix sync store device retire <device-id>
+```
+
+Pass the same `--scope` as for the sync itself. A device confirms events on the
+run after it applied them. The preview names whatever keeps events on the relay:
+
+- a device that is behind, for example because it is offline
+- a device that sent events but never acknowledged any, such as an older release
+- fewer than two acknowledging devices
+
+A device that is gone for good, or an id replaced by `device rotate`, blocks
+cleanup until you retire it. A pull-only device on an older release sends
+nothing and cannot be seen, so upgrade it first. It stops with an error instead
+of continuing with missing notes.
+
+After a cleanup the relay no longer holds the full history. A new device, a
+retired one that missed events, or a device whose `MEMORIX_SYNC_PROJECTS` list
+changed is refused rather than given a partial set. To bring it up to date:
+
+1. Send its own unsent notes with `memorix sync store push --push-only`.
+2. Back up its data directory. Stop Memorix on an up-to-date device with the
+   same sync settings and copy that data directory over.
+3. Run `memorix sync store device rotate` on the copy, then sync.
+4. Retire the previous device id if the relay lists it.
+
+A database restored from a backup is refused when the relay already holds newer
+events from it. Rotate its device id, sync, and retire the old id.
+
+On the filesystem relay, reporting a position and deleting share one lock, which
+the operating system releases if a process dies. Such a lock is only dependable
+on one running machine with a local disk. Acknowledged cleanup, automatic or by
+hand, therefore deletes nothing on a network share or an unknown filesystem, nor
+while an active device last synced from another machine, and names the device.
+After a restart, every device may have to sync once before cleanup continues.
+Syncing itself is not affected. Do not enable cleanup on a local folder that other
+machines also reach, for example through a synchronization tool: a known device
+that is restored on another machine is only noticed once its report arrives. Use
+the Cloudflare relay to clean up between machines; it checks and deletes in one
+database transaction. The S3, Postgres and GitHub relays do not support
+acknowledged cleanup.
+
+`compact --through` stays available, but it does not check acknowledgements and
+leaves no marker for new devices.
+
 Use `memorix sync store status --json` first. It reports the current project
 namespace, eligible/excluded records, pending outbox work, and conflicts without
 creating a remote branch or uploading anything.

@@ -21,10 +21,14 @@ const SEQ_KEY = 'local_sequence';
 const DEVICE_KEY = 'device_id';
 const FINGERPRINT_KEY = 'device_fingerprint';
 const LEGACY_PROJECT_ID = '';
+/** Automatic cleanup costs relay requests, so it does not run on every sync. */
+const CLEANUP_INTERVAL_MS = 6 * 3_600_000;
 
 export interface SqliteSyncStore extends SyncStorePort {
   /** Stable device id for this store (generated once, persisted in sync_meta). */
   deviceId(): string;
+  /** True at most once per interval; records that this device cleans up now. */
+  claimCleanup(now?: number): boolean;
 }
 
 export function createSqliteSyncStore(
@@ -320,6 +324,19 @@ export function createSqliteSyncStore(
       const next = (row ? parseInt(row.value, 10) : 0) + 1;
       setMeta.run(SEQ_KEY, String(next));
       return next;
+    },
+
+    async lastSequence(): Promise<number> {
+      const row = getMeta.get(SEQ_KEY) as { value: string } | undefined;
+      return row ? parseInt(row.value, 10) : 0;
+    },
+
+    claimCleanup(now = Date.now()): boolean {
+      const key = `cleanup:${namespace}`;
+      const last = Number((getMeta.get(key) as { value: string } | undefined)?.value ?? 0);
+      if (now >= last && now - last < CLEANUP_INTERVAL_MS) return false;
+      setMeta.run(key, String(now));
+      return true;
     },
   };
 }

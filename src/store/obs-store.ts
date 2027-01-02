@@ -60,6 +60,7 @@ export interface LexicalSearchOptions {
   type?: string;
   source?: string;
   limit?: number;
+  prefix?: boolean;
 }
 
 export interface LexicalSearchHit {

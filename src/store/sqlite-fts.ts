@@ -603,6 +603,7 @@ export interface SqliteLexicalSearchOptions {
   type?: string;
   source?: string;
   limit?: number;
+  prefix?: boolean;
 }
 
 function searchObservationLexicallyCjk(db: any, options: SqliteLexicalSearchOptions): SqliteLexicalHit[] {
@@ -847,7 +848,9 @@ export function searchObservationLexically(db: any, options: SqliteLexicalSearch
     const topicKeys = searchObservationTopicKeyLexically(db, options, limit);
     return mergeLexicalHits(primary, topicKeys, limit);
   }
-  const match = buildFtsQuery(options.query);
+  // Expand only a single plain word, never a numbered identifier or FTS expression.
+  const term = buildFtsQuery(options.query);
+  const match = term && options.prefix && /^[a-z]+$/i.test(options.query.trim()) ? term + '*' : term;
   if (!match) return searchObservationTopicKeyLexically(db, options, limit);
 
   const scope = buildScopedObservationFilters(options);

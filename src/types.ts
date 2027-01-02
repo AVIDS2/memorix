@@ -383,6 +383,8 @@ export interface SearchOptions {
   trackAccess?: boolean;
   /** Opt in to stricter evidence checks before unattended context injection. */
   automaticRecall?: boolean;
+  /** HTTP reader with an open store but no project to hydrate the index. */
+  unboundRead?: boolean;
   recallRoot?: string;
   /** Internal reader context for agent-facing visibility filtering. */
   reader?: ObservationReader;

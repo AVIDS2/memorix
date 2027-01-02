@@ -836,6 +836,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       // Tool-level timeout: abort if search takes longer than 30 seconds
       const TIMEOUT_MS = 30000;
       const searchPromise = compactSearch({
+        unboundRead: ctx.dashboardMode === 'control-plane' && !ctx.projectResolved && scope === 'global',
         query,
         limit: safeLimit,
         type: type as ObservationType | undefined,

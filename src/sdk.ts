@@ -76,6 +76,10 @@ export {
   readAdaptiveMemory, type AdaptiveReaderOptions, type AdaptiveReadResult, type ReadDecision, type ReadTrigger,
 } from './search/adaptive-reader.js';
 export type { StyleHint } from './memory/preference-signals.js';
+export {
+  issueRemoteDevice, authorizeRemoteDevice, revokeRemoteDevice,
+  type RemoteDeviceGrant, type RemoteProjectLookup,
+} from './project/device-access.js';
 export type { CompanionOptions, CompanionTurn, CompanionExport, CompanionExportRecord } from './memory/companion.js';
 export {
   rankConversation, conversationExcerpt, type ConversationVector, type ConversationEmbedder,

@@ -68,6 +68,100 @@ describe('memory store CLI argument coercion', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('expands only the selected search hits using the same scoped detail read', async () => {
+    const engine = await import('../../src/compact/engine.js');
+    const search = vi.spyOn(engine, 'compactSearch');
+    const detail = vi.spyOn(engine, 'compactDetail');
+    try {
+      for (const name of ['east', 'west', 'north']) {
+        const stored = await runCommand(memoryCommand, {
+          _: ['store'], title: `Harbor ${name}`, text: `Harbor note from ${name}`, json: true,
+        });
+        expect(stored.exitCode).toBe(0);
+      }
+      const args = { _: ['search'], query: 'Harbor', limit: '2', quality: 'fast', json: true };
+      const compact = JSON.parse((await runCommand(memoryCommand, args)).stdout);
+      expect(compact).not.toHaveProperty('documents');
+      expect(detail).not.toHaveBeenCalled();
+
+      const expanded = await runCommand(memoryCommand, { ...args, 'include-details': true });
+      expect(expanded.exitCode).toBe(0);
+      const { project, entries, retrieval, documents } = JSON.parse(expanded.stdout);
+      expect(search).toHaveBeenCalledTimes(2);
+      expect(entries.map(({ id }: { id: number }) => id)).toEqual(compact.entries.map(({ id }: { id: number }) => id));
+      expect(entries).toHaveLength(2);
+      expect(retrieval.resultCount).toBe(2);
+      expect(detail).toHaveBeenCalledTimes(1);
+      expect(detail).toHaveBeenCalledWith(
+        entries.map(({ id }: { id: number }) => ({ id, projectId: project.id })),
+        { reader: expect.objectContaining({ projectId: project.id }) },
+      );
+      expect(documents).toEqual(entries.map(({ id, title }: { id: number; title: string }) =>
+        expect.objectContaining({ projectId: project.id, observationId: id, title, narrative: expect.stringContaining('Harbor note') })));
+    } finally {
+      search.mockRestore();
+      detail.mockRestore();
+    }
+  });
+
+  it('returns an empty documents list without a detail lookup for an empty search', async () => {
+    const engine = await import('../../src/compact/engine.js');
+    const detail = vi.spyOn(engine, 'compactDetail');
+    try {
+      const result = await runCommand(memoryCommand, {
+        _: ['search'], query: 'nothing', 'include-details': true, json: true,
+      });
+      expect(result.exitCode).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ entries: [], documents: [] });
+      expect(detail).not.toHaveBeenCalled();
+    } finally {
+      detail.mockRestore();
+    }
+  });
+
+  it('does not expand a mini-skill as an observation or drop the project from a hit', async () => {
+    const engine = await import('../../src/compact/engine.js');
+    const search = vi.spyOn(engine, 'compactSearch');
+    const detail = vi.spyOn(engine, 'compactDetail');
+    try {
+      const { observation } = JSON.parse((await runCommand(memoryCommand, {
+        _: ['store'], title: 'Fixture', text: 'Do not return this body.', json: true,
+      })).stdout);
+      const { id, projectId } = observation;
+      await getObservationStore().insert({
+        ...observation, id: id + 1, narrative: 'Private body', visibility: 'personal', createdByAgentId: 'other',
+      });
+      const base = { id, time: '', type: observation.type, icon: '', title: 'Hit', tokens: 1 };
+      search.mockResolvedValueOnce({
+        entries: [
+          { ...base, documentType: 'mini-skill', projectId },
+          { ...base, projectId: 'another/project' },
+          { ...base, id: id + 1 },
+        ],
+        formatted: '', totalTokens: 0, receipt: {} as Awaited<ReturnType<typeof engine.compactSearch>>['receipt'],
+      });
+      const result = await runCommand(memoryCommand, {
+        _: ['search'], query: 'Hit', 'include-details': true, json: true,
+      });
+      expect(result.exitCode).toBe(0);
+      expect(detail).toHaveBeenCalledWith(
+        [{ id, projectId: 'another/project' }, { id: id + 1, projectId }],
+        { reader: expect.objectContaining({ projectId }) },
+      );
+      expect(JSON.parse(result.stdout).documents).toEqual([]);
+    } finally {
+      detail.mockRestore();
+      search.mockRestore();
+    }
+  });
+
+  it('requires JSON for search details', async () => {
+    const result = await runCommand(memoryCommand, { _: ['search'], query: 'test', 'include-details': true });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain('--json');
+    expect(result.stdout).toBe('');
+  });
+
   it('flushes pending API embeddings after printing search results', async () => {
     const shared = await import('../../src/cli/commands/operator-shared.js');
     const api = await import('../../src/embedding/api-provider.js');

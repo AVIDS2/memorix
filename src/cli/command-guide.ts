@@ -36,6 +36,7 @@ const GUIDES: Record<string, CliCommandGuide> = {
       'memorix memory long-term supersede --id <old-id> --superseded-by <qualified-id> --reason "..."',
     ],
     notes: [
+      'Use search --json --include-details to read the matching observation documents in the same response.',
       'Personal and team visibility require `memorix identity join` or `memorix identity use` first.',
       'The same project and the same --topic-key update the existing observation and return upserted: true. A missing key creates a new observation. Lookup uses only the project selected by --cwd.',
       'memorix remember does not forward --entity or --topic-key. Topic-key upsert uses memorix memory store.',

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { readTopicDetail, validateTopicKey } from '../../memory/topic-detail.js';
 import { sanitizeCredentials } from '../../memory/secret-filter.js';
-import type { Observation } from '../../types.js';
+import type { IndexEntry, Observation, ObservationReader } from '../../types.js';
 import { defineCommand } from 'citty';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
 import { resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
@@ -33,6 +33,7 @@ export default defineCommand({
   },
   args: {
     query: { type: 'string', description: 'Search query' },
+    'include-details': { type: 'boolean', description: 'Include readable observation documents in search JSON' },
     maxTokens: { type: 'string', description: 'Maximum transfer text tokens (1-600)' },
     includePortable: { type: 'boolean', description: 'Include approved owner procedures in transfer results' },
     text: { type: 'string', description: 'Narrative text for memory store' },
@@ -156,6 +157,11 @@ export default defineCommand({
           return;
         }
         case 'search': {
+          const includeDetails = args['include-details'] === true;
+          if (includeDetails && !asJson) {
+            emitError('--include-details requires --json');
+            return;
+          }
           const query = getStringArg(args.query as string | undefined, positional);
           if (!query) {
             emitError('query is required for "memorix memory search"', asJson);
@@ -172,7 +178,9 @@ export default defineCommand({
             reader,
             ...(status ? { status } : {}),
           }, 'cli');
-          emitResult({ project, entries: result.entries, retrieval: result.receipt }, result.formatted, asJson);
+          const output = { project, entries: result.entries, retrieval: result.receipt };
+          const details = includeDetails ? { documents: await searchDocuments(result.entries, project.id, reader) } : {};
+          emitResult({ ...output, ...details }, result.formatted, asJson);
           return;
         }
 
@@ -845,6 +853,17 @@ export default defineCommand({
   },
 });
 
+async function searchDocuments(entries: IndexEntry[], projectId: string, reader: ObservationReader) {
+  // A mini-skill can share its numeric ID with an unrelated observation.
+  const refs = entries
+    .filter(entry => entry.documentType !== 'mini-skill')
+    .map(entry => ({ id: entry.id, projectId: entry.projectId ?? projectId }));
+  const details = refs.length ? (await compactDetail(refs, { reader })).documents : [];
+  // An index fallback may resolve a numeric ID in a different project.
+  const byRef = new Map(details.map(doc => [`${doc.projectId}:${doc.observationId}`, doc]));
+  return refs.flatMap(ref => byRef.get(`${ref.projectId}:${ref.id}`) ?? []);
+}
+
 /**
  * Read a free-text citty named argument with positional fallback.
  *
@@ -901,6 +920,7 @@ function printMemoryUsage(): void {
   console.log('Usage:');
   console.log('  memorix memory search --query "timeout bug" [--limit 10] [--quality fast|balanced|thorough]');
   console.log('  memorix memory recent [--limit 10]');
+  console.log('  memorix memory search --query "timeout bug" --json --include-details');
   console.log('  memorix memory detail --topic-key <key> [--json]');
   console.log('  memorix memory store --text "..." [--title "..."] [--type discovery] [--entity <name>] [--topic-key <key>] [--facts a,b] [--files a,b] [--concepts a,b] [--visibility project|personal|team]');
   console.log('  The same project and the same --topic-key update the existing observation and return upserted: true.');

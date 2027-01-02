@@ -200,6 +200,47 @@ function snapshotIsIncomplete(snapshot: CodeStateSnapshot): boolean {
     || snapshot.completeness.removalScanDeferred;
 }
 
+/**
+ * Every project shares memorix.db, so a long refresh transaction stalls all
+ * clients. A refresh within the row limit is published at once; a larger one is
+ * split into steps that each hold the write lock for about REFRESH_STEP_MS.
+ */
+const REFRESH_SINGLE_STEP_ROWS = 8_000;
+const REFRESH_STEP_MS = 400;
+/** Pause between steps, long enough for a waiting writer to take the lock. */
+const REFRESH_STEP_PAUSE_MS = 15;
+const REFRESH_INSERT_ROWS = 500;
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let start = 0; start < items.length; start += size) chunks.push(items.slice(start, start + size));
+  return chunks;
+}
+
+/** The published graph a scan started from. Each committed refresh step moves it forward. */
+export interface CodeGraphRefreshBase {
+  snapshotId?: string;
+  revision?: string;
+}
+
+export interface CodeGraphRefreshInput {
+  changed: CodeGraphFileDelta[];
+  metadataOnly: CodeFile[];
+  removedFileIds: string[];
+  preserveEdgesFromFileIds: string[];
+  /** Files whose compiler facts are replaced, including dependents of changed files. */
+  semanticPaths: string[];
+  /** Compiler output for semanticPaths, or the message of a failed compilation. */
+  semantic?: SemanticSlice | { error: string };
+  snapshot: CodeStateSnapshotInput;
+}
+
+interface SemanticSlice {
+  symbols: CodeSymbol[];
+  edges: CodeEdge[];
+  diagnostics?: Array<{ path: string; message: string }>;
+}
+
 export class CodeGraphStore {
   private db: any = null;
   private dataDir: string | null = null;
@@ -400,6 +441,8 @@ export class CodeGraphStore {
       metadataOnly?: CodeFile[];
       removedFileIds?: string[];
       preserveEdgesFromFileIds?: string[];
+      /** More deltas follow; the last step of the refresh resolves the imports. */
+      deferImports?: boolean;
     },
   ): void {
     const changed = input.changed.filter((delta) => delta.file.projectId === projectId);
@@ -407,7 +450,7 @@ export class CodeGraphStore {
     const removedFileIds = input.removedFileIds ?? [];
     const preservedFileIds = JSON.stringify(input.preserveEdgesFromFileIds ?? []);
     if (changed.length === 0 && metadataOnly.length === 0 && removedFileIds.length === 0) {
-      this.reconcileLocalImportTargets(projectId);
+      if (!input.deferImports) this.reconcileLocalImportTargets(projectId);
       return;
     }
 
@@ -528,7 +571,7 @@ export class CodeGraphStore {
       for (const file of metadataOnly) writeFile(file);
     });
     retrySqliteBusySync(() => tx(), 'CodeGraphStore applyFileDeltas');
-    this.reconcileLocalImportTargets(projectId);
+    if (!input.deferImports) this.reconcileLocalImportTargets(projectId);
   }
 
   upsertObservationRefs(refs: ObservationCodeRef[]): void {
@@ -601,13 +644,18 @@ export class CodeGraphStore {
   reconcileLocalImportTargets(projectId: string): void {
     const fileById = new Map(this.listFiles(projectId).map(file => [file.id, file]));
     const fileByPath = new Map([...fileById.values()].map(file => [file.path, file]));
+    const imports = this.db.prepare(`
+      SELECT id, fromFileId, toFileId, evidence FROM code_edges WHERE projectId = ? AND type = 'imports'
+    `);
     const update = this.db.prepare('UPDATE code_edges SET toFileId = ? WHERE id = ?');
     const tx = this.db.transaction(() => {
-      for (const edge of this.listEdges(projectId)) {
-        if (edge.type !== 'imports' || !edge.fromFileId) continue;
+      for (const edge of imports.all(projectId)) {
+        if (!edge.fromFileId) continue;
         const source = fileById.get(edge.fromFileId);
-        const target = source ? resolveRelativeImportTarget(source.path, edge.evidence, fileByPath) : undefined;
-        update.run(target?.id ?? null, edge.id);
+        const target = source
+          ? resolveRelativeImportTarget(source.path, edge.evidence ?? undefined, fileByPath)?.id ?? null
+          : null;
+        if (target !== (edge.toFileId ?? null)) update.run(target, edge.id);
       }
     });
     retrySqliteBusySync(() => tx(), 'CodeGraphStore reconcileLocalImportTargets');
@@ -631,6 +679,13 @@ export class CodeGraphStore {
     return this.db.prepare(`SELECT * FROM code_files WHERE projectId = ? ORDER BY path`).all(projectId).map(rowToFile);
   }
 
+  /** Symbols and edges always describe the latest snapshot, so it is added on read instead of rewriting every row. */
+  private latestSnapshotStamp<T extends CodeSymbol | CodeEdge>(projectId: string, toRecord: (row: any) => T): (row: any) => T {
+    const latest = this.latestSnapshot(projectId);
+    if (!latest) return row => toRecord(row);
+    return row => ({ ...toRecord(row), snapshotId: latest.id, sourceEpoch: latest.sourceEpoch });
+  }
+
   findSymbols(projectId: string, query: string, limit = 20): CodeSymbol[] {
     const like = `%${query.trim()}%`;
     return this.db.prepare(`
@@ -638,7 +693,7 @@ export class CodeGraphStore {
       WHERE projectId = ? AND stale = 0 AND (name LIKE ? OR qualifiedName LIKE ? OR path LIKE ?)
       ORDER BY path, startLine
       LIMIT ?
-    `).all(projectId, like, like, like, limit).map(rowToSymbol);
+    `).all(projectId, like, like, like, limit).map(this.latestSnapshotStamp(projectId, rowToSymbol));
   }
 
   listSymbols(projectId: string): CodeSymbol[] {
@@ -646,7 +701,7 @@ export class CodeGraphStore {
       SELECT * FROM code_symbols
       WHERE projectId = ? AND stale = 0
       ORDER BY path, startLine
-    `).all(projectId).map(rowToSymbol);
+    `).all(projectId).map(this.latestSnapshotStamp(projectId, rowToSymbol));
   }
 
   findSymbolsByNames(projectId: string, names: string[], fileIds: string[] = []): CodeSymbol[] {
@@ -662,7 +717,7 @@ export class CodeGraphStore {
           AND name IN (SELECT value FROM json_each(?))
           AND fileId IN (SELECT value FROM json_each(?))
         ORDER BY path, startLine
-      `).all(projectId, candidateJson, JSON.stringify(hintedFiles)).map(rowToSymbol);
+      `).all(projectId, candidateJson, JSON.stringify(hintedFiles)).map(this.latestSnapshotStamp(projectId, rowToSymbol));
     }
 
     return this.db.prepare(`
@@ -679,15 +734,16 @@ export class CodeGraphStore {
       ) AS unambiguous ON unambiguous.name = symbols.name
       WHERE symbols.projectId = ? AND symbols.stale = 0
       ORDER BY symbols.path, symbols.startLine
-    `).all(projectId, candidateJson, projectId).map(rowToSymbol);
+    `).all(projectId, candidateJson, projectId).map(this.latestSnapshotStamp(projectId, rowToSymbol));
   }
 
   listSymbolsForFile(fileId: string): CodeSymbol[] {
-    return this.db.prepare(`SELECT * FROM code_symbols WHERE fileId = ? AND stale = 0 ORDER BY startLine`).all(fileId).map(rowToSymbol);
+    const rows = this.db.prepare(`SELECT * FROM code_symbols WHERE fileId = ? AND stale = 0 ORDER BY startLine`).all(fileId);
+    return rows.length === 0 ? [] : rows.map(this.latestSnapshotStamp(rows[0].projectId, rowToSymbol));
   }
 
   listEdges(projectId: string): CodeEdge[] {
-    return this.db.prepare(`SELECT * FROM code_edges WHERE projectId = ? ORDER BY type, id`).all(projectId).map(rowToEdge);
+    return this.db.prepare(`SELECT * FROM code_edges WHERE projectId = ? ORDER BY type, id`).all(projectId).map(this.latestSnapshotStamp(projectId, rowToEdge));
   }
 
   /** Return direct importers before a refresh clears their old target IDs. */
@@ -711,8 +767,9 @@ export class CodeGraphStore {
         });
       }
     }
+    // No DISTINCT here or below: SQLite would walk every edge in fromFileId order.
     const rows = this.db.prepare(`
-      SELECT DISTINCT fromFileId, evidence
+      SELECT fromFileId, evidence
       FROM code_edges
       WHERE projectId = ? AND type = 'imports'
     `).all(projectId) as Array<{ fromFileId?: string; evidence?: string }>;
@@ -736,7 +793,7 @@ export class CodeGraphStore {
     if (fileIds.length > 0) {
       const placeholders = fileIds.map(() => '?').join(', ');
       const exactRows = this.db.prepare(`
-        SELECT DISTINCT fromFileId
+        SELECT fromFileId
         FROM code_edges
         WHERE projectId = ? AND type = 'imports' AND toFileId IN (${placeholders})
       `).all(projectId, ...fileIds) as Array<{ fromFileId?: string }>;
@@ -752,99 +809,219 @@ export class CodeGraphStore {
   replaceSemanticSlice(
     projectId: string,
     affectedPaths: string[],
-    input: { symbols: CodeSymbol[]; edges: CodeEdge[]; diagnostics?: Array<{ path: string; message: string }> },
+    input: SemanticSlice,
     preserveFromFileIds: string[] = [],
   ): void {
-    const normalizedPaths = [...new Set(affectedPaths.map(normalizeCodePath).filter(Boolean))];
-    if (normalizedPaths.length === 0) return;
-    const fileRows = this.listFiles(projectId).filter(file => normalizedPaths.includes(file.path));
-    const fileIds = fileRows.map(file => file.id);
-    const placeholders = fileIds.map(() => '?').join(', ');
-    if (fileIds.length === 0) return;
+    const files = this.filesAtPaths(projectId, affectedPaths);
+    if (files.length === 0) return;
+    const fileIds = new Set(files.map(file => file.id));
+    this.db.transaction(() => {
+      this.clearSemanticFiles(projectId, files, input, preserveFromFileIds);
+      this.insertSemanticSymbols(input.symbols.filter(symbol => fileIds.has(symbol.fileId)));
+      this.insertSemanticEdges(input.edges);
+      this.deleteDanglingPreservedEdges(projectId, preserveFromFileIds);
+    })();
+  }
+
+  private filesAtPaths(projectId: string, paths: string[]): CodeFile[] {
+    const wanted = new Set(paths.map(normalizeCodePath).filter(Boolean));
+    return wanted.size === 0 ? [] : this.listFiles(projectId).filter(file => wanted.has(file.path));
+  }
+
+  private clearSemanticFiles(
+    projectId: string,
+    files: CodeFile[],
+    input: SemanticSlice,
+    preserveFromFileIds: string[],
+  ): void {
+    const fileIds = JSON.stringify(files.map(file => file.id));
     const preservedFileIds = JSON.stringify(preserveFromFileIds);
-    const staleRefs = this.db.prepare(`
+    this.db.prepare(`
       UPDATE observation_code_refs SET status = 'stale', updatedAt = ?
-      WHERE projectId = ? AND (fileId IN (${placeholders}) OR symbolId IN (
-        SELECT id FROM code_symbols WHERE projectId = ? AND fileId IN (${placeholders})
+      WHERE projectId = ? AND (fileId IN (SELECT value FROM json_each(?)) OR symbolId IN (
+        SELECT id FROM code_symbols WHERE projectId = ? AND fileId IN (SELECT value FROM json_each(?))
       ))
-    `);
-    const deleteEdges = this.db.prepare(`
-      DELETE FROM code_edges
-      WHERE projectId = ? AND (source IS NULL OR source IN ('lite-regex', 'typescript-compiler'))
-        AND (fromFileId IN (${placeholders}) OR toFileId IN (${placeholders})
-          OR fromSymbolId IN (SELECT id FROM code_symbols WHERE projectId = ? AND fileId IN (${placeholders}))
-          OR toSymbolId IN (SELECT id FROM code_symbols WHERE projectId = ? AND fileId IN (${placeholders})))
-        AND ${EDGE_SOURCE_FILE} NOT IN (SELECT value FROM json_each(?))
-    `);
-    const deleteDanglingPreservedEdges = preserveFromFileIds.length > 0 ? this.db.prepare(`
+    `).run(new Date().toISOString(), projectId, fileIds, projectId, fileIds);
+    // One statement per endpoint lets SQLite use the matching index instead of
+    // scanning every edge of the project.
+    for (const [endpoint, targets] of [
+      ['fromFileId', 'SELECT value FROM json_each(?)'],
+      ['toFileId', 'SELECT value FROM json_each(?)'],
+      ['fromSymbolId', 'SELECT id FROM code_symbols WHERE fileId IN (SELECT value FROM json_each(?))'],
+      ['toSymbolId', 'SELECT id FROM code_symbols WHERE fileId IN (SELECT value FROM json_each(?))'],
+    ]) {
+      this.db.prepare(`
+        DELETE FROM code_edges
+        WHERE projectId = ? AND ${endpoint} IN (${targets})
+          AND (source IS NULL OR source IN ('lite-regex', 'typescript-compiler'))
+          AND ${EDGE_SOURCE_FILE} NOT IN (SELECT value FROM json_each(?))
+      `).run(projectId, fileIds, preservedFileIds);
+    }
+    this.db.prepare('DELETE FROM code_symbols WHERE projectId = ? AND fileId IN (SELECT value FROM json_each(?))')
+      .run(projectId, fileIds);
+    const diagnosticsByPath = new Map((input.diagnostics ?? []).map(item => [normalizeCodePath(item.path), item.message]));
+    const updateFile = this.db.prepare('UPDATE code_files SET source = ?, parserError = ? WHERE projectId = ? AND id = ?');
+    for (const file of files) {
+      updateFile.run('typescript-compiler', diagnosticsByPath.get(file.path) ?? null, projectId, file.id);
+    }
+  }
+
+  private insertSemanticSymbols(symbols: CodeSymbol[]): void {
+    this.upsertSymbols(symbols.map(symbol => ({ ...symbol, source: symbol.source ?? 'typescript-compiler' })));
+  }
+
+  private insertSemanticEdges(edges: CodeEdge[]): void {
+    this.upsertEdges(edges.map(edge => ({ ...edge, source: edge.source ?? 'typescript-compiler' })));
+  }
+
+  private deleteDanglingPreservedEdges(projectId: string, preserveFromFileIds: string[]): void {
+    if (preserveFromFileIds.length === 0) return;
+    this.db.prepare(`
       DELETE FROM code_edges
       WHERE projectId = ? AND (source IS NULL OR source IN ('lite-regex', 'typescript-compiler'))
         AND ${EDGE_SOURCE_FILE} IN (SELECT value FROM json_each(?))
         AND toSymbolId IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM code_symbols WHERE projectId = code_edges.projectId AND id = toSymbolId
         )
-    `) : undefined;
-    const deleteSymbols = this.db.prepare(`DELETE FROM code_symbols WHERE projectId = ? AND fileId IN (${placeholders})`);
-    const updateFile = this.db.prepare('UPDATE code_files SET source = ?, parserError = ? WHERE projectId = ? AND id = ?');
-    const insertSymbol = this.db.prepare(`
-      INSERT OR REPLACE INTO code_symbols
-        (id, projectId, fileId, path, name, qualifiedName, kind, startLine, endLine, signature, contentHash, indexedAt, stale, source)
-      VALUES
-        (@id, @projectId, @fileId, @path, @name, @qualifiedName, @kind, @startLine, @endLine, @signature, @contentHash, @indexedAt, @stale, @source)
-    `);
-    const insertEdge = this.db.prepare(`
-      INSERT OR REPLACE INTO code_edges
-        (id, projectId, fromSymbolId, toSymbolId, fromFileId, toFileId, type, confidence, evidence, indexedAt, source)
-      VALUES
-        (@id, @projectId, @fromSymbolId, @toSymbolId, @fromFileId, @toFileId, @type, @confidence, @evidence, @indexedAt, @source)
-    `);
-    const diagnosticsByPath = new Map((input.diagnostics ?? []).map(item => [normalizeCodePath(item.path), item.message]));
-    const symbolFileIds = new Set(fileIds);
+    `).run(projectId, JSON.stringify(preserveFromFileIds));
+  }
+
+  readRefreshBase(projectId: string): CodeGraphRefreshBase {
+    const revision = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(`codegraph_revision:${projectId}`)?.value;
+    return { snapshotId: this.latestSnapshot(projectId)?.id, revision };
+  }
+
+  /** Commit one refresh step, unless another refresh has written since this one scanned. */
+  private commitRefreshStep<T>(projectId: string, base: CodeGraphRefreshBase, step: () => T): T {
     const tx = this.db.transaction(() => {
-      const now = new Date().toISOString();
-      staleRefs.run(now, projectId, ...fileIds, projectId, ...fileIds);
-      deleteEdges.run(projectId, ...fileIds, ...fileIds, projectId, ...fileIds, projectId, ...fileIds, preservedFileIds);
-      deleteSymbols.run(projectId, ...fileIds);
-      for (const file of fileRows) {
-        const diagnostic = diagnosticsByPath.get(file.path);
-        updateFile.run(diagnostic ? 'typescript-compiler' : 'typescript-compiler', diagnostic ?? null, projectId, file.id);
+      const current = this.readRefreshBase(projectId);
+      if (current.snapshotId !== base.snapshotId || current.revision !== base.revision) {
+        throw new Error('CodeGraph snapshot changed during scan. Retry the refresh against the newer snapshot.');
       }
-      for (const symbol of input.symbols.filter(symbol => symbolFileIds.has(symbol.fileId))) {
-        insertSymbol.run({
-          id: symbol.id,
-          projectId: symbol.projectId,
-          fileId: symbol.fileId,
-          path: normalizeCodePath(symbol.path),
-          name: symbol.name,
-          qualifiedName: symbol.qualifiedName,
-          kind: symbol.kind,
-          startLine: symbol.startLine ?? null,
-          endLine: symbol.endLine ?? null,
-          signature: symbol.signature ?? null,
-          contentHash: symbol.contentHash ?? null,
-          indexedAt: symbol.indexedAt,
-          stale: symbol.stale ? 1 : 0,
-          source: symbol.source ?? 'typescript-compiler',
-        });
-      }
-      for (const edge of input.edges) {
-        insertEdge.run({
-          id: edge.id,
-          projectId: edge.projectId,
-          fromSymbolId: edge.fromSymbolId ?? null,
-          toSymbolId: edge.toSymbolId ?? null,
-          fromFileId: edge.fromFileId ?? null,
-          toFileId: edge.toFileId ?? null,
-          type: edge.type,
-          confidence: edge.confidence,
-          evidence: edge.evidence ?? null,
-          indexedAt: edge.indexedAt,
-          source: edge.source ?? 'typescript-compiler',
-        });
-      }
-      deleteDanglingPreservedEdges?.run(projectId, preservedFileIds);
+      const result = step();
+      this.db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
+        .run(`codegraph_revision:${projectId}`, randomUUID());
+      return { result, next: this.readRefreshBase(projectId) };
     });
-    tx();
+    const { result, next } = retrySqliteBusySync(() => tx.immediate(), 'CodeGraphStore commitRefreshStep') as
+      { result: T; next: CodeGraphRefreshBase };
+    Object.assign(base, next);
+    return result;
+  }
+
+  /**
+   * Publish a scan. A normal edit is one transaction, so readers see either the
+   * old graph or the new one. A rewrite too large for that is split into short
+   * steps, and the last snapshot is marked incomplete until the final step.
+   *
+   * There is nothing to recover after an interruption: every file is replaced
+   * whole, untouched files keep their old hash, and files still waiting for
+   * compiler facts have no mtime. The next scan picks up both kinds again.
+   */
+  async publishRefresh(
+    projectId: string,
+    base: CodeGraphRefreshBase,
+    input: CodeGraphRefreshInput,
+  ): Promise<CodeStateSnapshot> {
+    const { changed, metadataOnly, removedFileIds, preserveEdgesFromFileIds, semanticPaths, semantic } = input;
+    const files = this.listFiles(projectId);
+    const pending = new Set(semanticPaths.map(normalizeCodePath));
+    const slice = semantic && !('error' in semantic) ? semantic : undefined;
+    const rows = metadataOnly.length
+      + changed.reduce((sum, delta) => sum + delta.symbols.length + delta.edges.length, 0)
+      + (slice ? slice.symbols.length + slice.edges.length : 0)
+      + this.countGraphRows(projectId, [
+        ...removedFileIds,
+        ...changed.map(delta => delta.file.id),
+        ...files.filter(file => pending.has(file.path)).map(file => file.id),
+      ]);
+
+    if (rows <= REFRESH_SINGLE_STEP_ROWS) {
+      return this.commitRefreshStep(projectId, base, () => {
+        this.applyFileDeltas(projectId, { changed, metadataOnly, removedFileIds, preserveEdgesFromFileIds });
+        this.publishSemantic(projectId, input);
+        return this.recordCodeStateSnapshot(input.snapshot);
+      });
+    }
+
+    /** Publish items in order, committing and releasing the lock whenever a step has used its time. */
+    const inSteps = async <T>(items: T[], publish: (item: T) => void) => {
+      for (let done = 0; done < items.length;) {
+        done = this.commitRefreshStep(projectId, base, () => {
+          const deadline = performance.now() + REFRESH_STEP_MS;
+          let next = done;
+          do publish(items[next++]); while (next < items.length && performance.now() < deadline);
+          return next;
+        });
+        await new Promise(resolve => setTimeout(resolve, REFRESH_STEP_PAUSE_MS));
+      }
+    };
+    const mtimes = new Map(files.map(file => [file.path, file.mtimeMs]));
+    for (const file of [...changed.map(delta => delta.file), ...metadataOnly]) {
+      mtimes.set(normalizeCodePath(file.path), file.mtimeMs);
+    }
+    const untilCompiled = (file: CodeFile): CodeFile =>
+      pending.has(normalizeCodePath(file.path)) ? { ...file, mtimeMs: undefined } : file;
+
+    this.commitRefreshStep(projectId, base, () => {
+      this.db.prepare(`
+        UPDATE code_state_snapshots
+        SET completenessJson = json_set(completenessJson, '$.removalScanDeferred', json('true')) WHERE id = ?
+      `).run(base.snapshotId ?? null);
+      this.setFileMtimes(projectId, semanticPaths, () => undefined);
+    });
+    await inSteps(removedFileIds, fileId =>
+      this.applyFileDeltas(projectId, { changed: [], removedFileIds: [fileId], deferImports: true }));
+    await inSteps(changed, delta => this.applyFileDeltas(projectId, {
+      changed: [{ ...delta, file: untilCompiled(delta.file) }], preserveEdgesFromFileIds, deferImports: true,
+    }));
+    await inSteps(chunk(metadataOnly, REFRESH_INSERT_ROWS), batch =>
+      this.applyFileDeltas(projectId, { changed: [], metadataOnly: batch.map(untilCompiled), deferImports: true }));
+    if (slice) {
+      const affected = this.filesAtPaths(projectId, semanticPaths);
+      const affectedIds = new Set(affected.map(file => file.id));
+      const symbols = slice.symbols.filter(symbol => affectedIds.has(symbol.fileId));
+      // Clear every affected file before inserting anything: clearing a file also
+      // drops its incoming edges, including ones an earlier step just wrote.
+      await inSteps(affected, file => this.clearSemanticFiles(projectId, [file], slice, preserveEdgesFromFileIds));
+      await inSteps(chunk(symbols, REFRESH_INSERT_ROWS), batch => this.insertSemanticSymbols(batch));
+      await inSteps(chunk(slice.edges, REFRESH_INSERT_ROWS), batch => this.insertSemanticEdges(batch));
+    }
+    return this.commitRefreshStep(projectId, base, () => {
+      if (slice) this.deleteDanglingPreservedEdges(projectId, preserveEdgesFromFileIds);
+      else this.publishSemantic(projectId, input);
+      this.reconcileLocalImportTargets(projectId);
+      this.setFileMtimes(projectId, semanticPaths, path => mtimes.get(path));
+      return this.recordCodeStateSnapshot(input.snapshot);
+    });
+  }
+
+  /** Replace compiler facts, or mark the old ones failed when compilation did not finish. */
+  private publishSemantic(projectId: string, input: CodeGraphRefreshInput): void {
+    const { semantic, semanticPaths, preserveEdgesFromFileIds } = input;
+    if (!semantic) return;
+    if ('error' in semantic) {
+      this.markSemanticSliceFailed(projectId, semanticPaths, semantic.error, preserveEdgesFromFileIds);
+    } else {
+      this.replaceSemanticSlice(projectId, semanticPaths, semantic, preserveEdgesFromFileIds);
+    }
+  }
+
+  private setFileMtimes(projectId: string, paths: string[], mtimeOf: (path: string) => number | undefined): void {
+    const update = this.db.prepare('UPDATE code_files SET mtimeMs = ? WHERE projectId = ? AND path = ?');
+    for (const path of paths.map(normalizeCodePath)) update.run(mtimeOf(path) ?? null, projectId, path);
+  }
+
+  /** Upper estimate of the symbols and edges that replacing these files would delete. */
+  private countGraphRows(projectId: string, fileIds: string[]): number {
+    const inFiles = 'IN (SELECT value FROM json_each(@fileIds))';
+    const inSymbols = `IN (SELECT id FROM code_symbols WHERE projectId = @projectId AND fileId ${inFiles})`;
+    const count = (table: string, condition: string): number => Number(this.db.prepare(
+      `SELECT COUNT(*) AS count FROM ${table} WHERE projectId = @projectId AND ${condition}`,
+    ).get({ projectId, fileIds: JSON.stringify(fileIds) }).count);
+    return count('code_symbols', `fileId ${inFiles}`)
+      + Math.max(count('code_edges', `fromFileId ${inFiles}`), count('code_edges', `fromSymbolId ${inSymbols}`))
+      + Math.max(count('code_edges', `toFileId ${inFiles}`), count('code_edges', `toSymbolId ${inSymbols}`));
   }
 
   /** Record a semantic refresh failure without presenting the old facts as current. */
@@ -953,7 +1130,7 @@ export class CodeGraphStore {
       INNER JOIN observation_code_refs AS refs ON refs.symbolId = symbols.id
       WHERE refs.projectId = ? AND symbols.projectId = ? AND symbols.stale = 0
       ORDER BY symbols.path, symbols.startLine
-    `).all(projectId, projectId).map(rowToSymbol);
+    `).all(projectId, projectId).map(this.latestSnapshotStamp(projectId, rowToSymbol));
   }
 
   latestSnapshot(projectId: string): CodeStateSnapshot | undefined {
@@ -1098,12 +1275,6 @@ export class CodeGraphStore {
         'UPDATE code_files SET snapshotId = ?, sourceEpoch = ?, gitCommit = COALESCE(?, gitCommit) WHERE projectId = ?',
       ).run(id, sourceEpoch, input.baseRevision ?? null, input.projectId);
       this.db.prepare(
-        'UPDATE code_symbols SET snapshotId = ?, sourceEpoch = ? WHERE projectId = ? AND stale = 0',
-      ).run(id, sourceEpoch, input.projectId);
-      this.db.prepare(
-        'UPDATE code_edges SET snapshotId = ?, sourceEpoch = ? WHERE projectId = ?',
-      ).run(id, sourceEpoch, input.projectId);
-      this.db.prepare(
         "UPDATE observation_code_refs SET snapshotId = ? WHERE projectId = ? AND status = 'current'",
       ).run(id, input.projectId);
       const snapshotFileRows = this.db.prepare(`
@@ -1127,9 +1298,11 @@ export class CodeGraphStore {
         for (let offset = 0; offset < staleSymbolIds.length; offset += DELETE_BATCH_SIZE) {
           const chunk = staleSymbolIds.slice(offset, offset + DELETE_BATCH_SIZE);
           const placeholders = chunk.map(() => '?').join(', ');
-          this.db.prepare(
-            `DELETE FROM code_edges WHERE projectId = ? AND (fromSymbolId IN (${placeholders}) OR toSymbolId IN (${placeholders}))`,
-          ).run(input.projectId, ...chunk, ...chunk);
+          for (const endpoint of ['fromSymbolId', 'toSymbolId']) {
+            this.db.prepare(
+              `DELETE FROM code_edges WHERE projectId = ? AND ${endpoint} IN (${placeholders})`,
+            ).run(input.projectId, ...chunk);
+          }
         }
         this.db.prepare('DELETE FROM code_symbols WHERE projectId = ? AND stale = 1').run(input.projectId);
         compactNeeded = true;

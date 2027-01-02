@@ -6,6 +6,8 @@ import path from 'node:path';
 import {
   MaintenanceJobStore,
   MaintenanceJobWorker,
+  MaintenanceTimeoutError,
+  getMaintenanceTimeoutRetryDelayMs,
 } from '../../src/runtime/maintenance-jobs.js';
 import { closeAllDatabases, getDatabase, loadBetterSqlite3 } from '../../src/store/sqlite-db.js';
 
@@ -339,6 +341,39 @@ describe('MaintenanceJobWorker', () => {
     expect((await worker.runOnce(1_000)).state).toBe('failed');
     expect(store.get(job.id)).toMatchObject({ status: 'retry', lastError: expect.stringContaining('progress') });
     expect(store.get(job.id)?.progress).toBeUndefined();
+  });
+
+  it('spaces out graph refreshes that ran into their time limit', async () => {
+    const store = new MaintenanceJobStore(dataDir);
+    const job = store.enqueue({ projectId: 'project-a', kind: 'codegraph-refresh', now: 0 });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+    const worker = new MaintenanceJobWorker(store, async () => {
+      clock.mockReturnValue(300_000);
+      throw new MaintenanceTimeoutError('Maintenance runner timed out after 300000ms');
+    }, { workerId: 'test-worker' });
+
+    await worker.runOnce();
+    // Five minutes of work, then five minutes of rest.
+    expect(store.get(job.id)).toMatchObject({ status: 'retry', runAfter: 600_000 });
+
+    // Another file edit must not bring the retry forward.
+    store.enqueue({ projectId: 'project-a', kind: 'codegraph-refresh', now: 301_000 });
+    expect(store.get(job.id)?.runAfter).toBe(600_000);
+    expect([1, 2, 3, 4, 5, 8].map(getMaintenanceTimeoutRetryDelayMs))
+      .toEqual([5, 10, 20, 40, 60, 60].map(minutes => minutes * 60_000));
+    clock.mockRestore();
+  });
+
+  it('keeps the short retry delay for other failures', async () => {
+    const store = new MaintenanceJobStore(dataDir);
+    const job = store.enqueue({ projectId: 'project-a', kind: 'codegraph-refresh', now: 0 });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+    const worker = new MaintenanceJobWorker(store, async () => {
+      throw new Error('Git metadata probe timed out');
+    }, { workerId: 'test-worker' });
+    await worker.runOnce();
+    expect(store.get(job.id)?.runAfter).toBe(1_000);
+    clock.mockRestore();
   });
 
   it('rejects incoherent progress on a rescheduled job', async () => {

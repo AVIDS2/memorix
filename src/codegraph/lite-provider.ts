@@ -464,7 +464,7 @@ export async function refreshProjectLite(
   const indexedAt = new Date().toISOString();
   options.checkpoint?.();
   const { paths, unreadableDirs } = walk(options.projectRoot, exclude, maxFiles);
-  const startingSnapshot = store.latestSnapshot(options.projectId)?.id;
+  const base = store.readRefreshBase(options.projectId);
   const existingByPath = new Map(store.listFiles(options.projectId).map((file) => [file.path, file]));
   const changedPaths = new Set<string>();
   const changed: CodeGraphFileDelta[] = [];
@@ -637,18 +637,17 @@ export async function refreshProjectLite(
   } catch (error) {
     throw rootScanError(options.projectRoot, error);
   }
-  if (store.latestSnapshot(options.projectId)?.id !== startingSnapshot) {
-    throw new Error('CodeGraph snapshot changed during scan. Retry the refresh against the newer snapshot.');
-  }
-  store.applyFileDeltas(options.projectId, {
+  const compilationMessage = compilationError instanceof Error ? compilationError.message : String(compilationError);
+  const snapshot = await store.publishRefresh(options.projectId, base, {
     changed, metadataOnly, removedFileIds, preserveEdgesFromFileIds: unreadableExistingFileIds,
+    semanticPaths,
+    ...(semanticPaths.length > 0 ? { semantic: semantic ?? { error: compilationMessage } } : {}),
+    snapshot: snapshotInput,
   });
   let semanticSummary: LiteRefreshResult['semantic'];
   if (semanticPaths.length > 0) {
-    try {
-      if (!semantic) throw compilationError;
-      store.replaceSemanticSlice(options.projectId, semanticPaths, semantic, unreadableExistingFileIds);
-      semanticSummary = {
+    semanticSummary = semantic
+      ? {
         state: semantic.parserErrors > 0 ? 'partial' : 'ready',
         parsedFiles: semantic.parsedFiles,
         affectedFiles: semanticPaths.length,
@@ -657,11 +656,8 @@ export async function refreshProjectLite(
         parserErrors: semantic.parserErrors,
         unresolvedCalls: semantic.unresolvedCalls,
         durationMs: semantic.durationMs,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      store.markSemanticSliceFailed(options.projectId, semanticPaths, message, unreadableExistingFileIds);
-      semanticSummary = {
+      }
+      : {
         state: 'failed',
         parsedFiles: 0,
         affectedFiles: semanticPaths.length,
@@ -670,11 +666,9 @@ export async function refreshProjectLite(
         parserErrors: semanticPaths.length,
         unresolvedCalls: 0,
         durationMs: 0,
-        error: message.slice(0, 500),
+        error: compilationMessage.slice(0, 500),
       };
-    }
   }
-  const snapshot = store.recordCodeStateSnapshot(snapshotInput);
   const sourceReview = await refreshPinnedSources(store.getDataDir(), options.projectId, options.projectRoot,
     { exclude, maxFiles, maxFileBytes });
   return {

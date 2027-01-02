@@ -4,6 +4,8 @@ import { sanitizeCredentials } from '../../memory/secret-filter.js';
 import type { IndexEntry, Observation, ObservationReader } from '../../types.js';
 import { defineCommand } from 'citty';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
+import { searchHookCaptures } from '../../compact/captures.js';
+import { resolveAliases } from '../../project/aliases.js';
 import { resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
 import { listObservationRevisions } from '../../memory/observation-history.js';
 import { formatGraphContextPrompt } from '../../memory/graph-context.js';
@@ -76,6 +78,8 @@ export default defineCommand({
     out: { type: 'string', description: 'Output directory for Markdown projection (default: <projectRoot>/.memorix/projection)' },
     includeInactive: { type: 'boolean', description: 'Include resolved, archived, and superseded records in Markdown projection' },
     'include-inactive': { type: 'boolean', description: 'Kebab-case alias for --includeInactive' },
+    includeCaptures: { type: 'boolean', description: 'Include unreviewed automatic hook captures in search and detail' },
+    'include-captures': { type: 'boolean', description: 'Kebab-case alias for --includeCaptures' },
     json: { type: 'boolean', description: 'Emit machine-readable JSON output' },
   },
   run: async ({ args }) => {
@@ -85,6 +89,7 @@ export default defineCommand({
       ? (positional[0] || asStringArg(args.action) || 'list').trim().toLowerCase()
       : undefined;
     const asJson = !!args.json;
+    const includeCaptures = Boolean(args.includeCaptures || args['include-captures']);
 
     try {
       const readOnlyActions = new Set(['', 'privacy', 'local', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
@@ -180,6 +185,15 @@ export default defineCommand({
           }, 'cli');
           const output = { project, entries: result.entries, retrieval: result.receipt };
           const details = includeDetails ? { documents: await searchDocuments(result.entries, project.id, reader) } : {};
+          if (includeCaptures) {
+            const captures = await searchHookCaptures({ query, limit, projectId: project.id, status }, 'cli');
+            emitResult(
+              { ...output, ...details, captures: captures.entries },
+              `${result.formatted}\n\n${captures.formatted}`,
+              asJson,
+            );
+            return;
+          }
           emitResult({ ...output, ...details }, result.formatted, asJson);
           return;
         }
@@ -313,7 +327,12 @@ export default defineCommand({
               ? `obs:${numericId}@${project.id}`
               : ref;
           });
-          const result = await compactDetail(scopedRefs, { reader });
+          const result = await compactDetail(scopedRefs, {
+            reader,
+            ...(includeCaptures
+              ? { captureProjectIds: await resolveAliases(project.id).catch(() => [project.id]) }
+              : {}),
+          });
           if (scopedRefs.length === 1 && result.documents.length === 0) {
             emitError(`No readable memory found for ${scopedRefs[0]}.`, asJson);
             return;
@@ -918,7 +937,7 @@ function printMemoryUsage(): void {
   console.log('  memorix memory learn (reads paired test receipts as JSON on stdin)');
   console.log('');
   console.log('Usage:');
-  console.log('  memorix memory search --query "timeout bug" [--limit 10] [--quality fast|balanced|thorough]');
+  console.log('  memorix memory search --query "timeout bug" [--limit 10] [--quality fast|balanced|thorough] [--include-captures]');
   console.log('  memorix memory recent [--limit 10]');
   console.log('  memorix memory search --query "timeout bug" --json --include-details');
   console.log('  memorix memory detail --topic-key <key> [--json]');
@@ -927,7 +946,7 @@ function printMemoryUsage(): void {
   console.log('  memorix remember does not forward --entity or --topic-key.');
   console.log('  memorix memory suggest-topic-key --type decision --title "..."');
   console.log('  memorix memory detail --id 42');
-  console.log('  memorix memory detail obs:42@org/project');
+  console.log('  memorix memory detail obs:42@org/project [--include-captures]');
   console.log('  memorix memory timeline --id 42 [--before 3 --after 3]');
   console.log('  memorix memory history --id 42');
   console.log('  memorix memory restore --id 42 --revision 1');

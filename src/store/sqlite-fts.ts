@@ -1,4 +1,5 @@
 import type { Observation } from '../types.js';
+import type { HookCaptureFilter } from './obs-store.js';
 import { isTransientSqliteError } from './sqlite-reliability.js';
 
 /** Rows returned by the derived FTS5 index before normal Observation parsing. */
@@ -594,7 +595,7 @@ export function rebuildObservationLexicalIndex(db: any): boolean {
   return true;
 }
 
-export interface SqliteLexicalSearchOptions {
+export interface SqliteLexicalSearchOptions extends HookCaptureFilter {
   /** A prompt hook may abstain instead of rebuilding a large pending CJK index. */
   backgroundRecall?: boolean;
   query: string;
@@ -634,7 +635,7 @@ function searchObservationLexicallyCjk(db: any, options: SqliteLexicalSearchOpti
     const rows = db.prepare(`
       SELECT o.*, -bm25(${CJK_FTS_TABLE}, 2.0, 4.0, 1.0, 0.7, 0.5, 1.5, 0.5) AS lexical_score
       FROM ${CJK_FTS_TABLE}
-      JOIN observations AS o ON o.id = ${CJK_FTS_TABLE}.rowid
+      ${observationJoin(options)} observations AS o ON o.id = ${CJK_FTS_TABLE}.rowid
       WHERE ${where.join(' AND ')}
       ORDER BY bm25(${CJK_FTS_TABLE}, 2.0, 4.0, 1.0, 0.7, 0.5, 1.5, 0.5) ASC, o.id DESC
       LIMIT ?
@@ -676,6 +677,43 @@ function searchObservationLexicallyCjk(db: any, options: SqliteLexicalSearchOpti
   ]);
 }
 
+const HOOK_ACTOR_GLOB = `hook:${'[0-9a-f]'.repeat(24)}`;
+
+/**
+ * SQL form of isHookCapture() in memory/hook-captures.ts. It has to run before
+ * LIMIT, or other matching rows would use up the requested slots.
+ */
+export function hookCaptureClauses(
+  options: HookCaptureFilter,
+  prefix = '',
+): { clauses: string[]; params: unknown[] } {
+  if (!options.capturesOnly) return { clauses: [], params: [] };
+  const clauses = [
+    `${prefix}visibility = 'personal'`,
+    `${prefix}sourceDetail = 'hook'`,
+    `${prefix}createdByAgentId GLOB '${HOOK_ACTOR_GLOB}'`,
+    `${prefix}admissionState IN ('candidate', 'ephemeral')`,
+    `COALESCE(${prefix}topicKey, '') = ''`,
+    `COALESCE(${prefix}sharedWithAgentIds, '') IN ('', '[]')`,
+  ];
+  const params: unknown[] = [];
+  for (const [value, comparison] of [[options.since, '>='], [options.until, '<=']] as const) {
+    const time = value ? new Date(value) : undefined;
+    if (!time || Number.isNaN(time.getTime())) continue;
+    clauses.push(`${prefix}createdAt ${comparison} ?`);
+    params.push(time.toISOString());
+  }
+  return { clauses, params };
+}
+
+/**
+ * Captures can be most of a database. SQLite then prefers the visibility index
+ * and probes FTS once per capture, so CROSS JOIN pins the full-text match first.
+ */
+function observationJoin(options: HookCaptureFilter): string {
+  return options.capturesOnly ? 'CROSS JOIN' : 'JOIN';
+}
+
 function buildScopedObservationFilters(
   options: SqliteLexicalSearchOptions,
 ): { clauses: string[]; params: unknown[] } | null {
@@ -709,6 +747,9 @@ function buildScopedObservationFilters(
     clauses.push('o.source = ?');
     params.push(options.source);
   }
+  const captures = hookCaptureClauses(options, 'o.');
+  clauses.push(...captures.clauses);
+  params.push(...captures.params);
   return { clauses, params };
 }
 
@@ -760,7 +801,7 @@ function searchObservationTopicKeyLexically(
   const rows = db.prepare(`
     SELECT o.*, -bm25(${TOPIC_FTS_TABLE}) AS lexical_score
     FROM ${TOPIC_FTS_TABLE}
-    JOIN observations AS o ON o.id = ${TOPIC_FTS_TABLE}.rowid
+    ${observationJoin(options)} observations AS o ON o.id = ${TOPIC_FTS_TABLE}.rowid
     WHERE ${where.join(' AND ')}
     ORDER BY bm25(${TOPIC_FTS_TABLE}) ASC, o.id DESC
     LIMIT ?
@@ -819,7 +860,7 @@ function searchObservationLexicallySupplement(
   const shadowRows = db.prepare(`
     SELECT o.*, -bm25(${CJK_FTS_TABLE}, 2.0, 4.0, 1.0, 0.7, 0.5, 1.5, 0.5) AS lexical_score
     FROM ${CJK_FTS_TABLE}
-    JOIN observations AS o ON o.id = ${CJK_FTS_TABLE}.rowid
+    ${observationJoin(options)} observations AS o ON o.id = ${CJK_FTS_TABLE}.rowid
     WHERE ${CJK_FTS_TABLE} MATCH ?
       AND NOT EXISTS (SELECT 1 FROM ${CJK_DIRTY_TABLE} AS dirty WHERE dirty.id = o.id)${filterSql}
     ORDER BY bm25(${CJK_FTS_TABLE}, 2.0, 4.0, 1.0, 0.7, 0.5, 1.5, 0.5) ASC, o.id DESC
@@ -865,7 +906,7 @@ export function searchObservationLexically(db: any, options: SqliteLexicalSearch
   const rows = db.prepare(`
     SELECT o.*, -bm25(${FTS_TABLE}, 2.0, 4.0, 1.0, 0.7, 0.5, 1.5, 0.5) AS lexical_score
     FROM ${FTS_TABLE}
-    JOIN observations AS o ON o.id = ${FTS_TABLE}.rowid
+    ${observationJoin(options)} observations AS o ON o.id = ${FTS_TABLE}.rowid
     WHERE ${where.join(' AND ')}
     ORDER BY bm25(${FTS_TABLE}, 2.0, 4.0, 1.0, 0.7, 0.5, 1.5, 0.5) ASC, o.id DESC
     LIMIT ?

@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - Added an optional AI API (aiapi.network) memory preset with a dedicated credential.
+- Search and open unreviewed automatic hook captures on request with `includeCaptures` (local stdio MCP) or `--include-captures` (CLI). Default results are unchanged.
 
 ## [2.7.1] - 2026-12-30
 

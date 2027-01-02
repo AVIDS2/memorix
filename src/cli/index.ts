@@ -19,7 +19,7 @@ import * as p from '@clack/prompts';
 import { getCliVersion } from './version.js';
 import { importBundledMemcode, MemcodeNotInstalled } from './memcode-bootstrap.js';
 import { installCliPipeErrorGuard } from './pipe-errors.js';
-import { normalizeCliInvocation } from './invocation.js';
+import { normalizeCliInvocation, remoteProfileSelected } from './invocation.js';
 import { printCliGuideForHelp, renderCliGuide } from './command-guide.js';
 import { shouldDefaultToMcp } from './default-mode.js';
 
@@ -155,17 +155,22 @@ const main = defineCommand({
       meta: { name: 'search', description: 'Shortcut for `memorix memory search`' },
       args: {
         query: { type: 'string', description: 'Search query (also accepts the first positional argument)', required: false },
+        'include-details': { type: 'boolean', description: 'Include readable observation documents in search JSON' },
         limit: { type: 'string', description: 'Maximum results' },
         quality: { type: 'string', description: 'Retrieval profile: fast, balanced (default), or thorough' },
         status: { type: 'string', description: 'Observation status: active, resolved, or archived' },
+        includeCaptures: { type: 'boolean', description: 'Include unreviewed automatic hook captures' },
+        'include-captures': { type: 'boolean', description: 'Kebab-case alias for --includeCaptures' },
         json: { type: 'boolean', description: 'Emit machine-readable JSON output' },
       },
       async run({ args }) {
         await runMemoryShortcut('search', {
           query: args.query ?? (args._ as string[] | undefined)?.[0],
+          'include-details': args['include-details'],
           limit: args.limit,
           quality: args.quality,
           status: args.status,
+          includeCaptures: args.includeCaptures || args['include-captures'],
           json: args.json,
         });
       },
@@ -223,6 +228,7 @@ const main = defineCommand({
     memory: () => import('./commands/memory.js').then(m => m.default),
     assistant: () => import('./commands/assistant.js').then(m => m.default),
     context: () => import('./commands/context.js').then(m => m.default),
+    'serve-remote-personal': () => import('./commands/serve-remote-personal.js').then(m => m.default),
     resume: () => import('./commands/resume.js').then(m => m.default),
     explain: () => import('./commands/explain.js').then(m => m.default),
     codegraph: () => import('./commands/codegraph.js').then(m => m.default),
@@ -248,6 +254,7 @@ const main = defineCommand({
     receipt: () => import('./commands/receipt.js').then(m => m.default),
     serve: () => import('./commands/serve.js').then(m => m.default),
     'serve-http': () => import('./commands/serve-http.js').then(m => m.default),
+    'serve-remote-write': () => import('./commands/serve-remote-write.js').then(m => m.default),
     status: () => import('./commands/status.js').then(m => m.default),
     sync: () => import('./commands/sync.js').then(m => m.default),
     hook: () => import('./commands/hook.js').then(m => m.default),
@@ -302,8 +309,9 @@ const main = defineCommand({
     const knownSubs = ['resources', 'ask', 'search', 'remember', 'recent', 'help', 'workbench', 'memcode', 'config',
       'init', 'setup', 'integrate', 'memory', 'context', 'resume', 'explain', 'codegraph', 'checkpoint', 'knowledge', 'reasoning', 'retention', 'formation', 'audit', 'transfer', 'skills', 'identity',
       'session', 'team', 'task', 'message', 'lock', 'handoff', 'poll', 'evidence', 'feedback', 'continuity',
+      'serve-remote-personal',
       'receipt', 'assistant',
-      'serve', 'serve-http', 'status', 'sync',
+      'serve', 'serve-http', 'serve-remote-write', 'status', 'sync',
       'hook', 'hooks', 'ingest', 'media', 'git-hook', 'git-hook-uninstall',
       'background', 'bg', 'bs', 'doctor', 'repair', 'dashboard', 'cleanup', 'purge', 'uninstall', 'orchestrate'];
     if (firstArg && knownSubs.includes(firstArg)) return;
@@ -352,6 +360,7 @@ const main = defineCommand({
       console.error('  memory     Search/store/detail/timeline/resolve observations');
       console.error('  assistant  Personal notebook for everyday tasks, no Git required');
       console.error('  context    Show the Memory Autopilot brief for this project');
+      console.error('  serve-remote-personal Start the dedicated personal memory MCP service');
       console.error('  resume     Resume prior work with one bounded project brief');
       console.error('  explain    Explain where Memorix project context comes from');
       console.error('  codegraph  Refresh/status/context-pack for CodeGraph Memory');
@@ -375,6 +384,7 @@ const main = defineCommand({
       console.error('  poll       Snapshot project coordination state');
       console.error('  receipt    Privacy-safe memory handoff diagnostic');
       console.error('  serve-http Start HTTP MCP + dashboard control plane');
+      console.error('  serve-remote-write Start a dedicated loopback project writer');
       console.error('  serve      Start MCP server on stdio');
       console.error('  init       Create global defaults or project config');
       console.error('  setup      Install Memorix plugin/MCP/rules/hooks for an agent');
@@ -396,6 +406,10 @@ const main = defineCommand({
 
 try {
   normalizeCliInvocation();
+  if (remoteProfileSelected()) {
+    // Route the shortcut before the local Git preflight. Keep all filters for validation.
+    if (process.argv[2] === 'search') process.argv.splice(2, 0, 'memory');
+  }
   if (process.argv.length === 3 && process.argv[2] === '--version') {
     // Citty logs the version through consola, which prefixes output in CI.
     process.stdout.write(getCliVersion() + '\n');
@@ -403,6 +417,8 @@ try {
     runMain(main);
   }
 } catch (error) {
-  console.error(`Memorix CLI invocation error: ${error instanceof Error ? error.message : String(error)}`);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(remoteProfileSelected() && process.argv.includes('--json')
+    ? JSON.stringify({ error: message }) : `Memorix CLI invocation error: ${message}`);
   process.exitCode = 1;
 }

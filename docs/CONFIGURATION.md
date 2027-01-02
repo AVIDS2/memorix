@@ -43,7 +43,7 @@ Both settings default to `off`. The accepted names are `off`, `minimal`, `low`, 
 - In [Memcode](MEMCODE.md), run `/thinking` to see the current model's actual choices. Enter changes the current session. Ctrl+S saves a native Memcode default. For one launch, use `memcode --thinking high`. An explicit CLI or scoped model choice, restored session level or saved Memcode default takes priority over the TOML fallback. The project TOML overrides the user TOML. The agent clamps the preference to the model's supported levels, using the lowest available level when it cannot turn thinking off.
 - `memorix config models` shows TOML preferences and their sources. A model may enforce reasoning or only support an on/off switch. Changing a preference does not change open sessions. Restart persistent hosts after editing.
 - For an OpenAI-compatible memory connection named `gpt-6-luna`, set `thinking = "xhigh"` under `[memory.llm]` to request `reasoning_effort = "max"`. The lowest enabled level maps to `low`. With `off`, the client omits the field. The gateway decides which levels it honors.
-- Background HTTP requests adapt to recognized model and endpoint combinations. Supported [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) models use `reasoning_effort`. Selected [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode) models use the thinking toggle and mapped effort. Hybrid [Qwen](https://www.alibabacloud.com/help/en/model-studio/deep-thinking) models use `enable_thinking` on DashScope. Selected [Claude](https://platform.claude.com/docs/en/build-with-claude/effort) models use adaptive thinking and effort controls. [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) uses `reasoning.effort` for explicit effort and selected routes that accept `none`. Unknown gateways retain their existing parameters and provider defaults. An `off` preference cannot guarantee zero reasoning tokens.
+- Background HTTP requests adapt to recognized model and endpoint combinations. Supported [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) models use `reasoning_effort`. Selected [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode) models use the thinking toggle and mapped effort. Hybrid [Qwen](https://www.alibabacloud.com/help/en/model-studio/deep-thinking) models use `enable_thinking` on DashScope. Selected [Claude](https://platform.claude.com/docs/en/build-with-claude/effort) models use adaptive thinking and effort controls. [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) uses `reasoning.effort` for explicit effort and selected routes that accept `none`. [AI API (aiapi.network)](https://docs.aiapi.network) receives `reasoning_effort = "none"` with `off` for `deepseek-v4.1-flash`, `glm-5.3-flash` and `gpt-6.1-terra`. Unknown gateways retain their existing parameters and provider defaults. An `off` preference cannot guarantee zero reasoning tokens.
 
 ## Minimal Example
 
@@ -431,19 +431,20 @@ model registry is unchanged. The default model is text-only, so image analysis
 needs an explicitly selected vision model (for example
 `google-aistudio/gemini-4-neon`).
 
-### Anubis Router and MartLLM memory presets
+### Anubis Router, MartLLM and AI API memory presets
 
-Choose one gateway in `memorix init` or the configuration TUI. Both use the
+Choose one gateway in `memorix init` or the configuration TUI. All use the
 OpenAI-compatible chat transport. The account you choose pays for requests.
 
 | Provider | Endpoint | Default model | Dedicated key |
 | --- | --- | --- | --- |
 | [Anubis Router](https://anubisrouter.com/docs) (`anubisrouter`) | `https://api.anubisrouter.com/v1` | `deepseek/deepseek-v4.1-flash` | `ANUBIS_ROUTER_API_KEY` |
 | [MartLLM](https://martllm.com/) (`martllm`) | `https://api.martllm.com/v1` | `deepseek/deepseek-v4-flash` | `MARTLLM_API_KEY` |
+| [AI API (aiapi.network)](https://docs.aiapi.network) (`aiapi-network`) | `https://api.aiapi.network/v1` | `deepseek-v4.1-flash` | `AIAPI_NETWORK_API_KEY` |
 
 ```toml
 [memory.llm]
-provider = "anubisrouter" # or "martllm"
+provider = "anubisrouter" # or "martllm" or "aiapi-network"
 ```
 
 Set the matching dedicated key or use `api_key` in your private global
@@ -499,6 +500,32 @@ keep the agent on a different provider, configure `[agent]` with its own
 Embeddings and memcode's model registry are unchanged. The default model is
 text-only, so image analysis needs an explicitly selected vision model (for
 example `google/gemini-4-neon`).
+
+### Xindu memory preset
+
+[Get an API key from Xindu](https://xindu.xyz) and set `XINDU_API_KEY` in
+your environment. Select **Xindu** in `memorix init` or the configuration TUI,
+or add the following to your TOML configuration.
+
+```toml
+[memory.llm]
+provider = "xindu"
+```
+
+The preset uses `gpt-6.3-astra` and sends memory requests to
+`https://xindu.xyz/v1/chat/completions`. To choose another model, set
+`model` to an ID available to your account. Requests may incur charges.
+Setting the key alone does not select Xindu. Keep API keys out of project files.
+
+The preset reads `XINDU_API_KEY` only for the Xindu API root. If you override
+`base_url` to use a proxy, set `MEMORIX_LLM_API_KEY` to a key for that proxy.
+Explicit memory credentials take precedence over the preset variable.
+
+An agent that only changes the model inherits the memory endpoint and key.
+If you change the agent provider or endpoint, supply its own key with
+`MEMORIX_AGENT_API_KEY` or `[agent].api_key`. A different provider uses its
+own default model and address unless you set them explicitly. Selecting
+Xindu only for the agent does not read `XINDU_API_KEY` from the memory preset.
 
 ### OrcaRouter custom endpoint
 
@@ -604,7 +631,7 @@ fallback continue to work.
 
 ```text
 MEMORIX_ORAMA_HYDRATION_THRESHOLD=10000   # working-set switch, not a quota
-MEMORIX_SEMANTIC_INDEX=auto               # auto | off | orama
+MEMORIX_SEMANTIC_INDEX=auto               # auto | refined | exact | off | orama
 MEMORIX_SEMANTIC_INDEX_THRESHOLD=10000    # train ANN index after this many vectors
 ```
 
@@ -614,6 +641,23 @@ while full memory text remains in SQLite. The semantic index uses HNSW with
 scalar quantization after its threshold is reached; before that, its table is
 still searchable without a training step. The derived index can be deleted and
 recreated by the background vector backfill without affecting durable memories.
+
+`refined` opts into cosine vector search with `refineFactor(3)`,
+`ef(max(160, 6 * limit))`, and `nprobes(32)`. Approximate nearest-neighbor
+search can miss neighbors. Check results with the actual project filters
+and candidate limits used by your workload. `exact` explicitly uses cosine and
+bypasses the vector index without creating a new one. Use it as an
+exact-search fallback when recall matters. The existing `auto` behavior remains
+unchanged. In particular, default L2 and explicit cosine can rank non-unit
+vectors differently.
+
+With `MEMORIX_SEMANTIC_INDEX=refined`, `memorix repair index` also builds or
+reuses the HNSW/SQ index when the table meets
+`MEMORIX_SEMANTIC_INDEX_THRESHOLD`, in addition to its existing optimization.
+It does not generate embeddings. The threshold defaults to 10000. An operator
+may set a lower threshold for a single maintenance invocation and keep query
+processes configured for `refined`. Schedule a maintenance window and back up
+the data before maintenance. See [LanceDB semantic index maintenance](PERFORMANCE.md#lancedb-semantic-index-maintenance).
 
 ### `[rerank]`
 
@@ -910,6 +954,8 @@ default namespace.
 MEMORIX_SYNC_PROVIDER=fs|github|s3|postgres|cloudflare
 MEMORIX_SYNC_USER_NAMESPACE=your-stable-user-id   # required with --scope user
 MEMORIX_SYNC_PROJECTS=org/app,org/site            # optional, per device
+MEMORIX_SYNC_CAPTURES=off|candidates|all          # optional, per device, default off
+MEMORIX_SYNC_CAPTURE_DAYS=7                       # optional, 1-365
 ```
 
 `MEMORIX_SYNC_PROJECTS` limits which projects this device exchanges. Notes of
@@ -923,6 +969,46 @@ relay can still read all its batches. Use separate relays for different trust
 boundaries. Only credentials recognized by the built-in filter are redacted
 in outbound copies. Prior relay data is unchanged. Rotate previously exposed
 credentials and check backups before resuming sync.
+
+#### Automatic captures
+
+Automatic hook captures stay on the device that recorded them. To exchange
+them between your own devices, set `MEMORIX_SYNC_CAPTURES` on each of them:
+
+- `off` (default) neither sends nor stores captures.
+- `candidates` exchanges captures that await review.
+- `all` also exchanges short-lived traces such as routine command results.
+
+Any other value is an error. Only records written by the hook handler and not
+yet promoted qualify. Private, team and agent-targeted notes, handoffs and
+orchestration records stay local. Captures can contain prompts, commands and
+file excerpts. Redaction matches known credential patterns and cannot catch
+every secret. Enable this only on a relay that nobody else can read.
+
+- **Upgrade every device first.** Versions without this setting stop pulling
+  at the first batch with a capture. Turning the setting off again does not
+  remove that batch from the relay.
+- A copy keeps its private visibility and admission state. As on the
+  recording device, normal search, session start and the dashboard do not show
+  it. Automatic qualification on the recording device does not publish the
+  capture as project knowledge. After review, save the decision as a separate
+  project observation. Other devices never promote a copy themselves.
+- A device with a lower setting skips captures and counts them in
+  `capturesSkipped`. Raising the setting later fetches the skipped captures
+  that are still on the relay.
+- Turning the setting off deletes nothing on other devices. Retention archives
+  each copy locally. Deleting an exchanged capture also deletes its copies,
+  even while the setting is off.
+- `MEMORIX_SYNC_CAPTURE_DAYS` limits how old a capture may be when it is first
+  sent. It does not remove anything from the relay.
+
+Plan for volume. In a synthetic test, 100,000 captures took 140 to 295 MiB in
+197 to 415 batches, so the 128 MiB of the Cloudflare relay hold roughly 43,000
+to 92,000. It also stops at 4,096 batches, and frequent small syncs use one
+batch each. With cleanup off, the relay never evicts events. When it is full, pushes fail for
+project notes too until you compact it. Compact only up to batches that every
+device has already applied. Other relays have no limit built into Memorix, so
+watch their size yourself.
 
 The filesystem relay needs `MEMORIX_SYNC_FS_ROOT`. The GitHub relay needs a
 private relay repository and token:
@@ -970,6 +1056,69 @@ it stops without acknowledging the incoming batch. Keep the local changes;
 resolve the conflict before relying on a pull-only replica to be current.
 The watcher uses the current Node.js heap settings; set `NODE_OPTIONS` if
 it needs a larger heap.
+
+#### Acknowledged relay cleanup
+
+A relay keeps every event until someone removes it. `MEMORIX_SYNC_CLEANUP` lets
+the filesystem and Cloudflare relays remove events that every participating
+device has applied. It is off by default.
+
+```text
+MEMORIX_SYNC_CLEANUP=acknowledge   # report what this device has applied
+MEMORIX_SYNC_CLEANUP=auto          # also clean up, at most every six hours
+```
+
+Set `acknowledge` on every device, including pull-only ones, and `auto` on at
+least one device that has write access. `auto` runs after a sync that both
+pushes and pulls. To clean up by hand instead, preview and then confirm:
+
+```bash
+memorix sync store compact --acknowledged --dry
+memorix sync store compact --acknowledged --yes
+memorix sync store device list
+memorix sync store device retire <device-id>
+```
+
+Pass the same `--scope` as for the sync itself. A device confirms events on the
+run after it applied them. The preview names whatever keeps events on the relay:
+
+- a device that is behind, for example because it is offline
+- a device that sent events but never acknowledged any, such as an older release
+- fewer than two acknowledging devices
+
+A device that is gone for good, or an id replaced by `device rotate`, blocks
+cleanup until you retire it. A pull-only device on an older release sends
+nothing and cannot be seen, so upgrade it first. It stops with an error instead
+of continuing with missing notes.
+
+After a cleanup the relay no longer holds the full history. A new device, a
+retired one that missed events, or a device whose `MEMORIX_SYNC_PROJECTS` list
+changed is refused rather than given a partial set. To bring it up to date:
+
+1. Send its own unsent notes with `memorix sync store push --push-only`.
+2. Back up its data directory. Stop Memorix on an up-to-date device with the
+   same sync settings and copy that data directory over.
+3. Run `memorix sync store device rotate` on the copy, then sync.
+4. Retire the previous device id if the relay lists it.
+
+A database restored from a backup is refused when the relay already holds newer
+events from it. Rotate its device id, sync, and retire the old id.
+
+On the filesystem relay, reporting a position and deleting share one lock, which
+the operating system releases if a process dies. Such a lock is only dependable
+on one running machine with a local disk. Acknowledged cleanup, automatic or by
+hand, therefore deletes nothing on a network share or an unknown filesystem, nor
+while an active device last synced from another machine, and names the device.
+After a restart, every device may have to sync once before cleanup continues.
+Syncing itself is not affected. Do not enable cleanup on a local folder that other
+machines also reach, for example through a synchronization tool: a known device
+that is restored on another machine is only noticed once its report arrives. Use
+the Cloudflare relay to clean up between machines; it checks and deletes in one
+database transaction. The S3, Postgres and GitHub relays do not support
+acknowledged cleanup.
+
+`compact --through` stays available, but it does not check acknowledgements and
+leaves no marker for new devices.
 
 Use `memorix sync store status --json` first. It reports the current project
 namespace, eligible/excluded records, pending outbox work, and conflicts without

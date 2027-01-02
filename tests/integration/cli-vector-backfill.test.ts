@@ -35,7 +35,7 @@ it.skipIf((process.platform === 'darwin' && process.arch === 'x64') || (!process
       const texts: string[] = Array.isArray(input) ? input : [input];
       requests.push(...texts);
       // The first store must return without waiting for its embedding.
-      await parentExited;
+      if (texts.some(text => text.includes('Harbor guide'))) await parentExited;
       const vectors = texts.map((text, index) => {
         const embedding = Array(384).fill(0);
         embedding[text.includes('Harbor') || text.includes(queries[0]) ? 0 : 1] = 1;
@@ -72,10 +72,36 @@ it.skipIf((process.platform === 'darwin' && process.arch === 'x64') || (!process
         return JSON.parse(stdout);
       };
 
+      const otherRoot = path.join(root, 'other');
+      await mkdir(otherRoot);
+      await exec('git', ['init', '-q'], { ...options, cwd: otherRoot });
+      let otherId = '';
+      const lock = path.join(data, '.memorix-vector-backfill.lock');
+      const otherJobs = () => {
+        const db = new DatabaseSync(path.join(data, 'memorix.db'), { readOnly: true });
+        try {
+          db.exec('PRAGMA busy_timeout = 5000');
+          return db.prepare(`SELECT status, attempts, run_after FROM maintenance_jobs
+            WHERE kind = 'vector-backfill' AND project_id = ?`).all(otherId);
+        } finally {
+          db.close();
+        }
+      };
       const { connect } = await import('@lancedb/lancedb');
       const expected: Array<{ project_id: string; observation_id: number }> = [];
       for (const [title, text] of [['Harbor guide', 'Moor at pier seven.'], ['Orion atlas', 'Look for the winter stars.']]) {
         const { project, observation } = await memory('store', '--title', title, '--text', text);
+        if (!otherId) {
+          // Hold A's provider call after its parent exits. B must yield the shared lock.
+          await vi.waitFor(() => expect(requests.some(t => t.includes(title))).toBe(true), { timeout: 15_000 });
+          expect(existsSync(lock)).toBe(true);
+          const { stdout } = await exec(process.execPath, [
+            cli, 'memory', 'store', '--title', 'Orchard ledger', '--text', 'Apple harvest.', '--json',
+          ], { ...options, cwd: otherRoot });
+          otherId = JSON.parse(stdout).project.id;
+          expect(otherId).not.toBe(project.id);
+          expect(otherJobs()).toEqual([{ status: 'pending', attempts: 0, run_after: expect.any(Number) }]);
+        }
         release();
         expected.push({ project_id: project.id, observation_id: observation.id });
         await vi.waitFor(() => {
@@ -83,18 +109,21 @@ it.skipIf((process.platform === 'darwin' && process.arch === 'x64') || (!process
           expect(existsSync(path.join(data, '.memorix-vector-backfill.lock'))).toBe(false);
         }, { timeout: 15_000, interval: 100 });
 
+        expect(requests.filter(t => t.includes('Orchard ledger'))).toHaveLength(0);
+        expect(otherJobs()).toEqual([{ status: 'pending', attempts: 0, run_after: expect.any(Number) }]);
+        expect(Number(otherJobs()[0].run_after)).toBeLessThanOrEqual(Date.now());
         const db = new DatabaseSync(path.join(data, 'memorix.db'), { readOnly: true });
         try {
           // The worker can still be closing its WAL connection after releasing
           // the job lock. Use the same bounded busy wait as the production store.
           db.exec('PRAGMA busy_timeout = 5000');
           const jobs = db.prepare(`
-            SELECT status, attempts FROM maintenance_jobs
+            SELECT status, attempts, last_error FROM maintenance_jobs
             WHERE kind = 'vector-backfill' AND project_id = ?
           `).all(project.id);
           expect(jobs.length).toBeGreaterThan(0);
           for (const job of jobs) {
-            expect(job.status).toBe('completed');
+            expect(job.status, String(job.last_error)).toBe('completed');
             expect(job.attempts).toBeGreaterThan(0);
           }
         } finally {
@@ -116,6 +145,16 @@ it.skipIf((process.platform === 'darwin' && process.arch === 'x64') || (!process
           connection.close();
         }
       }
+
+      // A later maintenance wake for B needs no additional write.
+      await exec(process.execPath, [runner], {
+        ...options, cwd: otherRoot,
+        env: { ...env, MEMORIX_VECTOR_BACKFILL_REQUEST: JSON.stringify({
+          projectId: otherId, projectRoot: otherRoot, dataDir: data,
+        }) },
+      });
+      expect(requests.filter(t => t.includes('Orchard ledger'))).toHaveLength(1);
+      expect(otherJobs()).toMatchObject([{ status: 'completed' }]);
 
       // Neither question shares terms with the documents. A fixed ordering
       // or lexical fallback cannot satisfy both queries.

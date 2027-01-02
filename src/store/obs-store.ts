@@ -53,13 +53,21 @@ export interface StoreTransaction {
   getGeneration(): Promise<number>;
 }
 
-export interface LexicalSearchOptions {
+/** Restrict a query to automatic hook captures. The dates apply only with capturesOnly. */
+export interface HookCaptureFilter {
+  capturesOnly?: boolean;
+  since?: string;
+  until?: string;
+}
+
+export interface LexicalSearchOptions extends HookCaptureFilter {
   query: string;
   projectId?: string | string[];
   status?: string | 'all';
   type?: string;
   source?: string;
   limit?: number;
+  prefix?: boolean;
 }
 
 export interface LexicalSearchHit {
@@ -72,7 +80,7 @@ export interface ExactTitleSearchOptions extends LexicalSearchOptions {
   offset?: number;
 }
 
-export interface PersistentBrowseOptions {
+export interface PersistentBrowseOptions extends HookCaptureFilter {
   projectId?: string | string[];
   status?: string | 'all';
   type?: string;

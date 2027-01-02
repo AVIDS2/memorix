@@ -19,6 +19,7 @@ const DEFAULT_RETENTION_BATCH_SIZE = 100;
 const DEFAULT_CONSOLIDATION_BATCH_SIZE = 200;
 const DEFAULT_CODEGRAPH_MAX_FILES = 5_000;
 const DEFAULT_CLAIM_DERIVATION_BATCH_SIZE = 100;
+const CLAIM_TRANSACTION_BATCH_SIZE = 10;
 const DEFAULT_OBSERVATION_QUALIFICATION_BATCH_SIZE = 100;
 const VECTOR_RETRY_DELAY_MS = 5_000;
 const VECTOR_FAILURE_BASE_RETRY_DELAY_MS = 60_000;
@@ -378,12 +379,14 @@ export function createProjectMaintenanceHandler(
         { getObservationStore },
         { qualifyCandidateFromCurrentCode, EDIT_EVIDENCE },
         { updateObservationAdmission },
+        { importedObservationIds },
       ] = await Promise.all([
         import('../codegraph/store.js'),
         import('../codegraph/binder.js'),
         import('../store/obs-store.js'),
         import('../memory/admission.js'),
         import('../memory/observations.js'),
+        import('../sync/store-port.js'),
       ]);
       const codeStore = new CodeGraphStore();
       await codeStore.init(projectDir);
@@ -396,9 +399,14 @@ export function createProjectMaintenanceHandler(
       const hasMore = page.length > limit;
       const observations = hasMore ? page.slice(0, limit) : page;
       const indexedAtMs = Date.parse(codeStore.status(projectId).indexedAt ?? '');
+      const imported = importedObservationIds(projectDir, observations
+        .filter((observation) => observation.admissionState === 'candidate').map((observation) => observation.id));
 
       for (const observation of observations) {
         if (observation.admissionState !== 'candidate') continue;
+        // The edit happened in another device's checkout. That device decides,
+        // and its promotion arrives through store sync.
+        if (imported.has(observation.id)) continue;
         // A candidate may only earn delivery after a Code Memory scan that
         // happened at or after it was captured. A stale snapshot is evidence
         // about an earlier project state, not a reason to inject this record.
@@ -492,7 +500,7 @@ export function createProjectMaintenanceHandler(
       const [
         { CodeGraphStore },
         { ClaimStore },
-        { bindObservationToCode },
+        { bindObservationToCodeSync },
         { deriveLowRiskClaimsFromObservation, requalifyClaimsForCodeState },
         { getObservationStore },
       ] = await Promise.all([
@@ -512,9 +520,16 @@ export function createProjectMaintenanceHandler(
         limit,
       });
       let derivedCount = 0;
-      for (const observation of observations) {
-        await bindObservationToCode(codeStore, observation);
-        derivedCount += deriveLowRiskClaimsFromObservation(claimStore, observation, codeStore).length;
+      // Bound the write lock independently of the page size. Both stores
+      // use the same project database and nested writes use savepoints.
+      for (let start = 0; start < observations.length; start += CLAIM_TRANSACTION_BATCH_SIZE) {
+        const chunk = observations.slice(start, start + CLAIM_TRANSACTION_BATCH_SIZE);
+        claimStore.transaction(() => {
+          for (const observation of chunk) {
+            bindObservationToCodeSync(codeStore, observation);
+            derivedCount += deriveLowRiskClaimsFromObservation(claimStore, observation, codeStore).length;
+          }
+        });
       }
       requalifyClaimsForCodeState(claimStore, codeStore, projectId);
       if (observations.length === limit) {

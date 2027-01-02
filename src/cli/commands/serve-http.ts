@@ -33,6 +33,7 @@ import { canManageObservation, filterReadableObservations } from '../../memory/v
 import { CURRENT_MCP_PROTOCOL_VERSION, MCP_SERVER_NAME, getMcpDiagnostics } from '../../server/mcp-diagnostics.js';
 import { createMcpStartupDiscoverResult, getMcpServerInfo } from '../../server/mcp-discovery.js';
 import { parseTcpPortOrReport } from '../port.js';
+import { getCliInvocation } from '../invocation.js';
 import { mcpFileUriToPath } from '../mcp-root-path.js';
 import {
   DEFAULT_SESSION_DISCONNECT_GRACE_MS,
@@ -217,12 +218,44 @@ export function resolveServeHttpDefaults(
   return { port, transportNotice };
 }
 
+function ensureMcpAccept(req: IncomingMessage): void {
+  // Ensure Accept header includes both application/json and text/event-stream.
+  // Some MCP clients (e.g. rmcp) omit text/event-stream, causing the SDK's
+  // StreamableHTTPServerTransport to reject with 406 Not Acceptable.
+  // Hono's node-server reads rawHeaders (not req.headers), so we must patch both.
+  const accept = req.headers['accept'] || '';
+  const needs: string[] = [];
+  if (!accept.includes('application/json')) needs.push('application/json');
+  if (!accept.includes('text/event-stream')) needs.push('text/event-stream');
+  if (needs.length > 0) {
+    const patched = accept ? `${accept}, ${needs.join(', ')}` : needs.join(', ');
+    req.headers['accept'] = patched;
+    // Patch rawHeaders array (Hono reads this for Web Standard Request conversion)
+    let found = false;
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      if (req.rawHeaders[i].toLowerCase() === 'accept') {
+        req.rawHeaders[i + 1] = patched;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      req.rawHeaders.push('Accept', patched);
+    }
+  }
+}
+
 export default defineCommand({
   meta: {
     name: 'serve-http',
     description: 'Start the shared Memorix MCP control plane over HTTP',
   },
   args: {
+    'remote-read-only': {
+      type: 'boolean',
+      description: 'Serve only authorized MCP reads from prepared remote snapshot and access directories',
+      default: false,
+    },
     'managed-logs': { type: 'boolean', default: false, description: 'Rotate managed background console logs' },
     port: {
       type: 'string',
@@ -246,6 +279,22 @@ export default defineCommand({
     },
   },
   run: async ({ args }) => {
+    if (args['remote-read-only']) {
+      const host = args.host || '127.0.0.1';
+      if (!isLoopbackHost(host) || args.cwd || getCliInvocation().projectRoot || args.mode || args['managed-logs'] ||
+          process.env.MEMORIX_HTTP_AUTH_TOKEN?.trim()) {
+        throw new Error('Remote reads require a dedicated loopback listener with device credentials');
+      }
+      const { startRemoteReadMcp } = await import('../../server/remote-read-mcp.js');
+      return startRemoteReadMcp({
+        host: host === '[::1]' ? '::1' : host, port: args.port,
+        timeoutMs: parseSessionTimeoutMs(process.env.MEMORIX_SESSION_TIMEOUT_MS),
+        local: isLocalHttpRequest, parseBody: parseJsonBody, ensureAccept: ensureMcpAccept,
+      });
+    }
+    if (process.env.MEMORIX_REMOTE_DATA_DIR !== undefined || process.env.MEMORIX_REMOTE_ACCESS_DIR !== undefined) {
+      throw new Error('Remote directories require --remote-read-only');
+    }
     if (args['managed-logs']) {
       const { directBackgroundLogs } = await import('../../runtime/rolling-log.js');
       const { join } = await import('node:path');
@@ -1824,6 +1873,14 @@ export default defineCommand({
         res.end(JSON.stringify({ error: 'Local HTTP client required' }));
         return;
       }
+      const url = new URL(req.url || '/', `http://localhost:${port}`);
+      // A remote project selector must never be interpreted by the local control plane.
+      // Check presence, not truthiness, so empty and repeated headers fail closed too.
+      if (url.pathname === '/mcp' && req.headers['mcp-project-origin'] !== undefined) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Remote project origin is not supported by the local control plane' }));
+        return;
+      }
       setCorsHeaders(req, res);
 
       // Handle CORS preflight
@@ -1832,8 +1889,6 @@ export default defineCommand({
         res.end();
         return;
       }
-
-      const url = new URL(req.url || '/', `http://localhost:${port}`);
 
       if (bindSecurity.requiresAuth && url.pathname !== '/health' && !isAuthorizedHttpRequest(req, httpAuthToken)) {
         res.writeHead(401, {
@@ -1895,30 +1950,7 @@ export default defineCommand({
 
       // MCP endpoint
       if (url.pathname === '/mcp') {
-        // Ensure Accept header includes both application/json and text/event-stream.
-        // Some MCP clients (e.g. rmcp) omit text/event-stream, causing the SDK's
-        // StreamableHTTPServerTransport to reject with 406 Not Acceptable.
-        // Hono's node-server reads rawHeaders (not req.headers), so we must patch both.
-        const accept = req.headers['accept'] || '';
-        const needs: string[] = [];
-        if (!accept.includes('application/json')) needs.push('application/json');
-        if (!accept.includes('text/event-stream')) needs.push('text/event-stream');
-        if (needs.length > 0) {
-          const patched = accept ? `${accept}, ${needs.join(', ')}` : needs.join(', ');
-          req.headers['accept'] = patched;
-          // Patch rawHeaders array (Hono reads this for Web Standard Request conversion)
-          let found = false;
-          for (let i = 0; i < req.rawHeaders.length; i += 2) {
-            if (req.rawHeaders[i].toLowerCase() === 'accept') {
-              req.rawHeaders[i + 1] = patched;
-              found = true;
-              break;
-            }
-          }
-          if (!found) {
-            req.rawHeaders.push('Accept', patched);
-          }
-        }
+        ensureMcpAccept(req);
 
         try {
           switch (req.method) {

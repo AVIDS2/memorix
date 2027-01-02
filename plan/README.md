@@ -1,5 +1,7 @@
 # Memorix 全局治理与长期迭代计划 (`plan/`)
 
+**2.7.2 候选版**　优先保护同步重试中的隐私和项目隔离。自托管访问、私有捕获同步、中继清理均需单独启用。[远端部署](../docs/REMOTE_CLI.md)与[检索评测](https://github.com/AVIDS2/memorix/issues/592)继续跟踪真实使用反馈。
+
 **2.7.0 maintenance** · [Offline replay](../docs/REPLAY.md) shipped as a preview. Verify provider changes against the shared catalog, CLI, TUI, and credential isolation tests. Track host-specific evidence in [client acceptance](../docs/AGENT_CLIENT_ACCEPTANCE.md).
 
 **v2.6.2**　[日常笔记本](../docs/ASSISTANT.zh-CN.md)和 [Companion SDK](../docs/COMPANION.md) 支持工作和个人场景。验收覆盖重启后找回原话、单独更正时间或地点、临时变更、撤回和过期清理。现有接入默认行为保持不变。

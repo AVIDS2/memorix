@@ -8,6 +8,7 @@ import { createAutoRelations } from '../../memory/auto-relations.js';
 import { extractEntities } from '../../memory/entity-extractor.js';
 import { canManageObservation, canReadObservation, filterReadableObservations, resolveObservationVisibility } from '../../memory/visibility.js';
 import { compactSearch, compactTimeline, compactDetail } from '../../compact/engine.js';
+import { CAPTURES_HEADING, searchHookCaptures, type CaptureSearchResult } from '../../compact/captures.js';
 import { formatEntryRef } from '../../compact/index-format.js';
 import { resolveAliases } from '../../project/aliases.js';
 import { EvidenceCardStore } from '../../store/evidence-store.js';
@@ -43,6 +44,13 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
     blockCoveredAutopilotEvidence,
     blockReadOnlyAutopilotWrite,
   } = ctx;
+
+  // An HTTP server can serve several people and cannot tell whose captures
+  // these are, so anything but a known local stdio connection is refused.
+  const refuseCapturesOverSharedTransport = () => ctx.bindingTransport === 'stdio' ? null : {
+    content: [{ type: 'text' as const, text: 'Automatic captures can only be read over a local stdio connection or the CLI.' }],
+    isError: true as const,
+  };
 
   /**
    * memorix_store — Store a new observation
@@ -791,6 +799,9 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         quality: z.enum(['fast', 'balanced', 'thorough']).optional().default('balanced').describe(
           'Retrieval profile: fast stays local, balanced uses configured embeddings, thorough explicitly permits optional LLM refinement.',
         ),
+        includeCaptures: z.boolean().optional().describe(
+          'Also list unreviewed automatic hook captures of this project in a separate section. Local stdio only.',
+        ),
         purpose: z.string().optional().describe(
           'Why this must expand beyond the latest Autopilot brief. Name the missing fact or the user\'s explicit request.',
         ),
@@ -799,7 +810,14 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         ),
       },
     },
-    async ({ query, transfer, limit, type, maxTokens, scope, since, until, status, source, quality, purpose, force }) => {
+    async ({ query, transfer, limit, type, maxTokens, scope, since, until, status, source, quality, includeCaptures, purpose, force }) => {
+      if (includeCaptures) {
+        const refused = refuseCapturesOverSharedTransport();
+        if (refused) return refused;
+        if (scope === 'global' || transfer) {
+          return { content: [{ type: 'text' as const, text: 'includeCaptures requires project scope.' }], isError: true };
+        }
+      }
       if (scope !== 'global') {
         const unresolved = requireResolvedProject('search the current project');
         if (unresolved) return unresolved;
@@ -836,6 +854,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       // Tool-level timeout: abort if search takes longer than 30 seconds
       const TIMEOUT_MS = 30000;
       const searchPromise = compactSearch({
+        unboundRead: ctx.dashboardMode === 'control-plane' && !ctx.projectResolved && scope === 'global',
         query,
         limit: safeLimit,
         type: type as ObservationType | undefined,
@@ -875,9 +894,30 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       // searches in the same session demote instead of re-showing.
       recordSurfacedIds(surfacedKey, result.entries.map(entry => entry.id));
 
+      let captures: CaptureSearchResult | undefined;
+      if (includeCaptures) {
+        const remainingTokens = safeMaxTokens && safeMaxTokens > 0
+          ? safeMaxTokens - result.entries.reduce((sum, entry) => sum + entry.tokens, 0)
+          : undefined;
+        captures = remainingTokens !== undefined && remainingTokens <= 0
+          ? { entries: [], formatted: `${CAPTURES_HEADING}: not searched, the token budget is used up.` }
+          : await searchHookCaptures({
+            query,
+            projectId: ctx.project.id,
+            limit: safeLimit,
+            type: type as ObservationType | undefined,
+            source: source as 'agent' | 'git' | 'manual' | undefined,
+            status: status as 'active' | 'resolved' | 'archived' | 'all' | undefined,
+            since,
+            until,
+            maxTokens: remainingTokens,
+          }, 'mcp');
+      }
+
       const activeBoundary = getActiveAutopilotRetrievalBoundary();
       if (
         scope !== 'global'
+        && !captures?.entries.length
         && activeBoundary
         && !force
         && result.entries.length > 0
@@ -890,6 +930,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
       // Append retrieval diagnostics only; do not mix workspace-sync guidance into memory results.
       let text = result.formatted;
       text += `\n\n_Search mode: ${result.receipt.mode}_`;
+      if (captures) text += `\n\n${captures.formatted}`;
 
       return {
         content: [
@@ -909,6 +950,7 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
             tokens: entry.tokens,
           })),
           retrieval: result.receipt,
+          ...(captures ? { captures: captures.entries } : {}),
         },
       };
       }, { loadCorpus: false }); // withFreshIndex
@@ -943,6 +985,9 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
           }),
         ).optional().describe('Explicit observation refs. Prefer this for global search results.'),
         typedRefs: z.array(z.string()).optional().describe('Typed memory refs from search results or a project brief, e.g. "obs:42", "skill:3", "durable:<uuid>", "obs:42@org/proj"'),
+        includeCaptures: z.boolean().optional().describe(
+          'Allow opening unreviewed automatic hook captures of this project. Local stdio only.',
+        ),
         purpose: z.string().optional().describe(
           'Why this must expand beyond the latest Autopilot brief. Name the missing fact or the user\'s explicit request.',
         ),
@@ -951,7 +996,11 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         ),
       },
     },
-    async ({ ids, refs, typedRefs, topicKey, purpose, force }) => {
+    async ({ ids, refs, typedRefs, topicKey, includeCaptures, purpose, force }) => {
+      if (includeCaptures) {
+        const refused = refuseCapturesOverSharedTransport();
+        if (refused) return refused;
+      }
       if (topicKey !== undefined) {
         const unresolved = requireResolvedProject('read a project topic');
         if (unresolved) return unresolved;
@@ -1022,12 +1071,17 @@ export function registerCoreMemoryTools(registrar: ToolRegistrar, ctx: ServerCon
         }
 
         if (observationTypedRefs.length > 0 || safeRefs.length > 0 || safeIds.length > 0) {
-          const reader = getObservationReader(hasCrossProjectRef ? 'global' : 'project');
+          const detailOptions = {
+            reader: getObservationReader(hasCrossProjectRef ? 'global' : 'project'),
+            ...(includeCaptures
+              ? { captureProjectIds: await resolveAliases(ctx.project.id).catch(() => [ctx.project.id]) }
+              : {}),
+          };
           const result = observationTypedRefs.length > 0
-            ? await compactDetail(observationTypedRefs, { reader })
+            ? await compactDetail(observationTypedRefs, detailOptions)
             : safeRefs.length > 0
-              ? await compactDetail(safeRefs, { reader })
-              : await compactDetail(safeIds.map(id => ({ id, projectId: ctx.project.id })), { reader });
+              ? await compactDetail(safeRefs, detailOptions)
+              : await compactDetail(safeIds.map(id => ({ id, projectId: ctx.project.id })), detailOptions);
           formatted.push(
             result.documents.length > 0
               ? result.formatted

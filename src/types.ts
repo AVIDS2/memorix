@@ -330,6 +330,8 @@ export interface IndexEntry {
   visibility?: ObservationVisibility;
   /** Explainable recall: why this result matched. */
   matchedFields?: string[];
+  /** Scored candidate sources for persistent hybrid results, independent of literal field matches. */
+  retrievalSources?: Array<'fts' | 'vector'>;
   /** Entity name — used for entity-affinity scoring and workstream deduplication. */
   entityName?: string;
   /** Document type: observation or mini-skill (Phase 3a) */
@@ -367,6 +369,8 @@ export type RetrievalQuality = 'fast' | 'balanced' | 'thorough';
 
 /** Search options for the compact engine */
 export interface SearchOptions {
+  /** Restrict the search to the supplied project ID without local alias expansion. */
+  exactProject?: boolean;
   query: string;
   limit?: number;
   type?: ObservationType;
@@ -383,6 +387,8 @@ export interface SearchOptions {
   trackAccess?: boolean;
   /** Opt in to stricter evidence checks before unattended context injection. */
   automaticRecall?: boolean;
+  /** HTTP reader with an open store but no project to hydrate the index. */
+  unboundRead?: boolean;
   recallRoot?: string;
   /** Internal reader context for agent-facing visibility filtering. */
   reader?: ObservationReader;

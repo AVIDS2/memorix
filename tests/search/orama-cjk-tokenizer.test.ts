@@ -9,6 +9,55 @@ vi.mock('../../src/embedding/provider.js', () => ({
 }));
 
 describe('Orama CJK tokenizer', () => {
+  it.each(['RimeKey 的 retry interval', 'cache 𠮷', 'cache キ', 'cache ｷ', 'cache 한'])(
+    'keeps short CJK tokens exact even in a mostly Latin query: %s',
+    (query) => {
+      expect(resolveSearchFuzzyTolerance(query, 'balanced')).toBeUndefined();
+      expect(resolveSearchFuzzyTolerance(query, 'thorough')).toBeUndefined();
+    },
+  );
+
+  it('keeps typo tolerance for Latin-only queries', () => {
+    expect(resolveSearchFuzzyTolerance('cahce', 'balanced')).toBe(1);
+    expect(resolveSearchFuzzyTolerance('cahce timeout', 'thorough')).toBe(2);
+    expect(resolveSearchFuzzyTolerance('cahce timeout', 'fast')).toBeUndefined();
+  });
+
+  it('still retrieves a misspelled English term without CJK tokens', async () => {
+    const db = await create({
+      schema: { title: 'string' },
+      components: { tokenizer: createSearchTokenizer() },
+    });
+    await insert(db, { title: 'calibration' });
+    const term = 'calibraton';
+    const exact = await search(db, { term, properties: ['title'] });
+    expect(exact.count).toBe(0);
+    const tolerance = resolveSearchFuzzyTolerance(term, 'balanced');
+    const fuzzy = await search(db, { term, properties: ['title'], tolerance });
+    expect(fuzzy.hits.map(hit => hit.document.title)).toEqual(['calibration']);
+  });
+
+  it.each(['的', 'の', '의'])('avoids unrelated short tokens in a mixed query containing %s', async (particle) => {
+    const db = await create({
+      schema: { title: 'string' } as const,
+      components: { tokenizer: createSearchTokenizer() },
+    });
+    await insert(db, { title: '青山发布流程' });
+    await insert(db, { title: '松林缓存更新' });
+    await insert(db, { title: 'RimeKey retry interval' });
+    const term = `RimeKey ${particle} retry interval`;
+    const control = await search(db, { term, properties: ['title'], tolerance: 2 });
+    expect(control.hits.some(hit => hit.document.title === '松林缓存更新')).toBe(true);
+    const tolerance = resolveSearchFuzzyTolerance(term, 'balanced');
+    const result = await search(db, { term, properties: ['title'], tolerance });
+    expect(result.hits.map(hit => hit.document.title)).toEqual(['RimeKey retry interval']);
+  });
+
+  it('applies the same query-wide limit to a misspelled Latin token next to CJK', () => {
+    expect(resolveSearchFuzzyTolerance('RimeKye timeout', 'balanced')).toBe(2);
+    expect(resolveSearchFuzzyTolerance('RimeKye 的 timeout', 'balanced')).toBeUndefined();
+  });
+
   it('does not enable fuzzy traversal for CJK-expanded queries', () => {
     expect(resolveSearchFuzzyTolerance('向量提供者为什么', 'balanced')).toBeUndefined();
     expect(resolveSearchFuzzyTolerance('cache timeout', 'balanced')).toBe(2);

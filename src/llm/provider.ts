@@ -663,6 +663,37 @@ async function callAnthropicWithTools(
 
 // ── Streaming implementations ────────────────────────────────────
 
+/** Both chat transports send one JSON payload per SSE data line. */
+async function* readSseData(response: Response): AsyncGenerator<string> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('No response body for streaming');
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      // At EOF flush the decoder and process the last line even without a trailing LF.
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split('\n');
+      buffer = done ? '' : lines.pop()!;
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const data = trimmed.slice(5).trimStart();
+        if (data === '[DONE]') {
+          await reader.cancel().catch(() => undefined);
+          return;
+        }
+        if (data) yield data;
+      }
+      if (done) return;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /**
  * OpenAI-compatible streaming with tool support.
  * Parses SSE chunks, yields text deltas, accumulates tool calls.
@@ -722,73 +753,47 @@ async function* callOpenAIWithToolsStream(
     throw new Error(`LLM streaming API error (${response.status}): ${error}`);
   }
 
-  // Parse SSE stream
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('No response body for streaming');
-
-  const decoder = new TextDecoder();
   let fullContent = '';
   let reasoning = '';
   const toolCallMap = new Map<number, { id: string; name: string; arguments: string }>();
   let finishReason = 'unknown';
-  let buffer = '';
 
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+  for await (const data of readSseData(response)) {
+    try {
+      const chunk = JSON.parse(data);
+      const choice = chunk.choices?.[0];
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
+      const delta = choice?.delta;
+      if (!delta) continue;
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? ''; // keep incomplete line in buffer
+      if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content;
+      // Text content
+      if (delta.content) {
+        fullContent += delta.content;
+        yield { type: 'text' as const, content: delta.content };
+      }
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed === 'data: [DONE]') continue;
-        if (!trimmed.startsWith('data: ')) continue;
-
-        try {
-          const chunk = JSON.parse(trimmed.slice(6));
-          const delta = chunk.choices?.[0]?.delta;
-          if (!delta) continue;
-
-          if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content;
-          // Text content
-          if (delta.content) {
-            fullContent += delta.content;
-            yield { type: 'text' as const, content: delta.content };
+      // Tool call deltas — accumulate
+      if (delta.tool_calls) {
+        for (const tc of delta.tool_calls) {
+          const idx = tc.index ?? 0;
+          if (!toolCallMap.has(idx)) {
+            toolCallMap.set(idx, {
+              id: tc.id ?? '',
+              name: tc.function?.name ?? '',
+              arguments: tc.function?.arguments ?? '',
+            });
+          } else {
+            const existing = toolCallMap.get(idx)!;
+            if (tc.id) existing.id = tc.id;
+            if (tc.function?.name) existing.name = tc.function.name;
+            if (tc.function?.arguments) existing.arguments += tc.function.arguments;
           }
-
-          // Tool call deltas — accumulate
-          if (delta.tool_calls) {
-            for (const tc of delta.tool_calls) {
-              const idx = tc.index ?? 0;
-              if (!toolCallMap.has(idx)) {
-                toolCallMap.set(idx, {
-                  id: tc.id ?? '',
-                  name: tc.function?.name ?? '',
-                  arguments: tc.function?.arguments ?? '',
-                });
-              } else {
-                const existing = toolCallMap.get(idx)!;
-                if (tc.id) existing.id = tc.id;
-                if (tc.function?.name) existing.name = tc.function.name;
-                if (tc.function?.arguments) existing.arguments += tc.function.arguments;
-              }
-            }
-          }
-
-          // Finish reason
-          if (chunk.choices?.[0]?.finish_reason) {
-            finishReason = chunk.choices[0].finish_reason;
-          }
-        } catch {
-          // Skip malformed JSON chunks
         }
       }
+    } catch {
+      // Skip malformed JSON chunks.
     }
-  } finally {
-    reader.releaseLock();
   }
 
   const toolCalls = [...toolCallMap.values()].map((tc) => ({
@@ -890,10 +895,6 @@ async function* callAnthropicWithToolsStream(
     throw new Error(`Anthropic streaming API error (${response.status}): ${error}`);
   }
 
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('No response body for streaming');
-
-  const decoder = new TextDecoder();
   let fullContent = '';
   const toolCalls: ToolCall[] = [];
   const thinkingBlocks: Record<string, unknown>[] = [];
@@ -901,72 +902,55 @@ async function* callAnthropicWithToolsStream(
   let currentToolName = '';
   let currentToolInput = '';
   let stopReason = 'unknown';
-  let buffer = '';
 
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+  for await (const data of readSseData(response)) {
+    try {
+      const event = JSON.parse(data);
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data: ')) continue;
-
-        try {
-          const event = JSON.parse(trimmed.slice(6));
-
-          if (event.type === 'content_block_delta') {
-            const delta = event.delta;
-            const block = thinkingBlocks.at(-1);
-            if (block && delta?.type === 'thinking_delta') {
-              block.thinking = String(block.thinking ?? '') + (delta.thinking ?? '');
-            } else if (block && delta?.type === 'signature_delta') {
-              block.signature = String(block.signature ?? '') + (delta.signature ?? '');
-            } else if (delta?.type === 'text_delta' && delta.text) {
-              fullContent += delta.text;
-              yield { type: 'text' as const, content: delta.text };
-            } else if (delta?.type === 'input_json_delta' && delta.partial_json) {
-              currentToolInput += delta.partial_json;
-            }
-          } else if (event.type === 'content_block_start') {
-            const block = event.content_block;
-            if (block?.type === 'thinking' || block?.type === 'redacted_thinking') {
-              thinkingBlocks.push(block);
-            } else if (block?.type === 'tool_use') {
-              currentToolId = block.id ?? '';
-              currentToolName = block.name ?? '';
-              currentToolInput = '';
-            }
-          } else if (event.type === 'content_block_stop') {
-            // Finalize current tool call
-            if (currentToolId && currentToolName) {
-              const tc: ToolCall = {
-                id: currentToolId,
-                name: currentToolName,
-                arguments: currentToolInput || '{}',
-              };
-              toolCalls.push(tc);
-              yield { type: 'tool_call' as const, toolCall: tc };
-              currentToolId = '';
-              currentToolName = '';
-              currentToolInput = '';
-            }
-          } else if (event.type === 'message_delta') {
-            if (event.delta?.stop_reason) {
-              stopReason = event.delta.stop_reason;
-            }
-          }
-        } catch {
-          // Skip malformed JSON
+      if (event.type === 'content_block_delta') {
+        const delta = event.delta;
+        const block = thinkingBlocks.at(-1);
+        if (block && delta?.type === 'thinking_delta') {
+          block.thinking = String(block.thinking ?? '') + (delta.thinking ?? '');
+        } else if (block && delta?.type === 'signature_delta') {
+          block.signature = String(block.signature ?? '') + (delta.signature ?? '');
+        } else if (delta?.type === 'text_delta' && delta.text) {
+          fullContent += delta.text;
+          yield { type: 'text' as const, content: delta.text };
+        } else if (delta?.type === 'input_json_delta' && delta.partial_json) {
+          currentToolInput += delta.partial_json;
+        }
+      } else if (event.type === 'content_block_start') {
+        const block = event.content_block;
+        if (block?.type === 'thinking' || block?.type === 'redacted_thinking') {
+          thinkingBlocks.push(block);
+        } else if (block?.type === 'tool_use') {
+          currentToolId = block.id ?? '';
+          currentToolName = block.name ?? '';
+          currentToolInput = '';
+        }
+      } else if (event.type === 'content_block_stop') {
+        // Finalize current tool call
+        if (currentToolId && currentToolName) {
+          const tc: ToolCall = {
+            id: currentToolId,
+            name: currentToolName,
+            arguments: currentToolInput || '{}',
+          };
+          toolCalls.push(tc);
+          yield { type: 'tool_call' as const, toolCall: tc };
+          currentToolId = '';
+          currentToolName = '';
+          currentToolInput = '';
+        }
+      } else if (event.type === 'message_delta') {
+        if (event.delta?.stop_reason) {
+          stopReason = event.delta.stop_reason;
         }
       }
+    } catch {
+      // Skip malformed JSON chunks.
     }
-  } finally {
-    reader.releaseLock();
   }
 
   if (toolCalls.length && thinkingBlocks.length) continuations.set(toolCalls, { config, blocks: thinkingBlocks });

@@ -41,6 +41,20 @@ it('selects the least supported OpenAI effort and preserves unknown gateways', a
   expect(calls[4]).toMatchObject({ temperature: 0.1, max_tokens: 1024 });
 });
 
+it('turns thinking off for the known AI API models and leaves its other requests alone', async () => {
+  const calls = mockRequests();
+  const config = { provider: 'aiapi-network', model: 'deepseek-v4.1-flash', apiKey: 'test', baseUrl: 'https://api.aiapi.network/v1' } as const;
+  for (const next of [config, { ...config, model: 'glm-5.3-flash' }, { ...config, model: 'gpt-6.1-terra' },
+    { ...config, model: 'another-model' }, { ...config, thinking: 'high' as const }, { ...config, baseUrl: 'https://example.invalid/v1' }]) {
+    setLLMConfig(next);
+    await callLLM('s', 'u');
+  }
+  setLLMConfig(config);
+  await callLLMWithTools([], []);
+  expect(calls.map(req => req.reasoning_effort)).toEqual(['none', 'none', 'none', undefined, undefined, undefined, 'none']);
+  expect(calls[0]).toMatchObject({ temperature: 0.1, max_tokens: 1024 });
+});
+
 it('maps the highest explicit Luna setting to max without changing other compatible routes', async () => {
   const calls = mockRequests();
   const config = { provider: 'openai', model: 'gpt-6-luna', apiKey: 'test', baseUrl: 'https://example.invalid/v1' } as const;

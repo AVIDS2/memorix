@@ -120,6 +120,22 @@ describe('Session Lifecycle', () => {
       expect(expanded).toContain('Keep the release verification gate');
     });
 
+    it('does not let newer private captures crowd out project memory', async () => {
+      const base = { entityName: 'auth', projectId: PROJECT_ID, narrative: 'Rotate the signing key before each release.' };
+      await storeObservation({ ...base, type: 'decision', title: 'Rotate the signing key', sourceDetail: 'explicit' });
+      for (let i = 0; i < 130; i++) {
+        await storeObservation({
+          ...base, type: 'what-changed', title: `Changed file${i}.ts`, sourceDetail: 'hook', visibility: 'personal',
+          admissionState: 'candidate', createdByAgentId: `hook:${'a1'.repeat(12)}`,
+        });
+      }
+      const reader = { projectId: PROJECT_ID };
+      expect((await getSessionResumeBrief(PROJECT_ID, undefined, reader)).memories).toHaveLength(1);
+      const context = await getSessionContext(testDir, PROJECT_ID, 3, reader);
+      expect(context).toContain('Rotate the signing key');
+      expect(context).not.toContain('Changed file');
+    });
+
     it('loads a bounded newest-first project slice instead of the full corpus', async () => {
       const store = getObservationStore();
       const loadByProject = vi.spyOn(store, 'loadByProject');

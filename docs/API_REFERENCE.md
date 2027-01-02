@@ -76,6 +76,10 @@ memorix --cwd /path/to/repo resume "continue release checklist"
 memorix memory search --query "release blocker"
 memorix reasoning search --query "why sqlite"
 
+# Also list unreviewed automatic captures, then open one by its ref
+memorix memory search --query "release blocker" --include-captures
+memorix memory detail obs:42@org/project --include-captures
+
 # Project SQLite memory into an auditable Markdown + [[wikilinks]] tree
 memorix memory project-md --dry-run
 memorix memory project-md --out ./.memorix/projection
@@ -190,7 +194,8 @@ The CLI is for direct terminal use, not a 1:1 mirror of MCP tool names. It does 
 uses the current Git project as its namespace by default (`--scope project`),
 or every local project with `--scope user`. `MEMORIX_SYNC_PROJECTS` limits a
 device to the listed project ids. It excludes personal/agent-targeted
-and unqualified records, keeps a local retry outbox, and stores cursors locally.
+and unqualified records, except automatic captures when
+`MEMORIX_SYNC_CAPTURES` is set (see [configuration](CONFIGURATION.md#automatic-captures)), keeps a local retry outbox, and stores cursors locally.
 The default `status` action is preview-only. `push` and `pull` sync in both
 directions by default. Use `--pull-only` to prevent uploads or `--push-only`
 to prevent downloads; the flags cannot be combined.
@@ -206,12 +211,23 @@ starting and lets any active transfer finish.
 
 Use `memorix sync store compact --dry --through device=sequence` to preview
 remote log cleanup; add `--yes` only when the acknowledged cutoffs are correct.
+With `MEMORIX_SYNC_CLEANUP` set on every device, `compact --acknowledged` works
+out safe cutoffs itself and reports what blocks them. `device list` and
+`device retire <device-id>` manage the devices it waits for. See
+[acknowledged relay cleanup](CONFIGURATION.md#acknowledged-relay-cleanup).
 The S3 adapter supports an optional `MEMORIX_SYNC_S3_PREFIX` so several
 independent stores can share one bucket without crossing key spaces.
 
 Credentials recognized by the built-in filter are replaced with `[REDACTED]` in
 the relayed copy only; the local record keeps its original text. Events already
 on the relay are not rewritten, so rotate any credential shared earlier.
+
+The filter covers key/value assignments, password and token flags, passwords in
+URLs, HTTP authorization headers, private key blocks and common token prefixes.
+It is a safety net, not a guarantee: a secret without a recognizable shape is
+sent as written. After an upgrade, a device sends its own affected notes once
+more in redacted form. Upgrade all devices together. An edit from an upgraded
+device can replace the original text on a device with an older filter.
 
 ### Saved project topics
 
@@ -992,11 +1008,24 @@ Global example:
 }
 ```
 
+To read the returned observations without starting a second CLI process, use `memorix memory search --query "release blocker" --json --include-details`. The `memorix search` shortcut accepts the same option. Without `--include-details`, search keeps its compact output.
+
+With the option, the JSON object also includes `documents` in search order, using the same reader as `memory detail`. Match each document's `projectId` and `observationId` to the entry's `projectId` and `id`. Mini-skills and unavailable observations are omitted, so do not join the arrays by position. An empty search returns `documents: []`. Use `--limit` to bound the hit count. The search receipt does not include the extra time or tokens for details.
+
 Successful MCP searches include a machine-readable `structuredContent.retrieval`
 receipt with schema version `1`, the selected search mode, result count, output
 token count, and measured search/format elapsed time. `memorix memory search
 --json` exposes the same receipt under `retrieval`; the human-readable table
 remains unchanged. The receipt contains no query text or raw memory content.
+
+Set `includeCaptures: true` to also search the records that agent hooks saved
+automatically in the current project. They are listed in a separate section and
+under `structuredContent.captures`, and never change the normal results. With
+`maxTokens`, captures only use what the normal results leave over. Captures stay
+unreviewed: reading them does not promote them, and they remain out of automatic
+context, the timeline and the dashboard. The option needs project scope and works
+only over a local stdio connection or the CLI (`--include-captures`). HTTP
+connections refuse it because a server can be shared by several people.
 
 ### `memorix_detail`
 
@@ -1013,6 +1042,11 @@ Choose one lookup form:
   emitted by a Task Workset. A matching `user + portable` durable item is
   intentionally reusable across local projects, but remains background guidance
   rather than a current-project fact.
+
+Set `includeCaptures: true` to open an automatic capture that `memorix_search`
+listed with the same option. The text is marked `[UNREVIEWED]` and credentials are
+masked. Captures of other projects are not returned, and HTTP connections refuse
+the option.
 
 Examples:
 

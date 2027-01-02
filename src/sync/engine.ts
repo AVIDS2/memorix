@@ -6,10 +6,15 @@
  * policy. All identity/versioning lives in `sync_row_state`; the engine only
  * moves data between that state, the observation store, and the remote.
  */
+import { isHookCapture } from '../memory/hook-captures.js';
 import type { Observation } from '../types.js';
+import { isCleanupMarker, SyncHistoryGapError, SyncStaleReplicaError } from './cleanup.js';
 import { computeChanges, contentHash, nowIso } from './journal.js';
 import { compareVersion, mergeOne } from './merge.js';
-import { eligibleObservations, type SyncScope } from './policy.js';
+import {
+  eligibleObservations, syncEligibility, isHeldCapture, isUnwantedCapture, NO_CAPTURES,
+  type CaptureLevel, type CaptureSharing, type SyncScope,
+} from './policy.js';
 import { isSafeSyncDeviceId, sourceProjectIdFromSyncKey } from './namespace.js';
 import { redactObservation, restoreOriginals } from './redact.js';
 import type {
@@ -33,6 +38,8 @@ export interface SyncStorePort {
   scope(): SyncScope;
   /** Projects this device may exchange; undefined means no restriction. */
   allowedProjects?(): ReadonlySet<string> | undefined;
+  /** Automatic captures this device exchanges; undefined means none. */
+  captures?(): CaptureSharing;
   namespace(): string;
   /** Stable device id for this replica. */
   deviceId(): string;
@@ -64,6 +71,8 @@ export interface SyncStorePort {
   markBatchShipped(sequence: number): Promise<void>;
   /** Next monotonic batch sequence for this device. */
   nextSequence(): Promise<number>;
+  /** Newest sequence handed out so far, without reserving one. */
+  lastSequence(): Promise<number>;
 }
 
 export class UnshippedLocalChangeError extends Error {
@@ -83,6 +92,8 @@ export interface RunOptions {
   push: boolean;
   /** When false, only push (no remote changes applied). */
   pull: boolean;
+  /** Tell the relay what this device has applied, for acknowledged cleanup. */
+  acknowledge?: boolean;
 }
 
 export async function runSync(
@@ -105,6 +116,7 @@ export async function runSync(
     excluded: 0,
     redacted: 0,
     withheld: 0,
+    capturesSkipped: 0,
     conflicts: 0,
     pending: 0,
     dryRun: opts.dryRun,
@@ -112,6 +124,7 @@ export async function runSync(
   };
 
   const allowed = store.allowedProjects?.();
+  const captures = store.captures?.() ?? NO_CAPTURES;
 
   if (remote.namespace !== store.namespace()) {
     throw new Error('[memorix] sync refused: store and remote namespaces do not match');
@@ -124,7 +137,24 @@ export async function runSync(
     // or bucket prefix. A copied data directory must not gain write access by
     // merely starting a sync run.
     if (opts.push && !opts.dryRun) store.assertCanPublish();
+    if (opts.acknowledge && !remote.join) {
+      throw new Error(`[memorix] the ${remote.kind} relay does not support MEMORIX_SYNC_CLEANUP`);
+    }
+    const record = opts.pull && !opts.dryRun;
+    // A copied data directory must not acknowledge in the name of the original.
+    if (opts.acknowledge && record) store.assertCanPublish();
     await remote.init({ create: opts.push && !opts.dryRun });
+    if (opts.acknowledge) {
+      // Only the cursor committed by earlier runs is acknowledged. A crash can
+      // therefore delay an acknowledgement but never send one too early.
+      const applied = opts.pull ? (await store.loadCursor()).applied : undefined;
+      const queued = await store.loadPendingBatches();
+      // A queued batch may be sent again, so the relay has to keep its first copy.
+      if (applied?.[opts.deviceId] !== undefined && queued.length > 0) {
+        applied[opts.deviceId] = Math.min(applied[opts.deviceId], ...queued.map(({ batch }) => batch.sequence - 1));
+      }
+      await remote.join!({ deviceId: opts.deviceId, applied, sequence: await store.lastSequence(), record });
+    }
 
     // ── Push ──────────────────────────────────────────────────────────
     if (opts.push) {
@@ -139,7 +169,12 @@ export async function runSync(
           if (pendingBatch.batch.deviceId !== opts.deviceId) {
             throw new Error('[memorix] sync outbox rejected: batch belongs to another device');
           }
-          if (!pendingBatch.batch.entries.every((entry) => isAllowedEntry(entry, allowed))) {
+          if (
+            !pendingBatch.batch.entries.every((entry) => isAllowedEntry(entry, allowed)
+              && (!entry.row || entry.row.sourceDetail !== 'hook'
+                || (isHookCapture(entry.row) && !isHeldCapture(entry.row, captures, Date.now()))))
+            || await holdsUnshareableRow(store, pendingBatch, allowed, captures)
+          ) {
             await withdrawBatch(store, pendingBatch);
             continue;
           }
@@ -151,8 +186,10 @@ export async function runSync(
         report.pending = 0;
       }
       const current = await store.loadAll();
-      const shareable = allowed ? current.filter((row) => allowed.has(row.projectId)) : current;
-      const filtered = eligibleObservations(shareable, store.projectId(), store.scope());
+      const now = Date.now();
+      const heldCaptures = new Set(current.filter((row) => isHeldCapture(row, captures, now)).map((row) => row.id));
+      const shareable = current.filter((row) => !heldCaptures.has(row.id) && (!allowed || allowed.has(row.projectId)));
+      const filtered = eligibleObservations(shareable, store.projectId(), store.scope(), captures.level);
       report.eligible = filtered.eligible.length;
       report.excluded = filtered.excluded + current.length - shareable.length;
       report.redacted = filtered.eligible.filter((row) => redactObservation(row) !== row).length;
@@ -165,6 +202,10 @@ export async function runSync(
           if (!isAllowedKey(syncKey, allowed) || (row.obsId != null && hidden.has(row.obsId))) state.delete(syncKey);
         }
       }
+      // The same applies to captures that were sent earlier but are held back now.
+      for (const [syncKey, row] of state) {
+        if (row.obsId != null && heldCaptures.has(row.obsId)) state.delete(syncKey);
+      }
       const changes = computeChanges({
         current: filtered.eligible,
         state,
@@ -172,7 +213,15 @@ export async function runSync(
         projectId: store.projectId(),
       });
       if (changes.length > 0) {
-        const chunks = chunkChanges(changes);
+        const chunks = chunkChanges(changes, {
+          formatVersion: 3,
+          namespace: remote.namespace,
+          projectId: store.projectId(),
+          deviceId: opts.deviceId,
+          sequence: 0,
+          producedAt: nowIso(),
+          entries: [],
+        });
         for (const chunk of chunks) {
           const sequence = opts.dryRun ? 0 : await store.nextSequence();
           const batch: ChangeBatch = {
@@ -202,6 +251,9 @@ export async function runSync(
       const cursor = await store.loadCursor();
       const state = await store.loadState();
       const pullSince = { ...cursor.applied };
+      const unsent = new Map(opts.acknowledge
+        ? (await store.loadPendingBatches()).map(({ batch }) => [batch.sequence, batch] as const)
+        : []);
       let pageToken: string | undefined;
       let hasMore = true;
       while (hasMore) {
@@ -209,17 +261,26 @@ export async function runSync(
         // advance through one logical pull; passing the mutating cursor here
         // can skip later rows after page one.
         const page = await remote.pull(pullSince, PULL_PAGE_SIZE, pageToken);
+        if (page.batches.some(isCleanupMarker)) throw new SyncHistoryGapError();
         report.pulledBatches += page.batches.length;
         validateBatches(page.batches, store.projectId(), remote.namespace, store.scope());
 
         for (const batch of page.batches) {
           if (batch.deviceId === opts.deviceId) {
+            // A restored database can reuse a number for a different event.
+            // Skipping the relay's event here would lose it for good.
+            const queued = unsent.get(batch.sequence);
+            if (queued && JSON.stringify(queued) !== JSON.stringify(batch)) throw new SyncStaleReplicaError();
             cursor.applied[batch.deviceId] = Math.max(cursor.applied[batch.deviceId] ?? 0, batch.sequence);
             continue;
           }
           for (const entry of batch.entries) {
             if (!isAllowedEntry(entry, allowed)) {
               report.withheld++;
+              continue;
+            }
+            if (isUnwantedEntry(entry, captures.level)) {
+              report.capturesSkipped++;
               continue;
             }
             const local = state.get(entry.syncKey);
@@ -313,8 +374,29 @@ function isAllowedEntry(entry: ChangeBatch['entries'][number], allowed: Readonly
   return isAllowedKey(entry.syncKey, allowed) && (!entry.row || allowed.has(entry.row.projectId));
 }
 
+/** True when a queued note was deleted or may no longer be shared since it was queued. */
+async function holdsUnshareableRow(
+  store: SyncStorePort,
+  pending: SyncPendingBatch,
+  allowed: ReadonlySet<string> | undefined,
+  captures: CaptureSharing,
+): Promise<boolean> {
+  for (const state of pending.states) {
+    if (state.kind !== 'upsert' || state.obsId == null) continue;
+    const row = await store.getById(state.obsId);
+    if (!row || (allowed && !allowed.has(row.projectId))) return true;
+    if (row.sourceDetail === 'hook' && (!isHookCapture(row) || isHeldCapture(row, captures, Date.now()))) return true;
+    if (!syncEligibility(row, store.projectId(), store.scope(), captures.level).eligible) return true;
+  }
+  return false;
+}
+
+function isUnwantedEntry(entry: ChangeBatch['entries'][number], level: CaptureLevel): boolean {
+  return entry.row !== undefined && isUnwantedCapture(entry.row, level);
+}
+
 /**
- * Drop a queued batch that holds a project which is no longer allowed. The
+ * Drop a queued batch that holds a project or capture no longer allowed. The
  * relay may already have it, so its versions stay used; the empty hash marks
  * the rows as changed and the next push ships them under a newer version.
  */
@@ -360,7 +442,7 @@ function validateBatches(batches: ChangeBatch[], projectId: string, namespace: s
       }
       if (
         entry.kind === 'upsert'
-        && (!Number.isSafeInteger(entry.row!.id) || entry.row!.id < 1 || !eligibleObservations([entry.row!], projectId, scope).eligible.length)
+        && (!Number.isSafeInteger(entry.row!.id) || entry.row!.id < 1 || !eligibleObservations([entry.row!], projectId, scope, 'all').eligible.length)
       ) {
         throw new Error('[memorix] sync batch rejected: ineligible observation payload');
       }
@@ -372,17 +454,22 @@ function validateBatches(batches: ChangeBatch[], projectId: string, namespace: s
   }
 }
 
-function chunkChanges<T extends { entry: ChangeBatch['entries'][number] }>(changes: T[]): T[][] {
+/** Split changes so that each batch fits the relay limit together with its envelope. */
+function chunkChanges<T extends { entry: ChangeBatch['entries'][number] }>(changes: T[], envelope: ChangeBatch): T[][] {
+  const envelopeBytes = Buffer.byteLength(
+    JSON.stringify({ ...envelope, sequence: Number.MAX_SAFE_INTEGER, entries: [] }),
+    'utf8',
+  );
   const chunks: T[][] = [];
   let current: T[] = [];
-  let currentBytes = 2;
+  let currentBytes = envelopeBytes;
   for (const change of changes) {
     const bytes = Buffer.byteLength(JSON.stringify(change.entry), 'utf8') + 1;
-    if (bytes + 2 > MAX_BATCH_BYTES) throw new Error('[memorix] one sync event is too large for the relay');
+    if (envelopeBytes + bytes > MAX_BATCH_BYTES) throw new Error('[memorix] one sync event is too large for the relay');
     if (current.length > 0 && currentBytes + bytes > MAX_BATCH_BYTES) {
       chunks.push(current);
       current = [];
-      currentBytes = 2;
+      currentBytes = envelopeBytes;
     }
     current.push(change);
     currentBytes += bytes;
@@ -416,7 +503,7 @@ async function replaceUnredactedBatches(
         state: state && { ...state, revision: version.revision, contentHash: hash },
       };
     });
-    for (const chunk of chunkChanges(changes)) {
+    for (const chunk of chunkChanges(changes, batch)) {
       const sequence = await store.nextSequence();
       await store.enqueueBatch({
         batch: { ...batch, sequence, producedAt: nowIso(), entries: chunk.map((change) => change.entry) },

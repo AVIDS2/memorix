@@ -22,7 +22,7 @@ import { normalizeHookInput } from './normalizer.js';
 import { declinesMemory } from './prompt-privacy.js';
 import { createRepairTrace } from './repair-trace.js';
 import { capturePersonalPrompt, recallForPrompt } from './prompt-recall.js';
-import { containsCredential } from '../memory/secret-filter.js';
+import { containsCredential, sanitizeCredentials } from '../memory/secret-filter.js';
 import { PROMPT_RECALL_EVENTS } from '../integrations/registry.js';
 import { detectBestPattern, patternToObservationType } from './pattern-detector.js';
 import { isSignificantKnowledge, isRetrievedResult, isTrivialCommand } from './significance-filter.js';
@@ -214,12 +214,12 @@ function extractContent(input: NormalizedHookInput): string {
       parts.push(`File: ${input.toolInput.file_path as string}`);
     }
     if (input.toolInput.content) {
-      parts.push((input.toolInput.content as string).slice(0, 1000));
+      parts.push(sanitizeCredentials(String(input.toolInput.content)).slice(0, 1000));
     }
     if (input.toolInput.old_string || input.toolInput.new_string) {
-      const oldStr = (input.toolInput.old_string as string) ?? '';
-      const newStr = (input.toolInput.new_string as string) ?? '';
-      parts.push(`Edit: ${oldStr.slice(0, 300)} → ${newStr.slice(0, 300)}`);
+      const oldStr = String(input.toolInput.old_string ?? '');
+      const newStr = String(input.toolInput.new_string ?? '');
+      parts.push(`Edit: ${sanitizeCredentials(oldStr).slice(0, 300)} → ${sanitizeCredentials(newStr).slice(0, 300)}`);
     }
     if (input.toolInput.query) parts.push(`Query: ${input.toolInput.query as string}`);
     if (input.toolInput.regex) parts.push(`Search: ${input.toolInput.regex as string}`);
@@ -227,7 +227,7 @@ function extractContent(input: NormalizedHookInput): string {
 
   if (input.toolResult) parts.push(input.toolResult);
 
-  return parts.join('\n').slice(0, MAX_CONTENT_LENGTH);
+  return sanitizeCredentials(parts.join('\n')).slice(0, MAX_CONTENT_LENGTH);
 }
 
 // ─── Observation Building ───
@@ -259,14 +259,14 @@ function generateTitle(input: NormalizedHookInput, patternType: string): string 
     return `${verb} ${filename}`.slice(0, maxLen);
   }
   if (input.command) {
-    return `Ran: ${extractRealCommand(input.command)}`.slice(0, maxLen);
+    return sanitizeCredentials(`Ran: ${extractRealCommand(input.command)}`).slice(0, maxLen);
   }
   if (input.userPrompt) {
-    return input.userPrompt.slice(0, maxLen);
+    return sanitizeCredentials(input.userPrompt).slice(0, maxLen);
   }
   if (input.toolName) {
     const query = (input.toolInput as any)?.query ?? (input.toolInput as any)?.regex ?? '';
-    if (query) return `${input.toolName}: ${query}`.slice(0, maxLen);
+    if (query) return sanitizeCredentials(`${input.toolName}: ${query}`).slice(0, maxLen);
     return `Used ${input.toolName}`.slice(0, maxLen);
   }
   return `Activity (${patternType})`;

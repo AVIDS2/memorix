@@ -4,11 +4,18 @@
 > before resuming substantial work, update it after a material decision or
 > milestone, and do not create parallel progress logs.
 
-**Last updated:** 2026-12-30
+**Last updated:** 2027-01-02
 
 **Global plan:** [plan/README.md](plan/README.md) · **Long-term roadmap:** [docs/ROADMAP-1.9.12-2.0.md](docs/ROADMAP-1.9.12-2.0.md)
 
 **Release cadence** — Bundle compatible changes into patch releases. Reserve larger increments for substantial milestones.
+
+## 2.7.2 release candidate
+
+- Keep private capture exchange, acknowledged relay cleanup and dedicated remote services opt-in. Automatic qualification alone cannot publish a hook draft as project knowledge.
+- Verify combined CLI details and unreviewed capture results, project-scoped lazy vector paging, SDK-issued device grants and retry withdrawal. See [upgrade notes](CHANGELOG.md#272---2027-01-02).
+- Keep [#591](https://github.com/AVIDS2/memorix/issues/591) and [#592](https://github.com/AVIDS2/memorix/issues/592) open for field evidence. The original detection in #327 still lacks an identified sample.
+- Release only after maintainer approval. Publishing a GitHub release starts the npm and MCP Registry workflow.
 
 ## Maintenance after 2.7.0
 

@@ -53,6 +53,32 @@ describe('Claude Code Hook Handler E2E', () => {
     await resetDb();
     closeAllDatabases();
   });
+  it('redacts a token before shortening the title and content', async () => {
+    const token = `gh${'p_'}${'Synthetic0'.repeat(4)}`;
+    for (const [command, output] of [
+      [`curl https://api.example.com/items -H "X-Auth: ${token}"`, 'error: request failed '.repeat(12)],
+      [`deploy ${token}`, 'error: failed '.repeat(141)],
+    ]) {
+      const { observation } = await handleHookEvent({
+        event: 'post_command', agent: 'claude', sessionId: 's', cwd: tmpdir(), timestamp: new Date().toISOString(),
+        raw: {}, command, commandOutput: output,
+      }, { deferMaintenance: true });
+      expect(observation).not.toBeNull();
+      expect(observation!.title + observation!.narrative).not.toContain(token.slice(0, 6));
+    }
+  });
+
+  it('accepts tool input that is not plain text', async () => {
+    for (const value of [[{ type: 'text', text: 'export const retryLimit = 4;' }], { text: 'export const retryLimit = 4;' }]) {
+      for (const toolInput of [{ content: value }, { old_string: value, new_string: value }]) {
+        await expect(handleHookEvent({
+          event: 'post_tool', agent: 'claude', sessionId: 's', cwd: tmpdir(), timestamp: new Date().toISOString(),
+          raw: {}, toolName: 'Write', filePath: '/tmp/a.ts', toolInput,
+        }, { deferMaintenance: true })).resolves.toHaveProperty('output.continue', true);
+      }
+    }
+  });
+
   // ─── PostToolUse: Write (most common during development) ───
   it('should auto-store for Write tool (file creation)', async () => {
     const payload = {

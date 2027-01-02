@@ -180,16 +180,23 @@ describe('detached vector backfill runner', () => {
       MaintenanceTargetStore: vi.fn(function MaintenanceTargetStoreMock() { return { get: vi.fn() }; }),
     }));
     vi.doMock('../../src/runtime/project-maintenance.js', () => ({
-      createProjectMaintenanceHandler: vi.fn(),
+      createProjectMaintenanceHandler: vi.fn(() => vi.fn()),
     }));
 
     try {
       const { executeVectorBackfill } = await import('../../src/runtime/vector-backfill-runner.js');
       const result = await executeVectorBackfill(request);
       expect(result).toEqual({ state: 'idle' });
+      const { MaintenanceJobWorker } = await import('../../src/runtime/maintenance-jobs.js');
+      expect(MaintenanceJobWorker).toHaveBeenCalledWith(expect.anything(), expect.any(Function), {
+        projectId: request.projectId, kinds: ['vector-backfill'],
+      });
+      const { initObservations } = await import('../../src/memory/observations.js');
+      expect(initObservations).toHaveBeenCalledWith(request.dataDir, { forceCorpusLoad: !required, backfillProjectId: request.projectId });
       expect(prepareSearchIndex).toHaveBeenCalledWith({
         awaitMissingVectors: true,
         requirePersistentVectors: required,
+        backfillProjectId: request.projectId,
       });
       expect(events).toEqual(['prepareSearchIndex:true', 'worker.runOnce']);
     } finally {

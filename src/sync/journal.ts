@@ -10,6 +10,7 @@
  */
 import { createHash } from 'node:crypto';
 
+import { isHookCapture } from '../memory/hook-captures.js';
 import type { Observation } from '../types.js';
 import { nextVersion } from './merge.js';
 import { redactObservation } from './redact.js';
@@ -118,14 +119,18 @@ export function computeChanges(input: ComputeInput): ComputedChange[] {
   const at = nowIso();
   const changes: ComputedChange[] = [];
   const seenKeys = new Set<string>();
+  const liveStateByObsId = indexLiveStateByObsId(state);
 
   for (const obs of current) {
     // Reuse the recorded key for this row if one exists (its origin device may
     // differ from us); otherwise derive a fresh one.
-    const priorEntry = findStateByObsId(state, obs.id);
+    const priorEntry = liveStateByObsId.get(obs.id);
     const row = redactObservation(obs);
     const syncKey = priorEntry?.syncKey ?? deriveSyncKey(row, deviceId);
     seenKeys.add(syncKey);
+    // A current code link can qualify a hook without human review. Remember
+    // its key to avoid a false deletion, but only ship the explicit decision.
+    if (obs.sourceDetail === 'hook' && !isHookCapture(obs)) continue;
 
     // Only the redacted copy leaves this device, so it is also the basis for
     // change detection. The local row keeps its original text.
@@ -161,9 +166,11 @@ export function computeChanges(input: ComputeInput): ComputedChange[] {
   return changes;
 }
 
-function findStateByObsId(state: Map<string, SyncRowState>, obsId: number): SyncRowState | undefined {
+/** Index live rows by local id. The first entry wins when an id occurs twice. */
+function indexLiveStateByObsId(state: ReadonlyMap<string, SyncRowState>): Map<number, SyncRowState> {
+  const index = new Map<number, SyncRowState>();
   for (const s of state.values()) {
-    if (s.kind === 'upsert' && s.obsId === obsId) return s;
+    if (s.kind === 'upsert' && s.obsId !== null && !index.has(s.obsId)) index.set(s.obsId, s);
   }
-  return undefined;
+  return index;
 }

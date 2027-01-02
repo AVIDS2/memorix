@@ -24,9 +24,10 @@ const getById = vi.fn();
 const getObservationStore = vi.fn(() => ({ loadByProject, getById }));
 const claimStoreInit = vi.fn();
 const ClaimStore = vi.fn(function ClaimStoreMock() {
-  return { init: claimStoreInit };
+  return { init: claimStoreInit, transaction: (run: () => void) => run() };
 });
 const bindObservationToCode = vi.fn();
+const bindObservationToCodeSync = vi.fn();
 const deriveLowRiskClaimsFromObservation = vi.fn();
 const requalifyClaimsForCodeState = vi.fn();
 const updateObservationAdmission = vi.fn();
@@ -63,6 +64,7 @@ vi.mock('../../src/codegraph/lite-provider.js', () => ({ refreshProjectLite }));
 vi.mock('../../src/codegraph/binder.js', () => ({
   backfillMissingObservationCodeRefs,
   bindObservationToCode,
+  bindObservationToCodeSync,
 }));
 vi.mock('../../src/store/obs-store.js', () => ({ getObservationStore }));
 vi.mock('../../src/store/evidence-store.js', () => ({ EvidenceCardStore }));
@@ -106,6 +108,20 @@ describe('createProjectMaintenanceHandler', () => {
     listObservationRefs.mockReturnValue([]);
     qualifyCandidateFromCurrentCode.mockReturnValue(undefined);
     queueEnqueue.mockReset();
+  });
+
+  it('reschedules claim requalification with the last observation cursor after batched processing', async () => {
+    const observations = Array.from({ length: 21 }, (_, i) => ({ id: i + 101, projectId: 'project-a' }));
+    loadByProject.mockResolvedValue(observations);
+    deriveLowRiskClaimsFromObservation.mockReturnValue([]);
+    const result = await createProjectMaintenanceHandler('project-a', 'C:/memorix-data')(
+      makeJob({ kind: 'claim-requalification', payload: { cursor: 100, limit: 21 } }),
+    );
+    expect(loadByProject).toHaveBeenCalledWith('project-a', { status: 'active', afterId: 100, limit: 21 });
+    expect(bindObservationToCodeSync).toHaveBeenCalledTimes(21);
+    expect(result).toEqual({
+      action: 'reschedule', delayMs: 0, resetAttempts: true, payload: { cursor: 121, limit: 21 },
+    });
   });
 
   it('processes vector work in the requested bounded batch and reschedules remaining work', async () => {

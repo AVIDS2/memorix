@@ -20,11 +20,11 @@ import { initObservationStore } from '../store/obs-store.js';
 import { closeAllDatabases } from '../store/sqlite-db.js';
 import { isSemanticIndexAvailable, semanticIndexEnabled } from '../search/semantic-index.js';
 import { MaintenanceJobStore, MaintenanceJobWorker } from './maintenance-jobs.js';
-import { MaintenanceTargetStore, type MaintenanceTarget } from './maintenance-targets.js';
 import { createProjectMaintenanceHandler } from './project-maintenance.js';
 
 const VECTOR_BACKFILL_LOCK_FILE = '.memorix-vector-backfill.lock';
 const STALE_LOCK_RECOVERY_MS = 24 * 60 * 60 * 1_000;
+const MAX_JOBS_PER_WAKE = 4;
 
 export interface VectorBackfillRequest {
   projectId: string;
@@ -249,46 +249,27 @@ export function launchDetachedVectorBackfill(
 
 /** Run one durable vector-backfill job without sharing the CLI event loop. */
 export async function executeVectorBackfill(request: VectorBackfillRequest) {
+  if (!isNonEmptyString(request.projectId)) throw new Error('Missing vector backfill project');
   initProjectRoot(request.projectRoot);
   loadDotenv(request.projectRoot);
   await initObservationStore(request.dataDir);
-  await initObservations(request.dataDir, { forceCorpusLoad: true });
   const requirePersistentVectors = semanticIndexEnabled() && await isSemanticIndexAvailable();
-  await prepareSearchIndex({ awaitMissingVectors: true, requirePersistentVectors });
+  // A persistent index can supply coverage IDs without hydrating the corpus.
+  // Cache-only providers still need the original eager path.
+  await initObservations(request.dataDir, { forceCorpusLoad: !requirePersistentVectors, backfillProjectId: request.projectId });
+  await prepareSearchIndex({ awaitMissingVectors: true, requirePersistentVectors, backfillProjectId: request.projectId });
 
   const queue = new MaintenanceJobStore(request.dataDir);
-  const targets = new MaintenanceTargetStore(request.dataDir);
-  let preparedRoot = request.projectRoot;
-  const prepareTarget = async (target: MaintenanceTarget): Promise<void> => {
-    if (target.projectRoot === preparedRoot) return;
-    initProjectRoot(target.projectRoot);
-    loadDotenv(target.projectRoot);
-    preparedRoot = target.projectRoot;
-    // The data directory is shared across projects. The in-process index is
-    // intentionally global, so switching the target only changes the config
-    // and the job scope; it does not create another corpus/index copy.
-  };
-
-  const handler = async (job: Parameters<ReturnType<typeof createProjectMaintenanceHandler>>[0]) => {
-    const target = targets.get(job.projectId)
-      ?? (job.projectId === request.projectId
-        ? { projectId: request.projectId, projectRoot: request.projectRoot, dataDir: request.dataDir, updatedAt: Date.now() }
-        : undefined);
-    if (!target) return { action: 'reschedule' as const, delayMs: 30_000 };
-    await prepareTarget(target);
-    return createProjectMaintenanceHandler(job.projectId, target.dataDir, target.projectRoot)(job);
-  };
-
+  // Scope the atomic claim itself. Filtering afterwards would lease other projects' jobs.
   const worker = new MaintenanceJobWorker(
     queue,
-    handler,
-    { kinds: ['vector-backfill'] },
+    createProjectMaintenanceHandler(request.projectId, request.dataDir, request.projectRoot),
+    { projectId: request.projectId, kinds: ['vector-backfill'] },
   );
-  // Drain currently due vector jobs while this one process owns the lock. A
-  // hook storm therefore creates at most one heavy process, and pending jobs
-  // for other projects are picked up without requiring another hook event.
+  // Limit detached work per wake. Jobs not claimed within this budget remain
+  // durable and can be picked up by a later session or wake.
   let result: Awaited<ReturnType<typeof worker.runOnce>> = { state: 'idle' };
-  while (true) {
+  for (let attempt = 0; attempt < MAX_JOBS_PER_WAKE; attempt++) {
     result = await worker.runOnce();
     if (result.state === 'idle') break;
   }

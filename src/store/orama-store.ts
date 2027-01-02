@@ -36,6 +36,7 @@ import { withTimeout, withTimeoutSignal } from '../timeout.js';
 import { getObservationStore } from './obs-store.js';
 import { getResolvedConfig } from '../config/resolved-config.js';
 import { isCjkHeavyQuery } from '../config/retrieval-strategy.js';
+import { containsIdentifier, singleIdentifier } from '../search/technical-identifier.js';
 import { comparisonOperands, labelMatchReasons, promoteComplementaryNeighbors, promoteOverlappingNeighbors, queryOverlapTokens } from '../search/match-reasons.js';
 import { createSemanticDerivedView } from '../search/semantic-view.js';
 import {
@@ -81,6 +82,10 @@ const NON_CJK_HYBRID_SIMILARITY = 0.45;
 const CJK_CHARACTER = /[\p{Unified_Ideograph}\u3040-\u30ff\uac00-\ud7af]/u;
 const CJK_RUN = new RegExp(`${CJK_CHARACTER.source}+`, 'gu');
 
+function hasCjkTokens(query: string): boolean {
+  return CJK_CHARACTER.test(query.normalize('NFKC'));
+}
+
 /** CJK tokenization already emits character and bigram tokens. Fuzzy matching
  * those expanded tokens grows superlinearly on large Orama indexes. */
 export function resolveSearchFuzzyTolerance(query: string, quality: 'fast' | 'balanced' | 'thorough'): number | undefined {
@@ -88,9 +93,9 @@ export function resolveSearchFuzzyTolerance(query: string, quality: 'fast' | 'ba
   // Numeric identifiers are exact lookup terms: fuzzy traversal can turn
   // round27 into round20 (or one issue/version number into another).
   if (/[\p{L}_-]*\d[\p{L}\p{N}_-]*/u.test(query)) return undefined;
-  const characters = [...query];
-  const cjkCount = characters.filter((char) => CJK_CHARACTER.test(char)).length;
-  if (characters.length > 0 && cjkCount / characters.length > 0.3) return undefined;
+  // Orama applies one tolerance to every token. Even a single CJK character
+  // can match unrelated short tokens in a mostly Latin query.
+  if (hasCjkTokens(query)) return undefined;
   return query.length > 6 ? 2 : 1;
 }
 
@@ -288,6 +293,9 @@ async function shouldUsePersistentSearch(
 ): Promise<boolean> {
   const store = getOptionalObservationStore();
   if (!store?.hasLexicalIndex?.()) return false;
+  // A small project shares the same empty Orama index as its larger neighbours.
+  const { usesLazyObservationIndex } = await import('../memory/observations.js');
+  if (usesLazyObservationIndex(store)) return true;
   const rawThreshold = Number.parseInt(process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD ?? '', 10);
   const threshold = Number.isSafeInteger(rawThreshold) && rawThreshold > 0 ? rawThreshold : 10_000;
   const ids = projectIds ?? (projectId ? [projectId] : null);
@@ -369,6 +377,7 @@ function observationToSearchDocument(observation: Observation): MemorixDocument 
 }
 
 type SearchHitLike = {
+  retrievalSources?: IndexEntry['retrievalSources'];
   id: string;
   score: number;
   document: MemorixDocument;
@@ -403,6 +412,7 @@ async function searchPersistentLexically(
     let window = want;
     for (;;) {
       const rows = await store.searchLexical({
+        ...(options.unboundRead ? { prefix: true } : {}),
         query: options.query ?? '',
         projectId: projectIds ?? options.projectId,
         status: options.status === 'all' ? 'all' : (options.status ?? 'active'),
@@ -637,6 +647,24 @@ async function searchPersistentSemantically(
     });
     if (vectorRows === null) return null;
 
+    // A newly created persistent index can be empty while Orama already
+    // has vectors. Keep the SQLite lexical votes and hydrate both sources
+    // from the canonical store before applying the usual visibility policy.
+    if (vectorRows.length === 0 && db && count(db) > 0) {
+      const local = await search(db, {
+        mode: 'vector',
+        vector: { value: queryVector, property: 'embedding' },
+        similarity: NON_CJK_HYBRID_SIMILARITY,
+        limit,
+        ...(projectIds?.length === 1 ? { where: { projectId: projectIds[0] } } : {}),
+      });
+      for (const hit of local.hits) {
+        const doc = hit.document as unknown as MemorixDocument;
+        if (doc.documentType === 'mini-skill') continue;
+        vectorRows.push({ projectId: doc.projectId, observationId: doc.observationId, distance: 1 - hit.score });
+      }
+    }
+
     // Each observation contributes one vote at its first neighbor position.
     // Remove duplicates before hydration so later ranks stay contiguous.
     const seen = new Set<string>();
@@ -681,6 +709,8 @@ async function searchPersistentSemantically(
       const key = makeEntryKey(hit.document.projectId, hit.document.observationId);
       scores.set(key, (scores.get(key) ?? 0) + 0.6 / (RRF_K + index + 1));
     }
+    // Snapshot the lexical votes before the vector pass adds new keys.
+    const lexicalKeys = new Set(scores.keys());
     for (const [index, hit] of vectorHits.entries()) {
       const key = vectorDocumentKeys.get(semanticVectorKey(hit.projectId, hit.observationId));
       if (!key) continue;
@@ -691,21 +721,25 @@ async function searchPersistentSemantically(
     const hits = [...scores.entries()]
       .sort((left, right) => right[1] - left[1])
       .slice(0, limit)
-      .map(([key, score]) => ({
-        id: documents.get(key)!.id,
-        score,
-        document: documents.get(key)!,
-      }));
+      .map(([key, score]): SearchHitLike => {
+        const document = documents.get(key)!;
+        const retrievalSources: NonNullable<IndexEntry['retrievalSources']> = [];
+        if (lexicalKeys.has(key)) retrievalSources.push('fts');
+        if (vectorDocumentKeys.has(semanticVectorKey(document.projectId, document.observationId))) {
+          retrievalSources.push('vector');
+        }
+        return { id: document.id, score, document, retrievalSources };
+      });
     // Keep a vector-only result set useful when the FTS tokenizer cannot see
     // the query language (for example a paraphrase or CJK text).
     if (hits.length === 0 && vectorObservations.some(Boolean)) {
       return {
         count: vectorHits.length,
         hits: vectorHits
-          .map((hit, index) => {
+          .map((hit, index): SearchHitLike | null => {
             const key = vectorDocumentKeys.get(semanticVectorKey(hit.projectId, hit.observationId));
             const document = key ? documents.get(key) : undefined;
-            return document ? { id: document.id, score: 0.4 / (RRF_K + index + 1), document } : null;
+            return document ? { id: document.id, score: 0.4 / (RRF_K + index + 1), document, retrievalSources: ['vector'] } : null;
           })
           .filter((hit): hit is SearchHitLike => hit !== null)
           .slice(0, limit),
@@ -1388,7 +1422,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   // Resolve project aliases — safety net for observations not yet migrated to canonical ID.
   // After migration, this is typically a single-element array matching options.projectId.
   let projectIds: string[] | null = null;
-  if (options.projectId) {
+  if (options.projectId && options.exactProject) {
+    projectIds = [options.projectId];
+  } else if (options.projectId) {
     try {
       const { resolveAliases } = await import('../project/aliases.js');
       projectIds = await resolveAliases(options.projectId);
@@ -1503,7 +1539,12 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
   let embeddingUnavailable = false;
   let fallbackUsed = false;
   let fallbackReason: string | undefined;
-  if (quality !== 'fast' && embeddingEnabled && hasQuery && tier !== 'fast') {
+  // With an empty Orama index and the durable vector index explicitly off,
+  // no search path can consume a query vector. Use the available FTS index.
+  const lexicalOnlyEmptyOrama = count(database) === 0 &&
+    (process.env.MEMORIX_SEMANTIC_INDEX === 'off' || process.env.MEMORIX_SEMANTIC_INDEX === 'orama') &&
+    Boolean(getOptionalObservationStore()?.hasLexicalIndex?.());
+  if (quality !== 'fast' && embeddingEnabled && hasQuery && tier !== 'fast' && !lexicalOnlyEmptyOrama) {
     try {
       const provider = await getEmbeddingProvider();
       if (provider) {
@@ -1537,7 +1578,8 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
             options.signal,
           );
           mark('embedding');
-          // Detect CJK-heavy queries: BM25 can't tokenize Chinese/Japanese/Korean well
+          // Keep the existing similarity floor. Short CJK tokens can dominate
+          // lexical scores even when a long Latin identifier dilutes the ratio.
           const cjkRatio = (originalQuery!.match(/[\u4e00-\u9fff\u3040-\u309f\u30a0-\u30ff\uac00-\ud7af]/g) || []).length / originalQuery!.length;
           const isCJKHeavy = cjkRatio > 0.3;
           setMode('hybrid');
@@ -1551,8 +1593,8 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
             // English paraphrase queries were getting clipped just below 0.5
             // even when vector-only search could already find the right memory.
             similarity: isCJKHeavy ? 0.3 : NON_CJK_HYBRID_SIMILARITY,
-            hybridWeights: isCJKHeavy
-              ? { text: 0.2, vector: 0.8 }  // CJK: trust vector over BM25
+            hybridWeights: isCJKHeavy || hasCjkTokens(originalQuery!)
+              ? { text: 0.2, vector: 0.8 }
               : { text: 0.6, vector: 0.4 },
           };
         }
@@ -1591,15 +1633,17 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
       }
     }
   }
-  const persistentCorpusEligible = await shouldUsePersistentSearch(projectIds, options.projectId);
+  // Before binding, even a small SQLite store can be the only populated index.
+  const persistentCorpusEligible = (options.unboundRead && getOptionalObservationStore()?.hasLexicalIndex?.())
+    || await shouldUsePersistentSearch(projectIds, options.projectId);
   // `embeddingEnabled` alone misses the common case: embedding is configured
   // (enabled) but the current provider is unavailable, has incompatible
   // dimensions, or failed at runtime. Without this per-query state, those
   // failures leave queryVector null AND canUsePersistentLexical false, so
   // neither the semantic nor lexical persistent path runs — a silent,
   // deterministic empty result despite the FTS5 index having real matches.
-  const canUsePersistentLexical = persistentCorpusEligible && Boolean(hasQuery) && !queryVector &&
-    (quality === 'fast' || tier === 'fast' || !embeddingEnabled || embeddingUnavailable);
+  const canUsePersistentLexical = (persistentCorpusEligible || lexicalOnlyEmptyOrama) && Boolean(hasQuery) && !queryVector &&
+    (quality === 'fast' || tier === 'fast' || !embeddingEnabled || embeddingUnavailable || lexicalOnlyEmptyOrama);
   // 10000 only decides whether the whole corpus is hydrated into Orama.
   // A small project still fuses Lance with FTS once a query vector exists.
   const lexicalReady = Boolean(getOptionalObservationStore()?.hasLexicalIndex?.());
@@ -1625,6 +1669,19 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
 
   if (persistent) {
     results = persistent;
+    // In lazy mode SQLite holds observations, but promoted instructions
+    // still live in Orama. Keep project filtering on both sources.
+    if (hasQuery && projectIds && !options.type && count(database) > 0 &&
+        (!options.source || options.source === 'agent') && durableStore &&
+        (await import('../memory/observations.js')).usesLazyObservationIndex(durableStore)) {
+      const skills = await search(database, {
+        ...stripVectorSearchParams(searchParams),
+        includeVectors: false,
+        where: { ...filters, documentType: 'mini-skill' },
+      });
+      const hits = [...results.hits, ...skills.hits];
+      results = { ...results, count: hits.length, hits } as typeof results;
+    }
     if (persistentBrowseUsed) {
       setMode('sqliteBrowse');
       mark('sqliteBrowse');
@@ -1688,6 +1745,19 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     });
     const added = exactHits.filter(hit => !existing.has(makeEntryKey(hit.document.projectId, hit.document.observationId)));
     results = { ...results, count: results.count + added.length, hits: [...hits, ...added] } as SearchResultLike;
+  }
+
+  // SQLite covers observations only. Keep the promoted instructions already
+  // indexed by the freshness gate, without loading the observation corpus.
+  if (persistent && options.unboundRead && !options.type && count(database) > 0 &&
+      (!options.source || options.source === 'agent')) {
+    const skills = await search(database, {
+      ...stripVectorSearchParams(searchParams),
+      includeVectors: false,
+      where: { ...filters, documentType: 'mini-skill' },
+    });
+    const hits = [...results.hits, ...skills.hits];
+    results = { ...results, count: hits.length, hits } as typeof results;
   }
 
   // Status filter: default to 'active' only
@@ -1991,6 +2061,28 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     intermediate = applySurfacedDemotion(intermediate, options.surfacedIds);
   }
 
+  // Resolve case and punctuation collisions only within the authorized window.
+  // Respect exact titles, session demotion, chronological order and automatic recall.
+  if (persistent && queryVector && originalQuery && quality === 'balanced' && !options.automaticRecall &&
+      !exactKeys.size && !options.surfacedIds?.length && !intentResult?.preferChronological && intermediate.length > 1) {
+    const identifier = singleIdentifier(originalQuery);
+    if (identifier) {
+      const matches = new Set<string>();
+      for (const doc of [...readable.map(hit => hit.document as MemorixDocument), ...lexicalSupplements]) {
+        if (containsIdentifier([doc.title, doc.entityName, doc.narrative, doc.facts, doc.filesModified], identifier)) {
+          matches.add(makeEntryKey(doc.projectId, doc.observationId));
+        }
+      }
+      const index = intermediate.findIndex(entry => matches.has(makeEntryKey(entry.projectId, entry.id)));
+      if (index > 0) {
+        const [match] = intermediate.splice(index, 1);
+        // Keep the ordering consistent with scores through the downstream
+        // provenance and entity tie-breaks (at most 1.06 * 1.08).
+        intermediate.unshift({ ...match, score: Math.max(intermediate[0].score * 1.15, match.score) });
+      }
+    }
+  }
+
   // Keep the filtered tail separate from local tie-breaking and fallback order.
   const filteredCandidates = intermediate;
   // Session demotion can over-fetch even when no project or exact title is selected.
@@ -2187,9 +2279,10 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     // punctuation can be significant in identifiers, patterns and paths.
     const sentenceLiteral = queryLower.trim().match(/^([\p{L}\p{N}_]{2,})[。！？]$/u)?.[1];
     const entryMap = new Map(entries.map(e => [makeEntryKey(e.projectId, e.id), e]));
-    const explain = (doc: MemorixDocument, mode: string) => {
+    const explain = (doc: MemorixDocument, mode: string, sources?: IndexEntry['retrievalSources']) => {
       const entry = entryMap.get(makeEntryKey(doc.projectId, doc.observationId));
       if (!entry) return;
+      if (sources?.length) entry.retrievalSources = sources;
 
       const fieldHits: string[] = [];
       const fields: [string, string][] = [
@@ -2224,7 +2317,9 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
     };
     // Supplemental rows came from FTS even when the query used vector order.
     for (const doc of lexicalSupplements) explain(doc, 'fulltext');
-    for (const hit of results.hits) explain(hit.document as unknown as MemorixDocument, requestMode);
+    for (const hit of results.hits) {
+      explain(hit.document as unknown as MemorixDocument, requestMode, 'retrievalSources' in hit ? hit.retrievalSources : undefined);
+    }
   }
 
   // Apply token budget if specified (inspired by MemCP)

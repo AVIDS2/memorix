@@ -188,6 +188,8 @@ export function getLoadedEnvValue(key: string): string | undefined {
 // ANUBIS_ROUTER_API_KEY     - Anubis Router memory preset key (only when selected; agent lane inherits it when [agent] is unset)
 // TRUSTEDROUTER_API_KEY     - TrustedRouter memory preset key (only when selected; agent lane inherits it when [agent] is unset)
 // MARTLLM_API_KEY           - MartLLM memory preset key (only when selected; agent lane inherits it when [agent] is unset)
+// XINDU_API_KEY             - Xindu memory preset key (only when selected)
+// AIAPI_NETWORK_API_KEY     - AI API (aiapi.network) memory preset key (only when selected; agent lane inherits it when [agent] is unset)
 // MINIMAX_API_KEY           — MiniMax global image/video generation key
 // MINIMAX_CN_API_KEY        — MiniMax China-region image/video generation key
 // MINIMAX_REGION            — MiniMax region: global or cn

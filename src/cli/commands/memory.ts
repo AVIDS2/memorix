@@ -1,9 +1,12 @@
 import path from 'node:path';
+import { remoteProfileSelected, remoteReadConfigured } from '../invocation.js';
 import { readTopicDetail, validateTopicKey } from '../../memory/topic-detail.js';
 import { sanitizeCredentials } from '../../memory/secret-filter.js';
-import type { Observation } from '../../types.js';
+import type { IndexEntry, Observation, ObservationReader } from '../../types.js';
 import { defineCommand } from 'citty';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
+import { searchHookCaptures } from '../../compact/captures.js';
+import { resolveAliases } from '../../project/aliases.js';
 import { resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
 import { listObservationRevisions } from '../../memory/observation-history.js';
 import { formatGraphContextPrompt } from '../../memory/graph-context.js';
@@ -33,6 +36,7 @@ export default defineCommand({
   },
   args: {
     query: { type: 'string', description: 'Search query' },
+    'include-details': { type: 'boolean', description: 'Include readable observation documents in search JSON' },
     maxTokens: { type: 'string', description: 'Maximum transfer text tokens (1-600)' },
     includePortable: { type: 'boolean', description: 'Include approved owner procedures in transfer results' },
     text: { type: 'string', description: 'Narrative text for memory store' },
@@ -46,11 +50,13 @@ export default defineCommand({
     ids: { type: 'string', description: 'Comma-separated observation IDs' },
     id: { type: 'string', description: 'Single observation ID' },
     revision: { type: 'string', description: 'Observation revision to restore' },
+    'expected-revision': { type: 'string', description: 'Remote write precondition (0 for a new topic)' },
     status: { type: 'string', description: 'Resolved or archived' },
     topicKey: { type: 'string', description: 'Stable project key for store or exact detail lookup' },
     action: { type: 'string', description: 'Secondary action for advanced memory commands' },
     limit: { type: 'string', description: 'Limit for search/recent output' },
     quality: { type: 'string', description: 'Retrieval profile: fast, balanced (default), or thorough' },
+    retrieval: { type: 'string', description: 'Remote search only: keyword, vector, or hybrid' },
     graphLimit: { type: 'string', description: 'Limit for graph-context output' },
     graphQuery: { type: 'string', description: 'Query for graph-context packet' },
     format: { type: 'string', description: 'Output format for graph-context: summary or prompt' },
@@ -75,20 +81,56 @@ export default defineCommand({
     out: { type: 'string', description: 'Output directory for Markdown projection (default: <projectRoot>/.memorix/projection)' },
     includeInactive: { type: 'boolean', description: 'Include resolved, archived, and superseded records in Markdown projection' },
     'include-inactive': { type: 'boolean', description: 'Kebab-case alias for --includeInactive' },
+    includeCaptures: { type: 'boolean', description: 'Include unreviewed automatic hook captures in search and detail' },
+    'include-captures': { type: 'boolean', description: 'Kebab-case alias for --includeCaptures' },
     json: { type: 'boolean', description: 'Emit machine-readable JSON output' },
   },
-  run: async ({ args }) => {
+  run: async ({ args, rawArgs }) => {
+    if (remoteProfileSelected() && rawArgs?.[0] === 'long-term') {
+      const json = rawArgs.some(arg => ['--briefJson', '--brief-json', '--json'].includes(arg));
+      try {
+        const { runPersonalCli } = await import('../remote-personal.js');
+        await runPersonalCli(rawArgs.slice(1), json);
+      } catch (error) {
+        emitError(error instanceof Error ? error.message : 'Personal memory unavailable.', json);
+      }
+      return;
+    }
     const action = (args._ as string[])?.[0] || '';
     const positional = ((args._ as string[]) ?? []).slice(1);
+    if (remoteProfileSelected() && ['store', 'resolve', 'archive'].includes(action)) {
+      try {
+        const { remoteWrite } = await import('../remote-write.js');
+        await remoteWrite(action, args, positional);
+      } catch (error) {
+        emitError(error instanceof Error ? error.message : 'Remote write failed.', !!args.json);
+      }
+      return;
+    }
     const longTermAction = action === 'long-term'
       ? (positional[0] || asStringArg(args.action) || 'list').trim().toLowerCase()
       : undefined;
+    // Partial configuration must fail closed before local identity, storage or embedding setup.
+    if (remoteReadConfigured()) {
+      try {
+        const { runRemoteRead } = await import('../remote-read.js');
+        const input = action === 'search' ? getStringArg(args.query, positional) : getIdArg(args, positional);
+        await runRemoteRead(action, args, input ?? '', !!args.json);
+      } catch (error) {
+        emitError(error instanceof Error ? error.message : 'Remote memory read failed.', !!args.json);
+      }
+      return;
+    }
     const asJson = !!args.json;
+    const includeCaptures = Boolean(args.includeCaptures || args['include-captures']);
 
     try {
+      if (args.retrieval != null) throw new Error('--retrieval requires a configured remote search endpoint.');
       const readOnlyActions = new Set(['', 'privacy', 'local', 'search', 'transfer', 'graph-context', 'recent', 'suggest-topic-key', 'detail', 'timeline', 'history', 'project-md', 'export-md']);
+      if (remoteProfileSelected()) throw new Error('Unsupported remote operation. Local access is disabled.');
       const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
+      if (args['expected-revision'] != null) throw new Error('--expected-revision requires a remote writer.');
       const context = readOnlyActions.has(action) || longTermReadOnly
         ? await getCliReadContext({ searchIndex: needsSearchIndex })
         : await getCliProjectContext({ searchIndex: true });
@@ -156,6 +198,11 @@ export default defineCommand({
           return;
         }
         case 'search': {
+          const includeDetails = args['include-details'] === true;
+          if (includeDetails && !asJson) {
+            emitError('--include-details requires --json');
+            return;
+          }
           const query = getStringArg(args.query as string | undefined, positional);
           if (!query) {
             emitError('query is required for "memorix memory search"', asJson);
@@ -172,7 +219,18 @@ export default defineCommand({
             reader,
             ...(status ? { status } : {}),
           }, 'cli');
-          emitResult({ project, entries: result.entries, retrieval: result.receipt }, result.formatted, asJson);
+          const output = { project, entries: result.entries, retrieval: result.receipt };
+          const details = includeDetails ? { documents: await searchDocuments(result.entries, project.id, reader) } : {};
+          if (includeCaptures) {
+            const captures = await searchHookCaptures({ query, limit, projectId: project.id, status }, 'cli');
+            emitResult(
+              { ...output, ...details, captures: captures.entries },
+              `${result.formatted}\n\n${captures.formatted}`,
+              asJson,
+            );
+            return;
+          }
+          emitResult({ ...output, ...details }, result.formatted, asJson);
           return;
         }
 
@@ -305,7 +363,12 @@ export default defineCommand({
               ? `obs:${numericId}@${project.id}`
               : ref;
           });
-          const result = await compactDetail(scopedRefs, { reader });
+          const result = await compactDetail(scopedRefs, {
+            reader,
+            ...(includeCaptures
+              ? { captureProjectIds: await resolveAliases(project.id).catch(() => [project.id]) }
+              : {}),
+          });
           if (scopedRefs.length === 1 && result.documents.length === 0) {
             emitError(`No readable memory found for ${scopedRefs[0]}.`, asJson);
             return;
@@ -845,6 +908,17 @@ export default defineCommand({
   },
 });
 
+async function searchDocuments(entries: IndexEntry[], projectId: string, reader: ObservationReader) {
+  // A mini-skill can share its numeric ID with an unrelated observation.
+  const refs = entries
+    .filter(entry => entry.documentType !== 'mini-skill')
+    .map(entry => ({ id: entry.id, projectId: entry.projectId ?? projectId }));
+  const details = refs.length ? (await compactDetail(refs, { reader })).documents : [];
+  // An index fallback may resolve a numeric ID in a different project.
+  const byRef = new Map(details.map(doc => [`${doc.projectId}:${doc.observationId}`, doc]));
+  return refs.flatMap(ref => byRef.get(`${ref.projectId}:${ref.id}`) ?? []);
+}
+
 /**
  * Read a free-text citty named argument with positional fallback.
  *
@@ -899,15 +973,16 @@ function printMemoryUsage(): void {
   console.log('  memorix memory learn (reads paired test receipts as JSON on stdin)');
   console.log('');
   console.log('Usage:');
-  console.log('  memorix memory search --query "timeout bug" [--limit 10] [--quality fast|balanced|thorough]');
+  console.log('  memorix memory search --query "timeout bug" [--limit 10] [--quality fast|balanced|thorough] [--include-captures]');
   console.log('  memorix memory recent [--limit 10]');
+  console.log('  memorix memory search --query "timeout bug" --json --include-details');
   console.log('  memorix memory detail --topic-key <key> [--json]');
   console.log('  memorix memory store --text "..." [--title "..."] [--type discovery] [--entity <name>] [--topic-key <key>] [--facts a,b] [--files a,b] [--concepts a,b] [--visibility project|personal|team]');
   console.log('  The same project and the same --topic-key update the existing observation and return upserted: true.');
   console.log('  memorix remember does not forward --entity or --topic-key.');
   console.log('  memorix memory suggest-topic-key --type decision --title "..."');
   console.log('  memorix memory detail --id 42');
-  console.log('  memorix memory detail obs:42@org/project');
+  console.log('  memorix memory detail obs:42@org/project [--include-captures]');
   console.log('  memorix memory timeline --id 42 [--before 3 --after 3]');
   console.log('  memorix memory history --id 42');
   console.log('  memorix memory restore --id 42 --revision 1');

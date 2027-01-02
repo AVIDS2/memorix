@@ -8,6 +8,12 @@ export interface CliInvocation {
 
 type InvocationOption = 'projectRoot' | 'actorId';
 
+/** Any partial remote profile must stop before local memory or identity initialization. */
+export function remoteProfileSelected(): boolean {
+  return ['MEMORIX_REMOTE_PERSONAL_URL', 'MEMORIX_REMOTE_DEVICE_TOKEN', 'MEMORIX_REMOTE_URL', 'MEMORIX_REMOTE_WRITE_URL']
+    .some(key => process.env[key] !== undefined);
+}
+
 const GLOBAL_OPTIONS: Record<string, InvocationOption> = {
   '--cwd': 'projectRoot',
   '--project-root': 'projectRoot',
@@ -72,6 +78,15 @@ export function normalizeCliInvocation(argv: string[] = process.argv): CliInvoca
     const { name, value: inlineValue } = readOption(argument);
     const target = GLOBAL_OPTIONS[name];
     if (!target) {
+      if (name === '--after-archive' && normalized[2] === 'memory' && normalized[3] === 'long-term' &&
+          !remoteProfileSelected()) {
+        throw new Error('--after-archive requires the remote personal service.');
+      }
+      // Route context through the same strict parser and remote-only guard as long-term commands.
+      if (normalized.length === 2 && argument === 'context' && remoteProfileSelected()) {
+        normalized.push('memory', 'long-term', 'context');
+        continue;
+      }
       const alias = FLAG_ALIASES[name];
       normalized.push(alias
         ? (inlineValue === undefined ? alias : `${alias}=${inlineValue}`)
@@ -85,6 +100,13 @@ export function normalizeCliInvocation(argv: string[] = process.argv): CliInvoca
     }
     invocation[target] = value;
     if (inlineValue === undefined) index += 1;
+  }
+
+  if (remoteProfileSelected()) {
+    if (invocation.actorId) throw new Error('Remote commands use device grants, not actor overrides.');
+    if (!['memory', 'search', 'help', '--help', '-h', '--version'].includes(normalized[2])) {
+      throw new Error('Unsupported remote command. Local access is disabled.');
+    }
   }
 
   if (invocation.projectRoot) {
@@ -106,6 +128,11 @@ export function normalizeCliInvocation(argv: string[] = process.argv): CliInvoca
 
   process.argv = normalized;
   return invocation;
+}
+
+/** Even a partial remote configuration must never select a local data store. */
+export function remoteReadConfigured(): boolean {
+  return process.env.MEMORIX_REMOTE_URL !== undefined || process.env.MEMORIX_REMOTE_DEVICE_TOKEN !== undefined;
 }
 
 export function getCliInvocation(): CliInvocation {

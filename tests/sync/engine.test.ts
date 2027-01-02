@@ -54,6 +54,7 @@ class FakeStore implements SyncStorePort {
   async getById(id: number) { return this.rows.get(id); }
   async recordConflict(conflict: SyncConflict) { this.conflicts.push(conflict); }
   async nextSequence() { return ++this.seq; }
+  async lastSequence() { return this.seq; }
   find(title: string) { return [...this.rows.values()].find((r) => r.title === title); }
 }
 
@@ -95,6 +96,44 @@ class FakeRemote implements SyncRemote {
 const both = { push: true, pull: true, dryRun: false };
 
 describe('runSync end-to-end', () => {
+  it('keeps hook drafts on the source device and only publishes the reviewed version once', async () => {
+    const remote = new FakeRemote();
+    const row = obs({ id: 1, title: 'private draft', sourceDetail: 'hook', visibility: 'project' });
+    const store = new FakeStore('A', [row]);
+    for (const admissionState of ['candidate', 'ephemeral', undefined, 'qualified'] as const) {
+      store.rows.set(1, admissionState ? { ...row, admissionState } : row);
+      await runSync(store, remote, { deviceId: 'A', ...both, pull: false });
+      expect(remote.batches).toHaveLength(0);
+      expect(store.pending).toHaveLength(0);
+    }
+    // Maintenance can qualify the hook automatically. Only publish the explicit review.
+    store.rows.set(2, obs({ id: 2, sourceDetail: 'explicit', admissionState: 'qualified', title: 'reviewed decision' }));
+    await runSync(store, remote, { deviceId: 'A', ...both });
+    await runSync(store, remote, { deviceId: 'A', ...both });
+    expect(remote.batches).toHaveLength(1);
+    expect(remote.batches[0].entries.map(entry => entry.row?.title)).toEqual(['reviewed decision']);
+    expect(JSON.stringify(remote.batches)).not.toContain('private draft');
+  });
+
+  it('withdraws a previously queued auto-qualified hook without publishing a deletion', async () => {
+    const remote = new FakeRemote();
+    const row = obs({ id: 1, sourceDetail: 'hook', admissionState: 'qualified', topicKey: 'draft' });
+    const store = new FakeStore('A', [row]);
+    const hash = contentHash(row);
+    store.seq = 1;
+    store.pending.push({
+      batch: {
+        formatVersion: 3, namespace: syncNamespace('p'), projectId: 'p', deviceId: 'A', sequence: 1,
+        producedAt: '2026-01-01T00:00:00.000Z',
+        entries: [{ syncKey: 'p:p:t:draft', kind: 'upsert', version: { revision: 1, writer: 'A' }, contentHash: hash, row }],
+      },
+      states: [{ projectId: 'p', syncKey: 'p:p:t:draft', obsId: 1, revision: 1, writer: 'A', kind: 'upsert', contentHash: hash, shippedSeq: 1 }],
+    });
+    await runSync(store, remote, { deviceId: 'A', ...both });
+    expect(store.pending).toHaveLength(0);
+    expect(remote.batches).toHaveLength(0);
+  });
+
   it('replicates a new observation from A to B (independent local ids)', async () => {
     const remote = new FakeRemote();
     const A = new FakeStore('A', [obs({ id: 1, title: 'hello', updatedAt: '2026-02-01T00:00:00.000Z' })]);
@@ -251,6 +290,42 @@ describe('runSync end-to-end', () => {
     expect(remote.batches).toHaveLength(1);
   });
 
+  it.each<[string, (store: FakeStore) => void]>([
+    ['made personal', (store) => { store.rows.set(1, { ...store.rows.get(1)!, visibility: 'personal' }); }],
+    ['shared with one agent', (store) => { store.rows.set(1, { ...store.rows.get(1)!, sharedWithAgentIds: ['agent-b'] }); }],
+    ['deleted', (store) => { store.rows.delete(1); }],
+  ])('never sends a queued note that was %s before the retry', async (_change, change) => {
+    const remote = new FakeRemote();
+    remote.failNextPush = true;
+    const A = new FakeStore('A', [obs({ id: 1, title: 'withdrawn-note' }), obs({ id: 2, title: 'other-note' })]);
+    const B = new FakeStore('B');
+    await expect(runSync(A, remote, { deviceId: 'A', ...both })).rejects.toThrow('temporary remote failure');
+    change(A);
+    await runSync(A, remote, { deviceId: 'A', ...both });
+    expect(JSON.stringify(remote.batches)).not.toContain('withdrawn-note');
+    expect(A.pending).toHaveLength(0);
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    expect([...B.rows.values()].map((row) => row.title)).toEqual(['other-note']);
+    expect((await runSync(A, remote, { deviceId: 'A', ...both })).pushed).toBe(0);
+  });
+
+  it('retracts a queued note that had already reached the relay when it became personal', async () => {
+    const remote = new FakeRemote();
+    const push = remote.push.bind(remote);
+    remote.push = async (batch) => { await push(batch); throw new Error('connection lost'); };
+    const A = new FakeStore('A', [obs({ id: 1, title: 'withdrawn-note' })]);
+    const B = new FakeStore('B');
+    await expect(runSync(A, remote, { deviceId: 'A', ...both })).rejects.toThrow('connection lost');
+    remote.push = push;
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    expect(B.find('withdrawn-note')).toBeDefined();
+    A.rows.set(1, { ...A.rows.get(1)!, visibility: 'personal' });
+    await runSync(A, remote, { deviceId: 'A', ...both });
+    await runSync(B, remote, { deviceId: 'B', ...both });
+    expect(B.find('withdrawn-note')).toBeUndefined();
+    expect(A.find('withdrawn-note')).toBeDefined();
+  });
+
   it('fails closed on a foreign project or tampered content hash', async () => {
     const remote = new FakeRemote();
     remote.batches.push({
@@ -301,6 +376,22 @@ describe('runSync end-to-end', () => {
     const report = await runSync(B, remote, { deviceId: 'B', push: false, pull: true, dryRun: false });
     expect(report.pulledBatches).toBe(105);
     expect(B.cursor.applied.remote).toBe(105);
+  });
+
+  it('splits a push whose entries only exceed the batch limit together with the envelope', async () => {
+    // Sweep the total entry size across the limit in steps smaller than the
+    // envelope, so one of the pairs lands between the two sums.
+    for (let size = 374_300; size <= 375_000; size += 40) {
+      const remote = new FakeRemote();
+      const A = new FakeStore('A', [
+        obs({ id: 1, title: 'first', narrative: 'x'.repeat(size) }),
+        obs({ id: 2, title: 'second', narrative: 'x'.repeat(size) }),
+      ]);
+      expect((await runSync(A, remote, { deviceId: 'A', ...both })).pushed).toBe(2);
+      for (const batch of remote.batches) {
+        expect(Buffer.byteLength(JSON.stringify(batch), 'utf8')).toBeLessThanOrEqual(750_000);
+      }
+    }
   });
 
   it('replicates other-project rows when scope is user', async () => {

@@ -29,9 +29,12 @@ export default defineConfig([
     // The runtime is loaded after heap selection. Like the dedicated hooks,
     // it needs the ESM require shim but must never start another launcher.
     entry: {
+      'cli/remote-read-entry': 'src/cli/remote-read-entry.ts',
       'cli/stdio-host': 'src/cli/stdio-host.ts',
       'cli/stdio-entry': 'src/cli/stdio-entry.ts',
       'cli/resources-entry': 'src/cli/resources-entry.ts',
+      'cli/personal-entry': 'src/cli/personal-entry.ts',
+      'cli/personal-sync-module': 'src/cli/remote-personal-sync.ts',
       'cli/stdio-bootstrap': 'src/cli/stdio-bootstrap.ts',
       'cli/stdio-runtime': 'src/server/modern-mcp-bridge.ts',
       'cli/index-runtime': 'src/cli/index.ts',

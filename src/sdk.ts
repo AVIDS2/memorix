@@ -31,6 +31,7 @@ import type {
   ExecutionOutcome,
 } from './types.js';
 import path from 'node:path';
+import { bindRemoteProject, type RemoteProjectSelection } from './project/remote-binding.js';
 import {
   createDeviceMemoryAnchor,
   createGitMemoryAnchor,
@@ -48,11 +49,15 @@ import { retrievalFacade } from './search/retrieval-facade.js';
 
 // ── Re-exports for convenience ──────────────────────────────────────
 
+export { reviewPersonalMemories, previewPersonalArchive, applyPersonalArchive } from './remote/personal-bulk.js';
 export type { DeviceState, DeviceStateQuery } from './memory/device-state.js';
+export { registerRemoteProject, lookupRemoteProject } from './project/remote-registry.js';
 export { selectIssueHistory, type IssueHistoryEntry } from './search/issue-history.js';
 export { createMemorixServer } from './server.js';
+export { grantRemotePersonalAccess, revokeRemotePersonalAccess } from './project/personal-access.js';
 export type { CreateMemorixServerOptions } from './server.js';
 export { detectProject, detectProjectWithDiagnostics } from './project/detector.js';
+export { resolveGitRemoteIdentity } from './project/remote-identity.js';
 export {
   createDeviceMemoryAnchor,
   createGitMemoryAnchor,
@@ -64,16 +69,26 @@ export {
   type CreateWorkspaceAnchorInput,
 } from './core/memory-anchor.js';
 export * from './types.js';
+export { searchSnapshot, type SnapshotSearchOptions, type SnapshotDocument } from './search/snapshot-search.js';
 export {
   prepareMemoryReader, readMemory, type ReaderOptions, type MemoryRequest, type MemoryResponder, type MemoryPassage,
 } from './search/memory-reader.js';
 export { rerankMemoryPassages } from './search/passage-ranking.js';
+export {
+  previewPersonalImport, applyPersonalImport, previewPersonalReturn, restorePersonalCopy,
+  type PersonalImport, type PersonalRecovery, type PersonalCheckpoint,
+} from './remote/personal-migration.js';
 export type { ObservationRevisionView } from './memory/observation-history.js';
+export { previewPersonalErasure, applyPersonalErasure } from './remote/personal-erase.js';
 export { reviewMemory, type EvidenceLine, type EvidenceResult, type EvidenceVerdict, type ReviewOptions } from './search/evidence-review.js';
 export {
   readAdaptiveMemory, type AdaptiveReaderOptions, type AdaptiveReadResult, type ReadDecision, type ReadTrigger,
 } from './search/adaptive-reader.js';
 export type { StyleHint } from './memory/preference-signals.js';
+export {
+  issueRemoteDevice, authorizeRemoteDevice, revokeRemoteDevice,
+  type RemoteDeviceGrant, type RemoteProjectLookup,
+} from './project/device-access.js';
 export type { CompanionOptions, CompanionTurn, CompanionExport, CompanionExportRecord } from './memory/companion.js';
 export {
   rankConversation, conversationExcerpt, type ConversationVector, type ConversationEmbedder,
@@ -81,8 +96,12 @@ export {
 
 // ── SDK Client ──────────────────────────────────────────────────────
 
+export type { RemoteProjectSelection } from './project/remote-binding.js';
+
 /** Options for creating a MemoryClient (supports Git repos and non-Git embodied devices). */
 export interface MemoryClientOptions {
+  /** Server-side selection from trusted grants. Requires an explicit absolute dataDir. */
+  remoteProject?: RemoteProjectSelection;
   /** Absolute path to a Git project root (standard coding-agent anchor). */
   projectRoot?: string;
   /** Embodied / edge device identifier (enables Git-free local SQLite memory). */
@@ -190,7 +209,7 @@ export class MemoryClient {
   private _sdkRefRegistered = false;
 
   /** @internal — use createMemoryClient() instead */
-  constructor(projectId: string, projectRoot: string, dataDir: string, anchor?: MemoryAnchor) {
+  constructor(projectId: string, projectRoot: string, dataDir: string, anchor?: MemoryAnchor, private readonly exactProject = false) {
     this._projectId = projectId;
     this._projectRoot = projectRoot;
     this._dataDir = dataDir;
@@ -351,6 +370,7 @@ export class MemoryClient {
     const searchOpts: SearchOptions = {
       query: options.query,
       projectId: this._projectId,
+      ...(this.exactProject ? { exactProject: true } : {}),
       limit: options.limit ?? 20,
       type: options.type,
       source: options.source,
@@ -496,6 +516,22 @@ export class MemoryClient {
  * This initializes SQLite, loads observations, and prepares the search index.
  * Each client is independent — you can have multiple clients for different projects.
  *
+ * A trusted server without a checkout can select a registered Git project.
+ * Authenticate and authorize the caller for this origin before opening the client.
+ * The host owns the absolute data directory and the full, unique binding list.
+ * Never spread request bodies into SDK options. This client uses local SQLite.
+ *
+ * @example
+ * ```ts
+ * const client = await createMemoryClient({
+ *   dataDir: '/srv/memorix/data',
+ *   remoteProject: {
+ *     origin: 'https://git.example.org/team/library',
+ *     bindings: [{ origin: 'https://git.example.org/team/library', projectId: 'old-team/library' }],
+ *   },
+ * });
+ * ```
+ *
  * @example
  * ```ts
  * import { createMemoryClient } from 'memorix/sdk';
@@ -521,7 +557,15 @@ export async function createMemoryClient(options: MemoryClientOptions): Promise<
   const { projectRoot, deviceId, environmentId, silent = false } = options;
   let anchor: MemoryAnchor;
 
-  if (options.anchor) {
+  if (options.remoteProject !== undefined) {
+    if (projectRoot !== undefined || deviceId !== undefined || environmentId !== undefined || options.anchor !== undefined) {
+      throw new Error('[memorix-sdk] Remote project selection cannot be mixed with local selectors');
+    }
+    if (!options.dataDir || !path.isAbsolute(options.dataDir)) {
+      throw new Error('[memorix-sdk] Remote project selection requires an absolute dataDir');
+    }
+    anchor = bindRemoteProject(options.remoteProject);
+  } else if (options.anchor) {
     anchor = options.anchor;
   } else if (deviceId) {
     anchor = createDeviceMemoryAnchor({
@@ -550,7 +594,7 @@ export async function createMemoryClient(options: MemoryClientOptions): Promise<
   const { getProjectDataDir } = await import('./store/persistence.js');
   const dataDir = options.dataDir ? path.resolve(options.dataDir) : await getProjectDataDir(anchor.id);
 
-  const client = new MemoryClient(anchor.id, anchor.rootPath ?? '', dataDir, anchor);
+  const client = new MemoryClient(anchor.id, anchor.rootPath ?? '', dataDir, anchor, options.remoteProject !== undefined);
   await client._init(silent);
   return client;
 }

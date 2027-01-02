@@ -23,6 +23,7 @@ import { getDatabase, closeDatabase } from './sqlite-db.js';
 import { capturePriorTopicRevision } from './observation-history-store.js';
 import { retrySqliteBusy } from './sqlite-reliability.js';
 import {
+  hookCaptureClauses,
   isObservationLexicalIndexEnabled,
   rebuildObservationLexicalIndex,
   searchObservationLexically,
@@ -122,49 +123,7 @@ function safeJsonParse(val: string | null | undefined, fallback: any): any {
   try { return JSON.parse(val); } catch { return fallback; }
 }
 
-// ── SqliteBackend ──────────────────────────────────────────────────
-
-export class SqliteBackend implements ObservationStore {
-  private db: any = null;
-  private dataDir: string = '';
-  private knownGeneration: number = 0;
-
-  // Async mutex for serializing atomic() calls on the single connection
-  private _atomicQueue: Promise<unknown> = Promise.resolve();
-
-  // Prepared statements (lazy-initialized after db open)
-  private stmtInsert: any = null;
-  private stmtVerifiedHash: any = null;
-  private stmtSetStatus: any = null;
-  private stmtSetStatusIfCurrent: any = null;
-  private stmtDelete: any = null;
-  private stmtSelectAll: any = null;
-  private stmtSelectById: any = null;
-  private stmtSelectByProject: any = null;
-  private stmtSelectByProjectStatus: any = null;
-  private stmtSelectByProjectAfterId: any = null;
-  private stmtSelectByProjectStatusAfterId: any = null;
-  private stmtSelectByProjectNewest: any = null;
-  private stmtSelectByProjectStatusNewest: any = null;
-  private stmtCountByProject: any = null;
-  private stmtCountByProjectStatus: any = null;
-  private stmtCountByProjectVisible: any = null;
-  private stmtCountByProjectStatusVisible: any = null;
-  private stmtCountAll: any = null;
-  private stmtSelectByTopicKey: any = null;
-  private stmtSelectGeneration: any = null;
-  private stmtBumpGeneration: any = null;
-  private stmtGetMeta: any = null;
-  private stmtSetMeta: any = null;
-
-  async init(dataDir: string): Promise<void> {
-    this.dataDir = dataDir;
-
-    // Use shared database handle (opens DB, creates all tables, sets pragmas)
-    this.db = getDatabase(dataDir);
-
-    // Prepare statements
-    this.stmtInsert = this.db.prepare(`
+const OBSERVATION_INSERT_SQL = `
       INSERT INTO observations
         (id, entityName, type, title, narrative, facts, filesModified, concepts, tokens,
          createdAt, updatedAt, projectId, hasCausalLanguage, topicKey, revisionCount,
@@ -213,7 +172,128 @@ export class SqliteBackend implements ObservationStore {
         writeGeneration = excluded.writeGeneration,
         spatialContext = excluded.spatialContext,
         executionOutcome = excluded.executionOutcome
-    `);
+    `;
+
+export function writeObservationInTransaction(db: any, obs: Observation, prepared?: {
+  insert: any; selectById: any; verifiedHash: any;
+}): void {
+  if (obs.topicKey) {
+    const row = (prepared?.selectById ?? db.prepare(`SELECT * FROM observations WHERE id = ?`)).get(obs.id);
+    const existingObservation = row ? rowToObs(row) : undefined;
+    if (existingObservation) capturePriorTopicRevision(db, existingObservation, obs);
+  }
+  (prepared?.insert ?? db.prepare(OBSERVATION_INSERT_SQL)).run(obsToRow(obs));
+  const id = String(obs.id);
+  const previousHash = (prepared?.verifiedHash ?? db.prepare(`
+      SELECT verified_hash FROM memory_feedback_states
+      WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ? AND verified_hash IS NOT NULL
+    `)).get(obs.projectId, id);
+  if (previousHash) reviewEditedObservation(db, obs.projectId, id, previousHash.verified_hash);
+}
+
+export function enqueueMaintenanceInTransaction(
+  db: any, input: Parameters<NonNullable<StoreTransaction['enqueueMaintenanceJob']>>[0],
+): void {
+  const payloadJson = JSON.stringify(input.payload ?? {});
+  const now = Date.now();
+  const existing = db.prepare(`
+    SELECT id, status FROM maintenance_jobs
+    WHERE project_id = ? AND kind = ? AND dedupe_key = ?
+      AND status IN ('pending', 'running', 'retry')
+    LIMIT 1
+  `).get(input.projectId, input.kind, input.dedupeKey);
+  if (existing) {
+    if (existing.status === 'running') {
+      db.prepare(`
+        UPDATE maintenance_jobs
+        SET rerun_requested = 1, payload_json = ?, updated_at = ?
+        WHERE id = ?
+      `).run(payloadJson, now, existing.id);
+    } else if (existing.status === 'pending') {
+      // Keep latest payload (e.g. update -> delete transition) without losing dedupe.
+      db.prepare(`
+        UPDATE maintenance_jobs
+        SET payload_json = ?, updated_at = ?
+        WHERE id = ?
+      `).run(payloadJson, now, existing.id);
+    } else if (existing.status === 'retry' && input.kind !== 'vector-backfill') {
+      // Preserve retry cooldown for vector-backfill, but refresh non-vector payloads.
+      db.prepare(`
+        UPDATE maintenance_jobs
+        SET payload_json = ?, updated_at = ?
+        WHERE id = ?
+      `).run(payloadJson, now, existing.id);
+    }
+    return;
+  }
+  if (input.kind === 'vector-backfill') {
+    const failed = db.prepare(`
+      SELECT id FROM maintenance_jobs
+      WHERE project_id = ? AND kind = ? AND dedupe_key = ? AND status = 'failed'
+      ORDER BY updated_at DESC LIMIT 1
+    `).get(input.projectId, input.kind, input.dedupeKey);
+    if (failed) {
+      db.prepare(`
+        UPDATE maintenance_jobs
+        SET status = 'pending', attempts = 0, payload_json = ?, run_after = ?,
+            lease_owner = NULL, lease_expires_at = NULL, last_error = NULL,
+            rerun_requested = 0, updated_at = ?
+        WHERE id = ?
+      `).run(payloadJson, now, now, failed.id);
+      return;
+    }
+  }
+  db.prepare(`
+    INSERT INTO maintenance_jobs (
+      id, project_id, kind, dedupe_key, payload_json, status, attempts,
+      max_attempts, run_after, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 'pending', 0, 8, ?, ?, ?)
+  `).run(randomUUID(), input.projectId, input.kind, input.dedupeKey, payloadJson, now, now, now);
+}
+
+// ── SqliteBackend ──────────────────────────────────────────────────
+
+export class SqliteBackend implements ObservationStore {
+  private db: any = null;
+  private dataDir: string = '';
+  private knownGeneration: number = 0;
+
+  // Async mutex for serializing atomic() calls on the single connection
+  private _atomicQueue: Promise<unknown> = Promise.resolve();
+
+  // Prepared statements (lazy-initialized after db open)
+  private stmtInsert: any = null;
+  private stmtVerifiedHash: any = null;
+  private stmtSetStatus: any = null;
+  private stmtSetStatusIfCurrent: any = null;
+  private stmtDelete: any = null;
+  private stmtSelectAll: any = null;
+  private stmtSelectById: any = null;
+  private stmtSelectByProject: any = null;
+  private stmtSelectByProjectStatus: any = null;
+  private stmtSelectByProjectAfterId: any = null;
+  private stmtSelectByProjectStatusAfterId: any = null;
+  private stmtSelectByProjectNewest: any = null;
+  private stmtSelectByProjectStatusNewest: any = null;
+  private stmtCountByProject: any = null;
+  private stmtCountByProjectStatus: any = null;
+  private stmtCountByProjectVisible: any = null;
+  private stmtCountByProjectStatusVisible: any = null;
+  private stmtCountAll: any = null;
+  private stmtSelectByTopicKey: any = null;
+  private stmtSelectGeneration: any = null;
+  private stmtBumpGeneration: any = null;
+  private stmtGetMeta: any = null;
+  private stmtSetMeta: any = null;
+
+  async init(dataDir: string): Promise<void> {
+    this.dataDir = dataDir;
+
+    // Use shared database handle (opens DB, creates all tables, sets pragmas)
+    this.db = getDatabase(dataDir);
+
+    // Prepare statements
+    this.stmtInsert = this.db.prepare(OBSERVATION_INSERT_SQL);
     this.stmtVerifiedHash = this.db.prepare(`
       SELECT verified_hash FROM memory_feedback_states
       WHERE project_id = ? AND candidate_kind = 'observation' AND candidate_id = ? AND verified_hash IS NOT NULL
@@ -509,6 +589,9 @@ export class SqliteBackend implements ObservationStore {
       where.push('source = ?');
       params.push(options.source);
     }
+    const captures = hookCaptureClauses(options);
+    where.push(...captures.clauses);
+    params.push(...captures.params);
 
     const requestedLimit = Number.isFinite(options.limit) ? Math.floor(options.limit!) : 20;
     const limit = Math.max(1, Math.min(requestedLimit, 100_000));
@@ -667,14 +750,9 @@ export class SqliteBackend implements ObservationStore {
   // ── Public write (each bumps generation) ─────────────────────────
 
   private writeObservation(obs: Observation) {
-    if (obs.topicKey) {
-      const existingObservation = this.rawGetById(obs.id);
-      if (existingObservation) capturePriorTopicRevision(this.db, existingObservation, obs);
-    }
-    this.stmtInsert.run(obsToRow(obs));
-    const id = String(obs.id);
-    const previousHash = this.stmtVerifiedHash.get(obs.projectId, id);
-    if (previousHash) reviewEditedObservation(this.db, obs.projectId, id, previousHash.verified_hash);
+    writeObservationInTransaction(this.db, obs, {
+      insert: this.stmtInsert, selectById: this.stmtSelectById, verifiedHash: this.stmtVerifiedHash,
+    });
   }
 
   async insert(obs: Observation): Promise<void> {
@@ -750,63 +828,7 @@ export class SqliteBackend implements ObservationStore {
         }, 'Observation atomic write');
         try {
           const tx: StoreTransaction = {
-            enqueueMaintenanceJob: async (input) => {
-              const payloadJson = JSON.stringify(input.payload ?? {});
-              const now = Date.now();
-              const existing = this.db.prepare(`
-                SELECT id, status FROM maintenance_jobs
-                WHERE project_id = ? AND kind = ? AND dedupe_key = ?
-                  AND status IN ('pending', 'running', 'retry')
-                LIMIT 1
-              `).get(input.projectId, input.kind, input.dedupeKey);
-              if (existing) {
-                if (existing.status === 'running') {
-                  this.db.prepare(`
-                    UPDATE maintenance_jobs
-                    SET rerun_requested = 1, payload_json = ?, updated_at = ?
-                    WHERE id = ?
-                  `).run(payloadJson, now, existing.id);
-                } else if (existing.status === 'pending') {
-                  // Keep latest payload (e.g. update -> delete transition) without losing dedupe.
-                  this.db.prepare(`
-                    UPDATE maintenance_jobs
-                    SET payload_json = ?, updated_at = ?
-                    WHERE id = ?
-                  `).run(payloadJson, now, existing.id);
-                } else if (existing.status === 'retry' && input.kind !== 'vector-backfill') {
-                  // Preserve retry cooldown for vector-backfill, but refresh non-vector payloads.
-                  this.db.prepare(`
-                    UPDATE maintenance_jobs
-                    SET payload_json = ?, updated_at = ?
-                    WHERE id = ?
-                  `).run(payloadJson, now, existing.id);
-                }
-                return;
-              }
-              if (input.kind === 'vector-backfill') {
-                const failed = this.db.prepare(`
-                  SELECT id FROM maintenance_jobs
-                  WHERE project_id = ? AND kind = ? AND dedupe_key = ? AND status = 'failed'
-                  ORDER BY updated_at DESC LIMIT 1
-                `).get(input.projectId, input.kind, input.dedupeKey);
-                if (failed) {
-                  this.db.prepare(`
-                    UPDATE maintenance_jobs
-                    SET status = 'pending', attempts = 0, payload_json = ?, run_after = ?,
-                        lease_owner = NULL, lease_expires_at = NULL, last_error = NULL,
-                        rerun_requested = 0, updated_at = ?
-                    WHERE id = ?
-                  `).run(payloadJson, now, now, failed.id);
-                  return;
-                }
-              }
-              this.db.prepare(`
-                INSERT INTO maintenance_jobs (
-                  id, project_id, kind, dedupe_key, payload_json, status, attempts,
-                  max_attempts, run_after, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'pending', 0, 8, ?, ?, ?)
-              `).run(randomUUID(), input.projectId, input.kind, input.dedupeKey, payloadJson, now, now, now);
-            },
+            enqueueMaintenanceJob: async (input) => { enqueueMaintenanceInTransaction(this.db, input); },
             loadAll: async () => this.rawLoadAll(),
             getById: async (id) => this.rawGetById(id),
             findByTopicKey: async (projectId, topicKey) => this.rawFindByTopicKey(projectId, topicKey),

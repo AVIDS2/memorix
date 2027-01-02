@@ -53,7 +53,7 @@ import { EvidenceCardStore } from '../store/evidence-store.js';
 let observations: Observation[] = [];
 let nextId = 1;
 let projectDir: string | null = null;
-let searchIndexPrepared = false;
+let searchIndexPrepared: boolean | 'interactive' = false;
 let deferredMissingVectorDetection: Promise<void> | null = null;
 let missingVectorDetectionGeneration = 0;
 export type ObservationEmbeddingWriteMode = 'background' | 'deferred';
@@ -71,6 +71,8 @@ export interface ObservationRuntimeOptions {
   skipCorpusLoad?: boolean;
   /** Force a maintenance worker to load the corpus for vector backfill. */
   forceCorpusLoad?: boolean;
+  /** Restrict a fresh detached worker's in-memory corpus to its triggering project. */
+  backfillProjectId?: string;
 }
 
 let embeddingWriteMode: ObservationEmbeddingWriteMode = 'background';
@@ -78,6 +80,11 @@ let embeddingWorkerProjectRoot: string | undefined;
 let corpusLoaded = false;
 let largeCorpusLazyMode = false;
 let loadedObservationStore: ObservationStore | null = null;
+
+/** The hydration decision belongs to the whole store, not an individual project. */
+export function usesLazyObservationIndex(store: ObservationStore): boolean {
+  return largeCorpusLazyMode && loadedObservationStore === store;
+}
 
 const DEFAULT_ORAMA_HYDRATION_THRESHOLD = 10_000;
 
@@ -440,7 +447,7 @@ export async function initObservations(
   await initObservationStore(dir);
   const store = getObservationStore();
 
-  if (projectDir === dir && loadedObservationStore === store) {
+  if (!options.backfillProjectId && projectDir === dir && loadedObservationStore === store) {
     if (options.skipCorpusLoad || corpusLoaded) return;
   }
 
@@ -451,6 +458,7 @@ export async function initObservations(
   missingVectorDetectionGeneration += 1;
   vectorSchemaUpgradePromise = null;
   if (options.skipCorpusLoad) {
+    largeCorpusLazyMode = false;
     observations = [];
     corpusLoaded = false;
     loadedObservationStore = store;
@@ -464,6 +472,16 @@ export async function initObservations(
     durableCount >= resolveOramaHydrationThreshold() &&
     store.hasLexicalIndex?.(),
   );
+  if (options.backfillProjectId && !largeCorpusLazyMode) {
+    // First-vector schema upgrades reuse this snapshot. Keep all statuses,
+    // but never hydrate or schedule another project's observations.
+    observations = await store.loadByProject(options.backfillProjectId);
+    largeCorpusLazyMode = false;
+    corpusLoaded = false; // A later ordinary initialization still needs the full corpus.
+    loadedObservationStore = store;
+    return;
+  }
+
   if (largeCorpusLazyMode) {
     // SQLite/FTS5 and the optional persistent semantic index serve the search
     // path. Management/detail paths explicitly call ensureCorpusLoaded().
@@ -1678,9 +1696,17 @@ export async function waitForMissingVectorDetection(): Promise<void> {
 }
 
 export async function prepareSearchIndex(
-  options: { skipCachedVectors?: boolean; awaitMissingVectors?: boolean; requirePersistentVectors?: boolean } = {},
+  options: {
+    skipCachedVectors?: boolean;
+    awaitMissingVectors?: boolean;
+    requirePersistentVectors?: boolean;
+    skipVectorMaintenance?: boolean;
+    enqueueMissingVectors?: boolean;
+    backfillProjectId?: string;
+  } = {},
 ): Promise<number> {
-  if (searchIndexPrepared) {
+  const interactive = options.skipVectorMaintenance && !options.awaitMissingVectors && !options.requirePersistentVectors;
+  if (searchIndexPrepared === true || (interactive && searchIndexPrepared === 'interactive')) {
     if (options.awaitMissingVectors) await waitForMissingVectorDetection();
     return 0;
   }
@@ -1688,10 +1714,15 @@ export async function prepareSearchIndex(
   if (largeCorpusLazyMode && getObservationStore().hasLexicalIndex?.()) {
     // Search is served by SQLite FTS5 plus the optional persistent semantic
     // shadow index. Do not pay the old full-corpus Orama hydration cost.
+    if (interactive) {
+      await getDb({ allowNetworkProbe: false });
+      searchIndexPrepared = 'interactive';
+      return 0;
+    }
     searchIndexPrepared = true;
     if (!isEmbeddingExplicitlyDisabled()) {
       const store = getObservationStore();
-      const projects = await store.listProjectIds?.() ?? [];
+      const projects = options.backfillProjectId ? [options.backfillProjectId] : await store.listProjectIds?.() ?? [];
       // Initialize the lightweight vector schema without hydrating the corpus.
       // The persistent Lance ID set is the source of truth in lazy mode.
       await getDb({ allowNetworkProbe: false }).catch(() => undefined);
@@ -1718,15 +1749,22 @@ export async function prepareSearchIndex(
           cursor = ids[ids.length - 1];
           await new Promise<void>(resolve => setImmediate(resolve));
         }
-        if (pending) queueVectorBackfill(projectId);
+        if (pending && options.enqueueMissingVectors !== false) queueVectorBackfill(projectId);
       }
     }
     return 0;
   }
 
-  const count = await hydrateIndexForStartup(observations as unknown as any[], {
-    skipCachedVectors: options.skipCachedVectors,
-  });
+  // Interactive commands need lexical search, not a recovery scan. A later
+  // maintenance pass can still inspect the same corpus without inserting it twice.
+  const count = searchIndexPrepared === 'interactive' ? observations.length :
+    await hydrateIndexForStartup(observations as unknown as any[], {
+      skipCachedVectors: options.skipCachedVectors,
+    });
+  if (interactive) {
+    searchIndexPrepared = 'interactive';
+    return count;
+  }
   if (count === 0) {
     searchIndexPrepared = true;
     return 0;
@@ -1766,7 +1804,9 @@ export async function prepareSearchIndex(
           projectsWithMissingVectors.add(obs.projectId);
         }
       }
-      for (const projectId of projectsWithMissingVectors) queueVectorBackfill(projectId);
+      if (options.enqueueMissingVectors !== false) {
+        for (const projectId of projectsWithMissingVectors) queueVectorBackfill(projectId);
+      }
     }
   };
 
@@ -1849,7 +1889,7 @@ export function getSearchIndexStatus(projectId?: string): {
     embeddingEnabled: isEmbeddingEnabled(),
     vectorDimensions: getVectorDimensions(),
     lastSearchMode: getLastSearchMode(projectId),
-    prepared: searchIndexPrepared,
+    prepared: Boolean(searchIndexPrepared),
   };
 }
 

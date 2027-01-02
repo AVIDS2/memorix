@@ -155,8 +155,7 @@ function normalizeClaimInput(input: KnowledgeClaimInput): {
 }
 
 function activeConflictClaims(store: ClaimStore, projectId: string, conflictKey: string): KnowledgeClaim[] {
-  return store.listClaimsByConflictKey(projectId, conflictKey).filter(claim =>
-    (claim.status === 'active' || claim.status === 'disputed') && claim.reviewState === 'approved');
+  return store.listApprovedConflictClaims(projectId, conflictKey);
 }
 
 function reconcileConflicts(
@@ -183,7 +182,7 @@ function reconcileConflicts(
       createdAt: now,
     });
   }
-  return store.listConflicts(projectId).filter(conflict => conflict.conflictKey === conflictKey);
+  return store.listConflicts(projectId, conflictKey);
 }
 
 function persistEvidence(
@@ -220,8 +219,7 @@ export function writeClaim(store: ClaimStore, input: KnowledgeClaimInput): Claim
       return {
         claim: store.getClaim(existing.id) ?? existing,
         created: false,
-        conflicts: store.listConflicts(existing.projectId)
-          .filter(conflict => conflict.conflictKey === existing.conflictKey),
+        conflicts: store.listConflicts(existing.projectId, existing.conflictKey),
       };
     }
 
@@ -517,8 +515,10 @@ export function requalifyClaimsForCodeState(
   const refs = new Map(codeStore.listProjectObservationRefs(projectId).map(ref => [ref.id, ref]));
   let requalified = 0;
   store.transaction(() => {
-    for (const claim of store.listClaims(projectId)) {
-      const next = requalification(claim, refs, store.listEvidence(claim.id), snapshot);
+    const claims = store.listClaims(projectId);
+    const evidenceByClaim = store.listCodeEvidenceForClaims(claims.map(claim => claim.id));
+    for (const claim of claims) {
+      const next = requalification(claim, refs, evidenceByClaim.get(claim.id) ?? [], snapshot);
       if (!next) continue;
       if (
         next.status === claim.status

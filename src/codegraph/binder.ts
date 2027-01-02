@@ -153,6 +153,13 @@ export async function bindObservationToCode(
   store: CodeGraphStore,
   obs: BindableObservation,
 ): Promise<ObservationCodeRef[]> {
+  return bindObservationToCodeSync(store, obs);
+}
+
+export function bindObservationToCodeSync(
+  store: CodeGraphStore,
+  obs: BindableObservation,
+): ObservationCodeRef[] {
   const refs = resolveObservationCodeRefs(obs, createStoreLookup(store, obs.projectId));
   store.replaceObservationRefs(obs.projectId, obs.id, refs);
   return refs;

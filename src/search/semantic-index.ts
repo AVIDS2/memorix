@@ -303,7 +303,9 @@ async function optimizeState(state: SemanticIndexState): Promise<void> {
   });
 }
 
-async function mergeVectors(dataDir: string, profile: SemanticIndexProfile, records: SemanticVectorRecord[]): Promise<void> {
+async function mergeVectors(
+  dataDir: string, profile: SemanticIndexProfile, records: SemanticVectorRecord[], incrementalOnly = false,
+): Promise<void> {
   if (records.length === 0) return;
   // Foreground writers do not hold the detached worker's lease. Serialize
   // validation and publication across processes, never embedding or optimize.
@@ -314,7 +316,10 @@ async function mergeVectors(dataDir: string, profile: SemanticIndexProfile, reco
     const current = records.filter(record => !record.revision || record.revision.isCurrent());
     if (!current.length) return;
     state = await getState(dataDir, profile, current);
-    if (!state?.table) return;
+    if (!state?.table) {
+      if (incrementalOnly) throw new Error('No semantic table available for publication');
+      return;
+    }
     await state.table
       .mergeInsert(['project_id', 'observation_id'])
       .whenMatchedUpdateAll()
@@ -324,6 +329,8 @@ async function mergeVectors(dataDir: string, profile: SemanticIndexProfile, reco
   } finally {
     if (lock) await releaseLock(lock);
   }
+  // A bounded remote drain must not promote a single write to an index build or compaction.
+  if (incrementalOnly) return;
   const key = stateKey(dataDir, profile);
   const mutationCount = (mutationCounts.get(key) ?? 0) + 1;
   mutationCounts.delete(key); // Move the last writer to the end of the eviction order.
@@ -545,6 +552,13 @@ export function deleteSemanticVector(
       : idFilter;
     await state.table.delete(filter);
   });
+}
+
+/** Publish one already-computed vector. Maintenance remains an explicit operator action. */
+export function publishSemanticChange(
+  dataDir: string, profile: SemanticIndexProfile, record: SemanticVectorRecord,
+): Promise<void> {
+  return queueOperation(stateKey(dataDir, profile), () => mergeVectors(dataDir, profile, [record], true));
 }
 
 function resolveIndexThreshold(): number {

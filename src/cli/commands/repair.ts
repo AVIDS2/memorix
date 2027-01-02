@@ -10,6 +10,12 @@ export default defineCommand({
     description: 'Repair agent integrations or compact the semantic index',
   },
   args: {
+    initialize: { type: 'boolean', description: 'Prepare tracking on a dedicated remote vector store' },
+    'adopt-existing': { type: 'boolean', description: 'Attest to a matching existing vector snapshot during initialization' },
+    'project-id': { type: 'string', description: 'Only process vector changes in this registered project' },
+    'max-changes': { type: 'string', description: 'Bound remote vector changes per invocation (1 to 100)' },
+    'watch-seconds': { type: 'string', description: 'Wait for changes for up to this many seconds (1 to 600)' },
+    'retry-id': { type: 'string', description: 'Explicitly retry one uncertain document embedding, which can be billable' },
     agent: {
       type: 'string',
       description: 'Agent to repair (default: all detected repairable entries)',
@@ -32,6 +38,14 @@ export default defineCommand({
   run: async ({ args }) => {
     const positional = (args._ as string[]) ?? [];
     const action = positional[0] || 'agents';
+
+    if (action === 'remote-vectors') {
+      if (args.dry || args.scope || args.agent || positional.length !== 1) throw new Error('Invalid remote vector command');
+      const { runRemoteVectors } = await import('./remote-vectors.js');
+      const result = await runRemoteVectors(args);
+      console.log(JSON.stringify(result));
+      return;
+    }
 
     if (action === 'index') {
       if (args.dry) throw new Error('`memorix repair index` does not support --dry');

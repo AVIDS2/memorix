@@ -641,6 +641,24 @@ async function searchPersistentSemantically(
     });
     if (vectorRows === null) return null;
 
+    // A newly created persistent index can be empty while Orama already
+    // has vectors. Keep the SQLite lexical votes and hydrate both sources
+    // from the canonical store before applying the usual visibility policy.
+    if (vectorRows.length === 0 && db && count(db) > 0) {
+      const local = await search(db, {
+        mode: 'vector',
+        vector: { value: queryVector, property: 'embedding' },
+        similarity: NON_CJK_HYBRID_SIMILARITY,
+        limit,
+        ...(projectIds?.length === 1 ? { where: { projectId: projectIds[0] } } : {}),
+      });
+      for (const hit of local.hits) {
+        const doc = hit.document as unknown as MemorixDocument;
+        if (doc.documentType === 'mini-skill') continue;
+        vectorRows.push({ projectId: doc.projectId, observationId: doc.observationId, distance: 1 - hit.score });
+      }
+    }
+
     // Each observation contributes one vote at its first neighbor position.
     // Remove duplicates before hydration so later ranks stay contiguous.
     const seen = new Set<string>();

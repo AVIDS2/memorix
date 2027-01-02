@@ -369,6 +369,8 @@ export type RetrievalQuality = 'fast' | 'balanced' | 'thorough';
 
 /** Search options for the compact engine */
 export interface SearchOptions {
+  /** Restrict the search to the supplied project ID without local alias expansion. */
+  exactProject?: boolean;
   query: string;
   limit?: number;
   type?: ObservationType;

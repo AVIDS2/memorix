@@ -5,6 +5,7 @@ import type { ObservationReader, RetrievalQuality, SearchOptions } from '../type
  * the search engine receives one normalized plan before choosing derived views.
  */
 export interface RetrievalPlan {
+  exactProject?: boolean;
   query: string;
   quality: RetrievalQuality;
   limit: number;
@@ -51,6 +52,7 @@ export function createRetrievalPlan(options: SearchOptions): RetrievalPlan {
     quality: options.quality ?? 'balanced',
     limit: Math.max(1, Math.min(10_000, requestedLimit)),
     ...(options.projectId ? { projectId: options.projectId } : {}),
+    ...(options.exactProject ? { exactProject: true } : {}),
     status: options.status ?? 'active',
     ...(options.source ? { source: options.source } : {}),
     ...(options.type ? { type: options.type } : {}),

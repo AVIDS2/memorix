@@ -208,7 +208,17 @@ function escapeSqlString(value: string): string {
   return value.replace(/'/g, "''");
 }
 
-function projectPredicate(projectIds?: string | string[]): string | null {
+type ProjectScope = string | string[] | { projectId: string; excludeIds: number[] };
+
+function projectPredicate(projectIds?: ProjectScope): string | null {
+  if (projectIds && typeof projectIds === 'object' && !Array.isArray(projectIds)) {
+    const { projectId, excludeIds } = projectIds;
+    if (!projectId || excludeIds.length > 256 || excludeIds.some(id => !Number.isSafeInteger(id) || id < 1)) {
+      throw new Error('Invalid vector scope');
+    }
+    const project = projectPredicate(projectId);
+    return excludeIds.length ? `(${project}) AND observation_id NOT IN (${excludeIds.join(', ')})` : project;
+  }
   if (!projectIds) return null;
   const values = (Array.isArray(projectIds) ? projectIds : [projectIds]).filter(Boolean);
   if (values.length === 0) return '1 = 0';
@@ -368,6 +378,19 @@ export function upsertSemanticVectors(
   records: SemanticVectorRecord[],
 ): Promise<void> {
   return queueOperation(stateKey(dataDir, profile), () => mergeVectors(dataDir, profile, records));
+}
+
+/** Probe only the requested project before spending a query embedding on a snapshot. */
+export async function hasProjectVectors(
+  dataDir: string, profile: SemanticIndexProfile, projectId: string, excludeIds: number[] = [],
+): Promise<boolean> {
+  if (!projectId || !existsSync(indexRoot(dataDir)) || !semanticIndexEnabled()) return false;
+  return readIndex(dataDir, profile, async state => {
+    if (!state?.table) return false;
+    const rows = await state.table.query().where(projectPredicate({ projectId, excludeIds })!)
+      .select(['observation_id']).limit(1).toArray();
+    return rows.length > 0;
+  });
 }
 
 /** Return persisted project/id keys without loading vector payloads. */
@@ -595,7 +618,7 @@ export async function searchSemanticVectors(options: {
   dataDir: string;
   profile: SemanticIndexProfile;
   vector: number[];
-  projectId?: string | string[];
+  projectId?: ProjectScope;
   status?: string | 'all';
   limit?: number;
 }): Promise<SemanticVectorHit[] | null> {

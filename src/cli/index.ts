@@ -19,7 +19,7 @@ import * as p from '@clack/prompts';
 import { getCliVersion } from './version.js';
 import { importBundledMemcode, MemcodeNotInstalled } from './memcode-bootstrap.js';
 import { installCliPipeErrorGuard } from './pipe-errors.js';
-import { normalizeCliInvocation } from './invocation.js';
+import { normalizeCliInvocation, remoteReadConfigured } from './invocation.js';
 import { printCliGuideForHelp, renderCliGuide } from './command-guide.js';
 import { shouldDefaultToMcp } from './default-mode.js';
 
@@ -400,7 +400,15 @@ const main = defineCommand({
 });
 
 try {
-  normalizeCliInvocation();
+  const invocation = normalizeCliInvocation();
+  if (remoteReadConfigured()) {
+    if (invocation.actorId) throw new Error('Remote reads use device grants. Actor overrides are unsupported.');
+    // Route the shortcut before the local Git preflight. Keep all filters for validation.
+    if (process.argv[2] === 'search') process.argv.splice(2, 0, 'memory');
+    if (!['memory', '--version', '--help', '-h', 'help'].includes(process.argv[2])) {
+      throw new Error('Remote mode supports only memory search and memory detail.');
+    }
+  }
   if (process.argv.length === 3 && process.argv[2] === '--version') {
     // Citty logs the version through consola, which prefixes output in CI.
     process.stdout.write(getCliVersion() + '\n');
@@ -408,6 +416,8 @@ try {
     runMain(main);
   }
 } catch (error) {
-  console.error(`Memorix CLI invocation error: ${error instanceof Error ? error.message : String(error)}`);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(remoteReadConfigured() && process.argv.includes('--json')
+    ? JSON.stringify({ error: message }) : `Memorix CLI invocation error: ${message}`);
   process.exitCode = 1;
 }

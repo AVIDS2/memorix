@@ -29,6 +29,7 @@ export default defineConfig([
     // The runtime is loaded after heap selection. Like the dedicated hooks,
     // it needs the ESM require shim but must never start another launcher.
     entry: {
+      'cli/remote-read-entry': 'src/cli/remote-read-entry.ts',
       'cli/stdio-host': 'src/cli/stdio-host.ts',
       'cli/stdio-entry': 'src/cli/stdio-entry.ts',
       'cli/resources-entry': 'src/cli/resources-entry.ts',

@@ -55,6 +55,7 @@ export { selectIssueHistory, type IssueHistoryEntry } from './search/issue-histo
 export { createMemorixServer } from './server.js';
 export type { CreateMemorixServerOptions } from './server.js';
 export { detectProject, detectProjectWithDiagnostics } from './project/detector.js';
+export { resolveGitRemoteIdentity } from './project/remote-identity.js';
 export {
   createDeviceMemoryAnchor,
   createGitMemoryAnchor,
@@ -66,6 +67,7 @@ export {
   type CreateWorkspaceAnchorInput,
 } from './core/memory-anchor.js';
 export * from './types.js';
+export { searchSnapshot, type SnapshotSearchOptions, type SnapshotDocument } from './search/snapshot-search.js';
 export {
   prepareMemoryReader, readMemory, type ReaderOptions, type MemoryRequest, type MemoryResponder, type MemoryPassage,
 } from './search/memory-reader.js';

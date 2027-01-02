@@ -108,6 +108,11 @@ export function normalizeCliInvocation(argv: string[] = process.argv): CliInvoca
   return invocation;
 }
 
+/** Even a partial remote configuration must never select a local data store. */
+export function remoteReadConfigured(): boolean {
+  return process.env.MEMORIX_REMOTE_URL !== undefined || process.env.MEMORIX_REMOTE_DEVICE_TOKEN !== undefined;
+}
+
 export function getCliInvocation(): CliInvocation {
   const projectRoot = process.env.MEMORIX_CLI_PROJECT_ROOT?.trim();
   const actorId = process.env.MEMORIX_CLI_ACTOR_ID?.trim();

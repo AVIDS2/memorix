@@ -81,6 +81,11 @@ let corpusLoaded = false;
 let largeCorpusLazyMode = false;
 let loadedObservationStore: ObservationStore | null = null;
 
+/** The hydration decision belongs to the whole store, not an individual project. */
+export function usesLazyObservationIndex(store: ObservationStore): boolean {
+  return largeCorpusLazyMode && loadedObservationStore === store;
+}
+
 const DEFAULT_ORAMA_HYDRATION_THRESHOLD = 10_000;
 
 function resolveOramaHydrationThreshold(): number {
@@ -453,6 +458,7 @@ export async function initObservations(
   missingVectorDetectionGeneration += 1;
   vectorSchemaUpgradePromise = null;
   if (options.skipCorpusLoad) {
+    largeCorpusLazyMode = false;
     observations = [];
     corpusLoaded = false;
     loadedObservationStore = store;

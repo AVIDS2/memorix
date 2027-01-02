@@ -288,6 +288,9 @@ async function shouldUsePersistentSearch(
 ): Promise<boolean> {
   const store = getOptionalObservationStore();
   if (!store?.hasLexicalIndex?.()) return false;
+  // A small project shares the same empty Orama index as its larger neighbours.
+  const { usesLazyObservationIndex } = await import('../memory/observations.js');
+  if (usesLazyObservationIndex(store)) return true;
   const rawThreshold = Number.parseInt(process.env.MEMORIX_ORAMA_HYDRATION_THRESHOLD ?? '', 10);
   const threshold = Number.isSafeInteger(rawThreshold) && rawThreshold > 0 ? rawThreshold : 10_000;
   const ids = projectIds ?? (projectId ? [projectId] : null);
@@ -1628,6 +1631,19 @@ export async function searchObservationsDetailed(options: SearchOptions): Promis
 
   if (persistent) {
     results = persistent;
+    // In lazy mode SQLite holds observations, but promoted instructions
+    // still live in Orama. Keep project filtering on both sources.
+    if (hasQuery && projectIds && !options.type && count(database) > 0 &&
+        (!options.source || options.source === 'agent') && durableStore &&
+        (await import('../memory/observations.js')).usesLazyObservationIndex(durableStore)) {
+      const skills = await search(database, {
+        ...stripVectorSearchParams(searchParams),
+        includeVectors: false,
+        where: { ...filters, documentType: 'mini-skill' },
+      });
+      const hits = [...results.hits, ...skills.hits];
+      results = { ...results, count: hits.length, hits } as typeof results;
+    }
     if (persistentBrowseUsed) {
       setMode('sqliteBrowse');
       mark('sqliteBrowse');

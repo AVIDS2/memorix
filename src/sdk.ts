@@ -74,6 +74,10 @@ export {
   prepareMemoryReader, readMemory, type ReaderOptions, type MemoryRequest, type MemoryResponder, type MemoryPassage,
 } from './search/memory-reader.js';
 export { rerankMemoryPassages } from './search/passage-ranking.js';
+export {
+  previewPersonalImport, applyPersonalImport, previewPersonalReturn, restorePersonalCopy,
+  type PersonalImport, type PersonalRecovery, type PersonalCheckpoint,
+} from './remote/personal-migration.js';
 export type { ObservationRevisionView } from './memory/observation-history.js';
 export { previewPersonalErasure, applyPersonalErasure } from './remote/personal-erase.js';
 export { reviewMemory, type EvidenceLine, type EvidenceResult, type EvidenceVerdict, type ReviewOptions } from './search/evidence-review.js';

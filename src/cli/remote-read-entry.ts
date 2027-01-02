@@ -8,8 +8,7 @@ import { runRemoteRead } from './remote-read.js';
 installCliPipeErrorGuard();
 const jsonRequested = process.argv.includes('--json');
 try {
-  const invocation = normalizeCliInvocation();
-  if (invocation.actorId) throw new Error('Remote reads use device grants. Actor overrides are unsupported.');
+  normalizeCliInvocation();
   const shortcut = process.argv[2] === 'search';
   const args = parseArgs(process.argv.slice(3), {
     query: { type: 'string' }, id: { type: 'string' }, ids: { type: 'string' },

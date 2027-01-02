@@ -5,6 +5,28 @@ Older CLIs can ignore these environment variables and select local data. Do not 
 binary to check the connection. In a new build, the remote response includes
 `project.mode: "read-only"` and the registered project ID.
 
+## Prepare a read-only service
+
+Use a dedicated, consistent standalone copy of a current-schema `memorix.db` in DELETE journal mode. Do not copy a live WAL database file by itself. Keep the access registry outside the data directory. Verify ownership and the historical project ID independently before running trusted host code such as the following.
+
+```js
+import { registerRemoteProject, lookupRemoteProject, issueRemoteDevice } from 'memorix/sdk'
+
+const accessDir = process.env.MEMORIX_REMOTE_ACCESS_DIR
+const accountId = 'account1'
+const origin = 'https://example.org/org/repo'
+registerRemoteProject(accessDir, { accountId, origin, projectId: 'org/repo' })
+const credential = issueRemoteDevice(accessDir, {
+  accountId, deviceId: 'laptop', grants: [{ origin, access: 'read' }],
+}, (account, url) => lookupRemoteProject(accessDir, account, url))
+```
+
+Deliver the returned credential privately. Reissuing for the same device replaces its credential and grants. To revoke it, call `revokeRemoteDevice(accessDir, { accountId, deviceId: 'laptop' })` from the SDK.
+
+Set the server's `MEMORIX_REMOTE_ACCESS_DIR` and `MEMORIX_REMOTE_DATA_DIR` to the separate absolute registry and snapshot directories. Run `memorix serve-http --remote-read-only --host 127.0.0.1 --port 3211` without a project root or client variables. Keep the ordinary local HTTP service on a separate port.
+
+## Connect from another checkout
+
 1. Have the operator register the canonical Git origin with its historical project ID
    and issue one device credential for the account. Keep a separate credential per device.
 2. Forward the dedicated service port through an authenticated tunnel. Only a literal

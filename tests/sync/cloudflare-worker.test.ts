@@ -23,7 +23,10 @@ async function pull(rows: Row[], limit = 100): Promise<Response> {
     method: 'POST',
     headers: { authorization: `Bearer ${TOKEN}` },
     body: JSON.stringify({ namespace: NAMESPACE, since: {}, limit }),
-  }), { SYNC_NAMESPACE: NAMESPACE, SYNC_TOKEN: TOKEN, DB: { prepare: () => statement } });
+  }), { SYNC_NAMESPACE: NAMESPACE, SYNC_TOKEN: TOKEN, DB: {
+    prepare: () => statement,
+    batch: async () => [{ results: [] }, await statement.all()],
+  } });
 }
 
 const row = (sequence: number): Row => ({

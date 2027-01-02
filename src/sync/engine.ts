@@ -6,12 +6,13 @@
  * policy. All identity/versioning lives in `sync_row_state`; the engine only
  * moves data between that state, the observation store, and the remote.
  */
+import { isHookCapture } from '../memory/hook-captures.js';
 import type { Observation } from '../types.js';
 import { isCleanupMarker, SyncHistoryGapError, SyncStaleReplicaError } from './cleanup.js';
 import { computeChanges, contentHash, nowIso } from './journal.js';
 import { compareVersion, mergeOne } from './merge.js';
 import {
-  eligibleObservations, syncEligibility, isHookCapture, isHeldCapture, isUnwantedCapture, NO_CAPTURES,
+  eligibleObservations, syncEligibility, isHeldCapture, isUnwantedCapture, NO_CAPTURES,
   type CaptureLevel, type CaptureSharing, type SyncScope,
 } from './policy.js';
 import { isSafeSyncDeviceId, sourceProjectIdFromSyncKey } from './namespace.js';

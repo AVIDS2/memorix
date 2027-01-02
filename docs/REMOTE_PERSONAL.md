@@ -6,8 +6,7 @@ account, device, local path or Agent identity from tool arguments.
 
 ## Provision a disposable store
 
-Use the account project registry and device grant contracts from #551 and
-#552. These are separate changes. This branch consumes their prepared
+Follow [project registration and device enrollment](REMOTE_CLI.md#prepare-a-read-only-service). The personal service uses the prepared
 `remote-projects.sqlite` and `remote-devices.sqlite` files. Keep the registries
 in an administrator-only access directory. Every allowed device needs access
 to each intended project. A project grant alone conveys no personal rights.

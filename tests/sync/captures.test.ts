@@ -8,7 +8,8 @@ import { SqliteBackend } from '../../src/store/sqlite-store.js';
 import { closeAllDatabases } from '../../src/store/sqlite-db.js';
 import { createSqliteSyncStore } from '../../src/sync/store-port.js';
 import { runSync } from '../../src/sync/engine.js';
-import { captureSharing, isHookCapture } from '../../src/sync/policy.js';
+import { isHookCapture } from '../../src/memory/hook-captures.js';
+import { captureSharing } from '../../src/sync/policy.js';
 import { FsRemote } from '../../src/sync/adapters/fs.js';
 import { userSyncNamespace, USER_SYNC_SCOPE_ID } from '../../src/sync/namespace.js';
 import type { ChangeBatch } from '../../src/sync/types.js';
@@ -254,7 +255,7 @@ describe('automatic capture sync', () => {
     expect(await b.titles()).toEqual(['edit']);
   });
 
-  it('shares a later promotion, also with devices that skipped or archived the capture', async () => {
+  it('keeps automatic qualification private and ships only the separate reviewed decision', async () => {
     const a = await device([capture(1, 'edit')]);
     const b = await device();
     const c = await device();
@@ -266,10 +267,16 @@ describe('automatic capture sync', () => {
     await a.sync('all');
     await b.sync('all');
     await c.sync();
+    expect(await b.find('edit')).toMatchObject({ visibility: 'personal', status: 'archived' });
+    expect(await c.find('edit')).toBeUndefined();
+    await a.store.insert(note(2, 'reviewed edit'));
+    await a.sync('all');
     for (const each of [b, c]) {
-      expect(await each.find('edit')).toMatchObject({ visibility: 'project', admissionState: 'qualified', status: 'active' });
-      expect(await each.titles()).toEqual(['edit']);
+      await each.sync();
+      expect(await each.find('reviewed edit')).toMatchObject({ visibility: 'project', admissionState: 'qualified', status: 'active' });
     }
+    expect(await b.titles()).toEqual(['edit', 'reviewed edit']);
+    expect(await c.titles()).toEqual(['reviewed edit']);
   });
 
   it('refuses unknown values', () => {

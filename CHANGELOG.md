@@ -4,8 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Added
-- Added an optional AI API (aiapi.network) memory preset with a dedicated credential.
+## [2.7.2] - 2027-01-02
+
+### Privacy and sync
+- Recheck queued notes before retrying a push. Withdraw batches containing deleted, restricted or out-of-scope notes. Account for the full envelope when splitting batches and avoid repeated scans of sync state.
+- Redact more command-line credentials, URL secrets and private keys. Upgrade all replicas together. Existing copies on a relay are not erased. Rotate any credential that may already have been shared.
+- Preserve the final SSE event and stop inheriting unrelated memory credentials when switching agent endpoints. Xindu and AI API (aiapi.network) are optional memory presets.
+- [Capture exchange](docs/CONFIGURATION.md#automatic-captures) and [acknowledged cleanup](docs/CONFIGURATION.md#acknowledged-relay-cleanup) are off by default. Upgrade every device before enabling either feature. Older clients cannot process capture batches. Cleanup permanently removes acknowledged events.
+
+### Search and background work
+- Restore unbound HTTP search and small-project lookup in large stores. Reduce mixed CJK fuzzy noise, prioritize exact technical identifiers and report contributing hybrid sources. Offline answer evaluation can check the scope of a quotation and missing evidence.
+- Use `--include-details --json` to load readable documents with local search hits. Unreviewed captures stay separate.
+- Bound CodeGraph writes and detached vector work, scope backfill to the requesting project, batch claim maintenance and avoid unnecessary embedding requests. Refined LanceDB retrieval and index repair are optional.
+
+### Self-hosted preview
+- [Register a project and authorize a device](docs/REMOTE_CLI.md) to read a prepared snapshot without a server checkout. [Writes and retry recovery](docs/REMOTE_WRITE_CLI.md), [incremental vectors](docs/REMOTE_VECTOR_SYNC.md) and [personal access](docs/REMOTE_PERSONAL.md) require separate setup. Use dedicated stores and protected loopback connections. No migration runs on a normal local install.
+- The SDK supports offline personal history review, import and recovery. Large personal task briefs reuse Han character pairs.
+
+### Local capture review
 - Search and open unreviewed automatic hook captures on request with `includeCaptures` (local stdio MCP) or `--include-captures` (CLI). Default results are unchanged.
 
 ## [2.7.1] - 2026-12-30

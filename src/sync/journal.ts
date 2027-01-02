@@ -10,9 +10,9 @@
  */
 import { createHash } from 'node:crypto';
 
+import { isHookCapture } from '../memory/hook-captures.js';
 import type { Observation } from '../types.js';
 import { nextVersion } from './merge.js';
-import { isHookCapture } from './policy.js';
 import { redactObservation } from './redact.js';
 import type { ChangeEntry, SyncRowState } from './types.js';
 

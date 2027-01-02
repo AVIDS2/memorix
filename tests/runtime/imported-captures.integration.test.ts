@@ -89,7 +89,7 @@ afterEach(async () => {
   await fs.rm(sandbox, { recursive: true, force: true });
 });
 
-it('keeps an imported capture as private as on its origin and lets only the origin promote it', async () => {
+it('keeps an imported capture private even after the origin automatically qualifies it', async () => {
   const origin = await open('origin');
   const { observation } = await handleHookEvent({
     event: 'post_edit', agent: 'claude', sessionId: 'session-1', cwd: path.join(sandbox, 'repo'),
@@ -114,8 +114,9 @@ it('keeps an imported capture as private as on its origin and lets only the orig
   await open('origin');
   await qualify(origin);
   expect(await getObservationStore().loadByProject(PROJECT)).toMatchObject([{ visibility: 'project', admissionState: 'qualified' }]);
-  await sync(origin);
+  expect((await sync(origin)).pushed).toBe(0);
   await open('peer');
   await sync(peer);
-  expect(await getObservationStore().loadByProject(PROJECT)).toMatchObject([{ visibility: 'project', admissionState: 'qualified' }]);
+  expect(await getObservationStore().loadByProject(PROJECT)).toMatchObject([{ visibility: 'personal', admissionState: 'candidate' }]);
+  expect(await visibleTo(peer)).toEqual(onOrigin);
 });

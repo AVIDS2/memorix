@@ -1,3 +1,4 @@
+import { isHookCapture } from '../memory/hook-captures.js';
 import { sanitizeCredentials } from '../memory/secret-filter.js';
 import type { Observation } from '../types.js';
 
@@ -86,21 +87,6 @@ export function allowedSyncProjects(env: NodeJS.ProcessEnv = process.env): Reado
     throw new Error('[memorix] MEMORIX_SYNC_PROJECTS names no project; list project ids separated by commas, or unset it to allow every project');
   }
   return new Set(projects);
-}
-
-/**
- * True only for a row written by the automatic hook path and not promoted yet.
- * `visibility: 'personal'` alone also marks notes a user made private, and
- * `sourceDetail: 'hook'` alone also marks orchestration records. The opaque
- * `hook:` actor is assigned by the hook handler only, and no edit changes it.
- */
-export function isHookCapture(row: Observation): boolean {
-  return row.visibility === 'personal'
-    && row.sourceDetail === 'hook'
-    && /^hook:[0-9a-f]{24}$/.test(row.createdByAgentId ?? '')
-    && (row.admissionState === 'candidate' || row.admissionState === 'ephemeral')
-    && !row.topicKey
-    && !row.sharedWithAgentIds?.length;
 }
 
 function isCarriedCapture(row: Observation, level: CaptureLevel): boolean {

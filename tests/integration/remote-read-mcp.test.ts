@@ -1,7 +1,7 @@
 /** Integration test against a freshly built dist/cli/index.js, not a mock handler. */
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { issueRemoteDevice, lookupRemoteProject, registerRemoteProject } from '../../src/sdk.js';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -10,15 +10,15 @@ import { DatabaseSync } from 'node:sqlite';
 
 const origin = 'https://example.org/org/repo';
 const projectId = 'org/repo';
-const credential = randomBytes(32).toString('base64url');
-const second = randomBytes(32).toString('base64url');
+let credential: string;
+let second: string;
 let root: string;
 let accessDir: string;
 let child: ChildProcess;
 let port: number;
 
 function makeFixtures(dataDir: string) {
-  let db = new DatabaseSync(path.join(dataDir, 'memorix.db'));
+  const db = new DatabaseSync(path.join(dataDir, 'memorix.db'));
   try {
     db.exec(`PRAGMA journal_mode=DELETE;
       CREATE TABLE observations (id INTEGER PRIMARY KEY, projectId TEXT, entityName TEXT, topicKey TEXT,
@@ -30,26 +30,15 @@ function makeFixtures(dataDir: string) {
       INSERT INTO observations VALUES (2, 'other/repo', 'fixture', 'fixture/topic', 'needle secret',
         'other project fixture', 1, 'active', NULL, 'project', NULL, 'qualified', NULL, NULL, NULL);`);
   } finally { db.close(); }
-  db = new DatabaseSync(path.join(accessDir, 'remote-projects.sqlite'));
-  try {
-    db.exec(`PRAGMA journal_mode=DELETE;
-      CREATE TABLE projects (origin TEXT PRIMARY KEY, project_id TEXT NOT NULL UNIQUE, account_id TEXT NOT NULL) STRICT;`);
-    db.prepare('INSERT INTO projects VALUES (?, ?, ?)').run(origin, projectId, 'account1');
-  } finally { db.close(); }
-  db = new DatabaseSync(path.join(accessDir, 'remote-devices.sqlite'));
-  try {
-    db.exec(`PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON;
-      CREATE TABLE devices (account_id TEXT NOT NULL, device_id TEXT NOT NULL, digest TEXT NOT NULL UNIQUE,
-        PRIMARY KEY (account_id, device_id)) STRICT;
-      CREATE TABLE grants (account_id TEXT NOT NULL, device_id TEXT NOT NULL, origin TEXT NOT NULL,
-        project_id TEXT NOT NULL, access TEXT NOT NULL CHECK (access IN ('read', 'write')),
-        PRIMARY KEY (account_id, device_id, origin),
-        FOREIGN KEY (account_id, device_id) REFERENCES devices(account_id, device_id) ON DELETE CASCADE) STRICT;`);
-    db.prepare('INSERT INTO devices VALUES (?, ?, ?)').run('account1', 'device1', createHash('sha256').update(credential).digest('hex'));
-    db.prepare('INSERT INTO grants VALUES (?, ?, ?, ?, ?)').run('account1', 'device1', origin, projectId, 'read');
-    db.prepare('INSERT INTO devices VALUES (?, ?, ?)').run('account1', 'device2', createHash('sha256').update(second).digest('hex'));
-    db.prepare('INSERT INTO grants VALUES (?, ?, ?, ?, ?)').run('account1', 'device2', origin, projectId, 'write');
-  } finally { db.close(); }
+  const accountId = 'account1';
+  registerRemoteProject(accessDir, { accountId, origin, projectId });
+  const lookup = (account: string, url: string) => lookupRemoteProject(accessDir, account, url);
+  credential = issueRemoteDevice(accessDir, {
+    accountId, deviceId: 'device1', grants: [{ origin, access: 'read' }],
+  }, lookup);
+  second = issueRemoteDevice(accessDir, {
+    accountId, deviceId: 'device2', grants: [{ origin, access: 'write' }],
+  }, lookup);
 }
 
 beforeAll(async () => {

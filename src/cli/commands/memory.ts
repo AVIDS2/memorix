@@ -1,17 +1,15 @@
 import path from 'node:path';
-import { remoteReadConfigured } from '../invocation.js';
+import { remoteProfileSelected, remoteReadConfigured } from '../invocation.js';
 import { readTopicDetail, validateTopicKey } from '../../memory/topic-detail.js';
 import { sanitizeCredentials } from '../../memory/secret-filter.js';
 import type { IndexEntry, Observation, ObservationReader } from '../../types.js';
 import { defineCommand } from 'citty';
-import { remoteClientSelected } from '../invocation.js';
 import { compactDetail, compactSearch, compactTimeline } from '../../compact/engine.js';
 import { searchHookCaptures } from '../../compact/captures.js';
 import { resolveAliases } from '../../project/aliases.js';
 import { resolveObservations, storeObservation, suggestTopicKey } from '../../memory/observations.js';
 import { listObservationRevisions } from '../../memory/observation-history.js';
 import { formatGraphContextPrompt } from '../../memory/graph-context.js';
-import { remoteProfileSelected } from '../invocation.js';
 import { readProjectGraphContext } from '../../memory/project-graph-context.js';
 import { applyDeduplicationPlan, planMemoryDeduplication } from '../../memory/deduplication.js';
 import { canManageObservation, filterReadableObservations, resolveObservationVisibility } from '../../memory/visibility.js';
@@ -100,7 +98,7 @@ export default defineCommand({
     }
     const action = (args._ as string[])?.[0] || '';
     const positional = ((args._ as string[]) ?? []).slice(1);
-    if (remoteClientSelected() && ['store', 'resolve', 'archive'].includes(action)) {
+    if (remoteProfileSelected() && ['store', 'resolve', 'archive'].includes(action)) {
       try {
         const { remoteWrite } = await import('../remote-write.js');
         await remoteWrite(action, args, positional);
@@ -132,7 +130,6 @@ export default defineCommand({
       if (remoteProfileSelected()) throw new Error('Unsupported remote operation. Local access is disabled.');
       const needsSearchIndex = action === 'search' || (action === 'detail' && args.topicKey == null) || action === 'timeline';
       const longTermReadOnly = longTermAction === 'list' || longTermAction === 'show';
-      if (remoteClientSelected()) throw new Error('Unsupported remote operation. Local access is disabled.');
       if (args['expected-revision'] != null) throw new Error('--expected-revision requires a remote writer.');
       const context = readOnlyActions.has(action) || longTermReadOnly
         ? await getCliReadContext({ searchIndex: needsSearchIndex })

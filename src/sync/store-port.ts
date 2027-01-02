@@ -7,6 +7,7 @@
  */
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
+import { isHookCapture } from '../memory/hook-captures.js';
 import type { Observation } from '../types.js';
 import type { ObservationStore } from '../store/obs-store.js';
 import { getDatabase } from '../store/sqlite-db.js';
@@ -15,7 +16,7 @@ import { contentHash, CREATE_SYNC_TABLES } from './journal.js';
 import { sourceProjectIdFromSyncKey, syncNamespace, userSyncNamespace, USER_SYNC_SCOPE_ID } from './namespace.js';
 import { UnshippedLocalChangeError, type SyncStorePort } from './engine.js';
 import type { SyncConflict, SyncCursor, SyncPendingBatch, SyncRowState } from './types.js';
-import { allowedSyncProjects, captureSharing, isHookCapture, type SyncScope } from './policy.js';
+import { allowedSyncProjects, captureSharing, type SyncScope } from './policy.js';
 
 const SEQ_KEY = 'local_sequence';
 const DEVICE_KEY = 'device_id';

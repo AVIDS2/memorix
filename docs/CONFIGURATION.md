@@ -990,8 +990,9 @@ every secret. Enable this only on a relay that nobody else can read.
   remove that batch from the relay.
 - A copy keeps its private visibility and admission state. As on the
   recording device, normal search, session start and the dashboard do not show
-  it. It appears there once the recording device promotes it. Other devices
-  never promote a copy themselves.
+  it. Automatic qualification on the recording device does not publish the
+  capture as project knowledge. After review, save the decision as a separate
+  project observation. Other devices never promote a copy themselves.
 - A device with a lower setting skips captures and counts them in
   `capturesSkipped`. Raising the setting later fetches the skipped captures
   that are still on the relay.
@@ -1004,7 +1005,7 @@ every secret. Enable this only on a relay that nobody else can read.
 Plan for volume. In a synthetic test, 100,000 captures took 140 to 295 MiB in
 197 to 415 batches, so the 128 MiB of the Cloudflare relay hold roughly 43,000
 to 92,000. It also stops at 4,096 batches, and frequent small syncs use one
-batch each. The relay never evicts events. When it is full, pushes fail for
+batch each. With cleanup off, the relay never evicts events. When it is full, pushes fail for
 project notes too until you compact it. Compact only up to batches that every
 device has already applied. Other relays have no limit built into Memorix, so
 watch their size yourself.

@@ -133,7 +133,7 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
     yaml.llm?.model,
     legacy.llm?.model,
   );
-  const memoryLlmBaseUrl = first(
+  const memoryLlmBaseUrl = firstNonBlank(
     process.env.MEMORIX_LLM_BASE_URL,
     toml.memory?.llm?.base_url,
     yaml.llm?.baseUrl,
@@ -142,13 +142,17 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
   const normalizedMemoryLlmProvider = normalizeProviderId(memoryLlmProvider);
   const memoryProviderSpec = getProviderSpec(normalizedMemoryLlmProvider);
   const usesPresetKeyOnly = memoryProviderSpec?.usesPresetKeyOnly ?? false;
-  const dedicatedPresetKey = usesPresetKeyOnly && memoryProviderSpec?.apiKeyEnv
+  // A custom Xindu proxy needs its own explicit key. Other presets already
+  // support regional or self-hosted URLs with their dedicated variables.
+  const usePresetKey = memoryProviderSpec?.id !== 'xindu' || !memoryLlmBaseUrl
+    || sameLlmEndpoint(memoryLlmBaseUrl, memoryProviderSpec.defaultBaseUrl);
+  const dedicatedPresetKey = usePresetKey && usesPresetKeyOnly && memoryProviderSpec?.apiKeyEnv
     ? process.env[memoryProviderSpec.apiKeyEnv]
     : undefined;
   const openRouterMemoryLlmApiKey = isOpenRouterMemoryLane(normalizedMemoryLlmProvider, memoryLlmBaseUrl)
     ? process.env.OPENROUTER_API_KEY
     : undefined;
-  const memoryLlmApiKey = toml.memory?.llm?.enabled === false ? undefined : first(
+  const memoryLlmApiKey = toml.memory?.llm?.enabled === false ? undefined : firstNonBlank(
     process.env.MEMORIX_LLM_API_KEY,
     process.env.MEMORIX_API_KEY,
     toml.memory?.llm?.api_key,
@@ -177,14 +181,14 @@ export function getResolvedConfig(options: ResolvedLaneOptions = {}): ResolvedMe
         yaml.agent?.model,
         legacy.agent?.model,
       ),
-      baseUrl: first(
+      baseUrl: firstNonBlank(
         process.env.MEMORIX_AGENT_BASE_URL,
         process.env.MEMORIX_AGENT_LLM_BASE_URL,
         toml.agent?.base_url,
         yaml.agent?.baseUrl,
         legacy.agent?.baseUrl,
       ),
-      apiKey: first(
+      apiKey: firstNonBlank(
         process.env.MEMORIX_AGENT_API_KEY,
         process.env.MEMORIX_AGENT_LLM_API_KEY,
         toml.agent?.api_key,
@@ -288,14 +292,51 @@ export function getResolvedConfigForCwd(cwd = process.cwd()): ResolvedMemorixCon
   return getResolvedConfig({ projectRoot: getGitRoot(cwd) });
 }
 
+/** Use the same provider inference when deciding whether two lanes can share settings. */
+export function resolveMemoryProvider(provider?: string): string {
+  const selected = normalizeProviderId(provider);
+  if (selected) return selected;
+  if (!process.env.OPENAI_API_KEY?.trim()) {
+    if (process.env.ANTHROPIC_API_KEY?.trim()) return 'anthropic';
+    if (process.env.OPENROUTER_API_KEY?.trim()) return 'openrouter';
+  }
+  return 'openai';
+}
+
+// The OpenAI-compatible transport treats a bare origin as /v1. Unlike
+// reranking, an LLM endpoint never strips a trailing /rerank.
+function sameLlmEndpoint(left: string, right?: string): boolean {
+  if (!right) return false;
+  const root = (value: string) => {
+    const url = new URL(value);
+    url.pathname = url.pathname.replace(/\/+$/, '') || '/v1';
+    return url.href;
+  };
+  try {
+    return root(left) === root(right);
+  } catch {
+    return false;
+  }
+}
+
+export function canInheritMemoryKey({ agent, memory }: ResolvedMemorixConfig): boolean {
+  const provider = resolveMemoryProvider(memory.llm.provider);
+  const agentProvider = normalizeProviderId(agent.provider);
+  if (agentProvider && agentProvider !== provider) return false;
+  return !agent.baseUrl || sameLlmEndpoint(agent.baseUrl, memory.llm.baseUrl ?? getProviderSpec(provider)?.defaultBaseUrl);
+}
+
 export function getResolvedAgentLane(options: ResolvedLaneOptions = {}): ResolvedMemorixConfig['agent'] {
   const resolved = getResolvedConfig(options);
+  const { agent, memory } = resolved;
+  // An agent key must not be paired with another provider's address.
+  const shared = canInheritMemoryKey(resolved) ? memory.llm : undefined;
   return {
-    ...resolved.agent,
-    provider: resolved.agent.provider ?? resolved.memory.llm.provider,
-    model: resolved.agent.model ?? resolved.memory.llm.model,
-    baseUrl: resolved.agent.baseUrl ?? resolved.memory.llm.baseUrl,
-    apiKey: resolved.agent.apiKey ?? resolved.memory.llm.apiKey,
+    ...agent,
+    provider: agent.provider ?? memory.llm.provider,
+    model: agent.model ?? shared?.model,
+    baseUrl: agent.baseUrl ?? shared?.baseUrl,
+    apiKey: agent.apiKey ?? shared?.apiKey,
   };
 }
 
@@ -317,6 +358,10 @@ export function resetResolvedConfigCache(): void {
 
 function first<T>(...values: Array<T | null | undefined | ''>): T | undefined {
   return values.find((value): value is T => value !== undefined && value !== null && value !== '');
+}
+
+function firstNonBlank(...values: Array<string | null | undefined>): string | undefined {
+  return values.map(value => value?.trim()).find(Boolean);
 }
 
 function firstBool(...values: Array<boolean | undefined>): boolean | undefined {

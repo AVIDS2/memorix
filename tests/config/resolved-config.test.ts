@@ -25,6 +25,10 @@ const ENV_KEYS = [
   'MEMORIX_AGENT_MODEL',
   'MEMORIX_AGENT_API_KEY',
   'MEMORIX_AGENT_BASE_URL',
+  'MEMORIX_AGENT_LLM_PROVIDER',
+  'MEMORIX_AGENT_LLM_MODEL',
+  'MEMORIX_AGENT_LLM_API_KEY',
+  'MEMORIX_AGENT_LLM_BASE_URL',
   'MEMORIX_LLM_PROVIDER',
   'MEMORIX_LLM_MODEL',
   'MEMORIX_LLM_API_KEY',
@@ -56,6 +60,7 @@ const ENV_KEYS = [
   'ANUBIS_ROUTER_API_KEY',
   'TRUSTEDROUTER_API_KEY',
   'MARTLLM_API_KEY',
+  'XINDU_API_KEY',
   'LITELLM_API_KEY',
 ];
 
@@ -71,6 +76,52 @@ describe('resolved config', () => {
     resetConfigCache();
     resetDotenv();
     for (const key of ENV_KEYS) delete process.env[key];
+  });
+
+  it('keeps preset credentials on the selected provider when the agent overrides memory settings', () => {
+    const options = { projectRoot: null, homeDir: HOME };
+    process.env.MEMORIX_LLM_PROVIDER = 'xindu';
+    process.env.XINDU_API_KEY = 'xindu-test-key';
+    process.env.MEMORIX_AGENT_MODEL = 'gemini-4-argon';
+    expect(getResolvedAgentLane(options).apiKey).toBe('xindu-test-key');
+    expect(getResolvedEmbeddingLane(options).apiKey).toBeUndefined();
+    expect(getResolvedConfig(options).sources.env).toContain('XINDU_API_KEY');
+
+    process.env.MEMORIX_AGENT_PROVIDER = 'openai';
+    expect(getResolvedAgentLane(options).apiKey).toBeUndefined();
+    process.env.MEMORIX_AGENT_PROVIDER = 'Xindu';
+    process.env.MEMORIX_AGENT_BASE_URL = 'https://other.example/v1';
+    expect(getResolvedAgentLane(options).apiKey).toBeUndefined();
+    process.env.MEMORIX_AGENT_BASE_URL = 'https://xindu.xyz/v1/';
+    expect(getResolvedAgentLane(options).apiKey).toBe('xindu-test-key');
+
+    process.env.MEMORIX_LLM_PROVIDER = 'openai';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    expect(getResolvedAgentLane(options).apiKey).toBeUndefined();
+    process.env.MEMORIX_AGENT_API_KEY = 'agent-test-key';
+    expect(getResolvedAgentLane(options).apiKey).toBe('agent-test-key');
+  });
+
+  it('compares the actual LLM endpoint without applying rerank path rules', () => {
+    const options = { projectRoot: null, homeDir: HOME };
+    process.env.MEMORIX_LLM_PROVIDER = 'xindu';
+    process.env.XINDU_API_KEY = 'xindu-only-key';
+    process.env.MEMORIX_AGENT_BASE_URL = 'https://xindu.xyz';
+    expect(getResolvedAgentLane(options).apiKey).toBe('xindu-only-key');
+    process.env.MEMORIX_AGENT_BASE_URL = 'https://xindu.xyz/v1/rerank';
+    expect(getResolvedAgentLane(options).apiKey).toBeUndefined();
+    process.env.MEMORIX_AGENT_BASE_URL = 'http://xindu.xyz/v1';
+    expect(getResolvedAgentLane(options).apiKey).toBeUndefined();
+  });
+
+  it('does not enable a separate agent with a memory-only preset variable', () => {
+    const options = { projectRoot: null, homeDir: HOME };
+    process.env.MEMORIX_AGENT_PROVIDER = 'xindu';
+    process.env.XINDU_API_KEY = 'xindu-only-key';
+    expect(getResolvedAgentLane(options).apiKey).toBeUndefined();
+    process.env.MEMORIX_AGENT_API_KEY = ' ';
+    process.env.MEMORIX_AGENT_LLM_API_KEY = 'legacy-agent-key';
+    expect(getResolvedAgentLane(options).apiKey).toBe('legacy-agent-key');
   });
 
   it('uses the Atlas key only when its memory provider is selected', () => {

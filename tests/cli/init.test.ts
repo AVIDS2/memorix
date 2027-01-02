@@ -207,6 +207,17 @@ describe('init TOML templates', () => {
     expect(content).not.toContain('api_key');
   });
 
+  it('writes the Xindu memory preset without embedding a credential in project config', async () => {
+    const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
+    const content = buildInitTomlConfig({
+      scope: 'project', llmProvider: 'xindu', embeddingProvider: 'off',
+      gitAutoHook: false, sessionInject: 'minimal', date: '2026-12-30',
+    });
+    expect(content).toContain('provider = "xindu"');
+    expect(content).toContain('model = "gpt-6.3-astra"');
+    expect(content).not.toContain('api_key');
+  });
+
   it('writes the LiteLLM proxy and discovered aliases for memory and embeddings, without credentials', async () => {
     const { buildInitTomlConfig } = await import('../../src/cli/commands/init.js');
     const content = buildInitTomlConfig({

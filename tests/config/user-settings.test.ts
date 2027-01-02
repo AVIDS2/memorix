@@ -87,6 +87,15 @@ it('isolates global media settings and reports individual sources with no raw se
   expect(configReport(project, dir).values.find(v => v.key === 'llm.model')?.source).toBe('env:MEMORIX_LLM_MODEL');
   expect(getMediaConfig(dir).globalKey).toBe('temporary');
 });
+it('reports no inherited agent key after switching away from a gateway preset', () => {
+  vi.stubEnv('MEMORIX_LLM_PROVIDER', 'requesty');
+  vi.stubEnv('REQUESTY_API_KEY', 'memory-only-key');
+  const agentKey = () => configReport(project, dir).values.find(row => row.key === 'agent.apiKey');
+  expect(agentKey()?.value).toBe('fallback to llm.apiKey');
+  vi.stubEnv('MEMORIX_AGENT_PROVIDER', 'openai');
+  expect(agentKey()?.value).toBe('not set');
+});
+
 it('keeps optional media and API credentials out of the project template', () => {
   const opts = { llmProvider: 'openai', embeddingProvider: 'api', gitAutoHook: false, sessionInject: 'minimal' } as const;
   expect(buildInitTomlConfig({ ...opts, scope: 'global' })).toContain('[media.minimax]');

@@ -146,6 +146,16 @@ describe('allowed sync projects', () => {
     expect(await relayText()).toContain('closed note');
   });
 
+  it('does not send a queued note that moved to a project that is not allowed', async () => {
+    const a = await device([observation(1, 'moved note', OPEN), observation(2, 'open note', OPEN)]);
+    await expect(a.sync(OPEN, flaky(false))).rejects.toThrow('connection lost');
+    await a.store.update(observation(1, 'moved note', CLOSED));
+    await a.sync(OPEN);
+    const text = await relayText();
+    expect(text).toContain('open note');
+    expect(text).not.toContain('moved note');
+  });
+
   it('converges when a withdrawn batch had already reached the relay', async () => {
     const a = await device([observation(1, 'open note', OPEN), observation(2, 'closed note', CLOSED)]);
     const b = await device();
